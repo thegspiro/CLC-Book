@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
+import { isTyping, whenCalm } from "../calm";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
@@ -40,7 +41,14 @@ import { TextSize, Toolbar, UndoButtons } from "../writing/Toolbar";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
 import type { Heading, OutlineData, PieceText, Shelf } from "../writing/types";
 import { useKeyboard } from "../writing/useKeyboard";
-import { OfferButtons, useOffered, WaitingWords, whenOf, wordsFor } from "../writing/UnsentWords";
+import {
+  NotCopied,
+  OfferButtons,
+  useOffered,
+  WaitingWords,
+  whenOf,
+  wordsFor,
+} from "../writing/UnsentWords";
 import { useDesks, useNews } from "../writing/useDesks";
 import { useOpenPiece } from "../writing/useOpenPiece";
 import { NotFound } from "./NotFound";
@@ -173,11 +181,16 @@ function WritePiece({ id }: { id: number }) {
     if (asked === null && last?.piece === id) at = Math.min(last.position, doc.content.size);
     made.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
     // Whoever has gone somewhere else while it was opening stays there.
-    const active = document.activeElement;
-    if (active === null || active === document.body || active === started.current) {
+    const takeFocus = () => {
+      const active = document.activeElement;
+      if (made.isDestroyed) return;
+      if (active !== null && active !== document.body && active !== started.current) return;
       if (hasFinger) page.current?.querySelector("h1")?.focus({ preventScroll: true });
       else made.view.dom.focus({ preventScroll: true });
-    }
+    };
+    // Keys that are meant for the page before this one must not go into this text.
+    if (isTyping()) whenCalm(takeFocus);
+    else takeFocus();
     window.scrollTo(0, 0);
     if (at <= 1) return;
     const { node } = made.view.domAtPos(made.state.selection.head);
@@ -212,6 +225,8 @@ function WritePiece({ id }: { id: number }) {
   const stay = () => {
     leaving.current += 1;
   };
+  /** For all that is written in: the title and the text, and the notes beside them. */
+  const staying = { onKeyDownCapture: stay, onInputCapture: stay, onPointerDownCapture: stay };
   /** Does it when this is so, or asks. The last thing that was pressed is what counts. */
   const goWhen = async (isSafe: () => Promise<boolean>, go: () => void, signsOut: boolean) => {
     stay();
@@ -400,12 +415,7 @@ function WritePiece({ id }: { id: number }) {
             {bringBack("details")}
           </div>
         )}
-        <div
-          className="paper"
-          onKeyDownCapture={stay}
-          onInputCapture={stay}
-          onPointerDownCapture={stay}
-        >
+        <div className="paper" {...staying}>
           <WaitingWords />
           {opened.is === "elsewhere" && (
             <OpenElsewhere
@@ -492,7 +502,7 @@ function WritePiece({ id }: { id: number }) {
           )}
           <div className="write-page">{main}</div>
           {isShown("details") && piece !== null && (
-            <section aria-label="Details" className="side side-details">
+            <section aria-label="Details" className="side side-details" {...staying}>
               <div className="side-head">
                 <h2>{detailsTitle}</h2>
                 {hide("details")}
@@ -524,13 +534,15 @@ function WritePiece({ id }: { id: number }) {
               setSheet(null);
             }}
           >
-            {panel}
-            {!isWide && (
-              <div className="about-line">
-                <span>Text size</span>
-                <TextSize />
-              </div>
-            )}
+            <div className="contents" {...staying}>
+              {panel}
+              {!isWide && (
+                <div className="about-line">
+                  <span>Text size</span>
+                  <TextSize />
+                </div>
+              )}
+            </div>
           </Dialog>
         )}
         <SaidAloud state={saving} />
@@ -805,13 +817,16 @@ function Trouble(props: {
 
 function CopyAll({ here: { opened } }: { here: ReturnType<typeof useOpenPiece> }) {
   return (
-    <Button
-      onClick={() => {
-        if (opened.is === "open") void copyWords(opened.desk.read());
-      }}
-    >
-      Copy the words
-    </Button>
+    <>
+      <Button
+        onClick={() => {
+          if (opened.is === "open") void copyWords(opened.desk.read());
+        }}
+      >
+        Copy the words
+      </Button>
+      <NotCopied />
+    </>
   );
 }
 

@@ -201,3 +201,40 @@ test("the keys that delete, too", () => {
   expect(look()).toEqual(["", isBeta, "gamma", "last"]);
   undoneAndDone(whole, 1);
 });
+
+/** As a letter comes from the keys. */
+const type = (letter: string) => {
+  const { tr } = editor.state;
+  editor.view.dispatch(tr.insertText(letter).setMeta("uiEvent", "input"));
+  editor.state.doc.check();
+};
+
+test("typed over a title and more: what is left is words, and the next title keeps its own", () => {
+  select(at("Alpha"), at("wo"));
+  type("q");
+  expect(look()).toEqual(["qwo", isBeta, "gamma", "last"]);
+  undoneAndDone(whole, 1);
+  editor.commands.undo();
+  select(at("Alpha"), at("Beta"));
+  type("q");
+  expect(look()).toEqual([`# qBeta ${B} done Ask Ben`, "gamma", "last"]);
+  undoneAndDone(whole, 1);
+  editor.commands.undo();
+  select(at("Alpha"), at("ta"));
+  type("q");
+  expect(look()).toEqual([`# qta ${B} done Ask Ben`, "gamma", "last"]);
+  editor.commands.undo();
+  select(at("Alpha"), at("Beta", true));
+  type("q");
+  expect(look()).toEqual(["q", "gamma", "last"]);
+});
+
+test("dragged to another place, it stays a section there", () => {
+  select(at("Alpha"), at("two", true));
+  const { state } = editor;
+  const tr = state.tr.deleteSelection();
+  const { firstChild, content } = state.doc;
+  const moved = content.cut(0, (firstChild?.nodeSize ?? 0) + 10);
+  editor.view.dispatch(tr.insert(tr.doc.content.size, moved).setMeta("uiEvent", "drop"));
+  expect(look()).toEqual(["", isBeta, "gamma", "last", isAlpha, "one", "two"]);
+});

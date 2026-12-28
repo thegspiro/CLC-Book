@@ -385,6 +385,60 @@ test("with no answer to a save a link leaves in a moment, but not from under som
   expect(location.pathname).toBe("/write/12");
 });
 
+test("nor from under someone who writes a planning note beside the text", async () => {
+  open("/write/11", { "PUT /pieces/11/text": never });
+  await goTo("They met");
+  await type("Long ");
+  const link = () => chapters().getByRole("link", { name: "2. Breaking ground" });
+  fireEvent.click(link());
+  await settle(500);
+  const field = details().getByLabelText("Note");
+  fireEvent.keyDown(field, { key: "a" });
+  await settle(10_000);
+  expect(location.pathname).toBe("/write/11");
+  // A keyboard on the screen may tell only of the words.
+  fireEvent.click(link());
+  await settle(500);
+  fireEvent.input(field, { target: { value: "Ask Ruth a" } });
+  await settle(10_000);
+  expect(location.pathname).toBe("/write/11");
+});
+
+test("nor from under a note in the sheet of a phone", async () => {
+  setWidth(24);
+  open("/write/11", { "PUT /pieces/11/text": never });
+  await goTo("They met");
+  await type("Long ");
+  fireEvent.click(button("Chapters"));
+  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  await settle(200);
+  fireEvent.click(button("Details"));
+  const sheet = within(screen.getByRole("dialog"));
+  fireEvent.keyDown(sheet.getByLabelText("Note"), { key: "a" });
+  await settle(10_000);
+  expect(location.pathname).toBe("/write/11");
+});
+
+test("a chapter that opens takes the focus only when nobody is typing", async () => {
+  let answer: (it: object) => void = () => undefined;
+  const server = open();
+  await goTo("Before");
+  const opened = server.routes["POST /pieces/12/editing"];
+  server.routes["POST /pieces/12/editing"] = () => new Promise((done) => (answer = done));
+  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  await waitFor(() => {
+    expect(location.pathname).toBe("/write/12");
+  });
+  await settle(100);
+  fireEvent.keyDown(document.body, { key: "a" }); // meant for what was there before
+  answer(opened as object);
+  await settle(300);
+  const now = await text();
+  expect(document.activeElement).not.toBe(now);
+  await settle(2_000);
+  expect(document.activeElement).toBe(now);
+});
+
 test("signing out says so when it has to wait, and is off when someone types", async () => {
   const server = open("/write/11", { "PUT /pieces/11/text": never, "POST /auth/sign-out": null });
   await goTo("Before");
@@ -580,6 +634,7 @@ test("taken over elsewhere: it is said where, the words are kept, and can be gon
   expect(alert.textContent).toMatch(/kept with the earlier versions/);
   expect((await text()).getAttribute("contenteditable")).toBe("false");
   expect(button("Copy the words")).toBeTruthy();
+  expect(screen.queryByText(/marks are not copied/)).toBeNull(); // the earlier version has them
   fireEvent.click(button("Continue here"));
   await waitFor(() => {
     expect(server.count("POST /pieces/11/editing")).toBe(2);
@@ -643,6 +698,7 @@ test("changed elsewhere, and the words are not accepted either: that is said, an
   const alert = await screen.findByText(/could not accept something/, {}, wait);
   expect(alert.textContent).not.toMatch(/deleted/);
   expect(button("Copy the words")).toBeTruthy();
+  expect(screen.getByText("Planning notes and marks are not copied.")).toBeTruthy();
   expect(button("Show the text as it is now")).toBeTruthy();
   expect(kept.all.size).toBe(1);
 }, 15_000);

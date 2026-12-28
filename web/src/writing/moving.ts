@@ -97,7 +97,11 @@ export function headingsThatWent(
   if (empty || has(SECTION_PASTED)) return;
   // Pasted words may be a title again, and those of a keyboard on the screen must not be touched.
   const onlyEmpty = has("paste") || has("composition");
+  const isDrop = done.some((one) => one.getMeta("uiEvent") === "drop");
   const { paragraph } = tr.doc.type.schema.nodes;
+  // The selection may end in the title of the next section. What is left of that stays one.
+  const { $to } = before.selection;
+  const next = $to.depth === 1 && to < $to.end() && isHeading($to.parent) ? $to.parent : null;
   const went = new Set<unknown>();
   before.doc.forEach((node, pos) => {
     if (!isHeading(node) || node.content.size === 0) return;
@@ -115,7 +119,9 @@ export function headingsThatWent(
   tr.doc.forEach((node, pos) => {
     if (!isHeading(node) || !went.has(node.attrs.id)) return;
     // What was dragged to another place is there, with its title.
-    const isLeft = node.content.size === 0 || (!onlyEmpty && !has("uiEvent"));
-    if (isLeft) tr.setNodeMarkup(pos, paragraph);
+    const isLeft = node.content.size === 0 || (!onlyEmpty && !isDrop);
+    if (!isLeft) return;
+    if (next !== null && node.content.size > 0) tr.setNodeMarkup(pos, null, next.attrs);
+    else tr.setNodeMarkup(pos, paragraph);
   });
 }

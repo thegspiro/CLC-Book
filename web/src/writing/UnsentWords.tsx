@@ -120,6 +120,9 @@ function DiscardQuestion(props: { offer: Offer; onDiscard: () => void; onClose: 
   );
 }
 
+/** Beside the button that copies words that are nowhere else. */
+export const NotCopied = () => <p className="quiet">Planning notes and marks are not copied.</p>;
+
 /** What can be done with such words: copy them, or make them a piece of their own. */
 export function OfferButtons(props: {
   offer: Offer;
@@ -195,6 +198,7 @@ export function OfferButtons(props: {
         )}
         {children}
       </div>
+      {version === null && <NotCopied />}
       <p role="status">
         {failed
           ? "The loose piece was made, but the words could not be put in it yet. Try again."

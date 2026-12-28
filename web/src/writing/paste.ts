@@ -74,6 +74,9 @@ const isComment = (element: Element) =>
   /(^|\s)(MsoCommentReference|msocomanchor|msocomoff)(\s|$)/i.test(element.className) ||
   /^comment(-list)?$/.test(styled(element, "mso-element"));
 
+/** Word draws a line above these, which is no scene break. */
+const NOTES = '[style*="footnote-list" i], [style*="endnote-list" i]';
+
 class Reader {
   readonly blocks: Block[] = [];
   private line: Part[] = [];
@@ -109,8 +112,9 @@ class Reader {
     this.end();
     this.hasBlocks = true;
     const level = /^h([1-6])$/.exec(tag);
-    if (tag === "hr") this.blocks.push({ type: "hr" });
-    else if (tag === "ul" || tag === "ol" || tag === "menu") this.list(element, look);
+    if (tag === "hr") {
+      if (element.closest(NOTES) === null) this.blocks.push({ type: "hr" });
+    } else if (tag === "ul" || tag === "ol" || tag === "menu") this.list(element, look);
     else if (level !== null)
       this.within({ heading: Number(level[1]) }, () => {
         this.read(element, look);
