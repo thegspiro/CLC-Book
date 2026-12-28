@@ -1,0 +1,114 @@
+import { useState, type ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { api } from "./api";
+import { BackupsProvider } from "./backups";
+import { BackupSettings } from "./screens/BackupStatus";
+import { Home } from "./screens/Home";
+import { NotFound } from "./screens/NotFound";
+import { Problem } from "./screens/Problem";
+import { RecoveryCode } from "./screens/RecoveryCode";
+import { SignInWithCode } from "./screens/SignInWithCode";
+import { PasskeySettings } from "./screens/PasskeySettings";
+import { RecoverySettings, Settings, ViewingSettings } from "./screens/Settings";
+import { Setup } from "./screens/Setup";
+import { SignIn } from "./screens/SignIn";
+import { WrongAddress } from "./screens/WrongAddress";
+import { codeOf, SessionProvider, useSession } from "./session";
+import { Layout } from "./ui/Layout";
+import { useOnce } from "./useOnce";
+import { ViewingProvider } from "./viewing/viewing";
+
+interface Site {
+  public_origin: string;
+}
+
+/** Asks the server for its address, then shows the app. */
+export function Start({ origin }: { origin: string }) {
+  const [site, setSite] = useState<Site | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const load = async () => {
+    try {
+      setSite(await api.get<Site>("/site"));
+    } catch (error) {
+      setProblem(codeOf(error));
+    }
+  };
+  useOnce(load);
+  if (site !== null) return <App origin={origin} site={site} />;
+  if (problem !== null) return <Problem code={problem} retry={load} />;
+  return <Loading />;
+}
+
+export function App({ origin, site }: { origin: string; site: Site }) {
+  // Passkeys belong to one address, and the server refuses changes sent from any other.
+  if (origin !== site.public_origin) return <WrongAddress address={site.public_origin} />;
+  return (
+    <BrowserRouter>
+      <SessionProvider>
+        <OwnViewing>
+          <Routes>
+            {/* Outside Pages, so that nobody is asked for before the link is used. */}
+            <Route path="/setup" element={<Setup />} />
+            <Route path="*" element={<Pages />} />
+          </Routes>
+        </OwnViewing>
+      </SessionProvider>
+    </BrowserRouter>
+  );
+}
+
+function OwnViewing({ children }: { children: ReactNode }) {
+  const { state } = useSession();
+  const userKey = state.status === "in" ? state.me.user_key : undefined;
+  return <ViewingProvider userKey={userKey}>{children}</ViewingProvider>;
+}
+
+function Pages() {
+  const { state, load } = useSession();
+  useOnce(() => {
+    if (state.status === "unknown") void load();
+  });
+  switch (state.status) {
+    case "unknown":
+      return <Loading />;
+    case "problem":
+      return <Problem code={state.code} retry={load} />;
+    case "out":
+      // At any address, which then shows its own page after signing in.
+      return (
+        <Routes>
+          <Route path="/recover" element={<SignInWithCode />} />
+          <Route path="*" element={<SignIn expired={state.expired} />} />
+        </Routes>
+      );
+    case "in":
+      // Nobody goes on without a recovery code they have saved.
+      if (state.me.needs_recovery_code || state.wantsNewCode)
+        return <RecoveryCode wanted={!state.me.needs_recovery_code} />;
+      return (
+        <BackupsProvider>
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/recover" element={<Navigate to="/" replace />} />
+            <Route path="/settings" element={<Settings />}>
+              <Route index element={<ViewingSettings />} />
+              <Route path="passkeys" element={<PasskeySettings />} />
+              <Route path="recovery-code" element={<RecoverySettings />} />
+              {state.me.role === "admin" && <Route path="backups" element={<BackupSettings />} />}
+            </Route>
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </BackupsProvider>
+      );
+  }
+}
+
+function Loading() {
+  return (
+    <Layout>
+      <p className="loading" role="status">
+        Opening the book
+      </p>
+    </Layout>
+  );
+}

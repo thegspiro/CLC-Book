@@ -1,0 +1,19 @@
+# Nothing goes to the builds unless it is named here, so no .env file or working note can.
+*
+!ops/backup
+!ops/nginx
+!server/alembic.ini
+!server/clcbook
+!server/migrations
+!server/pyproject.toml
+!server/uv.lock
+!web/csp.ts
+!web/index.html
+!web/package-lock.json
+!web/package.json
+!web/public
+!web/src
+!web/tsconfig.json
+!web/vite.config.ts
+!web/write-csp.ts
+**/__pycache__

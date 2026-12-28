@@ -1,0 +1,261 @@
+# The whole platform. Every setting comes from .env: copy .env.example and fill it in.
+name: clcbook
+
+# No folder below is made if it is missing: a drive that is not mounted must stop the start,
+# not turn into a new, empty database.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+# Shared by migrate and api: one image, run without any rights it does not need.
+x-server: &server
+  image: ${COMPOSE_PROJECT_NAME}-server
+  user: "${APP_UID:?set APP_UID to the number of the user that owns the folders}:${APP_GID:?set APP_GID to the number of the group that owns the folders}"
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  logging: *logging
+
+x-server-settings: &server-settings
+  PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN to the address you open the book at}"
+  DB_HOST: db
+  DB_PORT: "3306"
+  DB_NAME: "${DB_NAME:?set DB_NAME to a name for the database}"
+  DB_USER: "${DB_USER:?set DB_USER to a name for the database user}"
+  DB_PASSWORD: "${DB_PASSWORD:?set DB_PASSWORD to a long password for that user}"
+  DATA_DIR: /data
+  BACKUP_DIR: /backups
+  # The folders' names on the host, for messages about them.
+  DATA_PATH: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
+  BACKUP_PATH: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
+  TZ: "${TZ:?set TZ to your time zone}"
+
+# Shared by backup and restore, which is run by hand: docs/restore.md.
+x-backup: &backup
+  image: ${COMPOSE_PROJECT_NAME}-backup
+  build:
+    context: .
+    dockerfile: ops/backup/Dockerfile
+  # As the server, so that each can read what the other wrote.
+  user: "${APP_UID:?set APP_UID to the number of the user that owns the folders}:${APP_GID:?set APP_GID to the number of the group that owns the folders}"
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+    # The image asks for a volume here, which only a database needs.
+    - /var/lib/mysql
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  environment:
+    DB_HOST: db
+    DB_PORT: "3306"
+    DB_NAME: "${DB_NAME:?set DB_NAME to a name for the database}"
+    DB_USER: "${DB_USER:?set DB_USER to a name for the database user}"
+    DB_PASSWORD: "${DB_PASSWORD:?set DB_PASSWORD to a long password for that user}"
+    # The folders' names on the host, for messages about them.
+    DATA_PATH: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
+    BACKUP_PATH: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
+    BACKUP_HOUR: "${BACKUP_HOUR:?set BACKUP_HOUR to the hour for the nightly backup}"
+    TZ: "${TZ:?set TZ to your time zone}"
+  networks:
+    - db
+  depends_on:
+    db:
+      condition: service_healthy
+  logging: *logging
+
+services:
+  db:
+    image: mysql:9.7
+    restart: unless-stopped
+    command:
+      - mysqld
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      MYSQL_DATABASE: "${DB_NAME:?set DB_NAME to a name for the database}"
+      MYSQL_USER: "${DB_USER:?set DB_USER to a name for the database user}"
+      MYSQL_PASSWORD: "${DB_PASSWORD:?set DB_PASSWORD to a long password for that user}"
+      MYSQL_ROOT_PASSWORD: "${DB_ROOT_PASSWORD:?set DB_ROOT_PASSWORD to another long password}"
+      MYSQL_ROOT_HOST: localhost
+      TZ: "${TZ:?set TZ to your time zone}"
+    volumes:
+      - type: bind
+        source: "${DB_PATH:?set DB_PATH to the folder for the database}"
+        target: /var/lib/mysql
+        bind:
+          create_host_path: false
+    networks:
+      - db
+    healthcheck:
+      # Over TCP, which the temporary server of a first start does not listen on. A ping needs
+      # no password, so none can show in the process list or the logs.
+      test: ["CMD", "mysqladmin", "ping", "--protocol=tcp", "--host=127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10m
+      start_interval: 2s
+    # MySQL writes out what it holds before it stops. Cutting that short costs a repair.
+    stop_grace_period: 2m
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+  migrate:
+    <<: *server
+    pull_policy: never  # built by api
+    command: ["clcbook", "migrate", "--check-folders"]
+    restart: "no"
+    environment: *server-settings
+    volumes:
+      - type: bind
+        source: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
+        target: /backups
+        bind:
+          create_host_path: false
+    networks:
+      - db
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *server
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    command: ["clcbook", "serve", "--check-folders", "--host", "0.0.0.0", "--port", "8000"]
+    restart: unless-stopped
+    environment: *server-settings
+    volumes:
+      - type: bind
+        source: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
+        target: /backups
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - db
+      - app
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "clcbook", "health", "--port", "8000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 6m
+      start_interval: 3s
+    stop_grace_period: 30s
+
+  web:
+    image: ${COMPOSE_PROJECT_NAME}-web
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    environment:
+      TZ: "${TZ:?set TZ to your time zone}"
+    ports:
+      - "${WEB_PORT:?set WEB_PORT to the port the site listens on}:8080"
+    networks:
+      - app
+      - edge
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # nginx alone: the site stays up, and says so, while the server behind it is away.
+      test: ["CMD", "wget", "-Y", "off", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/nginx-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    logging: *logging
+
+  backup:
+    <<: *backup
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
+        target: /backups
+        bind:
+          create_host_path: false
+    healthcheck:
+      # Whether the nightly loop is alive. How the backups themselves went is for the site to say:
+      # starting this again would not mend them.
+      test: ["CMD-SHELL", 'test -n "$$(find /tmp/alive -mmin -5 2>/dev/null)"']
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  restore:
+    <<: *backup
+    entrypoint: ["restore"]
+    # Only started, not healthy: the backups can be listed when MySQL cannot start, and the script
+    # waits for it when it needs it.
+    depends_on:
+      db:
+        condition: service_started
+    # Never started with the others.
+    profiles: ["restore"]
+    restart: "no"
+    volumes:
+      - type: bind
+        source: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
+        target: /backups
+        bind:
+          create_host_path: false
+
+networks:
+  # Only migrate, api, backup and restore share a network with the database.
+  db:
+    internal: true
+  # web to api.
+  app:
+    internal: true
+  # For the one published port.
+  edge: {}

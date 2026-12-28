@@ -1,0 +1,49 @@
+/* The same values as schemes.ts; a test compares them. */
+
+[data-scheme="light"] {
+  color-scheme: light;
+  --bg: #f4f4f2;
+  --page: #ffffff;
+  --ink: #1c1d21;
+  --mut: #5a5c63;
+  --line: #d9d9d5;
+  --ctl: #85868c;
+  --pri: #27407a;
+  --on: #ffffff;
+  --sel: #e4e9f5;
+  --acc: #a8410a;
+  --aon: #ffffff;
+  --bw: 1px;
+}
+
+[data-scheme="dark"] {
+  color-scheme: dark;
+  --bg: #202226;
+  --page: #17181b;
+  --ink: #e8e8ea;
+  --mut: #a9abb3;
+  --line: #3a3d44;
+  --ctl: #7f828b;
+  --pri: #b3c6f5;
+  --on: #14203f;
+  --sel: #2c3654;
+  --acc: #f2a566;
+  --aon: #2b1503;
+  --bw: 1px;
+}
+
+[data-scheme="contrast"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --page: #ffffff;
+  --ink: #000000;
+  --mut: #000000;
+  --line: #000000;
+  --ctl: #000000;
+  --pri: #00209f;
+  --on: #ffffff;
+  --sel: #ffe94d;
+  --acc: #8f1a00;
+  --aon: #ffffff;
+  --bw: 2px;
+}

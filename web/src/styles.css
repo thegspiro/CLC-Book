@@ -1,0 +1,787 @@
+/* Sizes and spacing. The colors come from viewing/schemes.css. */
+:root {
+  --sans: "Atkinson Hyperlegible Next", Verdana, sans-serif;
+  --serif: Literata, Georgia, serif;
+  --outline: var(--bw) solid var(--ctl);
+  --hairline: var(--bw) solid var(--line);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* Always, so that a longer page does not push everything aside. */
+  overflow-y: scroll;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 1.0625rem/1.55 var(--sans);
+}
+
+h1,
+h2,
+p,
+ul,
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+h1 {
+  font: 600 2rem/1.15 var(--serif);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  font-size: 1.125rem;
+  line-height: 1.3;
+}
+
+/* Only given the focus by the app, to say where the person now is. */
+h1:focus,
+h2:focus {
+  outline: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--pri);
+  outline-offset: 2px;
+}
+
+.quiet {
+  color: var(--mut);
+  font-size: 1rem;
+}
+
+.link {
+  color: var(--pri);
+  font-weight: 600;
+  text-underline-offset: 0.2em;
+}
+
+.link:hover {
+  text-decoration-thickness: 2px;
+}
+
+/* For screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.icon {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+}
+
+.icon-check {
+  stroke-width: 2.6;
+}
+
+/* The bar and the page */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.25rem;
+  min-height: 3.8125rem;
+  padding: 0.5rem 1.25rem;
+  background: var(--bg);
+  border-bottom: var(--hairline);
+}
+
+.brand {
+  font: 600 1.1875rem/1.2 var(--serif);
+}
+
+.menu,
+.sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.menu a,
+.sections a {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 1rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+.menu a:hover,
+.sections a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.menu a[aria-current],
+.sections a[aria-current] {
+  background: var(--sel);
+  font-weight: 700;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1rem;
+}
+
+.bar .notice {
+  flex-basis: 100%;
+}
+
+/* Across the whole window, in the color that says it needs the person. */
+.warning {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.25rem 1.25rem;
+  background: var(--acc);
+  color: var(--aon);
+  font-weight: 600;
+}
+
+.warning p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.75rem;
+}
+
+.warning a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+.warning a:hover {
+  text-decoration-thickness: 2px;
+}
+
+.warning a:focus-visible {
+  outline-color: currentcolor;
+  outline-offset: -2px;
+}
+
+.page {
+  flex: 1;
+  background: var(--page);
+}
+
+.column {
+  display: grid;
+  gap: 1.25rem;
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: clamp(2rem, 7vh, 4.5rem) 1.25rem 3rem;
+}
+
+.lead {
+  font-size: 1.1875rem;
+}
+
+/* A sheet of paper on a desk: the screens on the way in */
+
+.desk {
+  flex: 1;
+  padding: clamp(1.5rem, 9vh, 6rem) 1.25rem 3rem;
+}
+
+.sheet {
+  display: grid;
+  gap: 1.25rem;
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 2.5rem;
+  background: var(--page);
+  border: var(--hairline);
+  border-radius: 0.75rem;
+}
+
+.address {
+  overflow-wrap: anywhere;
+  font-size: 1.1875rem;
+}
+
+/* A link that stands alone, tall enough for a finger. */
+.link-tall {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+/* Waiting: said only if it takes long enough to wonder. */
+.loading {
+  padding: 1.25rem;
+  color: var(--mut);
+  animation: appear 0s 0.5s backwards;
+}
+
+.sheet .loading {
+  padding: 0;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+/* Buttons and fields */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0.375rem 1rem;
+  background: var(--page);
+  border: var(--outline);
+  border-radius: 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.button-main {
+  min-height: 3.25rem;
+  padding: 0.5rem 1.5rem;
+  background: var(--pri);
+  border-color: var(--pri);
+  font-size: 1.0625rem;
+  color: var(--on);
+}
+
+/* Working. It shows only if the wait is long enough to notice. */
+.button[aria-disabled] {
+  background: var(--page);
+  border: var(--bw) dashed var(--ctl);
+  text-decoration: none;
+  color: var(--ink);
+  cursor: progress;
+  transition: all 0s 0.3s;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.sheet .actions > .button-main {
+  flex: 1 1 100%;
+}
+
+form {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.field input {
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 0.5rem 0.875rem;
+  background: var(--page);
+  border: var(--outline);
+  border-radius: 0.5rem;
+}
+
+.field input[aria-invalid] {
+  border: 2px solid var(--acc);
+}
+
+.field-error {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--acc);
+}
+
+.tick {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.tick input {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--pri);
+}
+
+.tick input:not(:checked) {
+  appearance: none;
+  background: var(--page);
+  border: 2px solid var(--ctl);
+  border-radius: 0.25rem;
+}
+
+/* Notices */
+
+.notice {
+  display: flex;
+  gap: 0.75rem;
+  padding: 1rem 1.125rem;
+  background: var(--page);
+  border: var(--outline);
+  border-radius: 0.5rem;
+}
+
+.notice .icon {
+  margin-top: 0.1875rem;
+}
+
+.notice-body {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.notice-error,
+.notice-attention {
+  border-color: var(--acc);
+}
+
+.notice-error > .icon,
+.notice-attention > .icon {
+  stroke: var(--acc);
+}
+
+/* The recovery code */
+
+.code-box {
+  position: relative;
+  padding: 1rem 1.125rem;
+  background: var(--bg);
+  border: var(--outline);
+  border-radius: 0.5rem;
+  font-size: 1.1875rem;
+  font-weight: 600;
+  line-height: 1.6;
+  text-wrap: balance;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+}
+
+.code-box span {
+  display: inline-block;
+}
+
+.code-waiting {
+  visibility: hidden;
+}
+
+/* Over the room kept for the code. */
+.code-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 1.125rem;
+  font-size: 1.0625rem;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.code-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.copy-result {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.tick-help {
+  min-height: 1.55em;
+  margin-top: -1rem;
+}
+
+.print-sheet {
+  display: none;
+}
+
+/* Settings */
+
+.settings {
+  display: grid;
+  min-height: 100%;
+}
+
+.sections {
+  padding: 0.5rem;
+  background: var(--bg);
+  border-bottom: var(--hairline);
+}
+
+.section {
+  display: grid;
+  align-content: start;
+  gap: 1.5rem;
+  min-width: 0;
+  max-width: 60rem;
+  padding: 1.75rem 1.25rem 3rem;
+}
+
+.section section {
+  display: grid;
+  gap: 1rem;
+}
+
+.section p,
+.section form,
+.section .passkeys,
+.section .notice {
+  max-width: 42rem;
+}
+
+.reason {
+  overflow-wrap: anywhere;
+}
+
+/* Something to type on the server. */
+.command {
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: var(--hairline);
+  border-radius: 0.375rem;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.command span {
+  display: inline-block;
+  white-space: pre;
+}
+
+.section > section + section {
+  margin-top: 1rem;
+}
+
+.schemes {
+  display: grid;
+  gap: 0.875rem;
+  min-width: 0;
+  border: 0;
+}
+
+.schemes legend {
+  padding: 0 0 0.75rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.scheme {
+  position: relative;
+  display: grid;
+  grid-template-columns: clamp(7.5rem, 20vw, 11rem) 1fr;
+  grid-template-rows: auto 1fr;
+  align-items: start;
+  gap: 0.125rem 1rem;
+  padding: 0.75rem;
+  background: var(--bg);
+  border: 3px solid transparent;
+  border-radius: 0.75rem;
+  outline: var(--outline);
+  outline-offset: -3px;
+  font-size: 1rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.scheme input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.scheme .swatch {
+  grid-row: 1 / 3;
+}
+
+.scheme .icon {
+  visibility: hidden;
+}
+
+.scheme:has(:checked) {
+  background: var(--sel);
+  border-color: var(--pri);
+  outline: none;
+}
+
+.scheme:has(:checked) .icon {
+  visibility: visible;
+}
+
+.scheme:has(:focus-visible) {
+  outline: 3px solid var(--pri);
+  outline-offset: 2px;
+}
+
+.scheme-name {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.swatch {
+  display: block;
+  width: 100%;
+  border: var(--hairline);
+  border-radius: 0.375rem;
+  forced-color-adjust: none;
+}
+
+.passkeys {
+  list-style: none;
+}
+
+.passkeys li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 5.5rem;
+  padding: 0.75rem 0;
+  border-top: var(--hairline);
+}
+
+.passkeys li:last-child {
+  border-bottom: var(--hairline);
+}
+
+.passkeys li > div {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+dialog {
+  width: min(30rem, calc(100vw - 2.5rem));
+  padding: 1.75rem;
+  background: var(--page);
+  border: var(--outline);
+  border-radius: 0.75rem;
+  color: var(--ink);
+}
+
+dialog[open] {
+  display: grid;
+  gap: 1rem;
+}
+
+dialog h2 {
+  font-size: 1.3125rem;
+  overflow-wrap: anywhere;
+}
+
+dialog .actions {
+  justify-content: flex-end;
+}
+
+dialog .button {
+  min-height: 3.25rem;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+@media (width >= 48rem) {
+  .settings {
+    grid-template-columns: 13.125rem 1fr;
+    min-height: calc(100dvh - 3.8125rem);
+  }
+
+  .sections {
+    flex-direction: column;
+    padding: 1.25rem 0.75rem;
+    border-right: var(--hairline);
+    border-bottom: 0;
+  }
+
+  .section {
+    padding: 1.75rem 2.25rem 3rem;
+  }
+}
+
+@media (width >= 60rem) {
+  .schemes {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .schemes legend {
+    grid-column: 1 / -1;
+  }
+
+  .scheme {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto 1fr;
+    gap: 0.5rem;
+  }
+
+  .scheme .swatch {
+    grid-row: auto;
+  }
+}
+
+/* On a phone the sheet is the whole screen. */
+@media (width < 36rem) {
+  .bar {
+    padding: 0.5rem 1rem;
+  }
+
+  /* A row of its own below the menu, which comes first for the Tab key too. */
+  .menu + .account {
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+
+  .desk {
+    padding: 0;
+    background: var(--page);
+  }
+
+  .sheet {
+    padding: 2rem 1.25rem 3rem;
+    border: 0;
+  }
+
+  h1 {
+    font-size: 1.75rem;
+  }
+
+  dialog .actions > .button {
+    flex: 1 1 auto;
+  }
+}
+
+/* The person's own colors, set in the device: selection must not depend on a background. */
+@media (forced-colors: active) {
+  .menu a[aria-current],
+  .sections a[aria-current] {
+    border: 2px solid Highlight;
+  }
+
+  .scheme {
+    border-color: Canvas;
+  }
+
+  .scheme:has(:checked) {
+    border-color: Highlight;
+  }
+
+  .button-main {
+    border-width: 3px;
+  }
+}
+
+/* Paper is white in every scheme. */
+@media print {
+  html[data-scheme] {
+    color-scheme: light;
+    --bg: #fff;
+    --page: #fff;
+    --ink: #000;
+    --mut: #000;
+  }
+
+  .app:has(+ .print-sheet) {
+    display: none;
+  }
+
+  .print-sheet {
+    display: grid;
+    gap: 1.5rem;
+    max-width: 34rem;
+    padding: 2rem 0;
+    font-size: 14pt;
+  }
+
+  .print-code {
+    font-size: 20pt;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+}
