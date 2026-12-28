@@ -906,7 +906,7 @@ class Outline:
         back: dict[Spot, Spot] = {(to, new): (source, old) for source, old, to, new in undo["went"]}
         self._carry(back)
         for piece in made:
-            self._unmake(piece, back[piece.id, None])
+            self._unmake(piece, back.get((piece.id, None), (next(iter(texts)), None)))
         self._restore_rows(undo)
 
     def _hang_back(self, undo: Undo) -> None:
