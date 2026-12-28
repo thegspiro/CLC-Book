@@ -1,19 +1,33 @@
 """The web application, and the checks that run in front of every route."""
 
+import logging
 from http import HTTPStatus
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from clcbook.auth import routes
+from clcbook.auth.guard import check_guards, public
+from clcbook.auth.transactions import AuthError
 from clcbook.config import Settings
 from clcbook.db import make_engine
 from clcbook.errors import ApiError
 
 MAX_BODY_BYTES = 1024 * 1024
+# What a refusal is answered with, when it is not 400.
+_AUTH_STATUS = {
+    "account_disabled": 403,
+    "not_found": 404,
+    "last_passkey": 409,
+    "passkey_exists": 409,
+}
+_log = logging.getLogger("clcbook")
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
@@ -101,6 +115,9 @@ class RequestChecks:
 
 
 async def _http_error(request: Request, exc: HTTPException) -> JSONResponse:
+    # The only 400 not raised by this code is FastAPI's for a body it cannot read.
+    if exc.status_code == 400:
+        return _error(422, "invalid_request")
     try:
         code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
     except ValueError:  # a status with no standard phrase
@@ -117,20 +134,47 @@ async def _invalid_request(request: Request, exc: RequestValidationError) -> JSO
     return _error(422, "invalid_request")
 
 
+async def _auth_error(request: Request, exc: AuthError) -> JSONResponse:
+    return _error(_AUTH_STATUS.get(exc.code, 400), exc.code)
+
+
+async def _database_error(request: Request, exc: Exception) -> JSONResponse:
+    # The kind and MySQL's number only: its message can quote a value.
+    cause = getattr(exc, "orig", None)
+    number = cause.args[0] if cause is not None and cause.args else None
+    _log.error(
+        "database unavailable: %s %s",
+        type(exc).__name__,
+        number if isinstance(number, int) else "",
+    )
+    return _error(503, "unavailable")
+
+
 def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.settings = settings
     app.state.engine = make_engine(settings)  # connects on first use
     app.add_exception_handler(HTTPException, _http_error)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, _invalid_request)  # type: ignore[arg-type]
     app.add_exception_handler(ApiError, _api_error)  # type: ignore[arg-type]
+    app.add_exception_handler(AuthError, _auth_error)  # type: ignore[arg-type]
+    for failure in (OperationalError, InterfaceError, PoolTimeoutError):
+        app.add_exception_handler(failure, _database_error)
     # The middleware added last runs first.
     app.add_middleware(RequestChecks, origin=settings.public_origin)
     app.add_middleware(SecurityHeaders)
 
-    @app.api_route("/api/health", methods=["GET", "HEAD"])  # health probes may use HEAD
+    # Health probes may use HEAD.
+    @app.api_route("/api/health", methods=["GET", "HEAD"], dependencies=[public()])
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/api/site", dependencies=[public()])
+    def site() -> dict[str, str]:
+        return {"public_origin": settings.public_origin}
+
+    app.include_router(routes.router)
+    check_guards(app)
     return app
 
 

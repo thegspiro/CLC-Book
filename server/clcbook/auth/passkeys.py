@@ -41,7 +41,7 @@ from webauthn.helpers.structs import (
 from clcbook.auth.tokens import end_all_sessions, take_setup_link
 from clcbook.auth.transactions import changed_rows, log, refuse, sweep
 from clcbook.config import Settings
-from clcbook.models import Challenge, Passkey, Purpose, User
+from clcbook.models import Challenge, Passkey, Purpose, RecoveryCode, User
 
 RP_NAME = "CLC Book"
 CHALLENGE_LIFE = timedelta(minutes=5)
@@ -156,10 +156,10 @@ def finish_registration(
 ) -> Passkey:
     """Saves the new passkey.
 
-    With `setup_token`, the link is used up and the user's sessions are ended in the same commit
-    that saves the passkey: none happens without the others, and of two attempts with one link
-    only one succeeds. Raises
-    ValueError for a label that will not do, before anything is used up.
+    With `setup_token`, the link is used up, the user's sessions are ended and their recovery
+    code is deleted in the same commit that saves the passkey: none happens without the others,
+    and of two attempts with one link only one succeeds. Raises ValueError for a label that will
+    not do, before anything is used up.
     """
     label = clean_label(label)
     user_id = user.id
@@ -216,12 +216,33 @@ def finish_registration(
         # Outside the except block: MySQL's message quotes the credential id.
         no("passkey_exists")
     if setup_token is not None:
-        # A setup link is how a lost device is replaced, so whatever it signed in is ended.
+        # A setup link is how a lost device is replaced, so whatever it signed in is ended, and
+        # a recovery code that may have been lost with it stops working.
+        changed_rows(db, delete(RecoveryCode).where(RecoveryCode.user_id == user_id))
         end_all_sessions(db, user_id)
         log(db, "setup_link_used", user_id, ip)
     log(db, "passkey_added", user_id, ip, {"passkey_id": str(passkey.id)})
     db.commit()
     return passkey
+
+
+def delete_passkey(
+    db: Session, user: User, passkey_id: int, now: datetime, *, ip: str | None = None
+) -> None:
+    """Removes one of the user's own passkeys, but never their last."""
+    user_id = user.id
+    # A new transaction. Its first plain read, after the lock, then sees every earlier removal.
+    db.commit()
+    # Locked until the commit, so that two removals cannot each leave the other's passkey.
+    db.execute(select(User.id).where(User.id == user_id).with_for_update())
+    owned = db.scalars(select(Passkey.id).where(Passkey.user_id == user_id)).all()
+    if passkey_id not in owned:
+        refuse(db, "passkey_refused", "not_found", user_id, ip, now)
+    if len(owned) == 1:
+        refuse(db, "passkey_refused", "last_passkey", user_id, ip, now)
+    changed_rows(db, delete(Passkey).where(Passkey.id == passkey_id, Passkey.user_id == user_id))
+    log(db, "passkey_removed", user_id, ip, {"passkey_id": str(passkey_id)})
+    db.commit()
 
 
 def begin_sign_in(db: Session, settings: Settings, now: datetime) -> Ceremony:

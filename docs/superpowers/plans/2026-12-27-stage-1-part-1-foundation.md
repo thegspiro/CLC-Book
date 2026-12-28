@@ -253,7 +253,7 @@ def test_audit_entry_keeps_action_and_user(db, admin):
   - `begin_sign_in(db, settings, now) -> Ceremony`; `finish_sign_in(db, challenge_id: str, credential: dict, settings, now) -> User`
   - `Ceremony(challenge_id: str, options: dict)`; `AuthError(code: str)`
   - `start_session(db, user, user_agent: str, now) -> str`; `find_session(db, token: str, now) -> User | None`; `end_session(db, token: str) -> None`
-  - `issue_recovery_code(db, user, now) -> str`; `confirm_recovery_code(db, user, now) -> None`; `use_recovery_code(db, code: str, now) -> User`; `needs_recovery_code(db, user) -> bool` (true unless a confirmed code exists)
+  - `issue_recovery_code(db, user, now) -> str`; `confirm_recovery_code(db, user, code: str, now) -> None`; `use_recovery_code(db, code: str, now) -> User`; `needs_recovery_code(db, user) -> bool` (true unless a confirmed code exists)
   - Command: `clcbook setup-link --name "Display Name"`
 
 Rules: challenges last 5 minutes and work once. Setup links last 1 hour and work once. Sessions last 30 days from last use. Only hashes of tokens and codes are stored. A recovery code is 26 characters of Crockford base32 (130 random bits) shown in groups, and is read ignoring case, spaces, and hyphens. That is too long to guess, so there is no lockout that a stranger could trigger. Passkeys require user verification and a discoverable credential, so no user name is typed.
@@ -307,9 +307,9 @@ def test_new_recovery_code_replaces_the_old_one(db, admin):
         use_recovery_code(db, old, NOW)
 
 def test_admin_without_saved_code_still_needs_one(db, signed_up_admin):   # Review Focus 1
-    issue_recovery_code(db, signed_up_admin, NOW)
+    code = issue_recovery_code(db, signed_up_admin, NOW)
     assert needs_recovery_code(db, signed_up_admin)       # shown is not the same as saved
-    confirm_recovery_code(db, signed_up_admin, NOW)
+    confirm_recovery_code(db, signed_up_admin, code, NOW)
     assert not needs_recovery_code(db, signed_up_admin)
 
 def test_setup_link_command_never_makes_a_second_admin(run_cli, db):
@@ -348,7 +348,7 @@ def test_setup_link_command_never_makes_a_second_admin(run_cli, db):
 | POST `/api/passkeys/options`, `/api/passkeys/verify` | any role | as setup, without the token |
 | DELETE `/api/passkeys/{id}` | any role | → 204. Own passkeys only, otherwise 404. The last one gives 409 `last_passkey` |
 | POST `/api/recovery-code` | any role | → `{code}`, replacing any earlier code |
-| POST `/api/recovery-code/confirm` | any role | → 204 |
+| POST `/api/recovery-code/confirm` | any role | `{code}` → 204. A wrong or outdated code gives 400 `bad_recovery_code` |
 
 The cookie is `__Host-clc_session`: Secure, HttpOnly, SameSite=Lax, Path=/. The visitor's address for the log comes from `CF-Connecting-IP`, is used only for the log, and is never trusted for access.
 
