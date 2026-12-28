@@ -33,6 +33,7 @@ def _storable(note: str) -> str:
 
 PieceId = Annotated[int, Field(ge=1, lt=2**63)]
 HeadingId = Annotated[str, Field(pattern=r"^[a-z0-9]{12}$")]
+PathId = Annotated[int, Path(ge=1, lt=2**63)]
 Note = Annotated[str, Field(max_length=HEADING_NOTE_LENGTH), AfterValidator(_storable)]
 # Where a person can put something. The trash has routes of its own.
 Shelf = Literal["front", "body", "back", "loose", "aside"]
@@ -105,6 +106,10 @@ class Reshape(_Request):
 
 class OneItem(_Request):
     item: ItemBody
+
+
+class OneStep(_Request):
+    step_id: PieceId
 
 
 def _title(title: str) -> str:
@@ -203,12 +208,10 @@ def put_back(body: OneItem, request: Request, db: DbSession, user: Writer) -> Ou
 
 
 @router.post("/undo")
-def undo(request: Request, db: DbSession, user: Writer) -> OutlineOut:
-    return _changed(request, db, user, lambda o: o.undo())
+def undo(body: OneStep, request: Request, db: DbSession, user: Writer) -> OutlineOut:
+    return _changed(request, db, user, lambda o: o.undo(body.step_id))
 
 
 @router.delete("/trash/{piece_id}")
-def delete_for_good(
-    piece_id: Annotated[int, Path(ge=1, lt=2**63)], request: Request, db: DbSession, user: Writer
-) -> OutlineOut:
+def delete_for_good(piece_id: PathId, request: Request, db: DbSession, user: Writer) -> OutlineOut:
     return _changed(request, db, user, lambda o: o.delete_for_good(piece_id))

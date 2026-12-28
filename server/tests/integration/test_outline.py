@@ -108,8 +108,16 @@ class Writer:
     def move(self, moved: int, heading_id: str | None = None, /, **to: Any) -> Json:
         return self.ask("POST", "/move", {"item": item(moved, heading_id), "to": to})
 
+    def newest_step(self) -> int:
+        """The id of the step that can be undone, whoever made it."""
+        steps = live_steps(self.db)
+        return max((step.id for step in steps), default=1)
+
     def undo(self) -> Json:
-        return self.ask("POST", "/undo")
+        return self.ask("POST", "/undo", {"step_id": self.newest_step()})
+
+    def undo_refused(self, code: str) -> None:
+        self.refused(code, "POST", "/undo", {"step_id": self.newest_step()})
 
 
 def item(piece_id: int, heading_id: str | None = None) -> Json:
@@ -219,7 +227,7 @@ def test_who_may_read(app: FastAPI, db: Session, helper: Writer) -> None:
         ("POST", "/reshape", one | {"into": "loose"}),
         ("POST", "/trash", one),
         ("POST", "/put-back", one),
-        ("POST", "/undo", None),
+        ("POST", "/undo", {"step_id": 1}),
         ("DELETE", "/trash/1", None),
     ]:
         reviewer.refused("not_allowed", method, path, body)
@@ -306,7 +314,7 @@ def test_where_a_piece_may_be_added(admin: Writer, kind: str, place: str, allowe
         return
     outline = admin.ask("POST", "/pieces", body)
     assert [e["kind"] for e in outline[place]] == [kind]
-    assert outline["can_undo"] == "add"
+    assert outline["can_undo"]["code"] == "add"
     assert all(admin.undo()[place] == [] for place in [place])
     assert everything(admin.db) == {}
 
@@ -363,12 +371,13 @@ def test_renaming_and_marking_a_piece(admin: Writer) -> None:
     ]:
         before = admin.outline()
         outline = admin.ask("PATCH", "/items", {"item": item(one), **change})
-        assert outline["can_undo"] == code
+        assert outline["can_undo"]["code"] == code
         for name, value in change.items():
             assert outline["body"][0][name] == value
         assert timeless(admin.undo()) == timeless(before)
     # Nothing changed, so there is no step for it.
-    assert admin.ask("PATCH", "/items", {"item": item(one), "title": "One"})["can_undo"] == "add"
+    same = admin.ask("PATCH", "/items", {"item": item(one), "title": "One"})
+    assert same["can_undo"]["code"] == "add"
     for bad in (
         {"status": "x"},
         {"note": "x" * 5001},
@@ -404,9 +413,52 @@ def test_undo_of_a_rename_does_not_drop_a_newer_name(admin: Writer, two: tuple[i
     newer = book_text()
     newer[1] = h(1, A, "Newest", note="plan")
     admin.write(one, *newer)
-    admin.refused("changed_since", "POST", "/undo")
+    admin.undo_refused("changed_since")
     assert written(admin.db, one) == doc(*newer)
-    assert admin.outline()["can_undo"] == "rename"
+    assert admin.outline()["can_undo"]["code"] == "rename"
+
+
+def test_undo_names_its_step_and_never_takes_another(admin: Writer) -> None:
+    one = admin.add("One")
+    first = admin.outline()["can_undo"]
+    assert first == {"id": admin.newest_step(), "code": "add"}
+    second = admin.ask("PATCH", "/items", {"item": item(one), "title": "Uno"})["can_undo"]
+    assert second["id"] > first["id"]
+    # An old screen asks for a step that is not the newest any more.
+    admin.refused("changed_since", "POST", "/undo", {"step_id": first["id"]})
+    assert admin.outline()["body"][0]["title"] == "Uno"
+    admin.undo()
+    # The same request again, because its answer was lost.
+    admin.refused("changed_since", "POST", "/undo", {"step_id": second["id"]})
+    assert [entry["title"] for entry in admin.outline()["body"]] == ["One"]
+    for bad in (None, {}, {"step_id": None}, {"step_id": "1"}):
+        admin.refused("invalid_request", "POST", "/undo", bad)
+
+
+def test_a_status_or_note_in_a_text_keeps_no_version(admin: Writer, two: tuple[int, int]) -> None:
+    one, _ = two
+    before = written(admin.db, one)
+    found = select(func.count()).select_from(PieceVersion)
+    for change in ({"status": "ready"}, {"note": "other"}, {"status": "done", "note": ""}):
+        piece = everything(admin.db)[one]
+        piece.editor_hash, piece.editor_saved = b"h" * 32, True
+        admin.db.commit()
+        revision = piece.revision
+        admin.ask("PATCH", "/items", {"item": item(one, A), **change})
+        piece = everything(admin.db)[one]
+        assert (piece.revision, piece.editor_hash) == (revision + 1, None)
+        assert not piece.editor_saved
+        assert admin.db.scalar(found) == 0
+        admin.undo()
+        assert written(admin.db, one) == before
+        assert everything(admin.db)[one].revision == revision + 2
+        assert admin.db.scalar(found) == 0
+    # A new name changes words, also together with a status.
+    admin.ask("PATCH", "/items", {"item": item(one, A), "title": "Uno", "status": "done"})
+    admin.db.rollback()
+    assert admin.db.scalars(select(PieceVersion.text)).all() == [before]
+    admin.undo()
+    assert written(admin.db, one) == before
 
 
 # --- moving
@@ -514,7 +566,7 @@ def test_undo_of_a_move_when_the_heading_is_gone(admin: Writer, two: tuple[int, 
     one, other = two
     admin.move(one, A, piece_id=other)
     admin.write(other, p("x"))
-    admin.refused("changed_since", "POST", "/undo")
+    admin.undo_refused("changed_since")
     assert written(admin.db, other) == doc(p("x"))
 
 
@@ -613,8 +665,8 @@ def test_combining_chapters(admin: Writer) -> None:
     assert timeless(admin.undo()) == timeless(before)
     reshape(admin, item(other), combine_with_previous=True)
     admin.write(one, p("new"))
-    admin.refused("changed_since", "POST", "/undo")
-    assert admin.outline()["can_undo"] == "combine"
+    admin.undo_refused("changed_since")
+    assert admin.outline()["can_undo"]["code"] == "combine"
     assert written(admin.db, one) == doc(p("new"))
     admin.refused(
         "not_possible", "POST", "/reshape", {"item": item(one), "combine_with_previous": True}
@@ -716,14 +768,14 @@ def test_deleting_for_good(admin: Writer, helper: Writer, two: tuple[int, int]) 
     helper.refused("not_allowed", "DELETE", f"/trash/{one}")
     outline = admin.ask("DELETE", f"/trash/{one}")
     assert outline["trash"] == []
-    assert outline["can_undo"] == "add"  # the steps that needed it went with it
+    assert outline["can_undo"]["code"] == "add"  # the steps that needed it went with it
     assert everything(admin.db).keys() == {other}
     entry = admin.db.scalars(select(AuditEntry).order_by(AuditEntry.id.desc())).first()
     assert entry is not None
     assert (entry.action, entry.user_id) == ("piece_deleted", admin.id)
     assert entry.detail == {"piece_id": str(one), "title_length": "3"}
     admin.undo()
-    admin.refused("not_possible", "POST", "/undo")
+    admin.undo_refused("changed_since")
 
 
 @pytest.mark.parametrize("by", ["read", "change"])
@@ -811,7 +863,7 @@ def test_undo_of_a_cut_when_the_new_piece_was_written_in(
     one, _ = two
     made = admin.move(one, A, place="loose")["loose"][0]["id"]
     admin.write(made, p("a a and more"))
-    admin.refused("changed_since", "POST", "/undo")
+    admin.undo_refused("changed_since")
     assert written(admin.db, made) == doc(p("a a and more"))
 
 
@@ -892,7 +944,7 @@ def test_a_piece_that_leaves_ends_its_editing(
 
 def test_earlier_versions_outlive_a_combine(admin: Writer, two: tuple[int, int]) -> None:
     _one, other = two
-    admin.ask("PATCH", "/items", {"item": item(other, E), "status": "done"})
+    admin.ask("PATCH", "/items", {"item": item(other, E), "title": "Other"})
     reshape(admin, item(other), combine_with_previous=True)
     admin.db.rollback()
     found = select(func.count()).where(PieceVersion.piece_id == other)
@@ -928,12 +980,12 @@ def test_what_a_contributor_may_do(admin: Writer, helper: Writer, two: tuple[int
         ("POST", "/trash", {"item": item(one, A)}),
         ("POST", "/put-back", {"item": item(gone)}),
         ("PATCH", "/items", {"item": item(part), "title": "x"}),
-        ("POST", "/undo", None),
+        ("POST", "/undo", {"step_id": admin.newest_step()}),
         ("DELETE", f"/trash/{gone}", None),
     ]:
         helper.refused("not_allowed", method, path, body)
     helper.move(one, C, before=A)
-    assert helper.move(one, C, piece_id=one)["can_undo"] == "move"
+    assert helper.move(one, C, piece_id=one)["can_undo"]["code"] == "move"
     helper.undo()
     helper.undo()
     reshape(helper, item(one, B), into="section")
@@ -953,7 +1005,7 @@ def test_a_contributor_does_not_trash_by_undoing(helper: Writer, admin: Writer) 
     helper.ask("POST", "/sections", {"piece_id": one, "title": "New", "level": 1})
     now = written(admin.db, one)["content"]
     admin.write(one, *now[:-1], p("new words"))
-    helper.refused("changed_since", "POST", "/undo")
+    helper.undo_refused("changed_since")
     assert admin.undo()["trash"][0]["title"] == "New"
 
 
@@ -1325,7 +1377,7 @@ def test_random_changes_lose_nothing_and_can_all_be_undone(admin: Writer, seed: 
         assert sum(found.values()) - sum(expected.values()) <= 2 * long_titles(admin.db)
         if timeless(outline) == states[-1][0] and texts(admin.db) == states[-1][1]:
             continue
-        done[str(outline["can_undo"])] += 1
+        done[str((outline["can_undo"] or {}).get("code"))] += 1
         states.append((timeless(outline), texts(admin.db)))
     assert len(done) >= 7, done
     for state, kept in reversed(states[:-1]):
@@ -1362,7 +1414,8 @@ def test_random_changes_with_writing_between_them_lose_nothing(admin: Writer, se
             admin.write(piece.id, *blocks[:at], new, *blocks[at:])
             expected.add(word)
         elif roll < 0.6:
-            answer = admin.http.post("/api/outline/undo")
+            step = {"step_id": admin.newest_step()}
+            answer = admin.http.post("/api/outline/undo", json=step)
             assert answer.status_code in (200, 409)
             undone += answer.status_code == 200
             refused += answer.status_code == 409

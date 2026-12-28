@@ -9,7 +9,8 @@ The way back, in outline_steps.undo:
     pieces  {id: {before, after}}: the columns that changed, but for the position
     order   [[place, part_id, [ids]]]: how each list that changed was ordered
     texts   {id: {version, after}}: the version that holds the earlier text, and a fingerprint
-            of the text this step made
+            of the text this step made. No version if only a status or note in it changed:
+            no words did, so none is kept, and by_ids is the way back
     made    {id: {title, status, note, text}}: pieces this step made, the text as a fingerprint
     by_ids  another way to undo a move, a new name, status, or note, or an added section, for
             when the texts have been written in since
@@ -29,7 +30,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, NoReturn
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from clcbook.audit import record
@@ -58,6 +59,7 @@ from clcbook.writing.document import (
 )
 from clcbook.writing.pieces import (
     change_text,
+    checked,
     end_editing,
     fingerprint,
     keep_version,
@@ -212,7 +214,7 @@ class Outline:
         self._empty_trash()
         self._before = {key: _columns(piece) for key, piece in self.pieces.items()}
         self._orders = self._current_orders()
-        self._versions: dict[int, PieceVersion] = {}
+        self._versions: dict[int, PieceVersion | None] = {}  # of the texts it has changed
         self._by_ids: dict[str, Any] | None = None
 
     # --- finding, and refusing
@@ -288,14 +290,18 @@ class Outline:
 
     # --- the rows
 
-    def write(self, piece: Piece, new: Doc) -> None:
-        """Changes a text: keeps the one before, and ends the editing of it."""
+    def write(self, piece: Piece, new: Doc, *, words_change: bool = True) -> None:
+        """Changes a text: keeps the one before, if its words change, and ends the editing."""
         if new == piece.text:
             return
+        ready = checked(new)
         if piece.id not in self._versions:
-            version = keep_version(self.db, piece, VersionReason.OUTLINE, self.user_id, self.now)
-            self._versions[piece.id] = version
-        change_text(piece, new, self.user_id, self.now)
+            self._versions[piece.id] = (
+                keep_version(self.db, piece, VersionReason.OUTLINE, self.user_id, self.now)
+                if words_change
+                else None
+            )
+        change_text(piece, ready, self.user_id, self.now)
         end_editing(piece)
 
     def _make(self, kind: PieceKind, whole: headings.Whole, text: Doc | None) -> Piece:
@@ -315,14 +321,20 @@ class Outline:
             updated_by=self.user_id,
         )
         if text is not None:
-            change_text(piece, text, self.user_id, self.now)
+            change_text(piece, checked(text), self.user_id, self.now)
         self.db.add(piece)
         self.db.flush()
         self.pieces[piece.id] = piece
         return piece
 
     def _hide(self, piece: Piece, into: Piece) -> None:
-        """For a piece whose words are now in another one."""
+        """For a piece whose words are now in another one. Its earlier versions stay with it, but
+        unsent words, which are in no text, go along to where they can be found."""
+        unsent = (
+            PieceVersion.piece_id == piece.id,
+            PieceVersion.reason == VersionReason.UNSENT,
+        )
+        self.db.execute(update(PieceVersion).where(*unsent).values(piece_id=into.id))
         piece.place, piece.part_id, piece.position = Place.TRASH, None, 0
         piece.trashed_at = None
         piece.came_from = {"joined": into.id}
@@ -439,7 +451,7 @@ class Outline:
             text = headings.replace(text, item.heading_id, attrs=attrs)
             before = _heading_state(block, changes)
             after = _heading_state(headings.find(text, item.heading_id), changes)
-            self.write(piece, text)
+            self.write(piece, text, words_change="title" in changes)
             self._by_ids = {
                 "way": "heading",
                 "piece": piece.id,
@@ -688,7 +700,7 @@ class Outline:
                 undo["order"].append([place, part_id, ids])
         for key, version in self._versions.items():
             undo["texts"][str(key)] = {
-                "version": version.id,
+                "version": version.id if version else None,
                 "after": fingerprint(self.pieces[key].text),
             }
         if not any(undo[name] for name in ("pieces", "order", "texts", "made")):
@@ -704,13 +716,12 @@ class Outline:
             if oldest is not None:
                 self.db.execute(delete(OutlineStep).where(undone, OutlineStep.id < oldest))
 
-    def undo(self) -> None:
-        """Undoes the newest step, wholly or not at all."""
+    def undo(self, step_id: int) -> None:
+        """Undoes the newest step, wholly or not at all. It must be the one that is named: a
+        request that is sent again, or from an old screen, must not undo another."""
         step = newest_step(self.db)
-        if step is None:
-            if not self.is_admin:
-                raise ApiError(403, "not_allowed")
-            not_possible()
+        if step is None or step.id != step_id:
+            _changed_since()
         if not may_undo(step, self.user_id, self.is_admin):
             raise ApiError(403, "not_allowed")
         try:
@@ -746,7 +757,8 @@ class Outline:
         if any(key not in self.pieces for key in texts):
             _changed_since()
         if touched or any(
-            fingerprint(self.pieces[key].text) != entry["after"] for key, entry in texts.items()
+            entry["version"] is None or fingerprint(self.pieces[key].text) != entry["after"]
+            for key, entry in texts.items()
         ):
             if undo["by_ids"] is None:
                 _changed_since()
@@ -807,7 +819,8 @@ class Outline:
                 _changed_since()
             attrs = {k: value for k, value in how["before"].items() if k != "title"}
             content = how["before"].get("title")
-            self.write(piece, headings.replace(text, heading_id, attrs=attrs, content=content))
+            new = headings.replace(text, heading_id, attrs=attrs, content=content)
+            self.write(piece, new, words_change=content is not None)
             return
         rest, blocks, _ = _cut(text, heading_id)
         if how["way"] == "unadd":

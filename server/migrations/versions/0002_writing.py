@@ -80,6 +80,7 @@ def _columns(table: str) -> list[sa.schema.SchemaItem]:
                 _reference("editor_id"),
                 sa.Column("editor_device", sa.String(80), nullable=True),
                 _time("editor_seen_at", null=True),
+                sa.Column("editor_saved", sa.Boolean, server_default="0", nullable=False),
                 _time("trashed_at", null=True),
                 sa.Column("came_from", sa.JSON, nullable=True),
                 sa.PrimaryKeyConstraint("id", name="pk_pieces"),

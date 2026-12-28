@@ -7,16 +7,16 @@ when there are none yet, two people adding the first would each wait for the oth
 pieces are locked at once, in the order of their ids, before anything is read to decide on.
 There are at most a few hundred, and any of them may get a new position.
 
-A save changes one piece and locks only that row, so it waits for an outline change, or an
-outline change for it, and neither can wait in a circle. Whoever locks more than one piece must
-come through lock_outline(). Should MySQL still find a deadlock, it ends one of the two, which is
-rolled back whole and answered with 503 busy.
+Everything in texts.py changes one piece and locks only that row, so it waits for an outline
+change, or an outline change for it, and neither can wait in a circle. Whoever locks more than
+one piece must come through lock_outline(). Should MySQL still find a deadlock, it ends one of
+the two, which is rolled back whole and answered with 503 busy.
 """
 
 import json
 from datetime import datetime
 from hashlib import blake2b
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -41,6 +41,20 @@ def lock_outline(db: Session) -> list[Piece]:
     return list(db.scalars(every))
 
 
+class Checked(NamedTuple):
+    """A text that may be stored, and its words."""
+
+    text: Doc
+    words: int
+
+
+def checked(new: object) -> Checked:
+    """DocumentError if the text is not allowed. It takes up to a second for the longest, so a
+    save calls it before it holds the row."""
+    text = check(new)
+    return Checked(text, count_words(text))
+
+
 def fingerprint(value: Any) -> str:
     """The same for two texts exactly when they are equal, whatever the order of their keys."""
     return blake2b(json.dumps(value, sort_keys=True).encode(), digest_size=16).hexdigest()
@@ -52,38 +66,44 @@ def end_editing(piece: Piece) -> None:
     piece.editor_id = None
     piece.editor_device = None
     piece.editor_seen_at = None
+    piece.editor_saved = False
 
 
 def keep_version(
-    db: Session, piece: Piece, reason: VersionReason, by: int | None, now: datetime
+    db: Session,
+    piece: Piece,
+    reason: VersionReason,
+    by: int | None,
+    now: datetime,
+    *,
+    other: Checked | None = None,
+    name: str | None = None,
 ) -> PieceVersion:
-    """Keeps the text as it is now."""
+    """Keeps the text as it is now, or the other one, among the earlier versions."""
     assert piece.text is not None
+    kept = other or Checked(piece.text, piece.words)
     version = PieceVersion(
         piece_id=piece.id,
         revision=piece.revision,
         title=piece.title,
-        text=piece.text,
-        words=piece.words,
+        text=kept.text,
+        words=kept.words,
         created_at=now,
         created_by=by,
         reason=reason,
-        name=None,
+        name=name,
     )
     db.add(version)
     return version
 
 
-def change_text(piece: Piece, new: Doc, by: int | None, now: datetime) -> None:
+def change_text(piece: Piece, new: Checked, by: int | None, now: datetime) -> None:
     """The only place where the text of a piece is replaced. The caller holds its row.
 
-    DocumentError if the text is not allowed, and then nothing is changed. It keeps no version
-    and leaves the editing token alone, because a save does not always do the one and never the
-    other; the outline does both, in Outline.write().
+    It keeps no version and leaves the editing token alone, because a save does not always do
+    the one and never the other; the outline does both, in Outline.write().
     """
-    checked = check(new)
-    piece.words = count_words(checked)
-    piece.text = checked
+    piece.text, piece.words = new
     piece.revision += 1
     piece.updated_at = now
     piece.updated_by = by

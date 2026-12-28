@@ -238,6 +238,8 @@ class Piece(Base):
     editor_id: Mapped[int | None] = _user_or_null()
     editor_device: Mapped[str | None] = mapped_column(String(80))
     editor_seen_at: Mapped[datetime | None]
+    # Whether anything has been saved with that token yet.
+    editor_saved: Mapped[bool] = mapped_column(default=False, server_default="0")
     trashed_at: Mapped[datetime | None]
     came_from: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 

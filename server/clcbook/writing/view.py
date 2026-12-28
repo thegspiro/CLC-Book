@@ -17,6 +17,7 @@ from clcbook.models import Piece, PieceKind, PieceStatus, Place
 from clcbook.writing.document import EMPTY, MarkPlace, Section, marks, sections
 from clcbook.writing.outline import (
     TRASH_LIFE,
+    Code,
     chapters,
     is_expired,
     is_hidden,
@@ -101,6 +102,13 @@ class Totals(BaseModel):
     come_back: int
 
 
+class StepOut(BaseModel):
+    """The newest step, which is the one that can be undone."""
+
+    id: int
+    code: Code
+
+
 class OutlineOut(BaseModel):
     front: list[PieceOut]
     body: list[PartOut | PieceOut]
@@ -108,7 +116,7 @@ class OutlineOut(BaseModel):
     loose: list[PieceOut]
     aside: list[PieceOut]
     trash: list[TrashOut]
-    can_undo: str | None
+    can_undo: StepOut | None
     totals: Totals
     # Only after a put-back that found the old place gone.
     put_back_in: Literal[Place.LOOSE] | None = None
@@ -210,7 +218,9 @@ def outline_view(
         loose=row(Place.LOOSE),
         aside=row(Place.ASIDE),
         trash=trash,
-        can_undo=step.label if step and may_undo(step, user_id, is_admin) else None,
+        can_undo=StepOut.model_validate({"id": step.id, "code": step.label})
+        if step and may_undo(step, user_id, is_admin)
+        else None,
         totals=Totals(
             words=sum(entry.words for entry in body),
             chapters=len(numbers),
