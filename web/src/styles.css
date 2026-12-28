@@ -82,6 +82,16 @@ input {
   text-decoration-thickness: 2px;
 }
 
+/* For screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .icon {
   flex: none;
   width: 1.25rem;
@@ -209,7 +219,8 @@ input {
   font-size: 1.1875rem;
 }
 
-.other-way a {
+/* A link that stands alone, tall enough for a finger. */
+.link-tall {
   display: inline-flex;
   align-items: center;
   min-height: 2.75rem;
@@ -376,6 +387,7 @@ form {
 /* The recovery code */
 
 .code-box {
+  position: relative;
   padding: 1rem 1.125rem;
   background: var(--bg);
   border: var(--outline);
@@ -394,6 +406,18 @@ form {
 
 .code-waiting {
   visibility: hidden;
+}
+
+/* Over the room kept for the code. */
+.code-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 1.125rem;
+  font-size: 1.0625rem;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .code-tools {
@@ -633,14 +657,10 @@ dialog::backdrop {
     padding: 0.5rem 1rem;
   }
 
-  .bar .notice {
-    order: 2;
-  }
-
-  .bar .menu {
-    order: 1;
+  /* A row of its own below the menu, which comes first for the Tab key too. */
+  .menu + .account {
     flex-basis: 100%;
-    margin: 0 -0.5rem;
+    justify-content: space-between;
   }
 
   .desk {

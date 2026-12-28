@@ -53,8 +53,8 @@ export function SignIn({ expired }: { expired: boolean }) {
           <p>{messageFor(error)}</p>
         </Notice>
       )}
-      <p className="other-way">
-        <Link className="link" to="/recover" state={{ from: pathname + search }}>
+      <p>
+        <Link className="link link-tall" to="/recover" state={{ from: pathname + search }}>
           Use my recovery code
         </Link>
       </p>

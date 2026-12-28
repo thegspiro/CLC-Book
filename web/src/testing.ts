@@ -13,13 +13,13 @@ export const me = {
 
 /** An object is sent as JSON; null means nothing, and { error, status } a refusal. */
 type Answer = object | null;
-type Handler = object | null | ((body: unknown) => Answer);
+type Handler = object | null | ((body: unknown) => Answer | Promise<Answer>);
 
 /** Answers these routes, such as "GET /me", and lists the calls it got. */
 export function fakeServer(routes: Record<string, Handler>) {
   const calls: string[] = [];
   const bodies: Record<string, unknown> = {};
-  const answerTo = (url: string, init?: RequestInit) => {
+  const answerTo = async (url: string, init?: RequestInit) => {
     const route = `${init?.method ?? "GET"} ${url.replace(/^\/api/, "")}`;
     calls.push(route);
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
@@ -27,15 +27,14 @@ export function fakeServer(routes: Record<string, Handler>) {
     const handler = routes[route];
     if (handler === undefined) throw new Error(`no answer for ${route}`);
     const answer =
-      typeof handler === "function" ? (handler as (body: unknown) => Answer)(body) : handler;
+      typeof handler === "function"
+        ? await (handler as (body: unknown) => Answer | Promise<Answer>)(body)
+        : handler;
     if (answer === null) return new Response(null, { status: 204 });
     const { status = 200 } = answer as { status?: number };
     return new Response(JSON.stringify(answer), { status });
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string, init?: RequestInit) => Promise.resolve().then(() => answerTo(url, init))),
-  );
+  vi.stubGlobal("fetch", vi.fn(answerTo));
   return {
     calls,
     bodies,

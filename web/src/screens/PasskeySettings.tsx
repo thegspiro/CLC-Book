@@ -37,7 +37,11 @@ export function PasskeySettings() {
   const loading = useAction();
   const removing = useAction();
 
+  // The list as it is now, for work that began when it was different. Null if it is not known.
+  const current = useRef<Passkey[] | null>(null);
+
   const show = (list: Passkey[]) => {
+    current.current = list;
     setPasskeys(list);
     update({ passkey_count: list.length });
   };
@@ -56,7 +60,7 @@ export function PasskeySettings() {
         if (code === "last_passkey") await load(); // others went meanwhile, in another window
         if (code !== "not_found") throw error;
       }
-      show((passkeys ?? []).filter((p) => p.id !== passkey.id));
+      show((current.current ?? []).filter((p) => p.id !== passkey.id));
       setRemoved(`${passkey.label} was removed.`);
       listHeading.current?.focus(); // the button that had it is gone
     });
@@ -74,7 +78,14 @@ export function PasskeySettings() {
             <Notice tone="error">
               <p>{messageFor(loading.error)}</p>
             </Notice>
-            <Button onClick={() => void loading.run(load)}>Try again</Button>
+            <Button
+              onClick={() => {
+                listHeading.current?.focus(); // this button goes away meanwhile
+                void loading.run(load);
+              }}
+            >
+              Try again
+            </Button>
           </>
         ) : (
           <ul className="passkeys" aria-busy={passkeys === null}>
@@ -126,9 +137,11 @@ export function PasskeySettings() {
       </section>
       <Add
         taken={passkeys}
+        waiting={passkeys === null && loading.error === null}
         onAdded={(passkey) => {
           setRemoved(null);
-          show([...(passkeys ?? []), passkey]);
+          if (current.current === null) void loading.run(load);
+          else show([...current.current, passkey]);
         }}
       />
       {asking !== null && (
@@ -144,8 +157,12 @@ export function PasskeySettings() {
   );
 }
 
-function Add(props: { taken: Passkey[] | null; onAdded: (passkey: Passkey) => void }) {
-  const { taken, onAdded } = props;
+function Add(props: {
+  taken: Passkey[] | null;
+  waiting: boolean;
+  onAdded: (passkey: Passkey) => void;
+}) {
+  const { taken, waiting, onAdded } = props;
   const suggested = nextPasskeyName((taken ?? []).map((p) => p.label));
   const [typed, setTyped] = useState<string | null>(null); // null until the person changes it
   const [badLabel, setBadLabel] = useState(false);
@@ -201,7 +218,7 @@ function Add(props: { taken: Passkey[] | null; onAdded: (passkey: Passkey) => vo
             autoComplete="off"
           />
           <div className="actions">
-            <Button kind="main" type="submit" busy={busy || taken === null}>
+            <Button kind="main" type="submit" busy={busy || waiting}>
               Add a passkey
             </Button>
           </div>

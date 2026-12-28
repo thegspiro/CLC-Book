@@ -78,8 +78,8 @@ export function SignInWithCode() {
           </Notice>
         )}
       </form>
-      <p className="other-way">
-        <Link className="link" to={from}>
+      <p>
+        <Link className="link link-tall" to={from}>
           Use a passkey instead
         </Link>
       </p>

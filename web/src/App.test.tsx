@@ -75,7 +75,7 @@ test("signing out goes home, and a failure to sign out is said", async () => {
   show();
   const button = await screen.findByRole("button", { name: "Sign out" });
   fireEvent.click(button);
-  expect((await screen.findByRole("alert")).textContent).toContain("You are still signed in");
+  expect((await screen.findByRole("alert")).textContent).toContain("You may still be signed in");
   server.routes["POST /auth/sign-out"] = null;
   fireEvent.click(button);
   expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();

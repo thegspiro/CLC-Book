@@ -59,6 +59,7 @@ test("a code replaced in another tab is taken away, and a new one offered", asyn
   expect((await screen.findByRole("alert")).textContent).toContain("no longer works");
   expect(document.body.textContent).not.toContain("CODE-1");
   fireEvent.click(screen.getByRole("button", { name: "Make a new code" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   expect(document.body.textContent).not.toContain("CODE-1"); // not even while waiting
   await findCode("CODE-2");
   expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
@@ -101,4 +102,24 @@ test("copying says whether it worked", async () => {
   writeText.mockRejectedValueOnce(new Error("no"));
   fireEvent.click(screen.getByRole("button", { name: "Copy" }));
   expect(await screen.findByText(/could not be copied/)).toBeTruthy();
+});
+
+test("while the code is being made, says so and offers nothing to press", async () => {
+  let finish: (code: object) => void = () => undefined;
+  fakeServer({
+    "GET /me": unsaved,
+    "POST /recovery-code": () => new Promise((resolve) => (finish = resolve)),
+  });
+  open();
+  await screen.findByRole("heading", { name: "Print your recovery code" });
+  expect(screen.getByText("Making your code").closest("[role=status]")).not.toBeNull();
+  const buttons = () =>
+    ["Print", "Copy", "Continue"].map((n) => screen.getByRole("button", { name: n }));
+  for (const button of buttons()) expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByRole<HTMLInputElement>("checkbox").disabled).toBe(true);
+  finish({ code: "CODE-1" });
+  await findCode("CODE-1");
+  expect(screen.queryByText("Making your code")).toBeNull();
+  for (const button of buttons()) expect(button.getAttribute("aria-disabled")).toBeNull();
+  expect(screen.getByRole<HTMLInputElement>("checkbox").disabled).toBe(false);
 });

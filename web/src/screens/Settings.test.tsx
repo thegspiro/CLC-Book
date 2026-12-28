@@ -149,3 +149,51 @@ test("a new recovery code can be made, or left alone if the server fails", async
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await make()).toBeTruthy();
 });
+
+test("a passkey removed while another is being added stays removed", async () => {
+  let finish: (passkey: object) => void = () => undefined;
+  const server = fakeServer({
+    "GET /me": me,
+    "GET /passkeys": [laptop, phone],
+    "POST /passkeys/options": { challenge_id: "c1", options: {} },
+    "POST /passkeys/verify": () => new Promise((resolve) => (finish = resolve)),
+    "DELETE /passkeys/2": null,
+  });
+  browser.startRegistration.mockResolvedValue({ id: "new" });
+  open("/settings/passkeys");
+  await removePhone();
+  fireEvent.click(screen.getByRole("button", { name: "Add a passkey" }));
+  await vi.waitFor(() => {
+    expect(server.count("POST /passkeys/verify")).toBe(1);
+  });
+  fireEvent.click(await removePhone());
+  fireEvent.click(dialog().getByRole("button", { name: "Remove passkey" }));
+  await screen.findByText("Phone was removed.");
+  finish({ ...phone, id: 3, label: "Tablet" });
+  await screen.findByText("Tablet was added.");
+  expect(
+    screen.getAllByRole("listitem").map((row) => row.querySelector("strong")?.textContent),
+  ).toEqual(["Laptop", "Tablet"]);
+});
+
+test("a passkey can be added when the list did not load, which is then asked for again", async () => {
+  const server = fakeServer({
+    "GET /me": me,
+    "GET /passkeys": { error: "busy", status: 503 },
+    "POST /passkeys/options": { challenge_id: "c1", options: {} },
+    "POST /passkeys/verify": phone,
+  });
+  browser.startRegistration.mockResolvedValue({ id: "new" });
+  open("/settings/passkeys");
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Your passkeys" }));
+  await screen.findByRole("button", { name: "Try again" });
+  const add = screen.getByRole("button", { name: "Add a passkey" });
+  expect(add.getAttribute("aria-disabled")).toBeNull();
+  server.routes["GET /passkeys"] = [laptop, phone];
+  fireEvent.click(add);
+  await screen.findByText("Phone was added.");
+  expect(await screen.findByRole("button", { name: "Remove Laptop" })).toBeTruthy();
+});

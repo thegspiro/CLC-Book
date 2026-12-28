@@ -8,7 +8,7 @@ export function WrongAddress({ address }: { address: string }) {
       <Title>This is not the book’s address</Title>
       <p>You can only sign in at the book’s own address. Open it here:</p>
       <p>
-        <a className="link address" href={address}>
+        <a className="link link-tall address" href={address}>
           {address}
         </a>
       </p>

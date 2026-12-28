@@ -119,3 +119,53 @@ test("a newer link opened in the same tab is used", async () => {
   });
   expect(location.hash).toBe("");
 });
+
+const heading = () => screen.getByRole("heading", { level: 1 });
+
+test.each([
+  ["bad_setup_link", 400, "This setup link no longer works"],
+  ["account_disabled", 403, "Setup is not possible"],
+])("%s after pressing the button moves the focus to what it says", async (error, status, title) => {
+  const server = fakeServer({ "POST /setup/options": options });
+  open(`focus-${error}`);
+  const button = await create();
+  button.focus();
+  server.routes["POST /setup/options"] = { error, status };
+  fireEvent.click(button);
+  await screen.findByRole("heading", { name: title });
+  expect(document.activeElement).toBe(heading());
+});
+
+test("trying again keeps the focus on the screen, whether it works or not", async () => {
+  const server = fakeServer({ "POST /setup/options": { error: "busy", status: 503 } });
+  open("t9");
+  const press = async () => {
+    const button = await screen.findByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+    expect(document.activeElement).toBe(heading());
+  };
+  await press();
+  await waitFor(() => {
+    expect(server.count("POST /setup/options")).toBe(2);
+  });
+  await screen.findByRole("button", { name: "Try again" });
+  expect(document.activeElement).toBe(heading());
+  server.routes["POST /setup/options"] = options;
+  await press();
+  await create();
+  expect(heading().textContent).toBe("Welcome, Test Admin");
+  expect(document.activeElement).toBe(heading());
+});
+
+test("a device that already has a passkey is shown the way to sign in", async () => {
+  fakeServer({ "POST /setup/options": options });
+  browser.startRegistration.mockRejectedValue(
+    Object.assign(new Error("no"), { name: "InvalidStateError" }),
+  );
+  open("t10");
+  fireEvent.click(await create());
+  expect((await screen.findByRole("alert")).textContent).toContain("already has a passkey");
+  const link = screen.getByRole("link", { name: "Go to the sign-in page" });
+  expect(link.getAttribute("href")).toBe("/");
+});

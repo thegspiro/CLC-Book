@@ -63,9 +63,9 @@ export function Setup() {
 
 function AlreadyDone() {
   return (
-    <p className="other-way">
+    <p>
       Already set up?{" "}
-      <Link className="link" to="/">
+      <Link className="link link-tall" to="/">
         Go to the sign-in page
       </Link>
     </p>
@@ -127,7 +127,8 @@ function SetupWith({ token }: { token: string }) {
   if (person === null)
     return (
       <Layout sheet>
-        <Title>Set up the book</Title>
+        {/* A new heading each time, to hold the focus when the button comes or goes. */}
+        <Title key={checking.error === null ? "checking" : "failed"}>Set up the book</Title>
         {checking.error === null ? (
           <p className="loading" role="status">
             Checking your link
@@ -175,6 +176,11 @@ function SetupWith({ token }: { token: string }) {
         {creating.error !== null && (
           <Notice tone="error">
             <p>{messageFor(creating.error)}</p>
+            {creating.error === "passkey_exists" && (
+              <Link className="link link-tall" to="/">
+                Go to the sign-in page
+              </Link>
+            )}
           </Notice>
         )}
       </form>

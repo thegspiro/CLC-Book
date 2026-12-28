@@ -46,8 +46,35 @@ for (const scheme of ["light", "dark", "contrast"])
       await shot("setup-used");
       await page.goto("about:blank");
       await page.goto(setupUrl);
+      await page.evaluate(() => {
+        const real = navigator.credentials.create.bind(navigator.credentials);
+        navigator.credentials.create = () => {
+          navigator.credentials.create = real;
+          return Promise.reject(new DOMException("exists", "InvalidStateError"));
+        };
+      });
       await page.getByRole("button", { name: "Create passkey" }).click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await shot("setup-passkey-exists");
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/api/recovery-code", async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.getByRole("button", { name: "Create passkey" }).click();
+      await expect(page.getByText("Making your code")).toBeVisible();
+      await page.evaluate((chosen) => {
+        document.documentElement.dataset.scheme = chosen;
+      }, scheme);
+      await page.waitForTimeout(400); // until the buttons look unavailable
+      const sheetHeight = () => page.evaluate(() => document.querySelector(".sheet")?.clientHeight);
+      const before = await sheetHeight();
+      await shot("recovery-code-making");
+      release();
       await expect(page.locator(".code")).toBeVisible();
+      expect(await sheetHeight()).toBe(before);
+      await page.unroute("**/api/recovery-code");
       // The person is new here, so this browser starts them off in light.
       await page.evaluate((chosen) => {
         document.documentElement.dataset.scheme = chosen;

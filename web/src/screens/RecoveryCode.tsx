@@ -93,23 +93,28 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
               <Groups code={code} />
             </p>
           )}
+          <p role="status" className={code === null ? "code-status" : "sr-only"}>
+            {code === null ? "Making your code" : "Your code is ready"}
+          </p>
         </div>
         <div className="code-tools">
           <Button
+            busy={code === null}
             onClick={() => {
-              if (code !== null) window.print();
+              window.print();
             }}
           >
             Print
           </Button>
           <Copy code={code} />
         </div>
-        <p>Any recovery code you printed before this one no longer works. Throw it away.</p>
+        <p>If you printed a recovery code before, throw it away. Only this one works.</p>
         <label className="tick">
           <input
             ref={box}
             type="checkbox"
             checked={saved}
+            disabled={code === null}
             aria-describedby="tick-help"
             aria-invalid={askToTick || undefined}
             onChange={(event) => {
@@ -123,7 +128,7 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
           {askToTick && <span role="alert">First save the code, then tick the box.</span>}
         </p>
         <div className="actions">
-          <Button kind="main" busy={confirming.busy} onClick={goOn}>
+          <Button kind="main" busy={confirming.busy || code === null} onClick={goOn}>
             Continue
           </Button>
         </div>
@@ -165,7 +170,9 @@ function Copy({ code }: { code: string | null }) {
   };
   return (
     <>
-      <Button onClick={() => void copy()}>Copy</Button>
+      <Button busy={code === null} onClick={() => void copy()}>
+        Copy
+      </Button>
       <span className="copy-result" role="status">
         {result === "copied" && (
           <>

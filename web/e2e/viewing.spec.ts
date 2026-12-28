@@ -47,20 +47,76 @@ for (const width of [390, 820, 1280])
     await check();
   });
 
-test("everything to press is at least 44 pixels high on a phone", async ({ page, setupUrl }) => {
-  await setUp(page, setupUrl);
-  for (const path of ["/", "/settings", "/settings/passkeys", "/settings/recovery-code"]) {
-    await openAt(page, path, 390);
-    const small = await page
-      .locator("a:visible, button:visible, label:has(input:visible), input:not([type]):visible")
-      .evaluateAll((all) =>
-        all
-          .filter((e) => e.getBoundingClientRect().height < 44)
-          .map((e) => `${e.textContent} ${e.getBoundingClientRect().height}`),
-      );
-    expect(small).toEqual([]);
-  }
-});
+for (const width of [390, 820])
+  test(`everything to press is at least 44 pixels high at ${width}`, async ({
+    page,
+    setupUrl,
+    stack,
+  }) => {
+    const check = async (heading: string) => {
+      await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+      const small = await page
+        .locator("a:visible, button:visible, label:has(input:visible), input:not([type]):visible")
+        .evaluateAll((all) =>
+          all
+            .filter((e) => e.getBoundingClientRect().height < 44)
+            .map((e) => `${e.textContent} ${e.getBoundingClientRect().height}`),
+        );
+      expect(small, heading).toEqual([]);
+    };
+    await openAt(page, "/setup", width);
+    await check("Open your setup link again");
+    await page.goto("about:blank");
+    await openAt(page, "/setup#not-a-token", width);
+    await check("This setup link no longer works");
+    await page.goto("about:blank");
+    await openAt(page, setupUrl, width);
+    await check("Welcome, Test Admin");
+    await page.getByRole("button", { name: "Create passkey" }).click();
+    await expect(page.locator(".code")).toBeVisible();
+    await check("Print your recovery code");
+    await page.getByLabel("I have saved or printed this code").check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await check("Welcome");
+    for (const [path, heading] of [
+      ["/settings", "Viewing"],
+      ["/settings/passkeys", "Passkeys"],
+      ["/settings/recovery-code", "Recovery code"],
+      ["/nowhere", "There is no page here"],
+    ] as const) {
+      await openAt(page, path, width);
+      await check(heading);
+    }
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await check("Sign in");
+    await page.getByRole("link", { name: "Use my recovery code" }).click();
+    await check("Use your recovery code");
+    await page.route("**/api/me", (route) =>
+      route.fulfill({ status: 503, json: { error: "unavailable" } }),
+    );
+    await openAt(page, "/", width);
+    await check("The book cannot be reached");
+    await page.route("**/api/site", (route) =>
+      route.fulfill({ json: { public_origin: "https://book.example.org" } }),
+    );
+    await openAt(page, stack.origin, width);
+    await check("This is not the book’s address");
+  });
+
+for (const width of [390, 1280])
+  test(`the Tab key goes through the bar as the eye does at ${width}`, async ({
+    page,
+    setupUrl,
+  }) => {
+    await setUp(page, setupUrl);
+    await openAt(page, "/settings", width);
+    const places = await page
+      .locator(".bar a, .bar button")
+      .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.left]));
+    const sorted = places.toSorted(([a = 0, b = 0], [c = 0, d = 0]) => a - c || b - d);
+    expect(places).toHaveLength(3);
+    expect(places).toEqual(sorted);
+  });
 
 test("the chosen scheme is there before the app starts, also when signed out", async ({
   page,

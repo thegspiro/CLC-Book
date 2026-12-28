@@ -66,7 +66,7 @@ function Account() {
       </div>
       {error !== null && (
         <Notice tone="error">
-          <p>You are still signed in. {messageFor(error)}</p>
+          <p>You may still be signed in. {messageFor(error)}</p>
         </Notice>
       )}
     </>
