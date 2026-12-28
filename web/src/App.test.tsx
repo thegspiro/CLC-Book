@@ -81,11 +81,11 @@ test("a screen's heading has the focus as soon as it is there", async () => {
   }
 });
 
-test("a page that is not there leads home", async () => {
+test("a page that is not there leads to the outline", async () => {
   history.replaceState(null, "", "/nowhere");
   fakeServer({ "GET /me": me });
   show();
-  fireEvent.click(await screen.findByRole("link", { name: "Go to the home page" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Go to the outline" }));
   expect(location.pathname).toBe("/");
 });
 

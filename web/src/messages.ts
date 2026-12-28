@@ -53,3 +53,10 @@ export function messageFor(code: string): string {
     ? messages[code as keyof typeof messages]
     : messages.server_error;
 }
+
+/** The same for the outline, which is shown anew after anything that fails. */
+export function outlineMessage(code: string): string {
+  if (code === "not_found") return "It is no longer there. This is the outline as it is now.";
+  if (code === "changed_since") return "The outline has changed since. This is how it is now.";
+  return messageFor(code);
+}

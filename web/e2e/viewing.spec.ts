@@ -77,7 +77,7 @@ for (const width of [390, 820])
     await check("Print your recovery code");
     await page.getByLabel("I have saved or printed this code").check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await check("Welcome");
+    await check("Outline");
     for (const [path, heading] of [
       ["/settings", "Viewing"],
       ["/settings/passkeys", "Passkeys"],

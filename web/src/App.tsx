@@ -3,8 +3,8 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { api } from "./api";
 import { BackupsProvider } from "./backups";
 import { BackupSettings } from "./screens/BackupStatus";
-import { Home } from "./screens/Home";
 import { NotFound } from "./screens/NotFound";
+import { Outline } from "./screens/Outline";
 import { Problem } from "./screens/Problem";
 import { RecoveryCode } from "./screens/RecoveryCode";
 import { SignInWithCode } from "./screens/SignInWithCode";
@@ -17,6 +17,7 @@ import { codeOf, SessionProvider, useSession } from "./session";
 import { Layout } from "./ui/Layout";
 import { useOnce } from "./useOnce";
 import { ViewingProvider } from "./viewing/viewing";
+import { OutlineProvider } from "./writing/outline";
 
 interface Site {
   public_origin: string;
@@ -87,17 +88,19 @@ function Pages() {
         return <RecoveryCode wanted={!state.me.needs_recovery_code} />;
       return (
         <BackupsProvider>
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/recover" element={<Navigate to="/" replace />} />
-            <Route path="/settings" element={<Settings />}>
-              <Route index element={<ViewingSettings />} />
-              <Route path="passkeys" element={<PasskeySettings />} />
-              <Route path="recovery-code" element={<RecoverySettings />} />
-              {state.me.role === "admin" && <Route path="backups" element={<BackupSettings />} />}
-            </Route>
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+          <OutlineProvider>
+            <Routes>
+              <Route path="/" element={<Outline />} />
+              <Route path="/recover" element={<Navigate to="/" replace />} />
+              <Route path="/settings" element={<Settings />}>
+                <Route index element={<ViewingSettings />} />
+                <Route path="passkeys" element={<PasskeySettings />} />
+                <Route path="recovery-code" element={<RecoverySettings />} />
+                {state.me.role === "admin" && <Route path="backups" element={<BackupSettings />} />}
+              </Route>
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </OutlineProvider>
         </BackupsProvider>
       );
   }

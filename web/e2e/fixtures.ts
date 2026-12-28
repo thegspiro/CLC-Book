@@ -15,6 +15,8 @@ const python = process.env.E2E_PYTHON ?? "";
 
 interface Stack {
   origin: string;
+  /** The database, for sql(). */
+  database: string;
   /** Empties the database and returns a setup link for a new Test Admin. */
   newAdmin(): Promise<string>;
   /** Another link for the same person, as after losing every device. */
@@ -101,9 +103,12 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
         try {
           await use({
             origin,
+            database,
             setupLink,
             async newAdmin() {
               const tables = [
+                // What went into another piece or part goes with it.
+                ...["outline_steps", "piece_versions", "pieces"],
                 ...["audit_log", "challenges", "login_sessions", "setup_links"],
                 ...["recovery_codes", "passkeys", "users"],
               ];
@@ -175,7 +180,7 @@ export { expect };
 
 const code = (page: Page) => page.locator(".code");
 
-/** From a setup link to the home page. Returns the recovery code. */
+/** From a setup link to the outline. Returns the recovery code. */
 export async function setUp(page: Page, setupUrl: string): Promise<string> {
   await page.goto(setupUrl);
   await page.getByRole("button", { name: "Create passkey" }).click();
