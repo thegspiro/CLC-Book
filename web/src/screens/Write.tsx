@@ -135,7 +135,7 @@ function WritePiece({ id }: { id: number }) {
   useLayoutEffect(() => {
     const path = `/write/${id}`;
     isHere.current = true;
-    typedAhead.shown(path);
+    typedAhead.shown(path, user_key);
     return () => {
       isHere.current = false;
       // StrictMode takes the screen away and back at once.
@@ -143,7 +143,7 @@ function WritePiece({ id }: { id: number }) {
         if (!isHere.current) typedAhead.left(path);
       });
     };
-  }, [id]);
+  }, [id, user_key]);
   const isReadOnly = opened.is !== "opening" && !busy && !editable;
   useEffect(() => {
     if (isReadOnly) typedAhead.settle();
@@ -202,7 +202,11 @@ function WritePiece({ id }: { id: number }) {
     if (editor === null) return;
     const { doc, tr } = editor.state;
     const at = heading === null ? 0 : positionOf(doc, heading);
-    if (at === null) return;
+    if (at === null) {
+      // The section is gone by now, so the letters go where the cursor is.
+      if (editor.isEditable) takeWords(editor, true);
+      return;
+    }
     editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at + 1))));
     if (focus) editor.view.focus();
     const target = heading === null ? null : editor.view.nodeDOM(at);
@@ -223,10 +227,12 @@ function WritePiece({ id }: { id: number }) {
     const active = document.activeElement;
     const isTyping = typedAhead.words() !== "";
     const isFree =
-      active === null ||
-      active === document.body ||
-      active === started.current ||
-      (isTyping && !isField(active) && !isIn(active, "dialog, [role='dialog']"));
+      // Nor may it take the keys of someone who has gone on to another chapter.
+      !typedAhead.isAway() &&
+      (active === null ||
+        active === document.body ||
+        active === started.current ||
+        (isTyping && !isField(active) && !isIn(active, "dialog, [role='dialog']")));
     // Without a key, a device with a finger would only bring its keyboard up over the page.
     const waits = hasFinger && !isTyping;
     if (isFree && waits) page.current?.querySelector("h1")?.focus({ preventScroll: true });
@@ -250,6 +256,8 @@ function WritePiece({ id }: { id: number }) {
     started.current = document.activeElement;
   }, []);
   const [ready] = useState(() => (made: TextEditor | null) => {
+    // The last letters before it goes, or the cursor would be before them the next time.
+    if (made === null && follow.current !== undefined) settle.current();
     latest.current = made;
     setEditor(made);
     if (made === null) return;
@@ -307,9 +315,12 @@ function WritePiece({ id }: { id: number }) {
     setSheet(null);
     if (pathname === `/write/${id}`) {
       stay();
+      // The first letters may come before the text has the focus. It takes them with the jump.
+      if (editor?.isEditable === true) typedAhead.resume();
       // After the sheet has given the focus back.
       setTimeout(() => {
-        jump(section === "" ? null : section.slice(1));
+        const focus = !hasFinger && !typedAhead.isAway();
+        jump(section === "" ? null : section.slice(1), focus);
       });
       return;
     }
@@ -609,6 +620,7 @@ function WritePiece({ id }: { id: number }) {
             onGo={stuck.go}
             onClose={() => {
               setStuck(null);
+              goOnHere();
             }}
           />
         )}

@@ -5,6 +5,7 @@ import { api } from "../api";
 import { useBackups } from "../backups";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
+import { CalledOff } from "../writing/CalledOff";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { Notice } from "./Notice";
@@ -43,6 +44,7 @@ export function Layout(props: Props) {
         )}
       </header>
       <BackupWarning />
+      {menu && <CalledOff />}
       {sheet ? (
         <main className="desk">
           <div className="sheet">{children}</div>

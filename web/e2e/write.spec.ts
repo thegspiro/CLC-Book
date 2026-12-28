@@ -231,6 +231,65 @@ test("what is typed for a chapter that is open elsewhere is shown, and goes on i
   await saved(second);
 });
 
+test("letters for a chapter nobody goes to after all are shown, and go into no other", async ({
+  page,
+}) => {
+  await openPiece(page);
+  await text(page).getByText("In spring they moved").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Long ago.");
+  let answer: () => void = () => undefined;
+  const waits = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/pieces/3/text", async (route) => {
+    await waits;
+    await route.continue();
+  });
+  const next = chapters(page).getByRole("link", { name: "2. Breaking ground" });
+  await next.click();
+  await page.keyboard.type("for two ");
+  await chapters(page).getByRole("link", { name: "Finding a home" }).click();
+  await page.keyboard.type("Here. ");
+  await expect(text(page).locator("h2").last()).toHaveText("Here. Finding a home");
+  await expect(page.getByText(/^You typed this for “2\. Breaking ground”/)).toBeVisible();
+  await expect(page.locator(".held-words")).toHaveText("for two ");
+  expect(await axeViolations(page)).toEqual([]);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 780 });
+    for (const name of ["Bold", "Close"])
+      await page.getByRole("button", { name, exact: true }).click({ trial: true });
+  }
+  expect((await page.getByLabel("Typed for another page").boundingBox())?.height).toBeLessThan(250);
+  answer();
+  await saved(page);
+  expect(JSON.stringify((await stored(page, 3)).text)).not.toContain("for two");
+  await next.click();
+  await expect(text(page)).toHaveText("for two");
+  await expect(page.locator(".held-words")).toHaveCount(0);
+  await saved(page);
+});
+
+test("a letter whose accent is typed first is held while a chapter opens", async ({ page }) => {
+  await openPiece(page);
+  await page.route("**/api/pieces/4/editing", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await route.continue();
+  });
+  await chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
+  await page.keyboard.type("caf");
+  // As Chromium on Linux tells of the two keys, when no field has the focus.
+  const keys = await page.context().newCDPSession(page);
+  const send = (type: "rawKeyDown" | "char" | "keyUp", key: string, more: object = {}) =>
+    keys.send("Input.dispatchKeyEvent", { type, key, ...more });
+  await send("rawKeyDown", "Dead", { code: "Quote" });
+  await send("keyUp", "Dead", { code: "Quote" });
+  await send("rawKeyDown", "e", { code: "KeyE" });
+  await send("char", "é", { code: "KeyE", text: "é" });
+  await send("keyUp", "e", { code: "KeyE" });
+  await page.keyboard.type("s");
+  await expect(text(page)).toHaveText("cafés");
+  await saved(page);
+});
+
 test("Word and web pages are pasted clean, a table as paragraphs, and nothing is blocked", async ({
   page,
 }) => {
