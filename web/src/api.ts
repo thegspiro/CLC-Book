@@ -76,5 +76,7 @@ async function send<T>(method: string, path: string, body?: object): Promise<T> 
 export const api = {
   get: <T>(path: string) => send<T>("GET", path),
   post: <T>(path: string, body?: object) => send<T>("POST", path, body),
-  delete: (path: string) => send<undefined>("DELETE", path),
+  put: <T>(path: string, body: object) => send<T>("PUT", path, body),
+  patch: <T>(path: string, body: object) => send<T>("PATCH", path, body),
+  delete: <T = undefined>(path: string) => send<T>("DELETE", path),
 };
