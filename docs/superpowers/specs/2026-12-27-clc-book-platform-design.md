@@ -1,6 +1,6 @@
 # CLC Book writing platform: design for approval
 
-Approved by Gabriel on 2026-12-27. This is the repository copy of the design document. Sharing with guests and the public was added afterward at Gabriel's request, and its details are still proposals. On 2026-12-28 these were added at his request, again with proposed details: loose pieces, research pages, parts of the book, one layout that drives every export, book looks, Word export, and what his Word file holds.
+Approved by Gabriel on 2026-12-27. This is the repository copy of the design document. Sharing with guests and the public was added afterward at Gabriel's request, and its details are still proposals. On 2026-12-28 these were added at his request, again with proposed details: loose pieces, research pages, parts of the book, one layout that drives every export, book looks, Word export, what his Word file holds, and source texts and recordings.
 
 This is a private website, running on your own server, where you write the church history from first draft to print-ready PDF. It keeps your footnotes, bibliography, index, and photo list correct while you write. Nothing gets built until you approve this design.
 
@@ -206,6 +206,21 @@ A Source needed mark holds the place until you find the source. The details here
 - Correcting a source once corrects it in every footnote.
 - The format follows the current 18th edition of the Chicago Manual (my call). The 18th edition made small changes, such as no longer requiring the place of publication for books. If you or a publisher need the 17th, it is a setting.
 
+### Source texts and recordings
+
+You agreed to attach the full text of a source to its entry, and asked to hear the part of a recording that you cite. The details are my proposal.
+
+- Texts. Attach a PDF, a Word file, or plain text to a source, such as an issue of Family News. If the printed page numbers differ from the file’s own, you set the difference once.
+- Scans. The scanned page sits beside its text, so you can check a quote. If a scan has no text, the platform can read it for you and you correct the result (my call).
+- Recordings. Attach the audio and a transcript you made elsewhere, as an SRT or VTT file. These are the two common formats that carry time codes. Click any line to hear it.
+- Search. One search covers every attached text and transcript.
+- Cite from a passage. Select the words and press Cite. The page number, or the time in the recording, is filled in for you.
+- Hear a footnote. A footnote that cites a recording has a Play button on the writing screen. It starts a few seconds before the cited time.
+- Fixing a transcript. You can correct its wording here, and the times stay attached. The file you uploaded is kept as it was.
+- These files are only for you and contributors, and are part of the nightly backup. Recordings can be large, so the backup folder needs room for them. They never appear on guest or public pages.
+
+This arrives with the photos in stage 3, because both need the same handling of large files. Citing a time in a recording already works in stage 1.
+
 ### People, places, and things
 
 Each person, place, or thing has one record: the name as it should appear in the index, any other names you use, and private notes. “Things” covers organizations, events, ministries, publications, and subjects.
@@ -403,7 +418,7 @@ Each stage ends with something you can use, and you try it before the next one b
 
 - Writing and sources. The editor with its three views and your marks, the outline, Word import, sources, footnotes, bibliography, loose pieces, versions, backups, and the viewing settings, with the editing draft PDF and the choice of book looks. Photos already in your Word file stay in place with their captions. The full download is here too, including a Word copy with real footnotes and the bibliography. Your own passkey sign-in is here too, because the site is on the internet from the first day. You can start writing in the platform at the end of this stage.
 - People, places, things, and the index. Records, aliases, tagging, Find mentions, research pages with family links, and the finished index in the PDF.
-- Photos. The library, bringing in your couple thousand photos, captions, the photos on each person’s page, the photo index, and the reading copy PDF.
+- Photos, source texts, and recordings. The library, bringing in your couple thousand photos, captions, the photos on each person’s page, the photo index, and the reading copy PDF. Also full texts, scans, and recordings with transcripts on their sources.
 - Other people. Contributor and reviewer accounts, guest passwords, public sections, comments, and suggested wording.
 - Print-ready book. The remaining front and back parts, the final layout at your chosen size, the pre-print checklist, and a check against your printer’s rules.
 

@@ -17,10 +17,10 @@ Stage 1 has four parts that can each be built, tried, and judged alone, so it ge
 | --- | --- |
 | Risks: typesetting trial. How it runs: containers, access, secrets. Accounts: Gabriel's passkeys, recovery code, last-resort command. Backups and tested restore. Viewing: three schemes, per device, follow-device switch. | 1 |
 | Write: chapter list, right panel, Hide buttons, saving every few seconds, offline typing, versions, Continue here, phone sheets. Viewing: writing text size. Writing, Editing, and Focus, with the three marks. Outline: all of it, including Set aside, trash, undo, statuses, counts, planning notes. Loose pieces. | 2 |
-| Sources (list, forms, previews, where cited). Footnotes and bibliography: all of it, including the three Cite choices and the 17th edition setting. The editing draft layout, the background worker, and the checks shown before a PDF. One project layout that drives every export, book looks with previews, and exporting the bibliography alone. | 3 |
+| Sources (list, forms, previews, where cited). Footnotes and bibliography: all of it, including the three Cite choices and the 17th edition setting. The editing draft layout, the background worker, and the checks shown before a PDF. One project layout that drives every export, book looks with previews, and exporting the bibliography alone. Citing a time in a recording, such as 25:00, as well as a page. | 3 |
 | Bringing in your Word file: all of it. Zotero import. Photos already in the Word file, with captions. The “##” marks, picture credits, and existing index marks in that file. Word export of the book, a chapter, a loose piece, or the bibliography. Full download: Word copy with real footnotes, photos, Zotero-readable source list. Upload in pieces. Stage 1 test on Gabriel's own devices. | 4 |
 
-The design's index, tagging, photo library, other people's accounts, guest passwords, public sections, reading copy, and print-ready book, research pages, and the remaining parts of the book belong to stages 2 to 5 and are not planned here.
+The design's index, tagging, photo library, other people's accounts, guest passwords, public sections, reading copy, and print-ready book, research pages, source texts and recordings, and the remaining parts of the book belong to stages 2 to 5 and are not planned here.
 
 ## Decisions that hold across all four parts
 
