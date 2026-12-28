@@ -21,6 +21,7 @@ import { Layout } from "./ui/Layout";
 import { useOnce } from "./useOnce";
 import { ViewingProvider } from "./viewing/viewing";
 import { OutlineProvider } from "./writing/outline";
+import "./writing/typedAhead"; // from the first, as Write comes later
 import { DesksProvider } from "./writing/useDesks";
 
 // The editor is as large as all the rest, and nobody needs it to sign in.

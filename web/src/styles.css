@@ -1764,6 +1764,11 @@ html[data-text-size="24"] {
   border-radius: 0.25rem;
 }
 
+.held-words {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Said in an empty text, and gone with the first letter. */
 .text[contenteditable="true"] > p:only-child:has(> br:only-child)::before {
   content: "Begin writing here";

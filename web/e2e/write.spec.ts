@@ -119,6 +119,118 @@ test("a link saves the last words first, and lets go of the piece", async ({ pag
   await expect(text(page)).toHaveAttribute("contenteditable", "true");
 });
 
+const sentence =
+  "He came in the spring of that year, and nobody asked who had sent for him, or why it took so long to write it all down again.";
+/** Ways to a chapter, each from its own page, up to the press itself. */
+const waysIn: [string, number, (page: Page) => Promise<() => Promise<void>>][] = [
+  [
+    "a click on a chapter",
+    4,
+    async (page) => {
+      await openPiece(page);
+      await page.keyboard.type("Long ago. "); // so that the link waits for the save
+      return () => chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
+    },
+  ],
+  [
+    "Enter on a chapter",
+    4,
+    async (page) => {
+      await openPiece(page);
+      await chapters(page).getByRole("link", { name: "2. Breaking ground" }).focus();
+      return () => page.keyboard.press("Enter");
+    },
+  ],
+  [
+    "the outline",
+    4,
+    async (page) => {
+      await page.goto("/outline");
+      const link = page.getByRole("link", { name: "Breaking ground", exact: true });
+      await link.waitFor();
+      return () => link.click();
+    },
+  ],
+  [
+    "Back",
+    4,
+    async (page) => {
+      await openPiece(page, "/write/4");
+      await chapters(page).getByRole("link", { name: "1. A rented hall" }).click();
+      await expect(text(page)).toContainText("The first gathering");
+      await expect(text(page)).toBeFocused();
+      return () =>
+        page.evaluate(() => {
+          history.back();
+        });
+    },
+  ],
+  [
+    "a section of another chapter",
+    3,
+    async (page) => {
+      await page.goto("/outline");
+      const link = page.getByRole("link", { name: /Finding a home$/ });
+      await link.waitFor();
+      return () => link.click();
+    },
+  ],
+];
+for (const [way, id, prepare] of waysIn)
+  test(`every letter typed after ${way} is in the text, however slowly it opens`, async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    for (const late of [0, 200, 1_200]) {
+      const go = await prepare(page);
+      await page.route(`**/api/pieces/${id}/editing`, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, late));
+        await route.continue();
+      });
+      const typed = `${late}: ${sentence} `;
+      await go();
+      await page.keyboard.type(typed, { delay: 15 });
+      await expect(text(page)).toContainText(typed.trim());
+      await expect(text(page)).toBeFocused();
+      if (id === 3) await expect(text(page).locator("h2").last()).toContainText(typed.trim());
+      await saved(page);
+      expect(JSON.stringify((await stored(page, id)).text)).toContain(typed);
+      await page.unroute(`**/api/pieces/${id}/editing`);
+    }
+  });
+
+test("two lines typed while a chapter opens are one step back", async ({ page }) => {
+  await openPiece(page);
+  await page.route("**/api/pieces/4/editing", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await route.continue();
+  });
+  await chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
+  await page.keyboard.type("They dug");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("all day");
+  await expect(text(page).locator("> p")).toHaveText(["They dug", "all day"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(text(page)).toHaveText("");
+});
+
+test("what is typed for a chapter that is open elsewhere is shown, and goes on in it", async ({
+  page,
+}) => {
+  await openPiece(page, "/write/4");
+  const second = await page.context().newPage();
+  await openPiece(second);
+  await chapters(second).getByRole("link", { name: "2. Breaking ground" }).click();
+  await second.keyboard.type("Nothing of this is lost.", { delay: 60 });
+  await expect(second.getByText(/This is open on Chrome on/)).toBeVisible();
+  await expect(second.getByText("Nothing of this is lost.")).toBeVisible();
+  await expect(text(second)).toHaveText("");
+  expect(await axeViolations(second)).toEqual([]);
+  await second.getByRole("button", { name: "Continue here" }).click();
+  await expect(text(second)).toHaveText("Nothing of this is lost.");
+  await saved(second);
+});
+
 test("Word and web pages are pasted clean, a table as paragraphs, and nothing is blocked", async ({
   page,
 }) => {

@@ -11,7 +11,6 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { isTyping, whenCalm } from "../calm";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
@@ -26,9 +25,10 @@ import { useMedia } from "../useMedia";
 import * as changes from "../writing/changes";
 import { copyWords } from "../writing/copyWords";
 import { ChapterList } from "../writing/ChapterList";
-import { setHeading } from "../writing/commands";
+import { setHeading, typeIn } from "../writing/commands";
 import { Editor } from "../writing/Editor";
 import { forgetPlace, keepPlace, lastPlace } from "../writing/lastPlace";
+import { HeldWords } from "../writing/HeldWords";
 import { useOutline } from "../writing/outline";
 import { PageTitle } from "../writing/PageTitle";
 import { usePanels, type Side } from "../writing/panels";
@@ -39,6 +39,7 @@ import type { SaveState as State } from "../writing/saving";
 import { SidePanel, useSettled, type About } from "../writing/SidePanel";
 import { TextSize, Toolbar, UndoButtons } from "../writing/Toolbar";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
+import { isField, isIn, typedAhead } from "../writing/typedAhead";
 import type { Heading, OutlineData, PieceText, Shelf } from "../writing/types";
 import { useKeyboard } from "../writing/useKeyboard";
 import {
@@ -100,7 +101,7 @@ function WritePiece({ id }: { id: number }) {
   const { state: session } = useSession();
   const here = useOpenPiece(id);
   const desks = useDesks();
-  const { opened, saving, busy, openAgain, flush, keep } = here;
+  const { opened, saving, busy, flush, keep } = here;
   const navigate = useNavigate();
   const { hash } = useLocation();
   const [panels, showPanel] = usePanels(user_key);
@@ -121,6 +122,32 @@ function WritePiece({ id }: { id: number }) {
   const piece =
     opened.is === "open" ? opened.desk.piece : opened.is === "elsewhere" ? opened.piece : null;
   const editable = opened.is === "open" && !saving.locked && may(role, "work in a chapter");
+
+  const openAgain = (take: boolean) => {
+    // As when it was first opened, there may be no field for the letters until it is there.
+    if (!editable) typedAhead.resume();
+    void here.openAgain(take);
+  };
+
+  // --- what is typed before the text is there
+
+  const isHere = useRef(false);
+  useLayoutEffect(() => {
+    const path = `/write/${id}`;
+    isHere.current = true;
+    typedAhead.shown(path);
+    return () => {
+      isHere.current = false;
+      // StrictMode takes the screen away and back at once.
+      queueMicrotask(() => {
+        if (!isHere.current) typedAhead.left(path);
+      });
+    };
+  }, [id]);
+  const isReadOnly = opened.is !== "opening" && !busy && !editable;
+  useEffect(() => {
+    if (isReadOnly) typedAhead.settle();
+  }, [isReadOnly]);
 
   // --- what the text says, shortly after it changed
 
@@ -160,6 +187,17 @@ function WritePiece({ id }: { id: number }) {
 
   // --- going to a place
 
+  /** What was typed on the way here goes where the cursor is now. */
+  const takeWords = (made: TextEditor, waits: boolean) => {
+    typeIn(made, typedAhead.take());
+    if (!waits) return;
+    typedAhead.receive((words) => {
+      if (made.isDestroyed) return;
+      made.view.dom.focus({ preventScroll: true });
+      typeIn(made, words);
+    });
+  };
+
   const jump = (heading: string | null, focus = !hasFinger) => {
     if (editor === null) return;
     const { doc, tr } = editor.state;
@@ -170,6 +208,7 @@ function WritePiece({ id }: { id: number }) {
     const target = heading === null ? null : editor.view.nodeDOM(at);
     if (target instanceof Element) target.scrollIntoView({ block: "start" });
     else window.scrollTo(0, 0);
+    if (editor.isEditable) takeWords(editor, !focus);
   };
 
   /** Once, when the text is there: to the place asked for, or where it was left. */
@@ -181,16 +220,21 @@ function WritePiece({ id }: { id: number }) {
     if (asked === null && last?.piece === id) at = Math.min(last.position, doc.content.size);
     made.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
     // Whoever has gone somewhere else while it was opening stays there.
-    const takeFocus = () => {
-      const active = document.activeElement;
-      if (made.isDestroyed) return;
-      if (active !== null && active !== document.body && active !== started.current) return;
-      if (hasFinger) page.current?.querySelector("h1")?.focus({ preventScroll: true });
-      else made.view.dom.focus({ preventScroll: true });
-    };
-    // Keys that are meant for the page before this one must not go into this text.
-    if (isTyping()) whenCalm(takeFocus);
-    else takeFocus();
+    const active = document.activeElement;
+    const isTyping = typedAhead.words() !== "";
+    const isFree =
+      active === null ||
+      active === document.body ||
+      active === started.current ||
+      (isTyping && !isField(active) && !isIn(active, "dialog, [role='dialog']"));
+    // Without a key, a device with a finger would only bring its keyboard up over the page.
+    const waits = hasFinger && !isTyping;
+    if (isFree && waits) page.current?.querySelector("h1")?.focus({ preventScroll: true });
+    else if (isFree) made.view.dom.focus({ preventScroll: true });
+    // StrictMode makes the editor twice at once, and only the second one stays.
+    queueMicrotask(() => {
+      if (!made.isDestroyed && made.isEditable) takeWords(made, isFree && waits);
+    });
     window.scrollTo(0, 0);
     if (at <= 1) return;
     const { node } = made.view.domAtPos(made.state.selection.head);
@@ -225,8 +269,14 @@ function WritePiece({ id }: { id: number }) {
   const stay = () => {
     leaving.current += 1;
   };
+  const goOnHere = () => {
+    stay();
+    typedAhead.cancel();
+  };
   /** For all that is written in: the title and the text, and the notes beside them. */
-  const staying = { onKeyDownCapture: stay, onInputCapture: stay, onPointerDownCapture: stay };
+  const staying = {
+    ...{ onKeyDownCapture: goOnHere, onInputCapture: goOnHere, onPointerDownCapture: goOnHere },
+  };
   /** Does it when this is so, or asks. The last thing that was pressed is what counts. */
   const goWhen = async (isSafe: () => Promise<boolean>, go: () => void, signsOut: boolean) => {
     stay();
@@ -399,7 +449,9 @@ function WritePiece({ id }: { id: number }) {
         forget={() => {
           forgetPlace(user_key, id);
         }}
-        retry={() => void openAgain(false)}
+        retry={() => {
+          openAgain(false);
+        }}
         busy={busy}
       />
     );
@@ -422,9 +474,12 @@ function WritePiece({ id }: { id: number }) {
               piece={opened.piece}
               code={opened.code}
               busy={busy}
-              take={() => void openAgain(true)}
+              take={() => {
+                openAgain(true);
+              }}
             />
           )}
+          {opened.is === "open" && !editable && <HeldWords inNotice />}
           {piece === null ? (
             <p className="loading" role="status">
               Opening the page
@@ -546,7 +601,7 @@ function WritePiece({ id }: { id: number }) {
           </Dialog>
         )}
         <SaidAloud state={saving} />
-        <Trouble {...{ id, here, error, clearError }} />
+        <Trouble {...{ id, here: { ...here, openAgain }, error, clearError }} />
         {stuck !== null && (
           <NotSaved
             words={stuckWords(saving, stuck)}
@@ -669,6 +724,7 @@ function OpenElsewhere(props: { piece: PieceText; code: string; busy: boolean; t
               code === "still_writing" ? messageFor(code) : "You can read it here, or take over."
             }`}
       </p>
+      <HeldWords />
       <Button kind="main" busy={busy} onClick={take}>
         Continue here
       </Button>
@@ -690,7 +746,7 @@ function takenBy(holder: PieceText["editing"]): string {
 /** What went wrong, over the page, with what can be done. At most one thing at a time. */
 function Trouble(props: {
   id: number;
-  here: ReturnType<typeof useOpenPiece>;
+  here: Omit<ReturnType<typeof useOpenPiece>, "openAgain"> & { openAgain: (take: boolean) => void };
   error: string | null;
   clearError: () => void;
 }) {
@@ -715,7 +771,13 @@ function Trouble(props: {
         news={null}
       >
         {version !== null && (
-          <Button kind="main" busy={busy} onClick={() => void openAgain(true)}>
+          <Button
+            kind="main"
+            busy={busy}
+            onClick={() => {
+              openAgain(true);
+            }}
+          >
             Continue here
           </Button>
         )}
@@ -776,7 +838,12 @@ function Trouble(props: {
     return (
       <Float error={wordsFor(own, null)} news={null}>
         <OfferButtons offer={own} onMade={offered.onMade}>
-          <Button busy={busy} onClick={() => void openAgain(false)}>
+          <Button
+            busy={busy}
+            onClick={() => {
+              openAgain(false);
+            }}
+          >
             Show the text as it is now
           </Button>
         </OfferButtons>
@@ -815,7 +882,7 @@ function Trouble(props: {
   );
 }
 
-function CopyAll({ here: { opened } }: { here: ReturnType<typeof useOpenPiece> }) {
+function CopyAll({ here: { opened } }: { here: Pick<ReturnType<typeof useOpenPiece>, "opened"> }) {
   return (
     <>
       <Button
@@ -855,6 +922,7 @@ function Problem(props: { code: string; busy: boolean; forget: () => void; retry
               ? "It may have been deleted, or it is now part of another chapter."
               : messageFor(code)}
       </p>
+      <HeldWords />
       <div className="actions">
         {isGone ? (
           <ButtonLink kind="main" to="/outline">

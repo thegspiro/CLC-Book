@@ -246,6 +246,28 @@ export function enter(editor: Editor): boolean {
   return splitHeading(state, view.dispatch, view) || editor.commands.splitListItem("listItem");
 }
 
+/** Puts these words where the cursor is, as if they were typed, and as one step to undo. */
+export function typeIn(editor: Editor, words: string): void {
+  if (words === "") return;
+  const { view } = editor;
+  const { selection } = view.state;
+  // Next to a scene break it may be the break itself, which the words would replace.
+  if (!(selection instanceof TextSelection)) {
+    const { $to } = selection;
+    const near = Selection.findFrom($to, 1, true) ?? Selection.findFrom($to, -1, true);
+    if (near !== null) view.dispatch(view.state.tr.setSelection(near));
+  }
+  view.dispatch(closeHistory(view.state.tr));
+  for (const [index, line] of words.split("\n").entries()) {
+    if (index > 0) {
+      const key = new KeyboardEvent("keydown", { key: "Enter" });
+      view.someProp("handleKeyDown", (handle) => handle(view, key));
+    }
+    if (line !== "") view.dispatch(view.state.tr.insertText(line));
+  }
+  view.dispatch(closeHistory(view.state.tr));
+}
+
 /** At the start of a list item or a quote it only ends that. Elsewhere it joins the words. */
 export const backspace: Command = (state, dispatch, view) => {
   const { $from, empty } = state.selection;
