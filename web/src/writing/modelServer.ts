@@ -88,6 +88,28 @@ export class ModelServer {
     return { revision: row.revision };
   }
 
+  /** Returns what was there before. */
+  restore(user: number, id: number, token: string, text: Doc): Doc {
+    const row = this.find(id);
+    const isOwn = row.token === token && row.editor === user;
+    if (!isOwn && this.isOpen(row)) throw no(409, "open_elsewhere");
+    const before = row.text;
+    if (!same(before, text)) {
+      this.versions.push({
+        ...{ piece: id, by: user, text: before },
+        version: {
+          ...{ id: ++this.made, created_at: "", by: `Person ${user}`, words: 0 },
+          ...{ reason: "restore", name: null, device: null, from_title: null },
+        },
+      });
+      row.text = structuredClone(text);
+      row.revision += 1;
+      row.updatedBy = user;
+    }
+    if (!isOwn) row.token = null;
+    return before;
+  }
+
   leave(user: number, id: number, token: string): void {
     const row = this.find(id, true);
     if (row.token === token && row.editor === user) row.token = null;

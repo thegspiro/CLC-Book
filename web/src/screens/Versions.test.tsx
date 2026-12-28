@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { Editor } from "@tiptap/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import "../screens/Versions"; // or they would be loaded while the clock of the tests stands still
@@ -416,6 +417,239 @@ test("the way back after a restore leads to the comparison with what was there b
   fireEvent.click(await screen.findByRole("link", { name: "See the text from before" }));
   await title("What changed since today, 3:00 PM");
   expect(location.search).toBe("?version=20&with=now");
+});
+
+/** Types in the writing screen while nothing can be saved, and goes to the versions. */
+async function leaveUnsaved(server: ReturnType<typeof open>) {
+  let answer: () => void = () => undefined;
+  const saved = { revision: 5, words: 1, saved_at: hall.updated_at };
+  server.routes["PUT /pieces/11/text"] = () =>
+    new Promise<object>((resolve) => {
+      answer = () => {
+        resolve(saved);
+      };
+    });
+  const text = await screen.findByRole("textbox", { name: /^Text of/ });
+  const { view } = (text as HTMLElement & { editor: Editor }).editor;
+  act(() => {
+    view.dispatch(view.state.tr.insertText("Unsaved ", 1));
+  });
+  fireEvent.click(link("Earlier versions"));
+  await settle(5_000);
+  await title("Earlier versions");
+  return () => {
+    server.routes["PUT /pieces/11/text"] = saved;
+    answer();
+  };
+}
+
+test("the text now is that of this window, also before it is saved", async () => {
+  await leaveUnsaved(open("/write/11"));
+  fireEvent.click(await screen.findByRole("link", { name: /Before the March review/ }));
+  fireEvent.click(await screen.findByRole("link", { name: "Compare with now" }));
+  await title("What changed since Tuesday, December 22, 2:30 PM");
+  await waitFor(() => {
+    expect(document.querySelector(".compared")?.textContent ?? "").toContain("Unsaved");
+  });
+});
+
+test("the text now gets a name only when the last words are in it", async () => {
+  const server = open("/write/11", {
+    "POST /pieces/11/versions": { ...version(21, made.created_at), piece_id: 11 },
+  });
+  const save = await leaveUnsaved(server);
+  fireEvent.click(await screen.findByRole("button", { name: "Name the text as it is now" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Before I cut it" } });
+  fireEvent.click(button("Save the name"));
+  await settle(1_000);
+  expect(server.count("POST /pieces/11/versions")).toBe(0);
+  save();
+  await settle(100);
+  expect(server.count("POST /pieces/11/versions")).toBe(1);
+});
+
+test("two presses at once restore it once", async () => {
+  let answer: (what: object) => void = () => undefined;
+  const server = open("/write/11/versions?version=5", {
+    "POST /pieces/11/restore": () => new Promise<object>((resolve) => (answer = resolve)),
+  });
+  const restore = await screen.findByRole("button", { name: "Restore this version" });
+  act(() => {
+    restore.click();
+    restore.click();
+  });
+  await settle(1_000);
+  // The second one is not taken for a window that is in the way either.
+  expect(screen.queryByRole("dialog")).toBeNull();
+  answer({ ...hall, kept: made });
+  await screen.findByText(/This is the text from/);
+  expect(server.count("POST /pieces/11/restore")).toBe(1);
+});
+
+test("a restore says that it is not known only if the server was asked", async () => {
+  const offline = () => Promise.reject(new TypeError("no connection"));
+  const server = open("/write/11/versions?version=5", { "POST /pieces/11/restore": offline });
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "This version may not have been restored. The server cannot be reached.",
+  );
+  server.routes["POST /pieces/11/editing"] = offline;
+  fireEvent.click(button("Restore this version"));
+  await settle(100);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "This version was not restored. The server cannot be reached.",
+  );
+  expect(server.count("POST /pieces/11/restore")).toBe(1);
+});
+
+test("what came of a restore is said on the page that is there by then", async () => {
+  let answer: (what: object) => void = () => undefined;
+  const server = open("/write/11/versions?version=5", {
+    "POST /pieces/11/restore": () => new Promise<object>((resolve) => (answer = resolve)),
+  });
+  const begin = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+    await settle(100);
+  };
+  await begin();
+  fireEvent.click(link("Settings"));
+  await settle(100);
+  expect(location.pathname).toMatch(/^\/settings/);
+  const { activeElement } = document;
+  answer({ ...hall, kept: made });
+  expect((await screen.findByText(/has the text from/)).textContent).toBe(
+    "“1. A rented hall” has the text from Tuesday, December 22, 2:30 PM again. What was there before is kept with the earlier versions as “Before a restore”, today, 3:00 PM.",
+  );
+  expect(location.pathname).toMatch(/^\/settings/);
+  expect(document.activeElement).toBe(activeElement);
+  expect(link("See the text from before").getAttribute("href")).toBe(
+    "/write/11/versions?version=20&with=now",
+  );
+  fireEvent.click(button("Close"));
+  expect(screen.queryByText(/has the text from/)).toBeNull();
+
+  // Another version of the same text counts as another page, and a refusal is told too.
+  act(() => {
+    history.back();
+  });
+  await title("Tuesday, December 22, 2:30 PM");
+  await begin();
+  fireEvent.click(link(/Before the outline changed/));
+  await title("Yesterday, 2:05 PM");
+  answer({ error: "in_trash", status: 409 });
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "“1. A rented hall” was not restored. This is in the trash.",
+  );
+  expect(location.search).toBe("?version=8");
+  fireEvent.click(link(/Before the March review/));
+  await begin();
+  fireEvent.click(link(/Before the outline changed/));
+  answer({ ...hall, kept: made });
+  await screen.findByText(/has the text from/);
+  expect(`${location.pathname}${location.search}`).toBe("/write/11/versions?version=8");
+  expect(server.count("POST /pieces/11/restore")).toBe(3);
+});
+
+test("of a piece that is part of this now, the rest of the chapter is not taken as added", async () => {
+  const part = block("doc", p("The piano was out of tune."), p("Nobody minded much."));
+  open("/write/11/versions?version=3&with=now", {
+    "GET /versions/3": { ...(texts["GET /versions/3"] as VersionText), text: part },
+  });
+  expect(await screen.findByText("2 words added, 1 removed, in 1 place.")).toBeTruthy();
+  expect(button(/around it in the chapter/)).toBeTruthy();
+});
+
+test("a difference that no rule tells of is said, and can be restored", async () => {
+  // The heading was typed anew.
+  const text = JSON.parse(JSON.stringify(present).replace("gathering", "typedanew")) as object;
+  open("/write/11/versions?version=5&with=now", {
+    "GET /versions/5": { ...(texts["GET /versions/5"] as VersionText), text },
+  });
+  expect(await screen.findByText(/Something in the formatting is different/)).toBeTruthy();
+  expect(button("Restore this version")).toBeTruthy();
+});
+
+test("that a restore leaves the title is said beside the comparison too", async () => {
+  open("/write/11/versions?version=5&with=now", {
+    "GET /versions/5": { ...(texts["GET /versions/5"] as VersionText), title: "The hall" },
+  });
+  expect(
+    await screen.findByText(
+      "The title was “The hall” then. Restoring leaves the title as it is now.",
+    ),
+  ).toBeTruthy();
+});
+
+test("a heading that comes late leaves the focus where someone has gone", async () => {
+  let answer: (list: Version[]) => void = () => undefined;
+  open("/write/11/versions?version=5", {
+    "GET /pieces/11/versions": () => new Promise<Version[]>((resolve) => (answer = resolve)),
+  });
+  const settings = await screen.findByRole("link", { name: "Settings" });
+  settings.focus();
+  answer(all);
+  await title("Tuesday, December 22, 2:30 PM");
+  expect(document.activeElement).toBe(settings);
+});
+
+test("after midnight today is yesterday, and new versions are there, with the focus left alone", async () => {
+  vi.setSystemTime(new Date("2026-12-29T04:58:00Z")); // 11:58 PM
+  const last = version(9, "2026-12-29T04:50:00Z");
+  const server = open("/write/11/versions?version=9", {
+    "GET /pieces/11/versions": [last, ...all.slice(1)],
+    "GET /versions/9": { ...(texts["GET /versions/9"] as VersionText), ...last },
+  });
+  await title("Today, 11:50 PM");
+  const row = link(/11:50 PM/);
+  row.focus();
+  // One more in the same hour, after which the first is folded unless it is looked at.
+  const newer = version(30, "2026-12-29T04:59:30Z");
+  server.routes["GET /pieces/11/versions"] = [newer, last, ...all.slice(1)];
+  await settle(121_000);
+  await title("Yesterday, 11:50 PM");
+  expect(screen.getByRole("region", { name: "Yesterday, December 28" })).toBeTruthy();
+  expect(link(/11:59 PM/)).toBeTruthy();
+  expect(document.activeElement).toBe(link(/11:50 PM/));
+  expect(document.title).toBe("Yesterday, 11:50 PM, CLC Book");
+});
+
+test("when the page is shown again the list is read anew, and keeps the focus", async () => {
+  const server = open("/write/11/versions");
+  await screen.findByRole("link", { name: /Before the March review/ });
+  const row = link(/2:55 PM/);
+  row.focus();
+  // It was the last of its hour, and is still there when another one is.
+  const newer = version(31, "2026-12-22T19:58:00Z");
+  server.routes["GET /pieces/11/versions"] = [...all.slice(0, 2), newer, ...all.slice(2)];
+  const show = () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  act(show);
+  await screen.findByRole("link", { name: /2:58 PM/ });
+  expect(document.activeElement).toBe(link(/2:55 PM/));
+  // With no connection what is there stays.
+  server.routes["GET /pieces/11/versions"] = { error: "unavailable", status: 503 };
+  act(show);
+  await settle(100);
+  expect(link(/2:58 PM/)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a list that was asked for before a name was changed does not bring the old one back", async () => {
+  let answer: (list: Version[]) => void = () => undefined;
+  const server = open("/write/11/versions?version=5", {
+    "PATCH /versions/5": version(5, "2026-12-22T19:30:00Z", { reason: "named" }),
+  });
+  await title("Tuesday, December 22, 2:30 PM");
+  server.routes["GET /pieces/11/versions"] = () =>
+    new Promise<Version[]>((resolve) => (answer = resolve));
+  document.dispatchEvent(new Event("visibilitychange"));
+  fireEvent.click(await screen.findByRole("button", { name: "More" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Take the name away" }));
+  await screen.findByText(/was taken away/);
+  answer(all);
+  await settle(100);
+  expect(screen.queryByRole("link", { name: /Before the March review/ })).toBeNull();
 });
 
 test("on a phone the list and the version are pages of their own", async () => {

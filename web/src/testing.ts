@@ -4,6 +4,7 @@ import { cleanup, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { browser, onlyHere } from "./writing/browser";
 import { memoryDrafts } from "./writing/drafts";
+import { restores } from "./writing/restores";
 import { typedAhead } from "./writing/typedAhead";
 
 /** What this browser keeps of unsent words, new for each test. jsdom has no IndexedDB. */
@@ -132,6 +133,7 @@ beforeEach(() => {
   onlyHere.clear();
   typedAhead.of(null);
   for (const one of typedAhead.calledOff()) typedAhead.close(one);
+  for (const one of restores.all()) restores.close(one);
   browser.drafts = () => kept;
   history.replaceState(null, "", "/");
   vi.stubGlobal("matchMedia", (query: string) => ({

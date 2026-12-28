@@ -18,7 +18,12 @@ interface Props {
 /** By day. Of an hour of writing the last one, and the others when they are asked for. */
 export function VersionList({ versions, now, chosen, hrefOf, onChoose }: Props) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  const days = useMemo(() => daysOf(versions, now, open, chosen), [versions, now, open, chosen]);
+  /** It had the focus last, which it would lose if it were folded when newer ones come. */
+  const [focused, setFocused] = useState<number | null>(null);
+  const days = useMemo(() => {
+    const shown = focused === null ? chosen : new Set([...chosen, focused]);
+    return daysOf(versions, now, open, shown);
+  }, [versions, now, open, chosen, focused]);
   const toggle = (hour: string) => {
     const next = new Set(open);
     if (!next.delete(hour)) next.add(hour);
@@ -52,6 +57,9 @@ export function VersionList({ versions, now, chosen, hrefOf, onChoose }: Props) 
                     to={hrefOf(row.version)}
                     aria-current={chosen.has(row.version.id) ? "true" : undefined}
                     onClick={onChoose}
+                    onFocus={() => {
+                      setFocused(row.version.id);
+                    }}
                   >
                     <span className="version-time">{row.time}</span>
                     {row.version.name !== null && <b dir="auto">{row.version.name}</b>}

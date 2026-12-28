@@ -269,6 +269,124 @@ test("restoring what is open on another device asks, and its late words become a
   expect(problems).toEqual([]);
 });
 
+/** Holds the answer to a restore, or the request itself, until it is let go of. */
+async function heldRestore(page: Page) {
+  let letGo = () => undefined as unknown;
+  let asked = false;
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route("**/api/pieces/3/restore", async (route) => {
+    asked = true;
+    await held;
+    await route.continue();
+  });
+  return {
+    letGo: () => letGo(),
+    async start() {
+      await page.getByRole("button", { name: "Restore this version" }).click();
+      await expect.poll(() => asked).toBe(true);
+    },
+  };
+}
+/** Writes on in the text that was brought back, and finds it all on the server and after a reload. */
+async function writesOn(page: Page) {
+  await expect(text(page)).toContainText("On a wet Sunday");
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  await text(page).focus();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(" Typed after it.");
+  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  await expect
+    .poll(async () => JSON.stringify(await stored(page)))
+    .toContain("clear it. Typed after it.");
+  expect(JSON.stringify(await stored(page))).toContain("On a wet Sunday");
+  await page.reload();
+  await expect(text(page)).toContainText("Typed after it.");
+  const unsent = (await versionsOf(page)).filter(({ reason }) => reason === "unsent");
+  expect(unsent).toHaveLength(1); // the one that was there from the start
+}
+const ways: [string, (page: Page) => Promise<unknown>][] = [
+  ["the link back", (page) => page.getByRole("link", { name: /^Back to/ }).click()],
+  ["the Back button", (page) => page.goBack()],
+  [
+    "the chapter list",
+    async (page) => {
+      await page.goBack();
+      await page.getByRole("link", { name: "Breaking ground" }).click();
+      await expect(text(page)).toHaveAttribute("contenteditable", "true");
+      await page
+        .getByRole("navigation", { name: "Chapters" })
+        .getByRole("link", { name: /A rented hall/ })
+        .click();
+    },
+  ],
+];
+for (const [way, go] of ways)
+  test(`gone back to the chapter by ${way} while it is restored: it waits for the text`, async ({
+    page,
+  }) => {
+    await page.goto(way === "the chapter list" ? "/outline" : "/write/3");
+    if (way === "the chapter list") {
+      await page.getByRole("button", { name: "More for A rented hall" }).click();
+      await page.getByRole("menuitem", { name: "Earlier versions" }).click();
+    } else {
+      await expect(text(page)).toHaveAttribute("contenteditable", "true");
+      await page.getByRole("link", { name: "Earlier versions" }).click();
+    }
+    await page.getByRole("link", { name: /Before the March review/ }).click();
+    const restore = await heldRestore(page);
+    await restore.start();
+    // First to the list of versions, and from there to where that was opened.
+    if (way !== "the link back") await page.goBack();
+    await go(page);
+    await expect(page).toHaveURL(/\/write\/3$/);
+    await page.waitForTimeout(1_000);
+    // The old text is not there to write in, as it is about to be replaced.
+    await expect(page.getByRole("textbox", { name: /^Text of/ })).toHaveCount(0);
+    restore.letGo();
+    await expect(
+      page.getByText(/has the text from .* again\. What was there before/),
+    ).toBeVisible();
+    await writesOn(page);
+  });
+
+test("opened in a second tab while it is restored: that one reads, and then goes on", async ({
+  page,
+}) => {
+  await page.goto("/write/3/versions?version=70");
+  const restore = await heldRestore(page);
+  await restore.start();
+  const tab = await page.context().newPage();
+  await tab.goto("/write/3");
+  await expect(tab.getByRole("button", { name: "Continue here" })).toBeVisible();
+  restore.letGo();
+  await expect(text(page)).toContainText("On a wet Sunday");
+  await tab.getByRole("button", { name: "Continue here" }).click();
+  await writesOn(tab);
+});
+
+test("left while it is restored: what came of it is said on the page that is there", async ({
+  page,
+}) => {
+  await page.goto("/write/3/versions?version=70");
+  const restore = await heldRestore(page);
+  await restore.start();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.locator("h1")).toBeFocused();
+  restore.letGo();
+  const said = page.getByText(/has the text from .* again\. What was there before/);
+  await expect(said).toBeVisible();
+  await expect(page.locator("h1")).toBeFocused();
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await axeViolations(page)).toEqual([]);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    if (folder !== "")
+      await page.screenshot({ path: `${folder}/versions-meanwhile-light-${width}.png` });
+  }
+  await page.getByRole("link", { name: "See the text from before" }).click();
+  await expect(page.locator(".words-removed", { hasText: "cold" })).toHaveCount(1);
+});
+
 test("a name is given and taken away, and the text now is kept with one", async ({ page }) => {
   await page.goto("/write/3/versions?version=89");
   await page.getByRole("button", { name: "More", exact: true }).click();
@@ -372,6 +490,47 @@ test("2,000 versions are listed soon, and most of them folded", async ({ page, s
   console.error(`2,000 versions: ${ms} ms with the page, ${size} bytes, ${rows} rows shown`);
   expect(rows).toBeLessThan(150);
   expect(ms).toBeLessThan(4_000);
+});
+
+test("after midnight the days have their new names, and the focus and the place stay", async ({
+  page,
+}) => {
+  const late = new Date();
+  late.setUTCHours(23, 59, 0, 0);
+  await page.clock.install({ time: late });
+  await page.goto("/write/3/versions?version=70");
+  await expect(page.getByRole("region", { name: /^Yesterday/ })).toBeVisible();
+  const row = page.getByRole("link", { name: /Before a restore/ });
+  await row.focus();
+  await page.evaluate(() => {
+    window.scrollTo(0, 200);
+  });
+  const place = await page.evaluate(() => window.scrollY);
+  const read = page.waitForResponse("**/api/pieces/3/versions");
+  await page.clock.fastForward(61_000);
+  await read;
+  await expect(page.getByRole("region", { name: /^Yesterday/ })).toContainText(
+    "Unsent words from Safari on iPad",
+  );
+  await expect(page.getByRole("region", { name: /^Today/ })).toHaveCount(0);
+  await expect(row).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(place);
+});
+
+test("a name of 120 letters without a space does not make a phone scroll sideways", async ({
+  page,
+  stack,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await writeVersions(stack.database, [
+    { id: 60, minutes: 5, reason: "named", name: "N".repeat(120) },
+  ]);
+  for (const more of ["", "?version=60", "?version=60&with=now", "?version=60&with=70"]) {
+    await page.goto(`/write/3/versions${more}`);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await overflow(page), more).toBeLessThanOrEqual(0);
+  }
 });
 
 const folder = process.env.SHOTS_DIR ?? "";

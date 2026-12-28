@@ -152,8 +152,8 @@ function BlockView({ block }: { block: Block }) {
           </LineWords>
         )
       )}
-      {notes.map((note) => (
-        <p key={note} className="diff-note">
+      {notes.map((note, index) => (
+        <p key={index} className="diff-note">
           {note}
         </p>
       ))}

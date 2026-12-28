@@ -24,8 +24,9 @@ import { kinds } from "../writing/kinds";
 import { NameDialog } from "../writing/NameDialog";
 import { useOutline } from "../writing/outline";
 import { may } from "../writing/places";
-import { isUnknown, NOT_SAVED, restore, settled } from "../writing/restore";
+import { notRestored, restore, settled, Unsure } from "../writing/restore";
 import type { RestoredNews } from "../writing/Restored";
+import { restores } from "../writing/restores";
 import { firstNew, numbered, titled } from "../writing/tree";
 import type { Doc, PieceText, Version, VersionText } from "../writing/types";
 import { WaitingWords } from "../writing/UnsentWords";
@@ -48,8 +49,6 @@ export function Versions() {
 interface Listed {
   versions: Version[];
   piece: PieceText;
-  /** When it was read. */
-  at: number;
 }
 
 /** What the address asks for, when it is there. */
@@ -71,6 +70,9 @@ function useVersions(id: number, version: number | null, other: number | "now" |
   const [shown, setShown] = useState<Shown | null>(null);
   const [failed, setFailed] = useState<{ key: string; code: string } | null>(null);
   const [round, setRound] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  /** The last time the list was asked for, or changed here. An older answer does not count. */
+  const turn = useRef(0);
   /** An earlier version never changes, so it is read once. */
   const [texts] = useState(() => new Map<number, VersionText>());
   const reading = useRef<{ piece: Promise<PieceText>; at: number } | null>(null);
@@ -81,12 +83,16 @@ function useVersions(id: number, version: number | null, other: number | "now" |
       reading.current = { piece: api.get<PieceText>(`/pieces/${id}`), at: Date.now() };
     return reading.current.piece;
   };
-  const reload = async () => {
+  const reload = async (): Promise<void> => {
+    const own = ++turn.current;
     const [versions, piece] = await Promise.all([
       api.get<Version[]>(`/pieces/${id}/versions`),
       readPiece(),
     ]);
-    setListed({ versions, piece, at: Date.now() });
+    if (own !== turn.current) return;
+    setNow(Date.now());
+    setListed({ versions, piece });
+    setFailed((old) => (old?.key === "list" ? null : old));
   };
   const readText = async (one: number) => {
     const known = texts.get(one) ?? (await api.get<VersionText>(`/versions/${one}`));
@@ -120,6 +126,28 @@ function useVersions(id: number, version: number | null, other: number | "now" |
   useEffect(() => {
     latest.current.reload().catch(onProblem("list"));
   }, [round, onProblem]);
+  // "Today" is another day after midnight, and there may be new versions when someone is back.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => {
+      const date = new Date();
+      const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+      clearTimeout(timer);
+      timer = setTimeout(look, midnight.getTime() - date.getTime() + 50);
+    };
+    const look = () => {
+      if (document.visibilityState === "hidden") return; // when it is shown again
+      setNow(Date.now());
+      latest.current.reload().catch(() => undefined); // what is there is still good
+      wait();
+    };
+    wait();
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, []);
   useEffect(() => {
     let isCurrent = true;
     latest.current.read().then(
@@ -144,7 +172,7 @@ function useVersions(id: number, version: number | null, other: number | "now" |
   }, [id, key, other, round, navigate, onProblem]);
 
   return {
-    listed,
+    ...{ listed, now },
     shown: shown?.key === key ? shown : null,
     /** Of the list, or of what the address asks for. */
     problem: failed !== null && ["list", key].includes(failed.key) ? failed : null,
@@ -155,6 +183,7 @@ function useVersions(id: number, version: number | null, other: number | "now" |
     },
     reload,
     renamed: (now: Version) => {
+      turn.current += 1;
       const old = texts.get(now.id);
       if (old !== undefined) texts.set(now.id, { ...old, ...now });
       setListed(
@@ -190,7 +219,7 @@ const inOrder = <T extends Version>(one: T, other: T): [T, T] =>
 const upperFirst = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 function PieceVersions({ id }: { id: number }) {
-  const { role } = useMe();
+  const { role, user_key } = useMe();
   const { signedOut } = useSession();
   const { change } = useOutline();
   const desks = useDesks();
@@ -199,7 +228,7 @@ function PieceVersions({ id }: { id: number }) {
   const chosen = idIn(params.get("version"));
   const asked = params.get("with");
   const other = chosen === null ? null : asked === "now" ? "now" : idIn(asked);
-  const { listed, shown, problem, again, reload, renamed } = useVersions(id, chosen, other);
+  const { listed, now, shown, problem, again, reload, renamed } = useVersions(id, chosen, other);
   const isWide = useMedia("(width >= 48rem)");
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
@@ -214,6 +243,10 @@ function PieceVersions({ id }: { id: number }) {
   }, []);
   // What was said was about another page.
   const page = `${chosen} ${other}`;
+  const latestPage = useRef(page);
+  useEffect(() => {
+    latestPage.current = page;
+  });
   const [saidOn, setSaidOn] = useState(page);
   const [hasMoved, setHasMoved] = useState(false);
   if (saidOn !== page) {
@@ -223,7 +256,6 @@ function PieceVersions({ id }: { id: number }) {
   }
 
   const versions = listed?.versions ?? [];
-  const now = listed?.at ?? 0;
   const byId = (which: number | null) => versions.find((one) => one.id === which) ?? null;
   const version = shown?.version ?? byId(chosen);
   const against =
@@ -274,43 +306,57 @@ function PieceVersions({ id }: { id: number }) {
     !isPresent &&
     shown.version.from_title === null &&
     shown.other?.is !== "version" &&
-    (compared === null || compared.comparison.blocks.some(({ is }) => is !== "same"));
+    (compared === null || compared.comparison.changes > 0 || compared.comparison.isOther);
 
   // --- what can be done
 
-  const lost = useRef(false);
+  /** The versions there were before a try whose answer was lost. */
+  const lost = useRef<ReadonlySet<number> | null>(null);
+  const isRestoring = useRef(false);
   const bringBack = async (take: boolean) => {
-    if (version === null || busy) return;
+    if (version === null || listed === null || isRestoring.current) return;
+    isRestoring.current = true;
+    const known = new Set(versions.map((one) => one.id));
+    // Whoever has gone to another page is told of it there, and is not taken away from it.
+    const isLeft = () => isGone.current || latestPage.current !== page;
+    const outcome = {
+      ...{ user: user_key, piece: id, title: numbered(listed.piece), from: version.created_at },
+      ...{ kept: null, error: null },
+    };
     setBusy(true);
     setSaid(null);
     try {
       let { kept } = await restore(desks, id, version.id, take);
-      if (kept === null && lost.current) {
+      if (kept === null && lost.current !== null) {
+        const before = lost.current;
         // The first try has done it after all, and only its answer was lost.
         const all = await api.get<Version[]>(`/pieces/${id}/versions`).catch(() => []);
-        const isNew = (one: Version) => byId(one.id) === null && one.reason === "restore";
+        const isNew = (one: Version) => !before.has(one.id) && one.reason === "restore";
         kept = all.find(isNew) ?? null;
       }
+      lost.current = null;
       const restored: RestoredNews = { from: version.created_at, kept };
-      if (!isGone.current) void navigate(`/write/${id}`, { state: { restored } });
+      if (!isLeft()) void navigate(`/write/${id}`, { state: { restored } });
+      else {
+        restores.tell({ ...outcome, kept });
+        if (!isGone.current) await reload().catch(() => undefined);
+      }
     } catch (cause) {
-      if (isGone.current) return;
       const code = codeOf(cause);
+      if (cause instanceof Unsure) lost.current ??= known;
       if (code === "not_signed_in" || code === "other_person") signedOut(true);
-      else if (code === "open_elsewhere" && !take) {
+      if (isLeft()) restores.tell({ ...outcome, error: notRestored(`“${outcome.title}”`, cause) });
+      else if (code === "not_signed_in" || code === "other_person") {
+        // The sign-in says it.
+      } else if (code === "open_elsewhere" && !take) {
         const piece = await api.get<PieceText>(`/pieces/${id}`).catch(() => null);
         setHolder(piece?.editing ?? null);
         setAsk({ is: "take" });
       } else {
-        const isLost = isUnknown(cause);
-        lost.current ||= isLost;
-        const words =
-          code === NOT_SAVED
-            ? "Your last words in this text are not saved yet, so nothing was restored. They are kept, and are sent as soon as the server can be reached. Then try again."
-            : `This version ${isLost ? "may not have been" : "was not"} restored. ${messageFor(code)}`;
-        setSaid({ error: words });
+        setSaid({ error: notRestored("This version", cause) });
       }
     }
+    isRestoring.current = false;
     if (!isGone.current) setBusy(false);
   };
   const setName = async (one: Version, name: string | null) => {
@@ -482,7 +528,7 @@ function PieceVersions({ id }: { id: number }) {
       <>
         <div className="version-head">
           {!isWide && <BackLink to={versionsPath(id)}>All earlier versions</BackLink>}
-          <Title late={!hasMoved}>
+          <Title late={!hasMoved} about={page}>
             {other === null
               ? upperFirst(when(version))
               : other === "now"
@@ -496,13 +542,14 @@ function PieceVersions({ id }: { id: number }) {
             <p>This is in the trash. Put it back from the outline to bring a version back.</p>
           )}
           {isPresent && <p>The text now is the same as this.</p>}
-          {compared !== null && <Summary {...compared} />}
+          {compared !== null && (
+            <Summary {...compared} isPart={compared.first.from_title !== null} />
+          )}
           {shown !== null &&
-            other !== "now" &&
             piece !== null &&
             shown.version.from_title === null &&
             shown.version.title !== piece.title && (
-              <p>{`The title was “${titled(shown.version.title)}” then. Restoring leaves the title as it is now.`}</p>
+              <p>{`The title was “${titled(shown.version.title)}” then.${canRestore ? " Restoring leaves the title as it is now." : ""}`}</p>
             )}
           {actions}
           <WaitingWords />
@@ -633,14 +680,16 @@ const About = ({ version }: { version: Version }) => (
   </div>
 );
 
-function Summary(props: { comparison: Comparison; last: Version | null }) {
-  const { comparison, last } = props;
-  const { added, removed, changes } = comparison;
+function Summary(props: { comparison: Comparison; last: Version | null; isPart: boolean }) {
+  const { comparison, last, isPart } = props;
+  const { added, removed, changes, isOther } = comparison;
+  if (isOther)
+    return <p>No words were added or removed. Something in the formatting is different.</p>;
   if (changes === 0)
     return (
       <p>
         {last === null
-          ? "Nothing changed. The text now is the same as this version."
+          ? `Nothing changed. ${isPart ? "All of this is in the text now" : "The text now is the same as this version"}.`
           : "Nothing changed. These two are the same."}
       </p>
     );
@@ -702,6 +751,7 @@ function Reading({ version }: { version: VersionText }) {
             onPlace={nothing}
             onMarks={nothing}
             onReady={nothing}
+            onNotesMissing={nothing}
           />
         ) : (
           <>

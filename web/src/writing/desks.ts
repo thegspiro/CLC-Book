@@ -98,6 +98,13 @@ export interface Desks {
   here: (id: number) => Desk | undefined;
   /** Saves what is left and lets go of it, unless it is shown again meanwhile. */
   close: (desk: Desk) => Promise<void>;
+  /**
+   * Opens it for `work`, which has another text put in its place on the server. All unsent words
+   * go into the text first, or it fails with NOT_SAVED and changes nothing. No screen gets the
+   * piece meanwhile: `here` does not tell of it, and `open` waits. Fails with `open_elsewhere` if
+   * it is open in another place and `take` is false, or if a screen of this window shows it.
+   */
+  replaceText: <T>(id: number, take: boolean, work: (token: string) => Promise<T>) => Promise<T>;
   /** Sends what windows that are gone have left, one piece after another. */
   run: () => void;
   /** The connection or the person is back. */
@@ -122,6 +129,9 @@ export interface Desks {
   stop: () => Promise<void>;
 }
 
+/** The last words could not be sent, so the text was not replaced. */
+export const NOT_SAVED = "words_not_saved";
+
 interface Env {
   user: string;
   device: string;
@@ -142,6 +152,9 @@ interface Env {
 const WAIT_FOR_CLAIM_MS = 3_000;
 /** And for the answer to letting go of it here. */
 const LEAVE_MS = 3_000;
+/** So long the last words may take before a text is replaced, and then the answer to that. */
+const LAST_WORDS_MS = 10_000;
+const REPLACE_MS = 45_000;
 const LOOK_AGAIN_MS = 60_000;
 const AGAIN_MS = 30_000;
 const ANSWER_MS = 120_000;
@@ -176,6 +189,8 @@ export function createDesks(env: Env): Desks {
   const desks = new Map<number, Open>();
   /** What is being done with the drafts of a piece, so that it is done once at a time. */
   const busy = new Map<number, Promise<unknown>>();
+  /** Whose text is being replaced, and whether a screen waits for it. */
+  const replacing = new Map<number, { isWanted: boolean }>();
   /** Of windows that are gone, by the draft's id. */
   const waiting = new Map<string, Waiting>();
   /** When those were typed that went in and were not told of, by their piece. */
@@ -199,6 +214,7 @@ export function createDesks(env: Env): Desks {
     const own = [...desks.values()].flatMap(({ desk }) => {
       const { is, kept } = desk.saver.state();
       if (desk.watcher !== null || is === "saved" || is === "refused") return [];
+      if (replacing.has(desk.piece.id)) return []; // it is told of when they cannot be sent
       return [
         { piece: desk.piece.id, title: desk.piece.title, at: clock.now(), held: false, kept },
       ];
@@ -236,12 +252,16 @@ export function createDesks(env: Env): Desks {
     tell();
   };
 
-  const inTime = async <T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+  const inTime = async <T>(
+    ask: (signal: AbortSignal) => Promise<T>,
+    ms = ANSWER_MS,
+    code = "offline",
+  ): Promise<T> => {
     const controller = new AbortController();
     let done = () => undefined as unknown;
     const late = new Promise<never>((_, reject) => {
-      done = clock.after(ANSWER_MS, () => {
-        reject(new ApiError(0, "offline"));
+      done = clock.after(ms, () => {
+        reject(new ApiError(0, code));
         controller.abort();
       });
     });
@@ -469,11 +489,15 @@ export function createDesks(env: Env): Desks {
     tell();
   };
 
-  const close = async (desk: Desk): Promise<void> => {
+  const close = (desk: Desk) => end(desk, false);
+  /** `replaces` tells who asks. While the text is replaced, nobody else lets go of the piece. */
+  const end = async (desk: Desk, replaces: boolean): Promise<void> => {
     const { saver, piece, token } = desk;
+    const letGo = () => (replaces ? leave(piece.id, token) : letGoOf(piece.id, token));
     const isSaved = await saver.flush();
     const here = desks.get(piece.id);
     if (desk.watcher !== null || here?.desk !== desk) return;
+    if (!replaces && replacing.has(piece.id)) return;
     if (!isSaved) {
       tell();
       const { is, code, ended, locked } = saver.state();
@@ -486,27 +510,74 @@ export function createDesks(env: Env): Desks {
       // Nothing more can be done for it here. The rest is ended like that of any other window.
       if (ended || !locked) offer(words, { key: own.draft, why: code ?? "" });
       await stopping;
-      await letGoOf(piece.id, token);
+      await letGo();
       run();
       return;
     }
     drop(desk);
     if (saver.state().is === "moved") return;
-    await letGoOf(piece.id, token);
+    await letGo();
+  };
+  const leave = (id: number, token: string) => {
+    const left = server.leave(id, token).catch(() => undefined);
+    return Promise.race([
+      left,
+      new Promise((done) =>
+        clock.after(LEAVE_MS, () => {
+          done(null);
+        }),
+      ),
+    ]);
   };
   /** Whoever comes back at once waits for it, or would find it open in this very window. */
-  const letGoOf = (id: number, token: string) =>
-    alone(id, () => {
-      const left = server.leave(id, token).catch(() => undefined);
-      return Promise.race([
-        left,
-        new Promise((done) =>
-          clock.after(LEAVE_MS, () => {
-            done(null);
-          }),
-        ),
-      ]);
+  const letGoOf = (id: number, token: string) => alone(id, () => leave(id, token));
+
+  const open = (id: number, take: boolean) => {
+    const own = replacing.get(id);
+    if (own !== undefined) own.isWanted = true;
+    return alone(id, () => {
+      // Words that could not be sent, so that the text was not replaced after all.
+      const left = own === undefined ? undefined : desks.get(id)?.desk;
+      if (left === undefined) return openNow(id, take);
+      void left.saver.flush();
+      return Promise.resolve({ desk: left, back: null });
     });
+  };
+
+  const replaceText = async <T>(
+    id: number,
+    take: boolean,
+    work: (token: string) => Promise<T>,
+  ): Promise<T> => {
+    if (replacing.has(id) || (desks.get(id)?.desk.watcher ?? null) !== null)
+      throw new ApiError(409, "open_elsewhere");
+    const own = { isWanted: false };
+    replacing.set(id, own);
+    const isSaved = ({ saver }: Desk) => inTime(() => saver.flush(), LAST_WORDS_MS, NOT_SAVED);
+    try {
+      return await alone(id, async () => {
+        const last = desks.get(id)?.desk;
+        if (last !== undefined) {
+          // Words that are refused for good become a version, or are offered.
+          if ((await isSaved(last)) || last.saver.state().is === "refused") await end(last, true);
+          if (desks.get(id)?.desk === last) throw new ApiError(0, NOT_SAVED);
+        }
+        const { desk } = await openNow(id, take);
+        if (!(await isSaved(desk))) throw new ApiError(0, NOT_SAVED);
+        try {
+          return await inTime(() => work(desk.token), REPLACE_MS);
+        } finally {
+          await end(desk, true); // it has the text from before
+        }
+      });
+    } finally {
+      replacing.delete(id);
+      const left = desks.get(id)?.desk;
+      // Or the screen that waits for it goes on with it.
+      if (left !== undefined && !own.isWanted) void close(left);
+      tell();
+    }
+  };
 
   const openNow = async (id: number, take: boolean) => {
     const { drafts: all, isAll } = await drafts.look(user);
@@ -604,9 +675,10 @@ export function createDesks(env: Env): Desks {
   const tried = new Set<number>();
 
   return {
-    open: (id, take) => alone(id, () => openNow(id, take)),
-    here: (id) => desks.get(id)?.desk,
+    open,
+    here: (id) => (replacing.has(id) ? undefined : desks.get(id)?.desk),
     close,
+    replaceText,
     run,
     retry() {
       for (const { desk } of desks.values()) desk.saver.retry();

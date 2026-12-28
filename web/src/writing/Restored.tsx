@@ -1,9 +1,12 @@
-/** Said on the writing page after an earlier version was brought back, with the way back. */
+/** Said after an earlier version was brought back, with the way back. */
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
 import { Float } from "../ui/Float";
+import { Notice } from "../ui/Notice";
+import { restores } from "./restores";
 import type { Version } from "./types";
 import { versionsPath, whenLabel, whyOf } from "./versions";
 
@@ -37,16 +40,56 @@ export function useRestored() {
   };
 }
 
+const keptWords = (where: "here" | "there", kept: Version | null, now: number) =>
+  kept === null
+    ? "It was the same already, so nothing was changed."
+    : `What was ${where} before is kept with the earlier versions as “${whyOf(kept)}”, ${whenLabel(kept.created_at, now)}.`;
+
+/** What came of restoring on a page that was left meanwhile, or null. */
+export function useRestoredMeanwhile() {
+  const { state } = useSession();
+  const all = useSyncExternalStore(restores.watch, restores.all);
+  const [now] = useState(() => Date.now());
+  const { pathname } = useLocation();
+  if (state.status !== "in") return null;
+  const theirs = all.filter(({ user }) => user === state.me.user_key);
+  if (theirs.length === 0) return null;
+  return theirs.map((one) => {
+    const { piece, title, from, kept, error } = one;
+    const close = () => {
+      restores.close(one);
+    };
+    return (
+      <Notice key={piece} tone={error === null ? "info" : "error"}>
+        <p role={error === null ? "status" : undefined}>
+          {error ??
+            `“${title}” has the text from ${whenLabel(from, now)} again. ${keptWords("there", kept, now)}`}
+        </p>
+        <div className="actions">
+          {kept !== null && (
+            <ButtonLink to={versionsPath(piece, kept.id, "now")}>
+              See the text from before
+            </ButtonLink>
+          )}
+          {pathname !== `/write/${piece}` && (
+            <ButtonLink to={`/write/${piece}`}>Open it</ButtonLink>
+          )}
+          <Button onClick={close}>Close</Button>
+        </div>
+      </Notice>
+    );
+  });
+}
+
 export function RestoredFloat(props: { piece: number; news: RestoredNews; onClose: () => void }) {
   const { piece, news, onClose } = props;
   const [now] = useState(() => Date.now());
   const { from, kept } = news;
-  const before =
-    kept === null
-      ? "It was the same already, so nothing was changed."
-      : `What was here before is kept with the earlier versions as “${whyOf(kept)}”, ${whenLabel(kept.created_at, now)}.`;
   return (
-    <Float error={null} news={`This is the text from ${whenLabel(from, now)}. ${before}`}>
+    <Float
+      error={null}
+      news={`This is the text from ${whenLabel(from, now)}. ${keptWords("here", kept, now)}`}
+    >
       <div className="actions">
         {kept !== null && (
           <ButtonLink to={versionsPath(piece, kept.id, "now")}>See the text from before</ButtonLink>

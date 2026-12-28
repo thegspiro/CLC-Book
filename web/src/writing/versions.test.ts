@@ -86,6 +86,18 @@ test("the hour that comes twice when the clocks go back is two hours, and they a
   ]);
 });
 
+test("an hour begins on the hour of the reader, also where that is a half hour elsewhere", () => {
+  process.env.TZ = "Asia/Kolkata"; // 5:30 before Greenwich
+  const versions = [
+    version("2026-12-22T09:20:00Z"), // 2:50 PM
+    version("2026-12-22T08:40:00Z"), // 2:10 PM
+    version("2026-12-22T08:20:00Z"), // 1:50 PM
+  ];
+  expect(list(versions)).toEqual([
+    ["Tuesday, December 22", "2:50 PM", "1 more between 2 PM and 3 PM", "1:50 PM"],
+  ]);
+});
+
 test("when it was, for a heading or a sentence", () => {
   expect(whenLabel("2026-12-28T19:05:00Z", now)).toBe("today, 2:05 PM");
   expect(whenLabel("2026-12-27T19:05:00Z", now)).toBe("yesterday, 2:05 PM");

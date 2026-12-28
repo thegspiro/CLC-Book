@@ -1,37 +1,30 @@
 /** Bringing an earlier version back, or naming the present text, with no word of it left behind. */
 
 import { api, ApiError } from "../api";
+import { messageFor } from "../messages";
 import { codeOf } from "../session";
-import type { Desks } from "./desks";
+import { NOT_SAVED, type Desks } from "./desks";
 import type { PieceText, Version } from "./types";
 
-/** The last words are still only in this window or on this device. */
-export const NOT_SAVED = "words_not_saved";
 /** So long the last words may take to be saved before it is given up. */
 const SAVE_MS = 10_000;
-
-const inTime = async <T>(work: Promise<T>): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new ApiError(0, NOT_SAVED));
-    }, SAVE_MS);
-  });
-  try {
-    return await Promise.race([work, late]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
 
 /** Waits until what was written here is on the server, in the text or as a version, or throws. */
 export async function settled(desks: Desks, id: number): Promise<void> {
   const open = desks.here(id);
   if (open === undefined) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   // It is not shown any more, and goes when its words are safe.
-  await inTime(desks.close(open));
+  await Promise.race([
+    desks.close(open),
+    new Promise((resolve) => (timer = setTimeout(resolve, SAVE_MS))),
+  ]);
+  clearTimeout(timer);
   if (desks.here(id) === open) throw new ApiError(0, NOT_SAVED);
 }
+
+/** The server was asked, and nobody can tell whether it did it. */
+export class Unsure extends ApiError {}
 
 export interface Restored {
   /** The text that was there before, or null if it was the same already. */
@@ -51,26 +44,31 @@ export async function restore(
   version_id: number,
   take: boolean,
 ): Promise<Restored> {
-  await settled(desks, id);
-  const { desk } = await desks.open(id, take);
-  // Or it would be closed as soon as it is saved.
-  desk.watcher = () => undefined;
+  let isAsked = false as boolean; // changed in a function, which the types do not see
   try {
-    if (!(await inTime(desk.saver.flush()))) throw new ApiError(0, NOT_SAVED);
-    const { token } = desk;
-    const found = await api.post<PieceText & Restored>(`/pieces/${id}/restore`, {
-      ...{ version_id, token },
+    return await desks.replaceText(id, take, async (token) => {
+      isAsked = true;
+      const { kept } = await api.post<PieceText & Restored>(`/pieces/${id}/restore`, {
+        ...{ version_id, token },
+      });
+      return { kept };
     });
-    return { kept: found.kept };
-  } finally {
-    desk.watcher = null;
-    // Waited for, so that it does not say that it is open in this very window.
-    await inTime(desks.close(desk)).catch(() => undefined);
+  } catch (cause) {
+    const code = codeOf(cause);
+    const status = cause instanceof ApiError ? cause.status : 500;
+    if (isAsked && (status === 0 || (status >= 500 && code !== "busy")))
+      throw new Unsure(status, code);
+    throw cause;
   }
 }
 
-/** Whether nobody can tell if it was done. */
-export const isUnknown = (cause: unknown) =>
-  cause instanceof ApiError &&
-  codeOf(cause) !== NOT_SAVED &&
-  (cause.status === 0 || (cause.status >= 500 && cause.code !== "busy"));
+/** `what` is the version, or the piece, as the beginning of a sentence. */
+export function notRestored(what: string, cause: unknown): string {
+  const code = codeOf(cause);
+  if (code === NOT_SAVED)
+    return "Your last words in this text are not saved yet, so nothing was restored. They are kept, and are sent as soon as the server can be reached. Then try again.";
+  const why = ["open_elsewhere", "moved_elsewhere"].includes(code)
+    ? "It is open in another place. Try again to take over from there."
+    : messageFor(code);
+  return `${what} ${cause instanceof Unsure ? "may not have been" : "was not"} restored. ${why}`;
+}

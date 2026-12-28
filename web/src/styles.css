@@ -2884,6 +2884,8 @@ a.chapter-title:hover {
 /* It has the left edge of the words below it. */
 .version-head {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 0.875rem;
   max-width: calc(32 * var(--text-size) + 3rem);
   margin: 0 auto;
@@ -3204,6 +3206,11 @@ a.chapter-title:hover {
   gap: 0.5rem;
   max-height: 60vh;
   overflow-y: auto;
+}
+
+.held-notices {
+  display: grid;
+  gap: 0.5rem;
 }
 
 .float .notice {

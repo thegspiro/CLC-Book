@@ -4,7 +4,7 @@ import { codeOf } from "../session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Field } from "../ui/Field";
-import { NOT_SAVED } from "./restore";
+import { NOT_SAVED } from "./desks";
 
 /** Asks for the name of a version. What was typed stays until it is kept. */
 export function NameDialog(props: {

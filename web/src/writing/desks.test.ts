@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "../api";
-import { createDesks, type Desk, type Desks } from "./desks";
+import { createDesks, NOT_SAVED, type Desk, type Desks } from "./desks";
 import { memoryDrafts, type Draft } from "./drafts";
 import type { Locks } from "./locks";
 import { ModelServer } from "./modelServer";
@@ -725,6 +725,132 @@ test("words that only this device has are gone only when they are discarded", as
 
 // --- anything at all, in any order
 
+describe("an earlier version is put back", () => {
+  /** As restore.ts does it, with an answer that comes after so long. */
+  const restore = (tab: Tab, words: string[], ms = 1_000, take = false) =>
+    tab.desks.replaceText(1, take, async (token) => {
+      await pass(0);
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return server.restore(1, 1, token, doc(...words));
+    });
+  /** As the writing screen does it: what this window still has, or else what the server has. */
+  const show = async (tab: Tab) => {
+    const here = tab.desks.here(1);
+    if (here === undefined) return tab.open(1);
+    here.watcher = () => undefined;
+    tab.desk = here;
+    void here.saver.flush();
+    return "open";
+  };
+  const code = (work: Promise<unknown>) =>
+    work.then(
+      () => "done",
+      (cause: unknown) => (cause as ApiError).code,
+    );
+
+  test("a screen that opens the piece meanwhile waits, and gets the text that was put back", async () => {
+    const tab = new Tab(browser);
+    const restoring = code(restore(tab, ["old"], 5_000));
+    await pass(1_000);
+    let isOpen = false;
+    const opening = show(tab).then((is) => {
+      isOpen = true;
+      return is;
+    });
+    await pass(3_000);
+    expect(isOpen).toBe(false);
+    expect(await done(restoring)).toBe("done");
+    expect(await done(opening)).toBe("open");
+    expect(tab.text()).toEqual(["old"]);
+    tab.type("new");
+    await pass(4_000);
+    expect(tab.state()).toMatchObject({ is: "saved" });
+    expect(textOf(1)).toEqual(["old", "new"]);
+    expect(tab.desks.here(1)).toBe(tab.desk);
+    expect(server.versions.map(({ text }) => wordsOf(text))).toEqual([["one"]]);
+  });
+
+  test("it waits too when the piece was being closed, or was opened a moment before", async () => {
+    const tab = new Tab(browser);
+    await done(tab.open(1));
+    tab.type("last");
+    browser.delay = () => 700;
+    void tab.leave();
+    const restoring = code(restore(tab, ["old"]));
+    const opening = show(tab);
+    expect(await done(restoring)).toBe("done");
+    expect(await done(opening)).toBe("open");
+    expect(tab.text()).toEqual(["old"]);
+    expect(server.versions.map(({ text }) => wordsOf(text))).toEqual([["one", "last"]]);
+  });
+
+  test("words that cannot be sent stop it, and whoever waits for the piece gets them back", async () => {
+    const tab = new Tab(browser);
+    await done(tab.open(1));
+    browser.online = false;
+    tab.type("last");
+    void tab.leave();
+    await pass(1_000);
+    const restoring = code(restore(tab, ["old"]));
+    const opening = show(tab);
+    expect(await done(restoring)).toBe(NOT_SAVED);
+    expect(await done(opening)).toBe("open");
+    expect(tab.text()).toEqual(["one", "last"]);
+    browser.online = true;
+    tab.desks.retry();
+    tab.type("more");
+    await pass(5_000);
+    expect(textOf(1)).toEqual(["one", "last", "more"]);
+    expect(tab.desks.here(1)).toBe(tab.desk);
+    expect(server.versions).toEqual([]);
+  });
+
+  test("and with nobody waiting they are sent later, and the piece is let go of", async () => {
+    const tab = new Tab(browser);
+    await done(tab.open(1));
+    browser.online = false;
+    tab.type("last");
+    void tab.leave();
+    await pass(1_000);
+    expect(await done(code(restore(tab, ["old"])))).toBe(NOT_SAVED);
+    expect(tab.desks.news().waiting).toMatchObject([{ piece: 1 }]);
+    browser.online = true;
+    tab.desks.retry();
+    await pass(5_000);
+    expect(textOf(1)).toEqual(["one", "last"]);
+    expect(tab.desks.here(1)).toBeUndefined();
+    expect(server.rows.get(1)?.token).toBeNull();
+  });
+
+  test("unsent words of an earlier window are in the version that is kept", async () => {
+    await unsentWords("a");
+    const tab = new Tab(browser);
+    expect(await done(code(restore(tab, ["old"])))).toBe("done");
+    expect(server.versions.map(({ text }) => wordsOf(text))).toEqual([["one", "a"]]);
+    expect(browser.drafts.all.size).toBe(0);
+    expect(server.rows.get(1)?.token).toBeNull();
+  });
+
+  test("it does not touch a piece that a screen shows, and lets go when it fails", async () => {
+    const tab = new Tab(browser);
+    await done(tab.open(1));
+    expect(await done(code(restore(tab, ["old"])))).toBe("open_elsewhere");
+    expect(tab.desks.here(1)).toBe(tab.desk);
+    await done(tab.leave());
+    const failing = tab.desks.replaceText(1, false, () =>
+      Promise.reject(new ApiError(0, "offline")),
+    );
+    expect(await done(code(failing))).toBe("offline");
+    expect(await done(tab.open(1))).toBe("open");
+    // An answer that never comes does not keep the piece closed.
+    await done(tab.leave());
+    const restoring = code(tab.desks.replaceText(1, false, never));
+    const opening = tab.open(1);
+    expect(await done(restoring)).toBe("offline");
+    expect(await done(opening)).toBe("open");
+  });
+});
+
 function randomFrom(seed: number) {
   let state = seed;
   return () => {
@@ -904,6 +1030,33 @@ async function anything(seed: number, steps: number): Promise<void> {
         if (from === undefined || into === undefined) return;
         server.combine(1, from.id, into.id, (a, b) => doc(...wordsOf(a), ...wordsOf(b)));
         server.add(++last, doc());
+      },
+    ],
+    [
+      5,
+      "an earlier version",
+      async () => {
+        const [tab] = living();
+        if (tab === undefined) return;
+        const { id } = one(pieces());
+        void tab.leave();
+        const word = `v${++words}`;
+        tab.desks
+          .replaceText(id, random() < 0.4, async (token) => {
+            await new Promise((resolve) => setTimeout(resolve, below(9_000)));
+            // The answer may be lost.
+            server.restore(1, id, token, doc(word));
+            if (random() < trouble) throw new ApiError(0, "offline");
+          })
+          .catch(() => undefined);
+        await pass(below(2_000));
+        const here = tab.desks.here(id);
+        if (here === undefined) void tab.open(id);
+        else {
+          here.watcher = () => undefined;
+          tab.desk = here;
+        }
+        await pass(below(2_000));
       },
     ],
     [
