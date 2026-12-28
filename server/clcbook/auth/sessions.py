@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from clcbook.auth.tokens import changed_rows, hash_token, log, new_token, refuse, sweep
+from clcbook.auth.tokens import hash_token, new_token
+from clcbook.auth.transactions import changed_rows, log, refuse, sweep
 from clcbook.models import LoginSession, User
 
 SESSION_LIFE = timedelta(days=30)
@@ -19,8 +20,8 @@ def start_session(
     """The token for the cookie. The caller has already established who the user is."""
     user_id = user.id
     if user.disabled_at is not None:
-        refuse(db, "session_refused", "account_disabled", user_id, ip)
-    sweep(db, LoginSession.token_hash, LoginSession.expires_at, now)
+        refuse(db, "session_refused", "account_disabled", user_id, ip, now)
+    sweep(db, LoginSession.token_hash, LoginSession.expires_at <= now)
     token, digest = new_token()
     db.add(
         LoginSession(
@@ -54,7 +55,11 @@ def find_session(db: Session, token: str, now: datetime) -> User | None:
         changed_rows(
             db,
             update(LoginSession)
-            .where(LoginSession.token_hash == digest)
+            # Checked again here: a later request may have noted its use since the read.
+            .where(
+                LoginSession.token_hash == digest,
+                LoginSession.last_seen_at <= now - TOUCH_AFTER,
+            )
             .values(last_seen_at=now, expires_at=now + SESSION_LIFE),
         )
         db.commit()

@@ -38,7 +38,8 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from clcbook.auth.tokens import changed_rows, log, refuse, sweep, take_setup_link
+from clcbook.auth.tokens import end_all_sessions, take_setup_link
+from clcbook.auth.transactions import changed_rows, log, refuse, sweep
 from clcbook.config import Settings
 from clcbook.models import Challenge, Passkey, Purpose, User
 
@@ -57,21 +58,21 @@ class Ceremony:
     options: dict[str, Any]  # for navigator.credentials, with bytes in base64url
 
 
-def clean_label(label: str) -> str:
-    """The label as it will be stored. Raises ValueError if it will not do."""
+def clean_label(label: str, max_length: int = MAX_LABEL) -> str:
+    """The label, or other short name, as it will be stored. ValueError if it will not do."""
     label = label.strip()
     # Cs is half a character, which the database cannot take.
-    if not 1 <= len(label) <= MAX_LABEL or any(
+    if not 1 <= len(label) <= max_length or any(
         unicodedata.category(c) in ("Cc", "Cs") for c in label
     ):
-        raise ValueError(f"a label needs 1 to {MAX_LABEL} characters and no control characters")
+        raise ValueError(f"a label needs 1 to {max_length} characters and no control characters")
     return label
 
 
 def _new_challenge(
     db: Session, purpose: Purpose, user_id: int | None, now: datetime
 ) -> tuple[str, bytes]:
-    sweep(db, Challenge.id, Challenge.expires_at, now)
+    sweep(db, Challenge.id, Challenge.expires_at <= now)
     row_id, challenge = os.urandom(32), os.urandom(32)
     db.add(
         Challenge(
@@ -114,7 +115,7 @@ def begin_registration(
 ) -> Ceremony:
     user_id, handle, name = user.id, user.handle, user.display_name
     if user.disabled_at is not None:
-        refuse(db, "passkey_refused", "account_disabled", user_id, ip)
+        refuse(db, "passkey_refused", "account_disabled", user_id, ip, now)
     existing = db.execute(
         select(Passkey.credential_id, Passkey.transports).where(Passkey.user_id == user_id)
     ).all()
@@ -155,15 +156,16 @@ def finish_registration(
 ) -> Passkey:
     """Saves the new passkey.
 
-    With `setup_token`, the link is used up in the same commit that saves the passkey: neither
-    happens without the other, and of two attempts with one link only one succeeds. Raises
+    With `setup_token`, the link is used up and the user's sessions are ended in the same commit
+    that saves the passkey: none happens without the others, and of two attempts with one link
+    only one succeeds. Raises
     ValueError for a label that will not do, before anything is used up.
     """
     label = clean_label(label)
     user_id = user.id
 
     def no(code: str) -> NoReturn:
-        refuse(db, "passkey_refused", code, user_id, ip)
+        refuse(db, "passkey_refused", code, user_id, ip, now)
 
     if user.disabled_at is not None:
         no("account_disabled")
@@ -213,6 +215,10 @@ def finish_registration(
     if duplicate:
         # Outside the except block: MySQL's message quotes the credential id.
         no("passkey_exists")
+    if setup_token is not None:
+        # A setup link is how a lost device is replaced, so whatever it signed in is ended.
+        end_all_sessions(db, user_id)
+        log(db, "setup_link_used", user_id, ip)
     log(db, "passkey_added", user_id, ip, {"passkey_id": str(passkey.id)})
     db.commit()
     return passkey
@@ -262,7 +268,7 @@ def finish_sign_in(
     ip: str | None = None,
 ) -> User:
     def no(code: str, user_id: int | None = None, reason: str | None = None) -> NoReturn:
-        refuse(db, "sign_in_refused", code, user_id, ip, reason=reason)
+        refuse(db, "sign_in_refused", code, user_id, ip, now, reason=reason)
 
     challenge = _consume_challenge(db, challenge_id, Purpose.SIGN_IN, None, now)
     if challenge is None:
@@ -297,7 +303,7 @@ def finish_sign_in(
         .values(sign_count=new_count, last_used_at=now),
     )
     if saved != 1:
-        no("not_verified", user_id)
+        no("not_verified", user_id, "sign_count_changed")
     log(db, "sign_in", user_id, ip, {"passkey_id": str(passkey_id)})
     db.commit()
     return user

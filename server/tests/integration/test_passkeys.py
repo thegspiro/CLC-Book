@@ -17,6 +17,7 @@ from clcbook.auth.passkeys import (
     finish_registration,
     finish_sign_in,
 )
+from clcbook.auth.sessions import find_session, start_session
 from clcbook.auth.tokens import AuthError, create_setup_link, find_setup_link, use_setup_link
 from clcbook.config import Settings
 from clcbook.models import AuditEntry, Challenge, Passkey, User
@@ -329,6 +330,7 @@ def test_setup_link_is_used_with_the_passkey(
     attempt(SoftPasskey(settings.rp_id, settings.public_origin))
     db.rollback()  # it is already committed
     assert len(passkeys(db)) == 1
+    assert [a for a, _ in actions(db)][-2:] == ["setup_link_used", "passkey_added"]
     refused("bad_setup_link", lambda: use_setup_link(db, token, NOW))
 
 
@@ -453,13 +455,77 @@ def test_audit_log_and_errors_hold_no_secrets(
     entries = db.scalars(select(AuditEntry).order_by(AuditEntry.id)).all()
     assert [(e.action, e.ip) for e in entries] == [
         ("setup_link_created", None),
+        ("setup_link_used", "203.0.113.9"),
         ("passkey_added", "203.0.113.9"),
         ("sign_in", "2001:db8::1"),
         ("setup_link_refused", None),
         ("passkey_refused", None),
     ]
-    assert all(e.user_id == admin.id for e in entries[:3])
+    assert all(e.user_id == admin.id for e in entries[:4])
     written = str([row for row in db.execute(text("SELECT * FROM audit_log"))])
     written += caplog.text + "".join(errors)
     for secret in (token, c.challenge_id, c.options["challenge"], answer["id"]):
         assert secret not in written
+
+
+def test_a_credential_without_a_user_handle_signs_in(signed_up: SignedUp) -> None:
+    signed_up.passkey.send_user_handle = False
+    assert signed_up.sign_in().id == signed_up.user.id
+
+
+def test_counter_moved_by_another_sign_in_at_once(
+    engine: Engine, root_engine: Engine, signed_up: SignedUp
+) -> None:
+    s = signed_up
+    s.passkey.counter = 5
+
+    def attempt() -> Callable[[Session], None]:
+        c = begin_sign_in(s.db, s.settings, NOW)
+        answer = s.passkey.get(c.options)
+
+        def run(session: Session) -> None:
+            finish_sign_in(session, c.challenge_id, answer, s.settings, NOW)
+
+        return run
+
+    attempts: list[Callable[[Session], object]] = [attempt(), attempt()]
+    ends = race(engine, root_engine, "SELECT * FROM passkeys FOR UPDATE", attempts)
+    assert ends == ["not_verified", "ok"]
+    assert ("sign_in_refused", "sign_count_changed") in actions(s.db)
+
+
+def test_a_setup_link_passkey_ends_the_users_sessions(
+    db: Session, admin: User, settings: Settings, soft_passkey: SoftPasskey
+) -> None:
+    other = make_user()
+    db.add(other)
+    db.commit()
+    mine = start_session(db, admin, "old device", NOW)
+    theirs = start_session(db, other, "theirs", NOW)
+
+    register(db, admin, settings, soft_passkey)  # added while signed in
+    assert find_session(db, mine, NOW) is not None
+
+    token = create_setup_link(db, admin, NOW)
+
+    def attempt(passkey: SoftPasskey) -> None:
+        c = begin_registration(db, admin, settings, NOW)
+        finish_registration(
+            db,
+            admin,
+            c.challenge_id,
+            passkey.create(c.options),
+            "New",
+            settings,
+            NOW,
+            setup_token=token,
+        )
+
+    soft_passkey.reuse_credential = True
+    refused("passkey_exists", lambda: attempt(soft_passkey))
+    assert find_session(db, mine, NOW) is not None  # nothing was saved, so nothing ends
+
+    attempt(SoftPasskey(settings.rp_id, settings.public_origin))
+    db.rollback()  # it is already committed
+    assert find_session(db, mine, NOW) is None
+    assert find_session(db, theirs, NOW) is not None

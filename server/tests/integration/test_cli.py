@@ -8,12 +8,14 @@ import tomllib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
-from sqlalchemy import Engine, func, select, text
+from sqlalchemy import Engine, event, func, select, text
 from sqlalchemy.orm import Session
 
-from clcbook.auth.tokens import use_setup_link
+from clcbook.auth.tokens import AuthError, use_setup_link
+from clcbook.cli import main
 from clcbook.config import Settings
 from clcbook.models import Role, User
 from tests.integration.conftest import PASSWORD
@@ -67,8 +69,9 @@ def test_setup_link_command_never_makes_a_second_admin(run_cli: Run, db: Session
     assert first.stderr == ""
     assert "ignored" in second.stderr
     now = datetime.now(UTC)
-    for output in (first.stdout, second.stdout):
-        assert use_setup_link(db, token_in(output), now).display_name == "Test Admin"
+    with pytest.raises(AuthError):  # the second link voided the first
+        use_setup_link(db, token_in(first.stdout), now)
+    assert use_setup_link(db, token_in(second.stdout), now).display_name == "Test Admin"
 
 
 def test_two_runs_at_once_make_one_admin(db: Session, engine: Engine) -> None:
@@ -132,3 +135,31 @@ def test_disabled_admin_gets_no_link(run_cli: Run, db: Session) -> None:
 def test_command_is_installed_under_its_name() -> None:
     project = tomllib.loads((SERVER / "pyproject.toml").read_text())["project"]
     assert project["scripts"] == {"clcbook": "clcbook.cli:main"}
+
+
+def test_longest_name_is_accepted(run_cli: Run, db: Session) -> None:
+    assert run_cli("setup-link", "--name", f" {'é' * 120} ").returncode == 0
+    assert db.scalars(select(User.display_name)).one() == "é" * 120
+
+
+def test_failure_to_release_the_lock_after_the_link_is_printed(
+    db: Session, root_engine: Engine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    killed = []
+
+    def kill(connection: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        if "RELEASE_LOCK" in statement:
+            thread = connection.connection.dbapi_connection.thread_id()
+            with root_engine.connect() as root:
+                root.execute(text(f"KILL {int(thread)}"))
+            killed.append(thread)
+
+    event.listen(Engine, "before_cursor_execute", kill)
+    try:
+        main(["setup-link", "--name", "A"])  # would raise SystemExit on failure
+    finally:
+        event.remove(Engine, "before_cursor_execute", kill)
+    assert killed
+    out, err = capsys.readouterr()
+    assert err == ""
+    assert use_setup_link(db, token_in(out), datetime.now(UTC)).display_name == "A"

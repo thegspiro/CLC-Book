@@ -9,6 +9,7 @@ from sqlalchemy import (
     BigInteger,
     Enum,
     ForeignKey,
+    Index,
     LargeBinary,
     MetaData,
     String,
@@ -149,15 +150,18 @@ class SetupLink(Base):
 
 
 class AuditEntry(Base):
-    """Kept when its user is deleted, with user_id set to null."""
+    """Kept when its user is deleted, with user_id set to null.
+
+    Refusals that name no user are removed after 90 days; the index is for finding them.
+    """
 
     __tablename__ = "audit_log"
-    __table_args__ = _TABLE
+    __table_args__ = (Index("ix_audit_log_user_id_at", "user_id", "at"), _TABLE)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     at: Mapped[datetime]
     user_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("users.id", ondelete="SET NULL"), index=True
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
     action: Mapped[str] = mapped_column(String(64))
     ip: Mapped[str | None] = mapped_column(String(45))

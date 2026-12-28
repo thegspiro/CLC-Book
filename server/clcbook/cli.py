@@ -3,8 +3,8 @@
 import argparse
 import os
 import sys
-import unicodedata
 from collections.abc import Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 
 from pydantic import ValidationError
@@ -12,7 +12,9 @@ from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import OperationalError, ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from clcbook.auth.tokens import create_setup_link, log
+from clcbook.auth.passkeys import clean_label
+from clcbook.auth.tokens import create_setup_link
+from clcbook.auth.transactions import log
 from clcbook.config import Settings
 from clcbook.db import make_engine
 from clcbook.models import Role, User
@@ -20,6 +22,7 @@ from clcbook.models import Role, User
 # Held while looking for the admin and creating one, so that two runs cannot both create.
 LOCK_NAME = "clcbook_setup_link"
 LOCK_WAIT_SECONDS = 30
+MAX_NAME = 120  # the column's
 _NO_SUCH_TABLE = 1146
 
 
@@ -28,10 +31,12 @@ class CommandError(Exception):
 
 
 def _name(value: str) -> str:
-    name = value.strip()
-    if not 1 <= len(name) <= 120 or any(unicodedata.category(c) in ("Cc", "Cs") for c in name):
-        raise CommandError("The name needs 1 to 120 characters and no control characters.")
-    return name
+    try:
+        return clean_label(value, MAX_NAME)
+    except ValueError:
+        raise CommandError(
+            f"The name needs 1 to {MAX_NAME} characters and no control characters."
+        ) from None
 
 
 def _setup_link(db: Session, name: str, settings: Settings) -> None:
@@ -71,7 +76,10 @@ def _locked(engine: Engine, name: str, settings: Settings) -> None:
             with Session(engine) as db:
                 _setup_link(db, name, settings)
         finally:
-            lock.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": LOCK_NAME})
+            # A failure here must not undo the report of what was done, or hide an error.
+            # The lock goes with its connection, which ends with this command.
+            with suppress(SQLAlchemyError):
+                lock.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": LOCK_NAME})
 
 
 def _run(name: str) -> None:

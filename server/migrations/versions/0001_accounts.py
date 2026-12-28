@@ -27,14 +27,14 @@ TABLES = (
     "audit_log",
 )
 INDEXES = (
-    ("passkeys", "user_id"),
-    ("challenges", "user_id"),
-    ("challenges", "expires_at"),
-    ("login_sessions", "user_id"),
-    ("login_sessions", "expires_at"),
-    ("setup_links", "user_id"),
-    ("setup_links", "expires_at"),
-    ("audit_log", "user_id"),
+    ("passkeys", ("user_id",)),
+    ("challenges", ("user_id",)),
+    ("challenges", ("expires_at",)),
+    ("login_sessions", ("user_id",)),
+    ("login_sessions", ("expires_at",)),
+    ("setup_links", ("user_id",)),
+    ("setup_links", ("expires_at",)),
+    ("audit_log", ("user_id", "at")),
 )
 
 
@@ -165,10 +165,10 @@ def upgrade() -> None:
                 mysql_collate="utf8mb4_0900_ai_ci",
             )
     inspector = sa.inspect(op.get_bind())  # a new one: it caches what it has seen
-    for table, column in INDEXES:
-        name = f"ix_{table}_{column}"
+    for table, columns in INDEXES:
+        name = f"ix_{table}_{'_'.join(columns)}"
         if name not in {index["name"] for index in inspector.get_indexes(table)}:
-            op.create_index(name, table, [column])
+            op.create_index(name, table, list(columns))
 
 
 def downgrade() -> None:

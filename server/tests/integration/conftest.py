@@ -185,6 +185,22 @@ def actions(db: Session) -> list[tuple[str, str | None]]:
     return [(e.action, (e.detail or {}).get("reason")) for e in entries]
 
 
+def wait_for_lock_waits(root_engine: Engine, count: int) -> None:
+    """Returns once this many transactions are waiting for a lock."""
+    deadline = time.monotonic() + 20
+    waiting = 0
+    while waiting < count and time.monotonic() < deadline:
+        time.sleep(0.05)
+        with root_engine.connect() as watcher:
+            waiting = watcher.scalar(
+                text(
+                    "SELECT COUNT(DISTINCT REQUESTING_ENGINE_TRANSACTION_ID) "
+                    "FROM performance_schema.data_lock_waits"
+                )
+            )
+    assert waiting >= count, "the attempts never met"
+
+
 def race(
     engine: Engine, root_engine: Engine, lock: str, attempts: list[Callable[[Session], object]]
 ) -> list[str]:
@@ -207,17 +223,6 @@ def race(
         with engine.connect() as holder:
             assert holder.execute(text(lock)).all()
             futures = [pool.submit(run, attempt) for attempt in attempts]
-            deadline = time.monotonic() + 20
-            waiting = 0
-            while waiting < len(attempts) and time.monotonic() < deadline:
-                time.sleep(0.05)
-                with root_engine.connect() as watcher:
-                    waiting = watcher.scalar(
-                        text(
-                            "SELECT COUNT(DISTINCT REQUESTING_ENGINE_TRANSACTION_ID) "
-                            "FROM performance_schema.data_lock_waits"
-                        )
-                    )
+            wait_for_lock_waits(root_engine, len(attempts))
             holder.rollback()
-        assert waiting == len(attempts), "the attempts never met"
         return sorted(f.result(timeout=30) for f in futures)

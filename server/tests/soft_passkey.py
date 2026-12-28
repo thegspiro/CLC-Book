@@ -34,6 +34,7 @@ class SoftPasskey:
         self.counter = 0  # what it reports; 0 means it keeps no counter
         self.reuse_credential = False  # register the last credential again, ignoring exclusions
         self.user_handle: bytes | None = None  # reported instead of the registered one
+        self.send_user_handle = True  # some authenticators leave it out
         self._credentials: list[_Credential] = []
 
     def create(self, options: dict[str, Any]) -> dict[str, Any]:
@@ -68,7 +69,7 @@ class SoftPasskey:
         client_data = self._client_data("webauthn.get", options)
         data = self._authenticator_data(0, b"")
         signed = data + hashlib.sha256(base64url_to_bytes(client_data)).digest()
-        return self._answer(
+        answer = self._answer(
             credential,
             {
                 "clientDataJSON": client_data,
@@ -79,6 +80,9 @@ class SoftPasskey:
                 "userHandle": bytes_to_base64url(self.user_handle or credential.user_handle),
             },
         )
+        if not self.send_user_handle:
+            del answer["response"]["userHandle"]
+        return answer
 
     def _new(self, user_handle: bytes) -> _Credential:
         credential = _Credential(

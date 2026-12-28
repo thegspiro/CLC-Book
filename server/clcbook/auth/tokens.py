@@ -1,98 +1,30 @@
 """Secrets that are handed out once and stored only as hashes: setup links and recovery codes.
 
 Every function here and in the other modules of this package that writes, commits before it
-returns (take_setup_link alone leaves that to its caller). A request's own commit then has
-nothing left to do, and what was used up stays used up whatever the request does next.
-Times come from the caller and must carry a time zone.
+returns (take_setup_link and end_all_sessions leave that to their caller). A request's own
+commit then has nothing left to do, and what was used up stays used up whatever the request
+does next. Times come from the caller and must carry a time zone.
 """
 
 import hashlib
 import secrets
 from datetime import datetime, timedelta
-from typing import Any, NoReturn
+from typing import Any
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.mysql import insert
-from sqlalchemy.engine import CursorResult
-from sqlalchemy.orm import InstrumentedAttribute, Session
-from sqlalchemy.sql.dml import Delete, Update
+from sqlalchemy.orm import Session
 
-from clcbook.audit import record
-from clcbook.models import RecoveryCode, SetupLink, User
+from clcbook.auth.transactions import AuthError as AuthError  # part of this module's interface
+from clcbook.auth.transactions import changed_rows, log, refuse, sweep
+from clcbook.models import LoginSession, RecoveryCode, SetupLink, User
 
 SETUP_LINK_LIFE = timedelta(hours=1)
-# Expired rows removed at a time, so that one request never has a large backlog to clear.
-SWEEP_LIMIT = 100
 # Crockford base32: no I, L, O, or U.
 _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 _LOOK_ALIKES = str.maketrans("OIL", "011")
 _CODE_LENGTH = 26  # 130 bits
 _GROUPS = (slice(0, 5), slice(5, 10), slice(10, 15), slice(15, 20), slice(20, _CODE_LENGTH))
-
-
-class AuthError(Exception):
-    """A refusal. The code says why, and is all it says."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
-
-
-def refuse(
-    db: Session,
-    action: str,
-    code: str,
-    user_id: int | None,
-    ip: str | None,
-    *,
-    reason: str | None = None,
-) -> NoReturn:
-    """Logs a refusal and raises it. `reason` tells the log more than the caller is told.
-
-    Whatever is still uncommitted is dropped first, so a refused attempt leaves nothing
-    behind but its log entry. Anything that must stay used up was committed before this.
-    """
-    db.rollback()
-    log(db, action, user_id, ip, {"reason": reason or code})
-    db.commit()
-    raise AuthError(code)
-
-
-def log(
-    db: Session,
-    action: str,
-    user_id: int | None,
-    ip: str | None,
-    detail: dict[str, str] | None = None,
-) -> None:
-    # The address comes from a header; cut it rather than fail on a long one.
-    record(db, action, user_id, ip[:45] if ip else None, detail)
-
-
-def changed_rows(db: Session, statement: Update | Delete) -> int:
-    """Runs a conditional write and says how many rows met the condition."""
-    result: CursorResult[Any] = db.execute(  # type: ignore[assignment]
-        statement, execution_options={"synchronize_session": False}
-    )
-    return result.rowcount
-
-
-def sweep(
-    db: Session,
-    key: InstrumentedAttribute[bytes],
-    expires_at: InstrumentedAttribute[datetime],
-    now: datetime,
-) -> None:
-    """Deletes some expired rows and commits.
-
-    One row at a time by primary key, found by a read that locks nothing. A range delete would
-    also lock live neighbours, in the opposite order to a request using one, and MySQL then
-    ends one of the two with a deadlock.
-    """
-    expired = db.scalars(select(key).where(expires_at <= now).limit(SWEEP_LIMIT)).all()
-    for value in sorted(expired):
-        changed_rows(db, delete(key.class_).where(key == value, expires_at <= now))
-    db.commit()
 
 
 def hash_token(text: str) -> bytes:
@@ -106,8 +38,16 @@ def new_token() -> tuple[str, bytes]:
 
 
 def create_setup_link(db: Session, user: User, now: datetime, *, ip: str | None = None) -> str:
+    """A new link for this user. Their earlier unused links stop working."""
     user_id = user.id
-    sweep(db, SetupLink.token_hash, SetupLink.expires_at, now)
+    if user.disabled_at is not None:
+        refuse(db, "setup_link_refused", "account_disabled", user_id, ip, now)
+    sweep(db, SetupLink.token_hash, SetupLink.expires_at <= now)
+    unused = (SetupLink.user_id == user_id, SetupLink.used_at.is_(None))
+    # By primary key, for the reason given in sweep(). A link being used at this moment is
+    # waited for, and then kept.
+    for old in sorted(db.scalars(select(SetupLink.token_hash).where(*unused)).all()):
+        changed_rows(db, delete(SetupLink).where(SetupLink.token_hash == old, *unused))
     token, digest = new_token()
     db.add(
         SetupLink(
@@ -131,9 +71,9 @@ def find_setup_link(db: Session, token: str, now: datetime, *, ip: str | None = 
         .where(*_usable(hash_token(token), now))
     )
     if user is None:
-        refuse(db, "setup_link_refused", "bad_setup_link", None, ip)
+        refuse(db, "setup_link_refused", "bad_setup_link", None, ip, now)
     if user.disabled_at is not None:
-        refuse(db, "setup_link_refused", "account_disabled", user.id, ip)
+        refuse(db, "setup_link_refused", "account_disabled", user.id, ip, now)
     return user
 
 
@@ -146,14 +86,14 @@ def take_setup_link(db: Session, token: str, now: datetime, *, ip: str | None = 
     digest = hash_token(token)
     used = changed_rows(db, update(SetupLink).where(*_usable(digest, now)).values(used_at=now))
     if used != 1:
-        refuse(db, "setup_link_refused", "bad_setup_link", None, ip)
+        refuse(db, "setup_link_refused", "bad_setup_link", None, ip, now)
     user = db.scalars(
         select(User)
         .join(SetupLink, SetupLink.user_id == User.id)
         .where(SetupLink.token_hash == digest)
     ).one()
     if user.disabled_at is not None:
-        refuse(db, "setup_link_refused", "account_disabled", user.id, ip)
+        refuse(db, "setup_link_refused", "account_disabled", user.id, ip, now)
     return user
 
 
@@ -171,9 +111,17 @@ def _typed_code(text: str) -> str | None:
     return code if len(code) == _CODE_LENGTH and set(code) <= set(_ALPHABET) else None
 
 
+def end_all_sessions(db: Session, user_id: int) -> None:
+    """In the caller's transaction, which must commit."""
+    # One statement, so that it also reaches a session committed since this transaction began.
+    changed_rows(db, delete(LoginSession).where(LoginSession.user_id == user_id))
+
+
 def issue_recovery_code(db: Session, user: User, now: datetime, *, ip: str | None = None) -> str:
     """A new code, replacing any earlier one. It works at once; see needs_recovery_code."""
     user_id = user.id
+    if user.disabled_at is not None:
+        refuse(db, "recovery_refused", "account_disabled", user_id, ip, now)
     code = "".join(secrets.choice(_ALPHABET) for _ in range(_CODE_LENGTH))
     values = {"code_hash": hash_token(code), "created_at": now, "confirmed_at": None}
     db.execute(
@@ -184,24 +132,34 @@ def issue_recovery_code(db: Session, user: User, now: datetime, *, ip: str | Non
     return "-".join(code[group] for group in _GROUPS)
 
 
-def confirm_recovery_code(db: Session, user: User, now: datetime, *, ip: str | None = None) -> None:
-    """The user says they have saved the code."""
+def confirm_recovery_code(
+    db: Session, user: User, code: str, now: datetime, *, ip: str | None = None
+) -> None:
+    """The user says they have saved this code. Only the current one can be confirmed."""
     user_id = user.id
-    confirmed = changed_rows(
-        db,
-        update(RecoveryCode)
-        .where(RecoveryCode.user_id == user_id, RecoveryCode.confirmed_at.is_(None))
-        .values(confirmed_at=now),
-    )
-    if confirmed:
+    typed = _typed_code(code)
+    # Locked, so that another tab cannot replace the code between the check and the update.
+    current = db.execute(
+        select(RecoveryCode.code_hash, RecoveryCode.confirmed_at)
+        .where(RecoveryCode.user_id == user_id)
+        .with_for_update()
+    ).one_or_none()
+    if typed is None or current is None or current.code_hash != hash_token(typed):
+        refuse(db, "recovery_refused", "bad_recovery_code", user_id, ip, now)
+    if current.confirmed_at is None:
+        changed_rows(
+            db,
+            update(RecoveryCode).where(RecoveryCode.user_id == user_id).values(confirmed_at=now),
+        )
         log(db, "recovery_code_confirmed", user_id, ip)
     db.commit()
 
 
 def use_recovery_code(db: Session, code: str, now: datetime, *, ip: str | None = None) -> User:
+    """Uses the code up and ends the user's sessions, for they may have lost a device."""
     typed = _typed_code(code)
     if typed is None:
-        refuse(db, "recovery_refused", "bad_recovery_code", None, ip)
+        refuse(db, "recovery_refused", "bad_recovery_code", None, ip, now)
     digest = hash_token(typed)
     user = db.scalar(
         select(User)
@@ -209,12 +167,13 @@ def use_recovery_code(db: Session, code: str, now: datetime, *, ip: str | None =
         .where(RecoveryCode.code_hash == digest)
     )
     if user is None:
-        refuse(db, "recovery_refused", "bad_recovery_code", None, ip)
+        refuse(db, "recovery_refused", "bad_recovery_code", None, ip, now)
     if user.disabled_at is not None:
-        refuse(db, "recovery_refused", "account_disabled", user.id, ip)
+        refuse(db, "recovery_refused", "account_disabled", user.id, ip, now)
     # Of two attempts that both got this far, only one deletes the row.
     if changed_rows(db, delete(RecoveryCode).where(RecoveryCode.code_hash == digest)) != 1:
-        refuse(db, "recovery_refused", "bad_recovery_code", None, ip)
+        refuse(db, "recovery_refused", "bad_recovery_code", None, ip, now)
+    end_all_sessions(db, user.id)
     log(db, "recovery_code_used", user.id, ip)
     db.commit()
     return user
