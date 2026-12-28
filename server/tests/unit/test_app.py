@@ -1,10 +1,14 @@
+import asyncio
 from collections.abc import Iterator
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from starlette.types import Message, Receive, Scope, Send
 
-from clcbook.app import MAX_BODY_BYTES, create_app, from_environment
+from clcbook.app import MAX_BODY_BYTES, RequestChecks, create_app, from_environment
+from clcbook.errors import ApiError
 from tests.factories import ORIGIN, make_settings
 
 SAME_SITE = {"Origin": ORIGIN}
@@ -41,7 +45,7 @@ def client() -> TestClient:
 
 
 def chunks(size: int) -> Iterator[bytes]:
-    """A body sent in pieces, so the request carries no Content-Length."""
+    """A streamed body, so no Content-Length. The test client still delivers it as one message."""
     for start in range(0, size, 65536):
         yield b"x" * min(65536, size - start)
 
@@ -81,7 +85,7 @@ def test_two_origin_headers_are_refused(client: TestClient) -> None:
 
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
 def test_reading_needs_no_origin(client: TestClient, method: str) -> None:
-    assert client.request(method, "/api/health").status_code != 403
+    assert client.request(method, "/api/health").status_code == 200
 
 
 def test_write_from_this_site_reaches_the_route(client: TestClient) -> None:
@@ -97,7 +101,7 @@ def test_large_body_is_refused(client: TestClient, path: str) -> None:
 
 
 @pytest.mark.parametrize("claimed", [{}, {"Content-Length": "10"}, {"Content-Length": "nonsense"}])
-def test_large_body_is_counted_as_it_arrives(client: TestClient, claimed: dict[str, str]) -> None:
+def test_length_header_is_not_trusted(client: TestClient, claimed: dict[str, str]) -> None:
     response = client.post(
         "/test/ignores-body", content=chunks(MAX_BODY_BYTES + 1), headers=SAME_SITE | claimed
     )
@@ -110,13 +114,72 @@ def test_declared_length_over_the_limit_is_refused_unread(client: TestClient) ->
     assert client.post("/test/ignores-body", headers=headers).status_code == 413
 
 
-def test_body_at_the_limit_arrives_whole_in_pieces(client: TestClient) -> None:
+def test_body_at_the_limit_reaches_the_route(client: TestClient) -> None:
     body = b'{"text": "' + b"x" * (MAX_BODY_BYTES - 12) + b'"}'
     assert len(body) == MAX_BODY_BYTES
-    pieces = (body[i : i + 65536] for i in range(0, len(body), 65536))
     headers = SAME_SITE | {"Content-Type": "application/json"}
-    response = client.post("/test/note", content=pieces, headers=headers)
+    response = client.post("/test/note", content=body, headers=headers)
     assert response.json() == {"length": MAX_BODY_BYTES - 12}
+
+
+def piece(body: bytes, *, more: bool = True) -> Message:
+    return {"type": "http.request", "body": body, "more_body": more}
+
+
+def run_checks(incoming: list[Message]) -> tuple[list[Message], list[Message], list[Message]]:
+    """Feeds RequestChecks one message at a time, as a real server does.
+
+    Returns what the app behind it received, what was sent back, and what was never read.
+    """
+    unread = list(incoming)
+    received: list[Message] = []
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        return unread.pop(0)
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    async def inner(scope: Scope, receive: Receive, send: Send) -> None:
+        received.append(await receive())
+        while received[-1].get("more_body") or (unread and received[-1]["type"] == "http.request"):
+            received.append(await receive())
+
+    scope = {"type": "http", "method": "POST", "headers": [(b"origin", ORIGIN.encode())]}
+    asyncio.run(RequestChecks(inner, ORIGIN)(scope, receive, send))
+    return received, sent, unread
+
+
+def test_pieces_are_counted_together_and_reading_stops_at_the_limit() -> None:
+    half = b"x" * (MAX_BODY_BYTES // 2)
+    never_read = piece(b"more", more=False)
+    received, sent, unread = run_checks([piece(half), piece(half), piece(b"x"), never_read])
+    assert sent[0]["status"] == 413
+    assert sent[1]["body"] == b'{"error":"too_large"}'
+    assert received == []
+    assert unread == [never_read]
+
+
+def test_pieces_at_the_limit_are_put_back_together_in_order() -> None:
+    size = MAX_BODY_BYTES // 4
+    parts = [bytes([letter]) * size for letter in b"abcd"]
+    pieces = [piece(part) for part in parts[:-1]] + [piece(parts[-1], more=False)]
+    received, sent, _ = run_checks(pieces)
+    assert received == [piece(b"".join(parts), more=False)]
+    assert sent == []
+
+
+def test_later_messages_still_reach_the_app() -> None:
+    disconnect: Message = {"type": "http.disconnect"}
+    received, _, _ = run_checks([piece(b"a"), piece(b"b", more=False), disconnect])
+    assert received == [piece(b"ab", more=False), disconnect]
+
+
+def test_client_leaving_midway_never_reaches_the_app() -> None:
+    received, sent, _ = run_checks([piece(b"half a bo"), {"type": "http.disconnect"}])
+    assert received == []
+    assert sent == []
 
 
 def test_security_headers(client: TestClient) -> None:
@@ -154,6 +217,27 @@ def test_every_error_is_a_code_with_security_headers(
     code: str,
 ) -> None:
     response = client.request(method, path, **options)  # type: ignore[arg-type]
+    assert response.status_code == status
+    assert response.json() == {"error": code}
+    assert_security_headers(response.headers)
+
+
+@pytest.mark.parametrize(
+    ("raised", "status", "code"),
+    [
+        (ApiError(409, "last_passkey"), 409, "last_passkey"),
+        (HTTPException(409, detail="last_passkey"), 409, "conflict"),
+        (HTTPException(599, detail="anything"), 599, "error"),
+    ],
+)
+def test_raised_errors_become_codes(raised: Exception, status: int, code: str) -> None:
+    app = create_app(make_settings())
+
+    @app.get("/test/raises")
+    def raises() -> None:
+        raise raised
+
+    response = TestClient(app).get("/test/raises")
     assert response.status_code == status
     assert response.json() == {"error": code}
     assert_security_headers(response.headers)
