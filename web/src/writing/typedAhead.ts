@@ -1,39 +1,108 @@
 /**
  * What is typed while a chapter opens. Whoever goes to a chapter and writes on at once has no
  * field yet for the letters, so they are held here, and the text takes them when it is there.
+ *
+ * Letters only ever go to the place they were typed for. They leave this file when that text takes
+ * them, or when their person closes the notice that shows them. No React here.
+ *
+ *  what there is  what it is                                 who gets the keys of the window
+ *  -------------  -----------------------------------------  ----------------------------------------
+ *  nothing        another page, or nobody is signed in       nobody
+ *  own            the chapter on the screen, if any: still   own, while it listens: until its text
+ *                 opening, open, or not to be written in     takes them, or a field has the focus
+ *  away           the way to another chapter or page, which  away, and own gets none. A page, unlike
+ *                 may wait for a save, together with own     a chapter, holds nothing
+ *  calledOff      letters with no way any more, by person    no keys: they are shown on every screen
+ *                 and chapter
+ *
+ *  event                                 what happens
+ *  ------------------------------------  --------------------------------------------------------
+ *  a link or Back to another chapter     an older away is called off, a new one begins, with what
+ *                                        was called off for that chapter before
+ *  the same link again                   away goes on with its letters
+ *  a link or Back to another page        an older away is called off, and nothing is held
+ *  a link to the chapter on the screen,  away is called off, and own goes on as it was
+ *  a key or a press in its text, "Stay
+ *  here": cancel()
+ *  shown(): a chapter is on the screen   own begins with the letters of away, if it was the way to
+ *                                        this one, and with what was called off for it. An away
+ *                                        to elsewhere and an own of another chapter are called off
+ *  another screen has come instead       away is called off
+ *  take(): the text is there             it gets the letters of own, never those of away
+ *  receive(): it is there, and has not   the next letter goes straight to it
+ *  the focus
+ *  settle(): it is not to be written in  own shows its letters, and only goes on with a sentence
+ *                                        that has begun
+ *  resume(): it is asked for again, or   own listens again, and keeps its letters
+ *  the cursor is about to jump in it
+ *  left(): the chapter has gone          the letters own still has are called off
+ *  of(): someone else, or nobody, is     all is called off for the person it was, and shown to
+ *  signed in                             nobody else
+ *  close()                               the person has done with them
+ *
+ * An accent that is typed before its letter: the browser tells of the finished letter only with
+ * the keypress, so the key itself is let through. If no keypress comes, the plain letter counts.
+ * Writing that needs a window of its own to choose the letters, and the keyboard on a screen, give
+ * a page nothing while no field has the focus, so there is nothing to hold.
  */
 import { useSyncExternalStore } from "react";
 
-interface Move {
+interface Held {
   /** The chapter that it is for, or "/write" for the last one. */
   path: string;
   words: string;
   isListening: boolean;
   /** Whether someone has gone along the page by hand since, with the Tab key or a press. */
   hasWandered: boolean;
+}
+interface Own extends Held {
   /** Whether it is known that there is no text to write in. */
   isSettled: boolean;
   /** The text itself, when it is there without the focus. */
   put: ((words: string) => void) | null;
 }
+/** Letters whose way was called off. */
+export interface CalledOff {
+  user: string;
+  path: string;
+  words: string;
+}
 
-let move: Move | null = null;
-/** The chapter that is on the screen. */
-let here: string | null = null;
+let user: string | null = null;
+let own: Own | null = null;
+let away: Held | null = null;
+let calledOff: readonly CalledOff[] = [];
+/** After the key of an accent: the letter that was pressed next, if any. */
+let accent: { letter: string | null } | null = null;
 const watchers = new Set<() => void>();
 
-const set = (next: Move | null) => {
-  const before = move?.words ?? "";
-  move = next;
-  if ((next?.words ?? "") !== before) for (const tell of watchers) tell();
+const tellAll = () => {
+  for (const tell of watchers) tell();
 };
-const change = (more: Partial<Move>) => {
-  if (move !== null) set({ ...move, ...more });
-};
-const begin = (path: string) => {
-  const words = move?.path === path ? move.words : "";
-  set({ path, words, isListening: true, hasWandered: false, isSettled: false, put: null });
-};
+const fresh = (path: string, words: string): Held => ({
+  ...{ path, words, isListening: true, hasWandered: false },
+});
+
+/** Another place for these letters, where they are shown, in the order they were typed. */
+function callOff(held: Held | null): void {
+  if (held === null || held.words === "" || user === null) return;
+  const { path } = held;
+  const words = takeBack(path) + held.words;
+  calledOff = [...calledOff, { user, path, words }];
+}
+/** What was called off for this chapter, for as long as someone is on the way to it again. */
+function takeBack(path: string): string {
+  const found = calledOff.find((one) => one.user === user && one.path === path);
+  calledOff = calledOff.filter((one) => one !== found);
+  return found?.words ?? "";
+}
+function cancel(): void {
+  if (away === null) return;
+  callOff(away);
+  away = null;
+  accent = null;
+  tellAll();
+}
 
 /** Whether it is in one of these. */
 export const isIn = (target: EventTarget | null, which: string) =>
@@ -47,31 +116,65 @@ function letterOf(event: KeyboardEvent): string | null {
   const { key, ctrlKey, altKey, metaKey, shiftKey } = event;
   if (event.isComposing || metaKey) return null;
   if (key === "Enter") return ctrlKey || altKey || shiftKey ? null : "\n";
-  // One letter, which may have two halves. The others have names, such as "Tab".
-  if (!/^.$/u.test(key)) return null;
+  // Text, which may be one letter of several parts. The others have names, such as "Tab".
+  if (/^[ -~]{2,}$/.test(key)) return null;
   if (event.getModifierState("AltGraph")) return key;
   // On a Mac the Alt key makes letters too, such as “ and é.
   return ctrlKey || (altKey && key <= "~") ? null : key;
 }
 
-function onKey(event: KeyboardEvent): void {
-  if (move?.isListening !== true || isField(event.target)) return;
-  if (event.key === "Tab") onPress();
-  const letter = letterOf(event);
-  if (letter === null) return;
-  const isPress = letter === " " || letter === "\n";
-  const { hasWandered, put, words } = move;
-  if (hasWandered && (put !== null || (isPress && isIn(event.target, "a, button, summary"))))
+/** Holds it, or gives it to the text that is there. */
+function hold(letter: string): void {
+  accent = null;
+  const held = away ?? own;
+  if (held === null) return;
+  if (held === own && own.put !== null) {
+    own.put(letter);
     return;
+  }
+  held.words += letter;
+  tellAll();
+}
+/** The browser made nothing of the accent and this letter. */
+function endAccent(): void {
+  const letter = accent?.letter ?? null;
+  if (letter !== null) hold(letter);
+}
+
+function onKey(event: KeyboardEvent): void {
+  endAccent();
+  const held = away ?? own;
+  if (held?.isListening !== true || isField(event.target)) return;
+  if (event.key === "Tab") onPress();
+  const isAccent = event.key === "Dead";
+  const letter = isAccent ? null : letterOf(event);
+  if (letter === null && !isAccent) return;
+  const isPress = letter === " " || letter === "\n";
+  const put = held === own ? own.put : null;
+  if (held.hasWandered && (put !== null || (isPress && isIn(event.target, "a, button, summary"))))
+    return;
+  if (isAccent) {
+    accent = { letter: null };
+    return;
+  }
   // They scroll a page that is there already.
-  if (put !== null && isPress) return;
+  if (letter === null || (put !== null && isPress && accent === null)) return;
+  event.stopPropagation();
+  if (accent !== null && letter !== "\n") {
+    accent.letter = letter;
+    return;
+  }
   // Or a space scrolls, and Enter presses the link once more.
   event.preventDefault();
-  event.stopPropagation();
   // The key that pressed the link may still be down.
   if (letter === "\n" && event.repeat) return;
-  if (put === null) change({ words: words + letter });
-  else put(letter);
+  hold(letter);
+}
+function onKeyPress(event: KeyboardEvent): void {
+  if ((accent?.letter ?? null) === null || isField(event.target) || event.key === "Enter") return;
+  event.preventDefault();
+  event.stopPropagation();
+  hold(event.key);
 }
 
 function onClick(event: MouseEvent): void {
@@ -82,23 +185,39 @@ function onClick(event: MouseEvent): void {
   goingTo(link.pathname);
 }
 function goingTo(path: string): void {
-  if (path === here) return;
-  if (path === "/" || /^\/write(\/\d+)?$/.test(path)) begin(path === "/" ? "/write" : path);
-  else set(null);
+  if (user === null) return;
+  if (path === own?.path) {
+    cancel();
+    return;
+  }
+  const to = path === "/" ? "/write" : path;
+  const words = away?.path === to ? away.words : "";
+  if (away?.path !== to) cancel();
+  if (/^\/write(\/\d+)?$/.test(to)) away = fresh(to, takeBack(to) + words);
+  else away = { ...fresh(to, ""), isListening: false };
+  accent = null;
+  tellAll();
 }
 
 function onFocus({ target }: FocusEvent): void {
-  if (isField(target) || isIn(target, "dialog, [role='dialog']")) change({ isListening: false });
+  if (isField(target) || isIn(target, "dialog, [role='dialog']")) {
+    if (own !== null) own.isListening = false;
+    if (away !== null) away.isListening = false;
+  }
   // Another screen has come instead, which has the focus on its heading.
-  else if (here === null && isIn(target, "h1")) change({ isListening: false });
+  else if (own === null && isIn(target, "h1")) cancel();
 }
 
 function onPress(): void {
-  if (move?.isSettled === true) change({ isListening: false });
-  else change({ hasWandered: true });
+  if (away !== null) away.hasWandered = true;
+  if (own === null) return;
+  own.hasWandered = true;
+  if (own.isSettled) own.isListening = false;
 }
 
 window.addEventListener("keydown", onKey, { capture: true });
+window.addEventListener("keypress", onKeyPress, { capture: true });
+window.addEventListener("keyup", endAccent, { capture: true });
 window.addEventListener("click", onClick, { capture: true });
 window.addEventListener("focusin", onFocus, { capture: true });
 window.addEventListener("pointerdown", onPress, { capture: true });
@@ -106,8 +225,31 @@ window.addEventListener("popstate", () => {
   goingTo(location.pathname);
 });
 
+/** The chapter on the screen begins to listen, anew or once more. */
+const begin = (path: string, words: string) => {
+  own = { ...fresh(path, words), isSettled: false, put: null };
+  tellAll();
+};
+
+/** Who is signed in. Nothing is held for nobody. */
+function of(now: string | null): void {
+  if (now === user) return;
+  callOff(own);
+  callOff(away);
+  own = null;
+  away = null;
+  accent = null;
+  user = now;
+  tellAll();
+}
+
 export const typedAhead = {
-  words: () => move?.words ?? "",
+  of,
+  /** What is held for the chapter on the screen. */
+  words: () => own?.words ?? "",
+  calledOff: () => calledOff,
+  /** Whether someone is on the way to another place, so that nothing here may take their keys. */
+  isAway: () => away !== null,
   watch: (tell: () => void) => {
     watchers.add(tell);
     return () => {
@@ -115,42 +257,59 @@ export const typedAhead = {
     };
   },
   /** The screen of this chapter is there. Its text may come later. */
-  shown: (path: string) => {
-    here = path;
-    if (move?.path === "/write") change({ path });
-    if (move?.path !== path) begin(path);
-    change({ isListening: !isField(document.activeElement) });
+  shown: (path: string, by: string) => {
+    of(by);
+    if (own?.path !== path) {
+      callOff(own);
+      own = null;
+    }
+    const isIt = away?.path === path || away?.path === "/write";
+    const typed = isIt ? (away?.words ?? "") : "";
+    if (!isIt) callOff(away);
+    away = null;
+    begin(path, (own?.words ?? takeBack(path)) + typed);
+    if (own !== null) own.isListening = !isField(document.activeElement);
   },
   /** That screen has gone. */
   left: (path: string) => {
-    if (here !== path) return;
-    here = null;
-    if (move?.path === path) set(null);
+    if (own?.path !== path) return;
+    callOff(own);
+    own = null;
+    accent = null;
+    tellAll();
   },
-  /** Nobody goes to another chapter after all. */
-  cancel: () => {
-    if (move?.path !== here) set(null);
-  },
+  cancel,
   /** All of it, for the text, which gets the keys itself from now on. */
   take: () => {
-    const words = move?.words ?? "";
-    change({ words: "", isListening: false });
+    if (own === null) return "";
+    const { words } = own;
+    own.words = "";
+    own.isListening = false;
+    if (away === null) accent = null;
+    tellAll();
     return words;
   },
   /** For a text that is there without the focus: the next letter goes to it. */
   receive: (put: (words: string) => void) => {
-    if (here === null) return;
-    begin(here);
-    change({ put });
+    if (own === null) return;
+    begin(own.path, own.words);
+    own.put = put;
   },
   /** There is no text to write in. Only a sentence that has begun is still listened to. */
   settle: () => {
-    change({ isSettled: true, isListening: move?.isListening === true && move.words !== "" });
+    if (own === null) return;
+    own.isSettled = true;
+    own.isListening &&= own.words !== "";
   },
   /** The text is asked for once more. */
   resume: () => {
-    if (here !== null) begin(here);
+    if (own !== null) begin(own.path, own.words);
+  },
+  close: (done: CalledOff) => {
+    calledOff = calledOff.filter((one) => one !== done);
+    tellAll();
   },
 };
 
 export const useTypedAhead = () => useSyncExternalStore(typedAhead.watch, typedAhead.words);
+export const useCalledOff = () => useSyncExternalStore(typedAhead.watch, typedAhead.calledOff);

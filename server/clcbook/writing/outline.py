@@ -919,8 +919,7 @@ class Outline:
         ):
             if undo["by_ids"] is None:
                 _changed_since()
-            self._undo_by_ids(undo["by_ids"])
-            self._hang_back(undo)
+            self._undo_by_ids(undo["by_ids"], undo["pieces"])
             return
         for key, entry in texts.items():
             version = self.db.get(PieceVersion, entry["version"])
@@ -933,15 +932,24 @@ class Outline:
             self._unmake(piece, back.get((piece.id, None), (next(iter(texts)), None)))
         self._restore_rows(undo)
 
-    def _hang_back(self, undo: Undo) -> None:
-        """After a step was undone by ids. It changed no row but those of hidden pieces, which are
-        to be in the piece they were in, and under the same heading if that is there again."""
-        for key, change in undo["pieces"].items():
-            piece, before = self.pieces[int(key)], change["before"]["came_from"]
-            holder = self.pieces[before["joined"]]
-            is_there = before["heading"] in {found for found, _ in headings.levels(text_of(holder))}
-            if is_there or (piece.came_from or {})["joined"] != holder.id:
-                piece.came_from = before
+    def _hang_back(self, changed: dict[str, Any], source: Piece, ids: Mapping[str, str]) -> None:
+        """For what no longer hung on a heading of a moved section when that went back by ids. A
+        save took the heading from it, and it has stayed behind. If another save brought the
+        heading again, it is under that. If not, it goes with the rest of the section that it
+        came with, unless its heading was only taken out of the section."""
+        for key, change in changed.items():
+            piece, before, after = (
+                self.pieces[int(key)],
+                change["before"]["came_from"],
+                change["after"]["came_from"],
+            )
+            if before["joined"] != source.id or after["joined"] == source.id:
+                continue
+            now = piece.came_from or {}
+            if after["heading"] in ids:
+                piece.came_from = hung_on((source.id, ids[after["heading"]]))
+            elif now["joined"] == after["joined"] and now["heading"] != after["heading"]:
+                piece.came_from = hung_on((source.id, next(iter(ids.values()))))
 
     def _restore_rows(self, undo: Undo) -> None:
         moved = {key for key in undo["moved"] if key in self.pieces}
@@ -1011,7 +1019,8 @@ class Outline:
         else:
             self._drop(piece)
 
-    def _undo_by_ids(self, how: dict[str, Any]) -> None:
+    def _undo_by_ids(self, how: dict[str, Any], changed: dict[str, Any]) -> None:
+        """What hangs on a heading goes where that goes, and nothing else goes anywhere."""
         piece, heading_id = self.pieces[how["piece"]], how["heading"]
         text = text_of(piece)
         block = headings.find(text, heading_id)
@@ -1040,6 +1049,7 @@ class Outline:
         if source is not piece:
             self.write(piece, rest)
             self._carry({(piece.id, old): (source.id, new) for old, new in ids.items()})
+            self._hang_back(changed, source, ids)
         self.write(source, restored)
 
 

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.orm import Session
 
 from clcbook.models import Piece, PieceVersion, Place, VersionReason
 from clcbook.writing.document import EMPTY, new_id
@@ -35,11 +36,59 @@ Spot = tuple[int, str | None]
 
 
 @dataclass
+class Places:
+    """Where each piece that went into another is, and which pieces have each heading."""
+
+    at: dict[int, Spot]
+    having: dict[str | None, list[int]]
+    cut: dict[int, str]  # the sections in the trash, with the heading that each was
+
+
+def places(db: Session) -> Places:
+    found = Places({}, {}, {})
+    for key, piece in everything(db).items():
+        origin = piece.came_from or {}
+        if hidden(piece):
+            found.at[key] = (holder(piece), origin["heading"])
+            continue
+        for heading_id in heading_ids(piece.text or {"content": []}):
+            found.having.setdefault(heading_id, []).append(key)
+        if "heading_id" in origin:
+            found.cut[key] = origin["heading_id"]
+    return found
+
+
+def strays(old: Places, now: Places, before: dict[int, Spot]) -> list[Any]:
+    """The hidden pieces that are not with their words: where the heading goes, they go, also into
+    the trash, where it is the title of a piece.
+
+    But an undo can bring back the heading that they were under before the step, from which they
+    had only been moved to the one above it. So `before` is allowed, where they were then, if that
+    heading comes back with this undo.
+    """
+    found = []
+    for key in now.at.keys() & old.at.keys():
+        heading = old.at[key][1]
+        if heading is None or len(old.having.get(heading, [])) != 1:
+            continue
+        having = [(piece_id, heading) for piece_id in now.having.get(heading, [])]
+        cut = now.cut.items() - old.cut.items()
+        there = [*having, *((piece_id, None) for piece_id, x in cut if x == heading)]
+        first = before.get(key)
+        came_back = first and old.having.get(first[1]) != now.having.get(first[1])
+        allowed = {*there, first} if came_back else {*there}
+        if len(there) == 1 and now.at[key] not in allowed:
+            found.append((key, now.at[key], there[0]))
+    return found
+
+
+@dataclass
 class State:
     """The outline before a step, to compare with what undoing the step gives back."""
 
     outline: Json
     pieces: dict[int, Any]  # the text of each one, or where it is if it went into another
+    hung: dict[int, Spot]
     exact: bool = True  # until someone writes in it
 
 
@@ -52,7 +101,8 @@ class Book:
     windows: set[int] = field(default_factory=set)  # the pieces that some window had open
     # The piece each one is a version of, and why it was kept.
     versions: dict[int, tuple[int, VersionReason]] = field(default_factory=dict)
-    taken_back: dict[int, Any] = field(default_factory=dict)  # as in State, by the last undo
+    taken_back: dict[int, Spot] = field(default_factory=dict)  # where they were, by the last undo
+    writes: bool = False  # often, so that most undoing goes by ids
     last: str = ""  # the heading that was last changed
     done: Counter[str] = field(default_factory=Counter)
 
@@ -63,7 +113,9 @@ class Book:
 
     def state(self) -> State:
         return State(
-            timeless(self.author.outline()), {k: says(q) for k, q in self.pieces().items()}
+            timeless(self.author.outline()),
+            {k: says(q) for k, q in self.pieces().items()},
+            places(self.author.db).at,
         )
 
     def writable(self) -> list[Piece]:
@@ -98,6 +150,9 @@ class Book:
                 again if again and self.rng.random() < 0.7 else sections
             )
             self.last = heading
+            if self.writes and self.rng.random() < 0.3:
+                new = {"piece_id": chapter["id"], "title": self.words.one(), "level": 1}
+                return "POST", "/sections", new
             section = {"piece_id": chapter["id"], "heading_id": heading}
             other = self.rng.choice(chapters)["id"]
             return self.rng.choice(
@@ -119,7 +174,7 @@ class Book:
             return
         step = self.author.newest_step()
         before = self.before.pop(step, None)
-        self.taken_back = before.pieces if before else {}
+        self.taken_back = before.hung if before else {}
         answer = self.author.http.post("/api/outline/undo", json={"step_id": step})
         if before is None or not before.exact:
             assert answer.status_code in (200, 409), answer.text
@@ -128,6 +183,8 @@ class Book:
                 self.author.db.execute(text("DELETE FROM outline_steps"))
                 self.author.db.commit()
                 self.before.clear()
+            else:
+                self.done["undone by ids"] += 1
             return
         assert answer.status_code == 200, answer.text
         self.done["undone"] += 1
@@ -151,7 +208,7 @@ class Book:
             return
         piece = self.rng.choice(pieces)
         blocks = [*(piece.text or {})["content"]]
-        if self.rng.random() < 0.5:
+        if self.rng.random() < (0.2 if self.writes else 0.5):
             del blocks[self.rng.randrange(len(blocks))]
         word = self.words.one()
         new = p(word) if self.rng.random() < 0.5 else h(1, new_id(), word)
@@ -198,20 +255,7 @@ class Book:
 
     # --- what must be so after each
 
-    def spots(self) -> tuple[dict[int, Spot], dict[str, list[int]]]:
-        """Where each piece that went into another is, and the pieces that have each heading."""
-        at: dict[int, Spot] = {}
-        having: dict[str, list[int]] = {}
-        pieces = self.pieces()
-        for key, piece in pieces.items():
-            if hidden(piece):
-                at[key] = (holder(piece), (piece.came_from or {})["heading"])
-            else:
-                for heading_id in heading_ids(piece.text or {"content": []}):
-                    having.setdefault(heading_id, []).append(key)
-        return at, having
-
-    def check(self, old: tuple[dict[int, Spot], dict[str, list[int]]]) -> None:
+    def check(self, old: Places) -> None:
         check_all(self.author.db)
         pieces = self.pieces()
         assert self.windows <= pieces.keys()
@@ -225,7 +269,7 @@ class Book:
             piece_id, reason = self.versions[version_id]
             assert piece_id not in pieces and reason == VersionReason.OUTLINE
         self.versions = now
-        at, having = self.spots()
+        at = places(self.author.db).at
         seen: dict[int, int] = {}
         for key in {holder_id for holder_id, _ in at.values()}:
             assert self.author.read(key)["id"] == key
@@ -240,14 +284,7 @@ class Book:
         for version_id in late[-3:]:
             found = self.author.call("GET", f"/versions/{version_id}")
             assert found["piece_id"] == seen[version_id]
-        # And with its words: where the heading goes, they go. But to undo a change that took a
-        # heading brings back what was under that, from the one before it.
-        for key in at.keys() & old[0].keys():
-            heading = old[0][key][1]
-            if self.taken_back.get(key) == {"joined": at[key][0], "heading": at[key][1]}:
-                continue
-            if heading and len(old[1][heading]) == 1 == len(having.get(heading, [])):
-                assert at[key] == (having[heading][0], heading)
+        assert strays(old, places(self.author.db), self.taken_back) == []
 
 
 def item(entry: Json) -> Json:
@@ -318,25 +355,34 @@ def test_a_change_that_would_break_the_rule_is_not_made() -> None:
 # --- at random
 
 
-@pytest.mark.parametrize("seed", [301, 310])
-def test_every_version_stays_in_sight_and_with_its_words(admin: Author, seed: int) -> None:  # noqa: F811
+@pytest.mark.parametrize(("seed", "writes"), [(301, False), (324, True)])
+def test_every_version_stays_in_sight_and_with_its_words(
+    admin: Author,  # noqa: F811
+    seed: int,
+    writes: bool,
+) -> None:
     rng = random.Random(seed)
     words = Words(rng)
     for _ in range(4):
         admin.chapter(words.one(), *words.text(), h(1, new_id(), words.one()), p(words.one()))
     admin.db.execute(text("DELETE FROM outline_steps"))
     admin.db.commit()
-    book = Book(admin, rng, words)
+    book = Book(admin, rng, words, writes=writes)
     for _ in range(12):
         # Some changes on top of each other, and then most of them undone, with late words
-        # between any two. Writing comes seldom, as undoing gives back less after it.
+        # between any two. Undoing gives back less after writing, so that comes seldom or often.
         acts = [book.change] * rng.randint(2, 7) + [book.undo] * rng.randint(2, 6)
-        if rng.random() < 0.6:
+        if writes:
+            acts = [
+                one for act in acts for one in ((act, book.save) if rng.random() < 0.5 else (act,))
+            ]
+        elif rng.random() < 0.6:
             acts.insert(rng.randint(0, len(acts)), rng.choice([book.save, book.restore, book.end]))
         for act in acts:
             for one in (act, book.draft) if rng.random() < 0.4 else (act,):
-                old = book.spots()
+                old = places(admin.db)
                 book.taken_back = {}
                 one()
                 book.check(old)
-    assert book.done["undone"] > 15 and book.done["drafts"] > 15, book.done
+    assert book.done["undone by ids" if writes else "undone"] > 10, book.done
+    assert book.done["drafts"] > 15, book.done

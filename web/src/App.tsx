@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { api } from "./api";
 import { BackupsProvider } from "./backups";
@@ -21,7 +21,7 @@ import { Layout } from "./ui/Layout";
 import { useOnce } from "./useOnce";
 import { ViewingProvider } from "./viewing/viewing";
 import { OutlineProvider } from "./writing/outline";
-import "./writing/typedAhead"; // from the first, as Write comes later
+import { typedAhead } from "./writing/typedAhead"; // from the first, as Write comes later
 import { DesksProvider } from "./writing/useDesks";
 
 // The editor is as large as all the rest, and nobody needs it to sign in.
@@ -86,6 +86,10 @@ function Pages() {
     // Ahead of time, so that the first chapter opens as quickly as the next.
     if (isIn) loadWrite().catch(() => undefined);
   }, [isIn]);
+  const user = state.status === "in" ? state.me.user_key : null;
+  useLayoutEffect(() => {
+    typedAhead.of(user);
+  }, [user]);
   useOnce(() => {
     if (state.status === "unknown") void load();
   });

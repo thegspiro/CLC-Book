@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,6 +17,7 @@ from clcbook.config import Settings
 from clcbook.models import Role
 from tests.integration.book_0002 import STORED, TABLES, dump, load, same, snapshot
 from tests.integration.conftest import Alembic
+from tests.integration.test_hidden import places, strays
 from tests.integration.test_outline import check_all, everything, hidden
 from tests.integration.test_texts import Author
 from tests.unit.test_document import C, p
@@ -97,6 +99,32 @@ def test_every_version_is_there_and_every_step_can_be_undone(name: str, enter: E
 
 
 @pytest.mark.parametrize("name", BOOKS)
+def test_drafts_go_with_their_words_when_undoing_goes_by_ids(name: str, enter: Enter) -> None:
+    """Something is written in every section before some of the steps are undone."""
+    rng = random.Random(name)
+    author = enter(BOOKS[name]["rows"])
+    while author.outline()["can_undo"]:
+        if rng.random() < 0.5:
+            for key, piece in everything(author.db).items():
+                if piece.text and piece.place != "trash":
+                    blocks = piece.text["content"]
+                    more = [[b, p("more")] if b["type"] == "heading" else [b] for b in blocks]
+                    author.write(key, *(block for some in more for block in some))
+        old, step = places(author.db), author.newest_step()
+        find = text("SELECT `undo`->'$.pieces' FROM outline_steps WHERE id = :id")
+        changes = json.loads(author.db.scalar(find, {"id": step}) or "{}")
+        origins = {int(key): change["before"].get("came_from") for key, change in changes.items()}
+        before = {k: (o["joined"], o["heading"]) for k, o in origins.items() if o and "joined" in o}
+        answer = author.http.post("/api/outline/undo", json={"step_id": step})
+        assert answer.status_code in (200, 409), answer.text
+        check_all(author.db)
+        assert listed(author) == [row["id"] for row in dump(author.db)["piece_versions"]]
+        assert strays(old, places(author.db), before) == []
+        if answer.status_code == 409:
+            break
+
+
+@pytest.mark.parametrize("name", BOOKS)
 def test_again_and_back(name: str, old: Session, alembic: Alembic) -> None:
     """A second run changes nothing, and neither do the way back and up again. 0002 finds the
     `head` of each step as it was."""
@@ -135,6 +163,20 @@ def test_the_draft_of_a_moved_section_goes_back_with_it(enter: Enter) -> None:
     author = enter(rows)
     author.undo()
     assert draft in [version["id"] for version in author.versions(rows["pieces"][0]["id"])]
+
+
+def test_the_draft_of_an_added_section_goes_to_the_trash_with_it(enter: Enter) -> None:
+    """It was put back at the chapter, and went for good with that."""
+    rows = BOOKS["a_section_added_and_cut"]["rows"]
+    (draft,) = [row["id"] for row in rows["piece_versions"] if row["reason"] == "unsent"]
+    one = rows["pieces"][0]["id"]
+    author = enter(rows)
+    author.write(one, *(everything(author.db)[one].text or {})["content"], p("written since"))
+    (trashed,) = author.undo()["trash"]
+    assert draft in [version["id"] for version in author.versions(trashed["id"])]
+    author.ask("POST", "/trash", {"item": {"piece_id": one}})
+    author.ask("DELETE", f"/trash/{one}")
+    assert draft in [version["id"] for version in author.versions(trashed["id"])]
 
 
 def test_steps_of_the_new_server_go_back_too(enter: Enter, alembic: Alembic) -> None:
