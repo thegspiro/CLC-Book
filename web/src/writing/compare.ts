@@ -14,6 +14,7 @@
  * The work is bounded for the longest texts. What would take too long is told as written anew.
  */
 
+import { same as isSameText } from "./drafts";
 import { isKind, kinds, type PrivateKind } from "./kinds";
 import { titled } from "./tree";
 import type { Doc, Status } from "./types";
@@ -29,6 +30,14 @@ export interface Mark {
   id: string;
   kind: PrivateKind;
   note: string;
+  /** The words it is on in this line, from and to. For a place between two words both are one. */
+  spans: [number, number][];
+}
+
+/** A quote, a list, or an item of it. */
+interface Holder {
+  id: number;
+  is: "quote" | "list" | "item";
 }
 
 /** A paragraph, a heading, or a scene break. */
@@ -41,6 +50,8 @@ export interface Line {
   within: ("quote" | "bullets" | "numbers")[];
   /** What stands before it in a list, if it is the first in its place there. */
   sign: string | null;
+  /** The same as `within`, but which ones they are in this text. */
+  holders: Holder[];
   heading: { id: string; status: Status; note: string } | null;
   marks: Mark[];
 }
@@ -69,6 +80,8 @@ export interface Comparison {
   removed: number;
   /** Changes that stand together are one. */
   changes: number;
+  /** They are not the same, and nothing here tells what it is. */
+  isOther: boolean;
 }
 
 // --- 1. the lines of a text
@@ -87,21 +100,33 @@ const LISTS: Record<string, "bullets" | "numbers"> = {
 
 export function linesOf(text: Doc): Line[] {
   const lines: Line[] = [];
-  const add = (node: Stored, within: Line["within"], sign: string | null) => {
+  let made = 0;
+  type Place = Pick<Line, "within" | "holders" | "sign">;
+  const add = (node: Stored, place: Place) => {
     const { type, attrs = {} } = node;
     const marks = new Map<string, Mark>();
-    const mark = (kind: unknown, from: Record<string, unknown> = {}) => {
+    let at = 0;
+    const mark = (kind: unknown, from: Record<string, unknown> = {}, size = 0) => {
       const { id, note } = from;
-      if (isKind(kind) && typeof id === "string" && !marks.has(id))
-        marks.set(id, { id, kind, note: typeof note === "string" ? note : "" });
+      if (!isKind(kind) || typeof id !== "string") return;
+      const known = marks.get(id);
+      const last = known?.spans.at(-1);
+      if (known === undefined)
+        marks.set(id, {
+          ...{ id, kind, note: typeof note === "string" ? note : "" },
+          spans: [[at, at + size]],
+        });
+      else if (last?.[1] === at) last[1] += size;
+      else known.spans.push([at, at + size]);
     };
     const runs: Run[] = [];
     for (const one of node.content ?? []) {
       const own = one.marks ?? [];
-      for (const { type: kind, attrs: from } of own) mark(kind, from);
-      if (one.type === "stop") mark("comeBack", one.attrs);
       const words = one.type === "hardBreak" ? "\n" : (one.text ?? "");
+      for (const { type: kind, attrs: from } of own) mark(kind, from, words.length);
+      if (one.type === "stop") mark("comeBack", one.attrs);
       if (words === "") continue;
+      at += words.length;
       const has = (style: string) => own.some((mark) => mark.type === style);
       const run = { text: words, bold: has("bold"), italic: has("italic") };
       const last = runs.at(-1);
@@ -112,7 +137,9 @@ export function linesOf(text: Doc): Line[] {
     if (type === "heading") {
       const { id, status, note } = attrs as { id: string; status: Status; note: string };
       heading = { id, status, note };
-      for (const one of (attrs.marks ?? []) as Mark[]) mark(one.kind, { ...one });
+      const size = at;
+      at = 0;
+      for (const one of (attrs.marks ?? []) as Mark[]) mark(one.kind, { ...one }, size);
     }
     lines.push({
       kind:
@@ -123,24 +150,29 @@ export function linesOf(text: Doc): Line[] {
               ? "topic"
               : "section"
             : "paragraph",
-      ...{ text: runs.map((run) => run.text).join(""), runs, within, sign, heading },
+      ...{ text: runs.map((run) => run.text).join(""), runs, ...place, heading },
       marks: [...marks.values()],
     });
   };
-  const look = (nodes: Stored[], within: Line["within"], sign: string | null) => {
+  const look = (nodes: Stored[], { within, holders, sign }: Place) => {
+    const into = (is: Holder["is"]) => [...holders, { id: ++made, is }];
     nodes.forEach((node, at) => {
       const { type = "", content = [] } = node;
-      const own = at === 0 ? sign : null;
       const list = LISTS[type];
-      if (type === "blockquote") look(content, [...within, "quote"], null);
-      else if (list !== undefined)
+      if (type === "blockquote")
+        look(content, { within: [...within, "quote"], holders: into("quote"), sign: null });
+      else if (list !== undefined) {
+        const own = into("list");
         content.forEach((item, n) => {
-          look(item.content ?? [], [...within, list], list === "bullets" ? "•" : `${n + 1}.`);
+          look(item.content ?? [], {
+            ...{ within: [...within, list], holders: [...own, { id: ++made, is: "item" }] },
+            sign: list === "bullets" ? "•" : `${n + 1}.`,
+          });
         });
-      else add(node, within, own);
+      } else add(node, { within, holders, sign: at === 0 ? sign : null });
     });
   };
-  look((text as Stored).content ?? [], [], null);
+  look((text as Stored).content ?? [], { within: [], holders: [], sign: null });
   return lines;
 }
 
@@ -642,13 +674,40 @@ const changeOf = (what: string, old: string, now: string) =>
       ? [`${what} is ${quoted(now)} now. There was none.`]
       : [`${what} was ${quoted(old)}, and is ${now === "" ? "gone" : quoted(now)} now.`];
 
+/** So much is said of the words that a mark is on. */
+const MARKED_LETTERS = 80;
+const shortened = (words: string) =>
+  words.length <= MARKED_LETTERS
+    ? words
+    : `${words.slice(0, MARKED_LETTERS).replace(/\s+\S*$/, "")}…`;
+/** The words that each mark is on. */
+function coveredIn(lines: readonly Line[]): Map<string, string> {
+  const all = new Map<string, string>();
+  for (const { marks, text } of lines)
+    for (const { id, spans } of marks) {
+      const words = spans.map(([from, to]) => text.slice(from, to)).join(" … ");
+      const before = all.get(id) ?? "";
+      all.set(id, before === "" ? words.trim() : `${before} ${words.trim()}`.trim());
+    }
+  return all;
+}
+/** Whether it is on some of this. A place between two words belongs to the first of them. */
+const isOn = ({ spans }: Mark, from: number, to: number) =>
+  spans.some(([start, end]) =>
+    start === end ? Math.max(0, start - 1) >= from && start - 1 < to : start < to && end > from,
+  );
+
 /** What is said of the marks, each of them once in the whole text. */
 class Marks {
   private readonly old = new Map<string, Mark>();
   private readonly now = new Map<string, Mark>();
   private readonly told = new Set<string>();
+  /** Those of which it is said that they are on other words now. */
+  private readonly toldPlace = new Set<string>();
+  private readonly covered: [Map<string, string>, Map<string, string>];
 
   constructor(old: readonly Line[], now: readonly Line[]) {
+    this.covered = [coveredIn(old), coveredIn(now)];
     for (const { marks } of old) for (const mark of marks) this.old.set(mark.id, mark);
     for (const { marks } of now) for (const mark of marks) this.now.set(mark.id, mark);
   }
@@ -670,7 +729,11 @@ class Marks {
     };
     each(now, this.old, ({ id, kind, note }) => {
       const [name, was] = [kinds[kind].name, this.old.get(id)];
-      if (was !== undefined) return changeOf(`The note of the mark ${name}`, was.note, note);
+      if (was !== undefined)
+        return [
+          ...(was.kind === kind ? [] : [`The mark ${kinds[was.kind].name} is ${name} now.`]),
+          ...changeOf(`The note of the mark ${name}`, was.note, note),
+        ];
       if (isWhole)
         return [`It has the mark ${name}.${note === "" ? "" : ` Its note is ${quoted(note)}.`}`];
       return [`The mark ${name} was added${note === "" ? "" : `, with the note ${quoted(note)}`}.`];
@@ -684,6 +747,59 @@ class Marks {
     });
     return notes;
   }
+
+  /**
+   * Those that are in both texts, but not on the same words. `pairs` are the words that stayed, or
+   * null if the lines have the same words. Where words were written anew, the mark on them went
+   * along, and nothing is said.
+   */
+  places(
+    old: readonly Line[],
+    now: readonly Line[],
+    pairs: readonly [Token, Token][] | null,
+  ): string[] {
+    const differ = new Set<string>();
+    const both = [...old, ...now].flatMap(({ marks }) => marks).map(({ id }) => id);
+    for (const id of new Set(both)) {
+      if (!this.old.has(id) || !this.now.has(id) || this.toldPlace.has(id)) continue;
+      const on = (line: Line | null | undefined) => line?.marks.find((mark) => mark.id === id);
+      const isWordOn = ({ line, from, key }: Token) => {
+        const mark = on(line);
+        return mark !== undefined && isOn(mark, from, from + key.length);
+      };
+      const isElse =
+        pairs === null
+          ? JSON.stringify(on(old[0])?.spans) !== JSON.stringify(on(now[0])?.spans)
+          : pairs.some(([one, other]) => isWordOn(one) !== isWordOn(other));
+      if (isElse) differ.add(id);
+    }
+    return [...differ].map((id) => {
+      this.toldPlace.add(id);
+      const { kind } = this.now.get(id) as Mark;
+      const [was = "", is = ""] = this.covered.map((all) => all.get(id));
+      const name = `The mark ${kinds[kind].name}`;
+      return was === is || was === "" || is === ""
+        ? `${name} is in another place now.`
+        : `${name} is on ${quoted(shortened(is))} now. It was on ${quoted(shortened(was))}.`;
+    });
+  }
+}
+
+const OWN = {
+  quote: "A new quote begins here now.",
+  list: "A new list begins here now.",
+  item: "It is in an item of its own now.",
+};
+/** How many quotes, lists, and items hold both this line and the one before it. */
+const heldTogether = (before: Line, { holders }: Line) =>
+  holders.filter(({ id }, level) => before.holders[level]?.id === id).length;
+/** For two that follow each other in both texts: whether one of them was divided, or joined. */
+function holderNotes(old: [Line, Line], now: [Line, Line]): string[] {
+  if (old.some(({ within }, index) => within.join() !== now[index]?.within.join())) return [];
+  const [was, is] = [heldTogether(...old), heldTogether(...now)];
+  if (was === is) return [];
+  const holder = now[1].holders[Math.min(was, is)]?.is ?? "list";
+  return [is < was ? OWN[holder] : `It is in the same ${holder} as the one before it now.`];
 }
 
 function headingNotes(old: Line, now: Line): string[] {
@@ -717,7 +833,7 @@ export function compare(old: Doc, now: Doc, part: "old" | "now" | null = null): 
   // The lines that are the same, or are the same heading.
   const keys = new Map<string, number>();
   const row = (lines: readonly Line[]) =>
-    lines.map(({ kind, text }) => keyOf(keys, kind === "scene" ? "\n" : text));
+    lines.map(({ kind, text }) => keyOf(keys, kind === "scene" ? "\0" : text));
   const [rowA, rowB] = [row(a), row(b)];
   const inB = new Map(b.flatMap(({ heading }, y) => (heading === null ? [] : [[heading.id, y]])));
   const pairs: Pair[] = [];
@@ -749,6 +865,15 @@ export function compare(old: Doc, now: Doc, part: "old" | "now" | null = null): 
   });
   const isLeft = new Set(movedFrom.values());
 
+  /** The line before each, and which one of the old text a line was. */
+  const before = new Map<Line, Line>();
+  for (const lines of [a, b])
+    lines.forEach((line, index) => {
+      const last = lines[index - 1];
+      if (last !== undefined) before.set(line, last);
+    });
+  const lineWas = new Map<Line, Line>();
+
   const together = (olds: readonly Line[], nows: readonly Line[]): Block | null => {
     const [first, line] = [olds[0] as Line, nows[0] as Line];
     const isSame = olds.length === 1 && nows.length === 1 && first.text === line.text;
@@ -760,6 +885,10 @@ export function compare(old: Doc, now: Doc, part: "old" | "now" | null = null): 
     if (was !== is) notes.push(`This was ${was}, and is ${is} now.`);
     else if (first.within.join() !== line.within.join())
       notes.push("It is in another place in its list now.");
+    const [lastOld, lastNow] = [before.get(first), before.get(line)];
+    if (lastOld !== undefined && lastNow !== undefined && lineWas.get(lastNow) === lastOld)
+      notes.push(...holderNotes([lastOld, first], [lastNow, line]));
+    let stayed: [Token, Token][] | null = null;
     const hasLooks = [...olds, ...nows].some(({ runs }) =>
       runs.some((run) => run.bold || run.italic),
     );
@@ -772,12 +901,15 @@ export function compare(old: Doc, now: Doc, part: "old" | "now" | null = null): 
       notes.push(...looksNow);
       if (isSame && looksNow.length === 0) notes.push("The formatting changed within a word.");
       if (!isSame) {
+        stayed = looks;
         parts = found;
         if (found.every(({ how }) => how === "same"))
           notes.push("Only spaces or line breaks changed.");
       }
     }
     notes.push(...headingNotes(first, line), ...marks.notes(olds, nows));
+    notes.push(...marks.places(olds, nows, stayed));
+    lineWas.set(nows.at(-1) as Line, olds.at(-1) as Line);
     const isChanged = !isSame || notes.length > 0;
     return { is: isChanged ? "changed" : "same", line, parts: isChanged ? parts : [], notes };
   };
@@ -875,7 +1007,8 @@ export function compare(old: Doc, now: Doc, part: "old" | "now" | null = null): 
   const changes = blocks.filter(
     ({ is }, index) => is !== "same" && (blocks[index - 1]?.is ?? "same") === "same",
   ).length;
-  return { blocks, added, removed, changes };
+  const isOther = changes === 0 && part === null && !isSameText(old, now);
+  return { blocks, added, removed, changes, isOther };
 }
 
 // --- what is shown of it at first

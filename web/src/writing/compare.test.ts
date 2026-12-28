@@ -188,6 +188,104 @@ test("private marks and their notes are told in words, also those of what is gon
   ]);
 });
 
+const marked = (text: string, ...marks: object[]) => ({ type: "text", text, marks });
+const edit = own("reEdit", "a");
+test("what a private mark covers, its kind, and its place are compared", () => {
+  const notes = (before: object[], now: object[]) => {
+    const found = compare(doc(...before), doc(...now));
+    expect(found.changes).toBeGreaterThan(0);
+    return found.blocks.flatMap((one) => one.notes);
+  };
+  const wide = [line(marked("One two three four", edit))];
+  const narrow = [line(marked("One", edit), words(" two three four"))];
+  expect(notes(narrow, wide)).toEqual([
+    "The mark Re-edit is on “One two three four” now. It was on “One”.",
+  ]);
+  expect(notes(wide, narrow)).toEqual([
+    "The mark Re-edit is on “One” now. It was on “One two three four”.",
+  ]);
+  // In another paragraph, and in one paragraph more or less.
+  const [first, second] = [p("They met there."), p("It was old.")];
+  const [one, two] = [line(marked("They met there.", edit)), line(marked("It was old.", edit))];
+  expect(notes([one, second], [first, two])).toEqual([
+    "The mark Re-edit is on “It was old.” now. It was on “They met there.”.",
+  ]);
+  expect(notes([one, two], [one, second])).toEqual([
+    "The mark Re-edit is on “They met there.” now. It was on “They met there. It was old.”.",
+  ]);
+  // The same words in another place.
+  expect(
+    notes(
+      [line(marked("so", edit), words(" and so"))],
+      [line(words("so and "), marked("so", edit))],
+    ),
+  ).toEqual(["The mark Re-edit is in another place now."]);
+  const stop = { type: "stop", attrs: own("", "c").attrs };
+  expect(notes([line(words("One "), stop, words("two"))], [line(words("One two"), stop)])).toEqual([
+    "The mark Come back is in another place now.",
+  ]);
+  expect(notes([one], [line(marked("They met there.", own("like", "a")))])).toEqual([
+    "The mark Re-edit is I like this now.",
+  ]);
+});
+
+test("a mark around words that were rewritten is only told of when it covers others", () => {
+  const before = doc(line(words("They met on "), marked("a wet Sunday", edit), words(" there.")));
+  const same = doc(line(words("They met on "), marked("a dry Sunday", edit), words(" there.")));
+  expect(compare(before, same).blocks[0]?.notes).toEqual([]);
+  const wider = doc(line(words("They "), marked("met on a dry Sunday", edit), words(" there.")));
+  expect(compare(before, wider).blocks[0]?.notes).toEqual([
+    "The mark Re-edit is on “met on a dry Sunday” now. It was on “a wet Sunday”.",
+  ]);
+});
+
+test("where items, lists, and quotes begin is compared", () => {
+  const item = (...all: string[]) => block("listItem", ...all.map(p));
+  const list = (...all: object[]) => block("bulletList", ...all);
+  const quote = (...all: string[]) => block("blockquote", ...all.map(p));
+  const both = (one: object[], other: object[]) => [
+    told(compare(doc(...one), doc(...other))),
+    told(compare(doc(...other), doc(...one))),
+  ];
+  expect(both([list(item("One."), item("Two."))], [list(item("One.", "Two."))])).toEqual([
+    ["=One.", "~Two. | It is in the same item as the one before it now."],
+    ["=One.", "~Two. | It is in an item of its own now."],
+  ]);
+  expect(both([quote("One.", "Two.")], [quote("One."), quote("Two.")])).toEqual([
+    ["=One.", "~Two. | A new quote begins here now."],
+    ["=One.", "~Two. | It is in the same quote as the one before it now."],
+  ]);
+  expect(
+    both([list(item("One."), item("Two."))], [list(item("One.")), list(item("Two."))]),
+  ).toEqual([
+    ["=One.", "~Two. | A new list begins here now."],
+    ["=One.", "~Two. | It is in the same list as the one before it now."],
+  ]);
+  // One more item at the front gives the others other numbers, and that says nothing.
+  const numbers = (...all: string[]) => block("orderedList", ...all.map((one) => item(one)));
+  expect(told(compare(doc(numbers("One.", "Two.")), doc(numbers("New.", "One.", "Two."))))).toEqual(
+    ["+New.", "=One.", "=Two."],
+  );
+});
+
+test("a scene break is not the same as an empty line", () => {
+  const empty = doc(p("One."), line({ type: "hardBreak" }), p("Two."));
+  const found = compare(doc(p("One."), { type: "sceneBreak" }, p("Two.")), empty);
+  expect(found.blocks.map(({ is }) => is)).toEqual(["same", "removed", "added", "same"]);
+  expect(found.isOther).toBe(false);
+});
+
+test("what no rule here tells of is still not taken as the same", () => {
+  const one = doc(heading(1, "The piano", "piano"), p("Old."));
+  expect(compare(one, structuredClone(one)).isOther).toBe(false);
+  // As a heading that was typed anew.
+  const other = doc(heading(1, "The piano", "again"), p("Old."));
+  expect(compare(one, other)).toMatchObject({ changes: 0, isOther: true });
+  // The order in which something is stored says nothing.
+  const { type, attrs, content } = heading(1, "The piano", "piano");
+  expect(compare(one, doc({ content, attrs, type }, p("Old."))).isOther).toBe(false);
+});
+
 test("a title that was changed is the same section, and its planning note is not lost", () => {
   const before = doc(heading(1, "The piano", "piano", { note: "Ask Ruth" }), p("Old."));
   expect(told(compare(before, doc(heading(1, "A borrowed piano", "piano"), p("Old."))))).toEqual([
@@ -310,6 +408,13 @@ test("align finds what two rows have in common, in order", () => {
     [1, 0],
     [3, 2],
   ]);
+});
+
+test("a way through two rows that takes more than a million steps is not gone to its end", () => {
+  const between = (mark: number, size: number) => [mark, ...new Array<number>(size).fill(1), mark];
+  expect(align(between(2, 900_000), between(3, 900_000)).length).toBe(900_000);
+  // Nothing in it comes only once, so all of it is told as written anew.
+  expect(align(between(2, 1_100_000), between(3, 1_100_000)).length).toBe(0);
 });
 
 const vocabulary = Array.from({ length: 3_000 }, (_, n) => `w${(n * 7919).toString(36)}`);
