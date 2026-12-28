@@ -1,0 +1,433 @@
+import type { Page } from "@playwright/test";
+import { block, heading, line, words } from "../src/writing/sampleText";
+import type { PieceText, Version } from "../src/writing/types";
+import { longChapter, smallBook, writeBook, type Piece } from "./books";
+import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
+import { sql } from "./run";
+
+/** Earlier versions, against the real server and its database. */
+
+const p = (text: string) => line(words(text));
+const marked = (text: string, type: string, id: string, note: string) => ({
+  ...{ type: "text", text, marks: [{ type, attrs: { id, note } }] },
+});
+
+const tuesday = block(
+  "doc",
+  heading(1, "The first gathering", "gathering", { note: "Ask who tuned the piano" }),
+  p(
+    "On a wet Sunday in October, eleven people carried folding chairs into a hall they had rented for the morning. Someone had borrowed a piano, and her brother spent the first hour tuning it.",
+  ),
+  p(
+    "Nobody expected it to last the winter. By spring there was a list of families who wanted to come.",
+  ),
+  p("The piano stayed too. Its owner came to hear it one Sunday and never asked for it back."),
+  p(
+    "The second winter was harder. The roof let in the rain, and then the snow, and still they came.",
+  ),
+  heading(1, "What they carried", "carried"),
+  p("Eleven chairs, a kettle, and a box of hymnals with the covers gone."),
+  line(
+    words("They kept "),
+    marked("A Hall of Our Own", "reEdit", "aaaaaaaaaaaa", "Check the title"),
+    words(" on the shelf by the door."),
+  ),
+  heading(1, "Finding a home", "home", { status: "drafting" }),
+  p("In spring they moved. They looked at four houses before they found one with a yard."),
+  p("The yard was full of brambles, and it took them until June to clear it."),
+);
+const now = block(
+  "doc",
+  heading(1, "Finding a home", "home", { status: "ready" }),
+  p("In spring they moved. They looked at four houses before they found one with a yard."),
+  p("The yard was full of brambles, and it took them until June to clear it."),
+  heading(1, "The first gathering", "gathering", { note: "Ask who tuned the piano" }),
+  p(
+    "On a cold Sunday in October, eleven people carried folding chairs into a hall they had rented for the day. Someone had borrowed a piano, and her brother spent the first hour tuning it.",
+  ),
+  p(
+    "Nobody expected it to last the winter. By spring there was a list of families who wanted to come.",
+  ),
+  p("The piano stayed too. Its owner came to hear it one Sunday and never asked for it back."),
+  heading(1, "What they carried", "carried"),
+  p("Eleven chairs, a kettle, and a box of hymnals with the covers gone."),
+  line(
+    words("They kept "),
+    words("A Hall of Our Own", "italic"),
+    words(" on the shelf by the door."),
+  ),
+  p("Somebody always brought tea, though nobody could say afterwards who it was."),
+);
+
+const book: Piece[] = smallBook.map((piece) =>
+  piece.id === 3 ? { ...piece, text: now, words: 150, sections: [] } : piece,
+);
+
+const text = (page: Page) => page.getByRole("textbox", { name: /^Text of/ });
+const quoted = (words: string) => `'${words.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
+
+interface Made {
+  id: number;
+  /** Before now. */
+  minutes: number;
+  reason?: string;
+  name?: string;
+  device?: string;
+  text?: object;
+  piece?: number;
+}
+async function writeVersions(database: string, versions: Made[]) {
+  for (let from = 0; from < versions.length; from += 200) {
+    const rows = versions.slice(from, from + 200).map((one) => {
+      const { id, minutes, reason = "writing", name, device, piece = 3 } = one;
+      const orNull = (words?: string) => (words === undefined ? "NULL" : quoted(words));
+      const by = "(SELECT id FROM users LIMIT 1)";
+      const at = `UTC_TIMESTAMP(6) - INTERVAL ${minutes} MINUTE`;
+      const body = quoted(JSON.stringify(one.text ?? tuesday));
+      return `(${[id, piece, 1, quoted("A rented hall"), body, 140, at, by, quoted(reason), orNull(name), orNull(device)].join(",")})`;
+    });
+    await sql(
+      `USE ${database}; INSERT INTO piece_versions (id, piece_id, revision, title, text, words, created_at, created_by, reason, name, device) VALUES ${rows.join(",")};`,
+    );
+  }
+}
+
+const DAY = 24 * 60;
+/** Six days before noon today, whatever time it is, so that an hour is not divided. */
+const daysAgo = (days: number) => {
+  const date = new Date();
+  return days * DAY + (date.getUTCHours() - 12) * 60 + date.getUTCMinutes();
+};
+const some: Made[] = [
+  { id: 90, minutes: 3, reason: "unsent", device: "Safari on iPad" },
+  { id: 89, minutes: daysAgo(1), reason: "outline" },
+  ...Array.from({ length: 9 }, (_, n) => ({ id: 80 - n, minutes: daysAgo(6) - 50 + n * 5 })),
+  { id: 70, minutes: daysAgo(6) + 70, reason: "named", name: "Before the March review" },
+  { id: 69, minutes: daysAgo(9), reason: "restore" },
+];
+
+test.use({ timezoneId: "UTC" });
+test.beforeEach(async ({ page, setupUrl, stack }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await setUp(page, setupUrl);
+  await writeBook(stack.database, book);
+  await writeVersions(stack.database, some);
+});
+
+/** Asks the real server from the page, as the app does. */
+const ask = <T>(page: Page, method: string, path: string, body?: object) =>
+  page.evaluate(
+    async ([method, path, body]) => {
+      const response = await fetch(`/api${path}`, {
+        method,
+        ...(body === undefined
+          ? {}
+          : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      });
+      return response.status === 204 ? null : ((await response.json()) as unknown);
+    },
+    [method, path, body] as const,
+  ) as Promise<T>;
+const stored = async (page: Page) => (await ask<PieceText>(page, "GET", "/pieces/3")).text;
+const versionsOf = (page: Page) => ask<Version[]>(page, "GET", "/pieces/3/versions");
+
+test("from the writing screen to last week's text, what changed, and back again", async ({
+  page,
+}) => {
+  await page.goto("/write/3");
+  await expect(text(page)).toContainText("On a cold Sunday");
+  await page.getByRole("link", { name: "Earlier versions" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Earlier versions" })).toBeVisible();
+  await expect(page.getByText("Unsent words from Safari on iPad")).toBeVisible();
+  await expect(page.getByRole("button", { name: "8 more between 12 PM and 1 PM" })).toBeVisible();
+  await page.getByRole("link", { name: /Before the March review/ }).click();
+  await expect(page.getByRole("textbox")).toContainText("On a wet Sunday");
+  const address = page.url();
+  await page.getByRole("link", { name: "Compare with now" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /^What changed since/ })).toBeFocused();
+  await expect(page.getByText("This section was moved here. It was after")).toBeVisible();
+  await expect(
+    page.getByText("The status was Drafting, and is Ready for review now."),
+  ).toBeVisible();
+  await expect(page.getByText("Now in italics: “A Hall of Our Own”.")).toBeVisible();
+  await expect(page.locator(".words-removed", { hasText: "wet" })).toHaveCount(1);
+  await expect(page.locator(".words-added", { hasText: "cold" })).toHaveCount(1);
+  await page.goBack();
+  await expect(page).toHaveURL(address);
+  await expect(page.getByRole("textbox")).toContainText("On a wet Sunday");
+  await page.goBack();
+  await page.goBack();
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  // The address can be opened again.
+  await page.goto(`${address}&with=now`);
+  await expect(page.getByText("This section was moved here. It was after")).toBeVisible();
+});
+
+test("restoring: words typed a moment ago are in the version before it, which leads back", async ({
+  page,
+}) => {
+  await page.goto("/write/3");
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  await text(page).focus();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(" One last thing.");
+  await page.getByRole("link", { name: "Earlier versions" }).click();
+  await page.getByRole("link", { name: /Before the March review/ }).click();
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  await expect(
+    page.getByText(/^This is the text from .* What was here before is kept/),
+  ).toBeVisible();
+  await expect(text(page)).toContainText("On a wet Sunday");
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  expect(await stored(page)).toEqual(tuesday);
+  // Writing goes on from the restored text, and nothing old comes back over it.
+  await text(page).focus();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(" And on.");
+  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  await page.waitForTimeout(3_000);
+  expect(JSON.stringify(await stored(page))).toContain("clear it. And on.");
+  expect(JSON.stringify(await stored(page))).not.toContain("One last thing");
+  await page.getByRole("link", { name: "See the text from before" }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: /^What changed since today/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  await expect(text(page)).toContainText("One last thing.");
+  expect((await versionsOf(page)).filter(({ reason }) => reason === "restore")).toHaveLength(3);
+});
+
+test("restoring without a connection loses nothing, and works when it is back", async ({
+  page,
+}) => {
+  await page.goto("/write/3");
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  // The page itself is loaded, and only saving fails.
+  await page.route("**/api/pieces/3/text", (route) => route.abort());
+  await text(page).focus();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(" Typed on the train.");
+  await page.getByRole("link", { name: "Earlier versions" }).click();
+  await expect(page.getByText(/have not been sent yet/)).toBeVisible();
+  // What is compared with is the text of this window, and not only what the server has.
+  await page.getByRole("link", { name: /Before the March review/ }).click();
+  await page.getByRole("link", { name: "Compare with now" }).click();
+  await expect(page.locator(".compared")).toContainText("Typed on the train.");
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  await expect(page.getByRole("alert")).toContainText("nothing was restored");
+  expect(await stored(page)).toEqual(now);
+  await page.unroute("**/api/pieces/3/text");
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  await expect(text(page)).toContainText("On a wet Sunday");
+  const [before] = (await versionsOf(page)).filter(({ reason }) => reason === "restore");
+  expect(JSON.stringify(await ask(page, "GET", `/versions/${before?.id}`))).toContain(
+    "Typed on the train.",
+  );
+});
+
+test("restoring what is open on another device asks, and its late words become a version", async ({
+  page,
+  browser,
+}) => {
+  const context = await browser.newContext({
+    ...{
+      storageState: await page.context().storageState(),
+      viewport: { width: 1280, height: 900 },
+    },
+    ...{ baseURL: new URL(page.url()).origin, timezoneId: "UTC" },
+  });
+  const problems: string[] = [];
+  watchFor(context, problems);
+  const other = await context.newPage();
+  await other.goto("/write/3");
+  await expect(text(other)).toHaveAttribute("contenteditable", "true");
+  await page.goto("/write/3/versions?version=70&with=now");
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  const dialog = page.getByRole("dialog", { name: "This text is open elsewhere" });
+  await expect(dialog).toContainText("Chrome on Linux");
+  expect(await axeViolations(page)).toEqual([]);
+  await page.keyboard.press("Escape");
+  expect(await stored(page)).toEqual(now);
+  await other.route("**/api/pieces/3/text", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    await route.continue();
+  });
+  await text(other).focus();
+  await other.keyboard.press("ControlOrMeta+End");
+  await other.keyboard.type(" Late words.");
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  await dialog.getByRole("button", { name: "Take over and restore" }).click();
+  await expect(text(page)).toContainText("On a wet Sunday");
+  // The other one says so, and leads to its words.
+  const link = other.getByRole("link", { name: "See them in earlier versions" });
+  await expect(link).toBeVisible({ timeout: 20_000 });
+  expect(await stored(page)).toEqual(tuesday);
+  await link.click();
+  await expect(other.locator(".compared")).toContainText("Late words.");
+  await context.close();
+  expect(problems).toEqual([]);
+});
+
+test("a name is given and taken away, and the text now is kept with one", async ({ page }) => {
+  await page.goto("/write/3/versions?version=89");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Name this version" }).click();
+  await page.keyboard.type("Before moving the piano");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("link", { name: /Before moving the piano/ })).toBeVisible();
+  await page.goto("/write/3/versions");
+  await page.getByRole("button", { name: "Name the text as it is now" }).click();
+  await page.keyboard.type("Good enough");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("link", { name: /Good enough/ })).toBeVisible();
+  const [first] = await versionsOf(page);
+  expect(first).toMatchObject({ name: "Good enough", reason: "named", device: "Chrome on Linux" });
+});
+
+test("a chapter that went into another keeps its versions, as loose pieces", async ({ page }) => {
+  await ask(page, "POST", "/pieces/4/versions", { name: "The old beginning" });
+  await ask(page, "POST", "/outline/reshape", {
+    ...{ item: { piece_id: 4 }, combine_with_previous: true },
+  });
+  await page.goto("/write/3/versions");
+  await page.getByRole("link", { name: /The old beginning/ }).click();
+  await expect(page.getByText("Of “Breaking ground”, which is part of this now.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restore this version" })).toBeHidden();
+  await page.getByRole("button", { name: "Make a loose piece" }).click();
+  await page.getByRole("link", { name: "Open it" }).click();
+  await expect(page.getByRole("textbox", { name: "Title of the piece" })).toHaveValue(
+    "Breaking ground",
+  );
+});
+
+test("the outline leads to the versions of a chapter", async ({ page }) => {
+  await page.goto("/outline");
+  await page.getByRole("button", { name: "More for A rented hall" }).click();
+  await page.getByRole("menuitem", { name: "Earlier versions" }).click();
+  await expect(page).toHaveURL(/\/write\/3\/versions$/);
+});
+
+/** Another way through the same words. */
+function rewritten(doc: { content: object[] }) {
+  return {
+    ...doc,
+    content: doc.content.map((one, index) => {
+      const { type } = one as { type: string };
+      if (type !== "paragraph" || index % 3 !== 0) return one;
+      return p(
+        JSON.stringify(one)
+          .match(/"text":"([^"]*)"/)?.[1]
+          ?.replaceAll("carried", index % 2 === 0 ? "took" : "brought") ?? "",
+      );
+    }),
+  };
+}
+
+test("two texts of 20,000 words are compared within a second, from the click", async ({
+  page,
+  stack,
+}) => {
+  const [piece] = longChapter;
+  const long = piece?.text as { content: object[] };
+  const other = rewritten(long);
+  await sql(`USE ${stack.database}; DELETE FROM pieces WHERE id = 1;`);
+  await writeBook(stack.database, longChapter);
+  await writeVersions(stack.database, [{ id: 200, minutes: 60, piece: 1, text: other }]);
+  const times: number[] = [];
+  for (let round = 0; round < 5; round++) {
+    await page.goto("/write/1/versions?version=200");
+    await expect(page.getByRole("textbox")).toBeVisible();
+    await page.waitForTimeout(3_100); // or the text now would not be read anew
+    times.push(
+      await page.evaluate(async () => {
+        const link = [...document.querySelectorAll("a")].find(
+          (one) => one.textContent === "Compare with now",
+        );
+        const start = performance.now();
+        link?.click();
+        while (document.querySelector(".compared") === null)
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+        return performance.now() - start;
+      }),
+    );
+  }
+  console.error(`20,000 words, click to shown: ${times.map(Math.round).join(", ")} ms`);
+  await expect(page.locator(".change").first()).toBeVisible();
+  expect(times.sort((a, b) => a - b)[2]).toBeLessThan(1_000);
+});
+
+test("2,000 versions are listed soon, and most of them folded", async ({ page, stack }) => {
+  const many = Array.from({ length: 2_000 }, (_, n) => ({ id: 1_000 + n, minutes: 10 + n * 3 }));
+  await writeVersions(stack.database, many);
+  const start = Date.now();
+  await page.goto("/write/3/versions");
+  await expect(page.getByRole("link", { name: /Before the March review/ })).toBeVisible();
+  const [ms, size, rows] = [
+    Date.now() - start,
+    JSON.stringify(await versionsOf(page)).length,
+    await page.locator(".version-row").count(),
+  ];
+  console.error(`2,000 versions: ${ms} ms with the page, ${size} bytes, ${rows} rows shown`);
+  expect(rows).toBeLessThan(150);
+  expect(ms).toBeLessThan(4_000);
+});
+
+const folder = process.env.SHOTS_DIR ?? "";
+const schemes = ["light", "dark", "contrast"];
+for (const [width, height] of [
+  [390, 844],
+  [820, 1180],
+  [1280, 800],
+] as const)
+  test(`every page of it at ${width}: axe, no sideways scroll, in three schemes`, async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width, height });
+    const look = async (name: string) => {
+      await page.evaluate(() => document.fonts.ready);
+      for (const scheme of schemes) {
+        await page.evaluate((chosen) => {
+          document.documentElement.dataset.scheme = chosen;
+        }, scheme);
+        await page.waitForTimeout(350); // until buttons have their colors
+        expect(await axeViolations(page)).toEqual([]);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        if (folder !== "")
+          await page.screenshot({ path: `${folder}/versions-${name}-${scheme}-${width}.png` });
+      }
+    };
+    await page.goto("/write/3/versions");
+    await expect(page.getByRole("button", { name: /^8 more/ })).toBeVisible();
+    await look("list");
+    await page.getByRole("button", { name: /^8 more/ }).click();
+    await page.getByRole("link", { name: /Before the March review/ }).click();
+    await expect(page.getByRole("textbox")).toBeVisible();
+    await look("reading");
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await look("more");
+    await page.getByRole("menuitem", { name: "Change the name" }).click();
+    await look("name");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Compare with another" }).click();
+    await look("another");
+    await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: "Compare with now" }).click();
+    await expect(page.locator(".change").first()).toBeVisible();
+    await look("changes");
+    await page.getByRole("button", { name: "Next change" }).click();
+    await page.getByRole("button", { name: "Next change" }).click();
+    await look("changes-next");
+    const small = await page.locator("button, .button").evaluateAll((all) =>
+      all.flatMap((one) => {
+        const { width, height } = one.getBoundingClientRect();
+        return width > 0 && height < 43.5 ? [`${one.textContent} ${height}`] : [];
+      }),
+    );
+    expect(small).toEqual([]);
+    await page.getByRole("button", { name: "Restore this version" }).click();
+    await expect(page.getByText(/^This is the text from/)).toBeVisible();
+    await look("restored");
+  });

@@ -128,3 +128,10 @@ export interface Version {
   /** In the browser only, of words that were just kept: the piece that has theirs in it now. */
   into?: number;
 }
+
+/** One earlier version with its text. `piece_id` is the piece in whose list it is. */
+export interface VersionText extends Version {
+  piece_id: number;
+  title: string;
+  text: Doc;
+}

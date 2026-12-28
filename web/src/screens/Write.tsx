@@ -65,6 +65,8 @@ import {
 } from "../writing/UnsentWords";
 import { useDesks, useNews } from "../writing/useDesks";
 import { useOpenPiece } from "../writing/useOpenPiece";
+import { RestoredFloat, useRestored } from "../writing/Restored";
+import { versionsPath } from "../writing/versions";
 import { useMarkKeys, useView } from "../writing/views";
 import { NotFound } from "./NotFound";
 
@@ -334,7 +336,7 @@ function WritePiece({ id }: { id: number }) {
       return;
     event.preventDefault();
     event.stopPropagation();
-    const { pathname, hash: section } = link;
+    const { pathname, search, hash: section } = link;
     setSheet(null);
     if (pathname === `/write/${id}`) {
       stay();
@@ -344,7 +346,7 @@ function WritePiece({ id }: { id: number }) {
       });
       return;
     }
-    void leave(() => void navigate(pathname + section));
+    void leave(() => void navigate(pathname + search + section));
   };
 
   // --- the lists beside the text
@@ -573,6 +575,11 @@ function WritePiece({ id }: { id: number }) {
         </SidePanel>
       )
     );
+  const toVersions = (
+    <a className="link link-tall" href={versionsPath(id)}>
+      Earlier versions
+    </a>
+  );
   const toggle = (side: Side, on: boolean) => {
     if (fits[side]) showPanel(side, on);
     else setSheet(side);
@@ -721,6 +728,7 @@ function WritePiece({ id }: { id: number }) {
                 {hide("details")}
               </div>
               {panel}
+              {toVersions}
             </section>
           )}
         </div>
@@ -749,6 +757,7 @@ function WritePiece({ id }: { id: number }) {
           >
             <div className="contents" {...staying}>
               {panel}
+              {toVersions}
               <div className="about-line">
                 <span>Text size</span>
                 <TextSize />
@@ -930,6 +939,7 @@ function Trouble(props: {
   const offered = useOffered();
   const { state, askToSignIn } = useSession();
   const [warned, setWarned] = useState(false);
+  const { restored, forgetRestored } = useRestored();
   const isPutOff = state.status === "in" && state.expired === "later";
 
   if (is === "moved" && locked) {
@@ -1045,6 +1055,8 @@ function Trouble(props: {
         </Button>
       </Float>
     );
+  if (restored !== null)
+    return <RestoredFloat piece={id} news={restored} onClose={forgetRestored} />;
   return (
     <Float
       error={null}

@@ -14,6 +14,7 @@ import { useOutline } from "./outline";
 import { may } from "./places";
 import { findPiece, firstNew, titled } from "./tree";
 import { useDesks, useNews } from "./useDesks";
+import { versionsPath } from "./versions";
 
 /** "2:05 PM", or with the day if that was another one. */
 export function whenOf(at: number, now = Date.now()): string {
@@ -183,6 +184,11 @@ export function OfferButtons(props: {
         )}
         {refusedText.has(why) && pathname !== `/write/${piece}` && (
           <ButtonLink to={`/write/${piece}`}>Open it</ButtonLink>
+        )}
+        {version !== null && (
+          <ButtonLink to={versionsPath(version.into ?? piece, version.id, "now")}>
+            See them in earlier versions
+          </ButtonLink>
         )}
         {version?.into !== undefined && pathname !== `/write/${version.into}` && (
           <ButtonLink to={`/write/${version.into}`}>Open where it is now</ButtonLink>

@@ -26,12 +26,11 @@ import { DesksProvider } from "./writing/useDesks";
 
 // The editor is as large as all the rest, and nobody needs it to sign in.
 const loadWrite = () => import("./screens/Write");
-const Write = lazy(() =>
-  loadWrite().then(
-    ({ Write }) => ({ default: Write }),
-    // After an update the server no longer has the file that this older page asks for.
-    () => ({ default: Outdated }),
-  ),
+// After an update the server no longer has the file that this older page asks for.
+const outdated = () => ({ default: Outdated });
+const Write = lazy(() => loadWrite().then(({ Write }) => ({ default: Write }), outdated));
+const Versions = lazy(() =>
+  import("./screens/Versions").then(({ Versions }) => ({ default: Versions }), outdated),
 );
 
 interface Site {
@@ -130,6 +129,14 @@ function Pages() {
                   element={
                     <Suspense fallback={<Loading />}>
                       <Write />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="/write/:pieceId/versions"
+                  element={
+                    <Suspense fallback={<Loading />}>
+                      <Versions />
                     </Suspense>
                   }
                 />

@@ -251,6 +251,15 @@ test("a long list of places can be searched, also by the chapter they are in", a
   expect(dialog.getByText("No place has that name.")).toBeTruthy();
 });
 
+test("a piece leads to its earlier versions, and a section has none of its own", async () => {
+  await open();
+  click("More for The first gathering");
+  expect(screen.queryByRole("menuitem", { name: "Earlier versions" })).toBeNull();
+  click("More for The first gathering");
+  choose("A rented hall", "Earlier versions");
+  expect(location.pathname).toMatch(/^\/write\/\d+\/versions$/);
+});
+
 test("Move up and Move down keep the focus on the row", async () => {
   await open();
   click("More for Finding a home");

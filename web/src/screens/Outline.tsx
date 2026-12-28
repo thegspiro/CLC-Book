@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router";
 import { useMe } from "../session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -34,6 +35,7 @@ import {
 import type { Item, OutlineData, Target, Trashed } from "../writing/types";
 import { useOffered, WaitingWords } from "../writing/UnsentWords";
 import { useDragging } from "../writing/useDragging";
+import { versionsPath } from "../writing/versions";
 import { counted, daysLeft, nameOfRow } from "../writing/words";
 import { Advice } from "./Advice";
 
@@ -105,6 +107,7 @@ function endOfSection(outline: OutlineData, item: Item): { before?: string } {
 export function Outline() {
   const shared = useOutline();
   const offered = useOffered();
+  const navigate = useNavigate();
   const { outline, error, uncertain, busy, waiting, change, reload, clearError, drafts } = shared;
   const { notes } = drafts;
   const { role, user_key } = useMe();
@@ -488,6 +491,9 @@ export function Outline() {
           actions.openNote(row);
         }),
         ...(can.addInside === null ? [] : choice(`Add ${can.addInside} in it`, inside)),
+        ...(row.type === "piece"
+          ? choice("Earlier versions", () => void navigate(versionsPath(item.piece_id)))
+          : []),
       ],
       [
         ...(up === null

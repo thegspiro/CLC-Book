@@ -1,0 +1,440 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "../App";
+import "../screens/Versions"; // or they would be loaded while the clock of the tests stands still
+import "../screens/Write";
+import { fakeServer, kept, me, setWidth } from "../testing";
+import { sample } from "../writing/sample";
+import { block, heading, line, words } from "../writing/sampleText";
+import type { PieceText, Version, VersionText } from "../writing/types";
+import { unsaved } from "../writing/unsaved";
+
+vi.mock("@simplewebauthn/browser", () => ({ browserSupportsWebAuthn: () => true }));
+
+const zone = process.env.TZ;
+beforeEach(() => {
+  process.env.TZ = "America/New_York";
+  vi.useFakeTimers({ now: new Date("2026-12-28T20:00:00Z") });
+  vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+});
+afterEach(() => {
+  process.env.TZ = zone;
+  vi.useRealTimers();
+  unsaved.clear();
+});
+
+const p = (text: string) => line(words(text));
+const old = block(
+  "doc",
+  heading(1, "The first gathering", "gathering", { note: "Ask Ruth" }),
+  p("They met on a wet Sunday in the hall."),
+  ...["One", "Two", "Three", "Four"].map((one) => p(`${one} more came every week.`)),
+  p("The piano was out of tune."),
+);
+const present = block(
+  "doc",
+  heading(1, "The first gathering", "gathering", { note: "Ask Ruth" }),
+  p("They met on a dry Sunday in the hall."),
+  ...["One", "Two", "Three", "Four"].map((one) => p(`${one} more came every week.`)),
+  p("The piano was out of tune."),
+  p("Nobody minded at all."),
+);
+const hall: PieceText = {
+  ...{ id: 11, kind: "chapter", place: "body", number: 1, title: "A rented hall" },
+  ...{ status: "drafting", note: "", words: 40, revision: 4, updated_at: "2026-12-28T19:00:00Z" },
+  ...{ editing: null, text: present },
+};
+const version = (id: number, created_at: string, more: Partial<Version> = {}): Version => ({
+  ...{ id, created_at, by: "Test Admin", words: 4215, reason: "writing" },
+  ...{ name: null, device: null, from_title: null, ...more },
+});
+const all = [
+  version(9, "2026-12-28T19:05:00Z", { reason: "unsent", device: "Tablet", by: "Test Helper" }),
+  version(8, "2026-12-27T19:05:00Z", { reason: "outline" }),
+  version(7, "2026-12-22T19:55:00Z"),
+  version(6, "2026-12-22T19:40:00Z"),
+  version(5, "2026-12-22T19:30:00Z", { reason: "named", name: "Before the March review" }),
+  version(4, "2026-12-22T19:10:00Z"),
+  version(3, "2026-12-22T17:10:00Z", { from_title: "Missions" }),
+];
+const texts = Object.fromEntries(
+  all.map((one): [string, VersionText] => [
+    `GET /versions/${one.id}`,
+    { ...one, piece_id: 11, title: "A rented hall", text: old },
+  ]),
+);
+
+function open(path = "/write/11/versions", more: object = {}, who: object = me) {
+  history.replaceState(null, "", path);
+  const server = fakeServer({
+    "GET /me": who,
+    "GET /outline": sample(),
+    "GET /pieces/11": hall,
+    "GET /pieces/11/versions": all,
+    ...texts,
+    "POST /pieces/11/editing": { token: "t", piece: hall },
+    "POST /pieces/11/editing/leave": null,
+    "PUT /pieces/11/text": { revision: 5, words: 1, saved_at: hall.updated_at },
+    "POST /pieces/11/restore": () => {
+      const { kept, ...piece } = { ...hall, revision: 5, text: old, kept: made };
+      server.routes["POST /pieces/11/editing"] = { token: "u", piece };
+      return { ...piece, kept };
+    },
+    ...more,
+  });
+  render(
+    <App origin="https://book.example.org" site={{ public_origin: "https://book.example.org" }} />,
+  );
+  return server;
+}
+const made = version(20, "2026-12-28T20:00:00Z", { reason: "restore" });
+const link = (name: string | RegExp) => screen.getByRole("link", { name });
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const title = (name: string) => screen.findByRole("heading", { level: 1, name });
+const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+const helper = { ...me, role: "contributor", display_name: "Test Helper" };
+
+test("lists the versions by day, with who, how many words, and why each was kept", async () => {
+  open();
+  const day = async (label: string) => {
+    const region = await screen.findByRole("region", { name: label });
+    return within(region)
+      .getAllByRole("listitem")
+      .map((one) => [...one.querySelectorAll("a > *")].map((part) => part.textContent).join("; "));
+  };
+  expect(await day("Today, December 28")).toEqual([
+    "2:05 PM; Unsent words from Tablet; Test Helper, 4,215 words",
+  ]);
+  expect(await day("Yesterday, December 27")).toEqual([
+    "2:05 PM; Before the outline changed; Test Admin, 4,215 words",
+  ]);
+  const tuesday = await day("Tuesday, December 22");
+  expect(tuesday).toHaveLength(4);
+  expect(tuesday[2]).toBe(
+    "2:30 PM; Before the March review; Kept by hand; Test Admin, 4,215 words",
+  );
+  expect(tuesday[3]).toContain("Of “Missions”, which is part of this now");
+  const more = button("2 more between 2 PM and 3 PM");
+  expect(more.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(more);
+  expect(await day("Tuesday, December 22")).toHaveLength(6);
+  expect(button("2 more between 2 PM and 3 PM").getAttribute("aria-expanded")).toBe("true");
+  expect(document.title).toBe("Earlier versions, CLC Book");
+  expect(link(/^Back to 1\. A rented hall/).getAttribute("href")).toBe("/write/11");
+});
+
+test("a text with no versions yet says when there will be some", async () => {
+  open("/write/11/versions", { "GET /pieces/11/versions": [] });
+  expect(await screen.findByText(/There are none yet/)).toBeTruthy();
+});
+
+test("a version is read as a page, its notes with it, and compared with now first", async () => {
+  open();
+  fireEvent.click(await screen.findByRole("link", { name: /Before the March review/ }));
+  await title("Tuesday, December 22, 2:30 PM");
+  expect(document.activeElement?.tagName).toBe("H1");
+  const text = await screen.findByRole("textbox", { name: "A rented hall as it was then" });
+  expect(text.textContent).toContain("wet Sunday");
+  expect(text.getAttribute("aria-readonly")).toBe("true");
+  expect(text.getAttribute("contenteditable")).toBe("false");
+  expect(screen.getByText("1 private note")).toBeTruthy();
+  expect(screen.getByText(/Ask Ruth/)).toBeTruthy();
+  const now = link("Compare with now");
+  expect(now.className).toContain("button-main");
+  expect(location.search).toBe("?version=5");
+  fireEvent.click(now);
+  await title("What changed since Tuesday, December 22, 2:30 PM");
+  expect(location.search).toBe("?version=5&with=now");
+  act(() => {
+    history.back();
+  });
+  await title("Tuesday, December 22, 2:30 PM");
+});
+
+test("comparing says what was added and removed in signs and words, and folds the rest", async () => {
+  open("/write/11/versions?version=5&with=now");
+  await title("What changed since Tuesday, December 22, 2:30 PM");
+  expect(await screen.findByText("5 words added, 1 removed, in 2 places.")).toBeTruthy();
+  const [first, second] = screen.getAllByRole("group", { name: /^Change \d of 2/ });
+  expect(first?.textContent).toBe(
+    "They met on a − removed: wet  end of removed. + added: dry  end of added. Sunday in the hall.",
+  );
+  expect(second?.textContent).toBe("+ Added paragraphNobody minded at all.");
+  const fold = button("3 paragraphs with no change");
+  expect(screen.queryByText("Two more came every week.")).toBeNull();
+  fireEvent.click(fold);
+  expect(screen.getByText("Two more came every week.")).toBeTruthy();
+  expect(button("3 paragraphs with no change").getAttribute("aria-expanded")).toBe("true");
+});
+
+test("a button and a key lead from change to change, and say which one it is", async () => {
+  open("/write/11/versions?version=5&with=now");
+  const next = await screen.findByRole("button", { name: "Next change" });
+  next.focus();
+  fireEvent.click(next);
+  expect(screen.getByText("Change 1 of 2")).toBeTruthy();
+  expect(document.activeElement).toBe(next);
+  fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+  expect(screen.getByText("Change 2 of 2")).toBeTruthy();
+  expect(document.activeElement?.textContent).toContain("Nobody minded");
+  expect(next.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.keyDown(document.body, { key: "ArrowUp", altKey: true });
+  expect(screen.getByText("Change 1 of 2")).toBeTruthy();
+});
+
+test("another version to compare with is chosen from the same list", async () => {
+  open("/write/11/versions?version=8");
+  fireEvent.click(await screen.findByRole("button", { name: "Compare with another" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Compare with" }));
+  expect(dialog.queryByRole("link", { name: /Before the outline changed/ })).toBeNull();
+  fireEvent.click(dialog.getByRole("link", { name: /Before the March review/ }));
+  // The earlier one is always first.
+  await title("What changed from Tuesday, December 22, 2:30 PM to yesterday, 2:05 PM");
+  expect(location.search).toBe("?version=8&with=5");
+  expect(await screen.findByText(/These two are the same/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Restore this version" })).toBeNull();
+});
+
+test("a version gets a name, another one, and none, which can be taken back", async () => {
+  const names: unknown[] = [];
+  open("/write/11/versions?version=8", {
+    "PATCH /versions/8": (body: { name: string | null }) => {
+      names.push(body.name);
+      if (body.name === "bad") return { error: "bad_name", status: 422 };
+      return { ...all[1], name: body.name };
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "More" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Name this version" }));
+  const field = () => screen.getByLabelText("Name");
+  expect(document.activeElement).toBe(field());
+  fireEvent.change(field(), { target: { value: "bad" } });
+  fireEvent.click(button("Save the name"));
+  expect((await screen.findByRole("alert")).textContent).toContain("1 to 120 characters");
+  expect((field() as HTMLInputElement).value).toBe("bad"); // to be put right
+  fireEvent.change(field(), { target: { value: "First full draft" } });
+  fireEvent.click(button("Save the name"));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  expect(link(/First full draft/)).toBeTruthy();
+  fireEvent.click(button("More"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Take the name away" }));
+  expect(await screen.findByText("The name “First full draft” was taken away.")).toBeTruthy();
+  fireEvent.click(button("Undo"));
+  await waitFor(() => {
+    expect(names).toEqual(["bad", "First full draft", null, "First full draft"]);
+  });
+});
+
+test("the text as it is now can be kept with a name", async () => {
+  const server = open("/write/11/versions", {
+    "POST /pieces/11/versions": () => {
+      server.routes["GET /pieces/11/versions"] = [version(21, made.created_at, named), ...all];
+      return { ...version(21, made.created_at, named), piece_id: 11 };
+    },
+  });
+  const named = { reason: "named", name: "Before I cut it" } as const;
+  fireEvent.click(await screen.findByRole("button", { name: "Name the text as it is now" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Before I cut it" } });
+  fireEvent.click(button("Save the name"));
+  expect(await screen.findByRole("link", { name: /Before I cut it/ })).toBeTruthy();
+  expect(server.bodies["POST /pieces/11/versions"]).toMatchObject({ name: "Before I cut it" });
+});
+
+test("restoring keeps the present text first, says so, and leads back to it", async () => {
+  const server = open("/write/11/versions?version=5&with=now");
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  const said = await screen.findByText(/This is the text from Tuesday, December 22, 2:30 PM\./);
+  expect(said.textContent).toContain(
+    "What was here before is kept with the earlier versions as “Before a restore”, today, 3:00 PM.",
+  );
+  expect(server.bodies["POST /pieces/11/restore"]).toEqual({ version_id: 5, token: "t" });
+  expect((await screen.findByRole("textbox", { name: /^Text of/ })).textContent).toContain("wet");
+  expect(server.count("POST /pieces/11/editing/leave")).toBe(1);
+  expect(link("See the text from before").getAttribute("href")).toBe(
+    "/write/11/versions?version=20&with=now",
+  );
+  // Not said again after a reload, or when the person comes back.
+  expect(history.state).not.toMatchObject({ usr: { restored: {} } });
+  fireEvent.click(button("Close"));
+  expect(screen.queryByText(/This is the text from/)).toBeNull();
+});
+
+const draft = {
+  ...{ id: "d", user: "a", piece: 11, title: "A rented hall", token: "gone", base: 4 },
+  ...{ text: block("doc", p("Unsent.")), sent: null, at: 0, count: 1 },
+};
+test("unsent words of this device are saved before a restore", async () => {
+  const server = open("/write/11/versions?version=5", {
+    // The first look, when the page opens, does not reach the server.
+    "PUT /pieces/11/text": { error: "unavailable", status: 503 },
+  });
+  kept.all.set("d", draft);
+  await screen.findByRole("button", { name: "Restore this version" });
+  server.routes["PUT /pieces/11/text"] = { revision: 5, words: 1, saved_at: hall.updated_at };
+  fireEvent.click(button("Restore this version"));
+  await screen.findByText(/This is the text from/);
+  const saved = server.calls.lastIndexOf("PUT /pieces/11/text");
+  expect(server.bodies["PUT /pieces/11/text"]).toMatchObject({ text: draft.text });
+  expect(saved).toBeGreaterThan(-1);
+  expect(saved).toBeLessThan(server.calls.indexOf("POST /pieces/11/restore"));
+});
+
+test("words that cannot be saved now stop a restore, and nothing is changed", async () => {
+  const server = open("/write/11/versions?version=5", {
+    "PUT /pieces/11/text": { error: "unavailable", status: 503 },
+  });
+  kept.all.set("d", draft);
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  await settle(20_000);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Your last words in this text are not saved yet, so nothing was restored.",
+  );
+  expect(server.count("POST /pieces/11/restore")).toBe(0);
+  expect(kept.all.size).toBe(1);
+});
+
+test("a text that is open elsewhere is taken over only when that is said", async () => {
+  const editing = { device: "Chrome on Windows", name: "Test Admin", mine: true, idle_seconds: 5 };
+  const server = open("/write/11/versions?version=5", {
+    "POST /pieces/11/editing": (body: { take: boolean }) =>
+      body.take ? { token: "t", piece: hall } : { error: "open_elsewhere", status: 409 },
+    "GET /pieces/11": { ...hall, editing },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "This text is open elsewhere" }));
+  expect(dialog.getByText(/open on Chrome on Windows/)).toBeTruthy();
+  expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Leave it as it is" }));
+  expect(server.count("POST /pieces/11/restore")).toBe(0);
+  fireEvent.click(dialog.getByRole("button", { name: "Take over and restore" }));
+  await screen.findByText(/This is the text from/);
+  expect(server.count("POST /pieces/11/restore")).toBe(1);
+});
+
+test("a restore whose answer was lost says so, and the second try still names the way back", async () => {
+  const server = open("/write/11/versions?version=5", {
+    "POST /pieces/11/restore": { error: "unavailable", status: 503 },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("may not have been restored");
+  server.routes["POST /pieces/11/restore"] = { ...hall, kept: null };
+  server.routes["GET /pieces/11/versions"] = [made, ...all];
+  fireEvent.click(button("Restore this version"));
+  expect((await screen.findByText(/This is the text from/)).textContent).toContain(
+    "“Before a restore”, today, 3:00 PM",
+  );
+});
+
+test("a contributor reads, compares, and names, but is not shown what is refused to them", async () => {
+  open("/write/11/versions?version=5&with=now", {}, helper);
+  await screen.findByText(/words added/);
+  expect(screen.queryByRole("button", { name: "Restore this version" })).toBeNull();
+  fireEvent.click(button("More"));
+  const items = screen.getAllByRole("menuitem").map((one) => one.textContent);
+  expect(items).toEqual(["Change the name", "Take the name away", "Copy the words"]);
+});
+
+test("a version of a piece that is part of this now becomes a loose piece instead", async () => {
+  const loose = sample();
+  const server = open("/write/11/versions?version=3", {
+    "POST /versions/3/as-loose-piece": () => {
+      const [missions] = loose.loose;
+      if (missions === undefined) throw new Error("no loose piece");
+      loose.loose = [...loose.loose, { ...missions, id: 77 }];
+      loose.can_undo = { id: 9, code: "add" };
+      return { piece_id: 77, outline: loose };
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Make a loose piece" }));
+  expect(await screen.findByText("It is a loose piece now.")).toBeTruthy();
+  expect(link("Open it").getAttribute("href")).toBe("/write/77");
+  expect(screen.queryByRole("button", { name: "Restore this version" })).toBeNull();
+  expect(server.count("POST /versions/3/as-loose-piece")).toBe(1);
+});
+
+test("what is in the trash can be read, but not restored or named", async () => {
+  open("/write/11/versions?version=5", { "GET /pieces/11": { ...hall, place: "trash" } });
+  expect(await screen.findByText(/This is in the trash/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Restore this version" })).toBeNull();
+  fireEvent.click(button("More"));
+  expect(screen.queryByRole("menuitem", { name: "Change the name" })).toBeNull();
+});
+
+test("one that is no longer kept, and one that went along with its piece", async () => {
+  open("/write/11/versions?version=99", {
+    "GET /versions/99": { error: "not_found", status: 404 },
+  });
+  await title("This version is no longer kept");
+  expect(screen.getByRole("link", { name: /Before the March review/ })).toBeTruthy();
+});
+test("the address of a version leads to the piece whose version it is now", async () => {
+  open("/write/11/versions?version=50", {
+    "GET /versions/50": { ...texts["GET /versions/5"], id: 50, piece_id: 13 },
+    "GET /pieces/13": { ...hall, id: 13 },
+    "GET /pieces/13/versions": [{ ...all[4], id: 50 }],
+  });
+  await waitFor(() => {
+    expect(location.pathname + location.search).toBe("/write/13/versions?version=50");
+  });
+});
+
+test("an answer that comes late changes nothing for someone who has moved on", async () => {
+  let answer: (text: VersionText) => void = () => undefined;
+  open("/write/11/versions", {
+    "GET /versions/8": () => new Promise<VersionText>((resolve) => (answer = resolve)),
+  });
+  fireEvent.click(await screen.findByRole("link", { name: /Before the outline changed/ }));
+  await title("Yesterday, 2:05 PM");
+  const other = link(/Before the March review/);
+  other.focus();
+  answer(texts["GET /versions/8"] as VersionText);
+  await screen.findByRole("textbox");
+  expect(document.activeElement).toBe(other);
+});
+
+test("a version that is slow to come does not take the place of the one chosen after it", async () => {
+  let answer: (text: VersionText) => void = () => undefined;
+  open("/write/11/versions", {
+    "GET /versions/8": () => new Promise<VersionText>((resolve) => (answer = resolve)),
+  });
+  fireEvent.click(await screen.findByRole("link", { name: /Before the outline changed/ }));
+  await title("Yesterday, 2:05 PM");
+  fireEvent.click(link(/Before the March review/));
+  await screen.findByRole("textbox");
+  answer(texts["GET /versions/8"] as VersionText);
+  await settle(100);
+  expect(screen.getByRole("textbox").textContent).toContain("wet");
+  await title("Tuesday, December 22, 2:30 PM");
+});
+
+test("the way back after a restore leads to the comparison with what was there before", async () => {
+  open("/write/11/versions?version=5&with=now", {
+    "GET /versions/20": { ...made, piece_id: 11, title: "A rented hall", text: present },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  fireEvent.click(await screen.findByRole("link", { name: "See the text from before" }));
+  await title("What changed since today, 3:00 PM");
+  expect(location.search).toBe("?version=20&with=now");
+});
+
+test("on a phone the list and the version are pages of their own", async () => {
+  setWidth(24);
+  open();
+  fireEvent.click(await screen.findByRole("link", { name: /Before the March review/ }));
+  await title("Tuesday, December 22, 2:30 PM");
+  expect(screen.queryByRole("region", { name: "Tuesday, December 22" })).toBeNull();
+  fireEvent.click(link("All earlier versions"));
+  await title("Earlier versions");
+  expect(screen.getByRole("region", { name: "Tuesday, December 22" })).toBeTruthy();
+});
+
+test("the writing screen leads here, once its words are saved", async () => {
+  const server = open("/write/11");
+  await screen.findByRole("textbox", { name: /^Text of/ });
+  fireEvent.click(link("Earlier versions"));
+  await title("Earlier versions");
+  expect(location.pathname).toBe("/write/11/versions");
+  await settle();
+  expect(server.count("POST /pieces/11/editing/leave")).toBe(1);
+});
