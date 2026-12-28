@@ -24,8 +24,10 @@
  *              someone who came and went changed it    text is opened                  words to copy or to put in a
  *                                                                                      loose piece
  *  refused     in_trash                                the same as moved               what is wrong, and what to do
- *              not_found, not_allowed                  locked after a pause; the
- *                                                      draft stays
+ *              not_found: gone, or part of another     the same, and if the version    where the words are, or what
+ *              piece now                               gets not_found too: ended       can be done with them
+ *              not_allowed, or a version that is       ended: locked after a pause,    what can be done with them
+ *              refused too                             and the draft stays
  *              anything else (bad_text, too_large,     again when the text is another
  *              a code that only a newer server has)
  *
@@ -46,6 +48,8 @@ export interface SaveState {
   kept: boolean;
   /** Nothing more should be typed here. */
   locked: boolean;
+  /** The server takes these words in no way, so it is for the person to do something with them. */
+  ended: boolean;
   /** Where the unsent words are now, if they can no longer go into the text. */
   version: Version | null;
 }
@@ -67,6 +71,8 @@ export const realClock: Clock = {
 };
 
 const KEEP_MS = 300;
+/** When the storage did not take it. */
+const KEEP_AGAIN_MS = 10_000;
 const AFTER_LAST_KEY_MS = 2_000;
 const AT_LEAST_EVERY_MS = 10_000;
 const AGAIN_MS = [2_000, 5_000, 15_000, 30_000];
@@ -85,22 +91,26 @@ export interface Saver {
   /** Puts what is not saved in the draft, now. Whether that worked. */
   keep: () => Promise<boolean>;
   /** The same for a page that is closing, and cannot wait for it. */
-  keepNow: () => void;
+  keepNow: () => boolean;
+  /** Whether words would be lost if the page closed now. */
+  isAtRisk: () => boolean;
   /** The connection or the person is back: at once, and not only when it is time again. */
   retry: () => void;
   /** Leaves the rest to the draft. */
   stop: () => Promise<void>;
+  /** The words are in a safe place, or are not wanted any more: nothing of them stays here. */
+  forget: () => void;
 }
 
 export interface SaverOptions extends Pick<Draft, "id" | "user" | "piece" | "title" | "token"> {
   revision: number;
   /** From the draft of a window that is gone. */
-  unsent?: { text: Doc; at: number };
+  unsent?: { text: Doc; at: number; isKept: boolean };
   /** Whether this browser could keep something until now. */
   kept?: boolean;
   send: (text: Doc, revision: number, signal: AbortSignal) => Promise<{ revision: number }>;
   setAside: (text: Doc, signal: AbortSignal) => Promise<Version>;
-  drafts: Drafts;
+  drafts: Pick<Drafts, "put" | "putNow" | "remove">;
   clock: Clock;
   onState: (state: SaveState) => void;
 }
@@ -118,15 +128,20 @@ export function createSaver(options: SaverOptions): Saver {
   const { id, user, piece, title, token, unsent, drafts, clock, onState } = options;
   let { revision } = options;
   let state: SaveState = {
-    ...{ is: "saved", code: null, kept: options.kept ?? true, locked: false, version: null },
+    ...{ is: "saved", code: null, kept: options.kept ?? true, locked: false },
+    ...{ ended: false, version: null },
   };
   // The newest text, if it has not been sent. It is made from the editor's only once.
   let next: (() => Doc) | null = null;
   // One that was sent and not answered. It may have arrived.
   let sent: Doc | null = null;
   let at = unsent?.at ?? 0;
-  /** `at` of what the draft has for certain. */
+  /** Goes up with every change, and what it was in the draft and in the last words. */
+  let changes = 0;
   let keptAt = -1;
+  let lastAt = -1;
+  /** Of the drafts that were made. */
+  let count = 0;
   /** When the oldest change that was not sent was made. */
   let since: number | null = null;
   // What it is about now: the text, or a version when the text is no longer this window's.
@@ -140,8 +155,10 @@ export function createSaver(options: SaverOptions): Saver {
   let tries = 0;
   let waits = 0;
   let stopped = false;
+  const isStopped = () => stopped;
   let callOff = () => undefined as unknown;
   let callOffKeeping: (() => unknown) | null = null;
+  let callOffKeepingAgain = () => undefined as unknown;
 
   const show = (now: Partial<SaveState>) => {
     const before = JSON.stringify(state);
@@ -164,22 +181,35 @@ export function createSaver(options: SaverOptions): Saver {
     const text = next?.() ?? sent;
     if (text === null) return null;
     const own = { id, user, piece, title, token };
-    return { ...own, base: revision, text, sent: next === null ? null : sent, at };
+    return { ...own, base: revision, text, sent: next === null ? null : sent, at, count: ++count };
   };
   const keep = async (): Promise<boolean> => {
     callOffKeeping?.();
     callOffKeeping = null;
+    callOffKeepingAgain();
+    if (stopped) return state.kept;
     const draft = draftNow();
     if (draft === null) return true;
+    const has = changes;
     try {
       await drafts.put(draft);
-      keptAt = draft.at;
+      keptAt = Math.max(keptAt, has);
       show({ kept: true });
       return true;
     } catch {
       show({ kept: false });
+      callOffKeepingAgain();
+      if (!isStopped()) callOffKeepingAgain = clock.after(KEEP_AGAIN_MS, () => void keep());
       return false;
     }
+  };
+  const keepNow = (): boolean => {
+    if (stopped || keptAt === changes || lastAt === changes) return true;
+    const draft = draftNow();
+    if (draft === null) return true;
+    if (!drafts.putNow(draft)) return false;
+    lastAt = changes;
+    return true;
   };
   const keepSoon = () => {
     callOffKeeping ??= clock.after(KEEP_MS, () => void keep());
@@ -194,7 +224,7 @@ export function createSaver(options: SaverOptions): Saver {
     callOffKeeping?.();
     callOffKeeping = null;
     // If it stays, it is compared with the server's text the next time, and found to be there.
-    drafts.remove(id).catch(() => undefined);
+    drafts.remove(id, count).catch(() => undefined);
   };
 
   // --- sending
@@ -292,13 +322,13 @@ export function createSaver(options: SaverOptions): Saver {
     const text = sent;
     if (text !== null) next ??= () => text;
     sent = null;
-    if (meaning === "never" || aim === "version") {
+    if (aim === "version" || (meaning === "never" && code !== "not_found")) {
       over("refused", code, "nothing");
       return;
     }
     if (code === "moved_elsewhere") over("moved", code, "version");
     else if (code === "changed_since") over("changed", code, "version");
-    else if (code === "in_trash") over("refused", code, "version");
+    else if (code === "in_trash" || code === "not_found") over("refused", code, "version");
     else show({ is: "refused", code });
   };
 
@@ -307,7 +337,7 @@ export function createSaver(options: SaverOptions): Saver {
     try {
       if (aim === "text") await sendAll();
       else if (aim === "version") await keepVersion();
-      else show({ locked: true });
+      else show({ locked: true, ended: true });
     } catch (cause) {
       failed(cause);
     }
@@ -329,6 +359,7 @@ export function createSaver(options: SaverOptions): Saver {
 
   if (unsent !== undefined) {
     next = () => unsent.text;
+    if (unsent.isKept) keptAt = changes;
     state = { ...state, is: "waiting" };
     later(0);
   }
@@ -337,14 +368,13 @@ export function createSaver(options: SaverOptions): Saver {
     state: () => state,
     flush,
     keep,
-    keepNow() {
-      const draft = at === keptAt || stopped ? null : draftNow();
-      if (draft !== null) drafts.putNow(draft);
-    },
+    keepNow,
+    isAtRisk: () => !stopped && isUnsent() && (!state.kept || !keepNow()),
     changed(read) {
       let text: Doc | null = null;
       next = () => (text ??= read());
       at = clock.now();
+      changes += 1;
       keepSoon();
       if (aim !== "text") {
         show({ version: null });
@@ -374,6 +404,17 @@ export function createSaver(options: SaverOptions): Saver {
       if (isUnsent()) await keep();
       stopped = true;
       callOff();
+      callOffKeepingAgain();
+    },
+    forget() {
+      stopped = true;
+      callOff();
+      callOffKeeping?.();
+      callOffKeepingAgain();
+      next = null;
+      sent = null;
+      drafts.remove(id, count).catch(() => undefined);
+      show({ is: "changed", locked: true, ended: true, version: null });
     },
   };
 }

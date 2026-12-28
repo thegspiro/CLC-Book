@@ -107,3 +107,11 @@ style='mso-footnote-id:ftn1' href="#_ftn1"><span class=MsoFootnoteReference>[1]<
 this with the pastor</p></div></div></div></body>`;
   expect(cleanHtml(html)).toBe("<p>It was cold that winter. eleven chairs[1]</p>");
 });
+
+test("Word: the line above its footnotes is not a scene break, and theirs are words", () => {
+  const html = `<body><p class=MsoNormal>Cold.<a style='mso-footnote-id:ftn1' href="#_ftn1">[1]</a></p><hr>
+<p>Warm.</p><div style='mso-element:footnote-list'><![if !supportFootnotes]><br clear=all>
+<hr align=left size=1 width="33%"><![endif]><div style='mso-element:footnote' id=ftn1><p
+class=MsoFootnoteText>[1] A letter.</p></div></div></body>`;
+  expect(cleanHtml(html)).toBe("<p>Cold.[1]</p><hr><p>Warm.</p><p>[1] A letter.</p>");
+});

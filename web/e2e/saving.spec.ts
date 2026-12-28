@@ -509,6 +509,198 @@ for (const [status, error, words] of [
     expect(await stored(page)).toContain("One.");
   });
 
+/** The browser has no more room: what is there can be read, and nothing can be added. */
+const full = () => {
+  IDBObjectStore.prototype.put = () => {
+    throw new DOMException("full", "QuotaExceededError");
+  };
+};
+async function deleteForGood(page: Page) {
+  await ask(page, "POST", "/outline/trash", { item: { piece_id: 3 } });
+  await ask(page, "DELETE", "/outline/trash/3");
+}
+/** Closes it as a person does, and tells whether it asked before that. */
+async function closing(page: Page): Promise<boolean> {
+  let asked = false;
+  page.on("dialog", (dialog) => {
+    asked = true;
+    void dialog.accept();
+  });
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  return asked;
+}
+const makeLoose = (page: Page) => page.getByRole("button", { name: "Make a loose piece" });
+
+test("deleted for good and nothing can be kept: a loose piece gets all the words", async ({
+  page,
+}) => {
+  await openPiece(page);
+  await page.route(TEXT, (route) => route.abort());
+  await type(page, " Early.");
+  await page.waitForTimeout(600);
+  await page.evaluate(full);
+  await type(page, " Late.");
+  await page.waitForTimeout(600);
+  await deleteForGood(page);
+  await page.unroute(TEXT);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(alert(page)).toContainText("only in this window");
+  // The first try gets no further than the empty piece.
+  await page.route("**/api/pieces/*/editing", (route) => route.abort());
+  await makeLoose(page).click();
+  await expect(page.getByText(/could not be put in it yet/)).toBeVisible();
+  await page.unroute("**/api/pieces/*/editing");
+  await makeLoose(page).click();
+  await expect(page.getByText("The words are a loose piece now.")).toBeVisible();
+  const { answer } = await ask(page, "GET", "/outline");
+  const loose = (answer as { loose: { id: number; title: string; words: number }[] }).loose;
+  const made = loose.filter(({ title }) => title === "A rented hall");
+  expect(made).toHaveLength(1);
+  expect(await stored(page, made[0]?.id)).toContain("Early. Late.");
+  await page.getByRole("link", { name: "Open it" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(text(page)).toContainText("Early. Late.");
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+});
+
+test("refused and nothing can be kept: the words go along to the outline, and closing asks", async ({
+  page,
+}) => {
+  await page.addInitScript(full);
+  await openPiece(page);
+  await page.route(TEXT, (route) => route.fulfill({ status: 413, body: "x" }));
+  await type(page, " Too much.");
+  await expect(alert(page)).toContainText("only in this window");
+  await page.getByRole("link", { name: "Open outline" }).click();
+  const dialog = page.getByRole("dialog", { name: "Your last words are not saved" });
+  await expect(dialog).toContainText("The server did not accept them");
+  await expect(dialog).not.toContainText("until they are sent");
+  await dialog.getByRole("button", { name: "Go on" }).click();
+  await expect(page).toHaveURL(/outline$/);
+  await expect(alert(page)).toContainText("only in this window");
+  await page.unroute(TEXT);
+  await page.getByRole("link", { name: "Open it" }).click();
+  await expect(text(page)).toContainText("Too much.");
+  await saved(page);
+  expect(await stored(page)).toContain("Too much.");
+  expect(await closing(page)).toBe(false);
+});
+
+test("only in this window, and on another page of it: closing asks, and so does signing out", async ({
+  page,
+}) => {
+  await page.addInitScript(full);
+  await openPiece(page);
+  await deleteForGood(page);
+  await type(page, " Nowhere else.");
+  await expect(alert(page)).toContainText("only in this window");
+  await page.getByRole("link", { name: "Open outline" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Go on" }).click();
+  await expect(page).toHaveURL(/outline$/);
+  await expect(alert(page)).toContainText("only in this window");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Copy them first");
+  await page.getByRole("button", { name: "Stay here" }).click();
+  expect(await closing(page)).toBe(true);
+});
+
+test("someone else signs in where nothing can be kept: the page says so before it changes", async ({
+  page,
+}) => {
+  await page.addInitScript(full);
+  await openPiece(page);
+  const signedOut = { status: 401, json: { error: "not_signed_in" } };
+  await page.route(TEXT, (route) => route.fulfill(signedOut));
+  await type(page, " Only mine.");
+  const other = {
+    ...{ user_key: "other", display_name: "Second Person", role: "admin" },
+    ...{ passkey_count: 1, needs_recovery_code: false },
+  };
+  await page.route("**/api/auth/verify", (route) => route.fulfill({ json: other }));
+  const dialog = page.getByRole("dialog", { name: "Sign in to go on" });
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Test Admin has words here that are not saved" }),
+  ).toBeVisible();
+  expect(await page.content()).not.toContain("Only mine");
+  expect(await page.content()).not.toContain("wet Sunday");
+  // Their owner comes back.
+  await page.unroute("**/api/auth/verify");
+  await page.unroute(TEXT);
+  await page.getByRole("button", { name: "Sign in as Test Admin" }).click();
+  await expect(text(page)).toContainText("Only mine.");
+  await saved(page);
+  expect(await stored(page)).toContain("Only mine.");
+});
+
+for (const isOpen of [true, false])
+  test(`combined with another elsewhere while ${isOpen ? "open" : "closed"} here: it says where`, async ({
+    page,
+  }) => {
+    await openPiece(page, "/write/4");
+    const [other, context] = await another(page);
+    await page.route("**/api/pieces/4/**", (route) => route.abort());
+    await type(page, " Not to be lost.");
+    await page.waitForTimeout(600);
+    if (!isOpen) await page.goto("about:blank");
+    const { status } = await ask(other, "POST", "/outline/reshape", {
+      ...{ item: { piece_id: 4 }, combine_with_previous: true },
+    });
+    expect(status).toBe(200);
+    await page.unroute("**/api/pieces/4/**");
+    if (isOpen) await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    else await page.goto("/outline");
+    await expect(alert(page)).toContainText("combined with “A rented hall”");
+    await expect(alert(page)).toContainText("kept with the earlier versions");
+    expect(await unsentVersions(page)).toContain("Not to be lost.");
+    expect(await drafts(page)).toBe(0);
+    await context.close();
+  });
+
+test("the storage cannot be read at first: that is said, and the words are found later", async ({
+  page,
+  stack,
+}) => {
+  await openPiece(page);
+  await stack.stopServer();
+  await type(page, " From before.");
+  await page.waitForTimeout(600);
+  await page.close();
+  await stack.startServer();
+  const again = await page.context().newPage();
+  await again.addInitScript(() => {
+    const open = IDBFactory.prototype.open; // eslint-disable-line @typescript-eslint/unbound-method
+    IDBFactory.prototype.open = function (...given) {
+      if (performance.now() < 8_000) throw new Error("not now");
+      return open.apply(this, given);
+    };
+  });
+  await again.goto("/outline");
+  await expect(again.getByText(/could not be looked for/)).toBeVisible();
+  await expect.poll(() => stored(again), { timeout: 45_000 }).toContain("From before.");
+  await expect(again.getByText(/could not be looked for/)).toHaveCount(0);
+});
+
+test("words that only this device has are discarded only after a question", async ({ page }) => {
+  await openPiece(page);
+  await deleteForGood(page);
+  await type(page, " All that is left.");
+  await page.getByRole("button", { name: "Discard" }).click();
+  const dialog = page.getByRole("dialog", { name: "Discard these words?" });
+  await expect(dialog).toContainText(/They begin with “.+…”, and are \d+ words/);
+  await dialog.getByRole("button", { name: "Keep them" }).click();
+  expect(await drafts(page)).toBe(1);
+  await page.getByRole("button", { name: "Discard" }).click();
+  await dialog.getByRole("button", { name: "Discard them" }).click();
+  await expect(alert(page)).toHaveCount(0);
+  await expect.poll(() => drafts(page)).toBe(0);
+  await page.goto("/outline");
+  await page.waitForTimeout(800);
+  await expect(alert(page)).toHaveCount(0);
+});
+
 test("the stand-in server of the unit tests answers as the real one", async ({ page, stack }) => {
   const doc = (words: string) => ({
     type: "doc",
@@ -597,8 +789,18 @@ test("the stand-in server of the unit tests answers as the real one", async ({ p
   expect(await save("a", 6, "seven")).toBe("in_trash");
   await open("a", true);
   await aside("seven");
-  await real("DELETE", "/outline/trash/4");
-  model.rows.delete(4);
+  await real("POST", "/outline/put-back", { item: { piece_id: 4 } });
+  if (row !== undefined) row.place = "body";
+  await real("POST", "/outline/reshape", { item: { piece_id: 4 }, combine_with_previous: true });
+  model.add(3, doc("before"));
+  model.combine(1, 4, 3, (first) => first);
+  expect(await save("a", 6, "seven")).toBe("not_found");
+  await open("a", true);
+  await aside("in another one");
+  await real("POST", "/outline/trash", { item: { piece_id: 3 } });
+  await aside("which is in the trash");
+  await real("DELETE", "/outline/trash/3");
+  model.deleteForGood(3);
   expect(await save("a", 6, "seven")).toBe("not_found");
   await open("a", true);
   await aside("eight");

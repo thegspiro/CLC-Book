@@ -15,7 +15,8 @@ import { useComeBack } from "../screens/SignInAgain";
 import { useMe, useSession, type Me } from "../session";
 import { createDesks, type Desks, type News } from "./desks";
 import { deviceName } from "./device";
-import { browser } from "./browser";
+import { browser, onlyHere } from "./browser";
+import { plainWords } from "./copyWords";
 import { realClock } from "./saving";
 import { writingServer } from "./server";
 import type { Doc } from "./types";
@@ -29,13 +30,31 @@ const canShow = async (text: Doc) => {
   }
 };
 
+/** With whose they are. */
+const open = new Map<Desks, string>();
+/** Also after signing out, or for whoever is signed in after someone else. */
+const askToStay = (event: BeforeUnloadEvent) => {
+  const theirs = new Set(open.values());
+  const ofOthers = [...onlyHere.values()].some(({ user }) => !theirs.has(user));
+  if (ofOthers || [...open.keys()].some((desks) => desks.isAtRisk())) event.preventDefault();
+};
+
 const Context = createContext<Desks | null>(null);
 
 export function DesksProvider({ children }: { children: ReactNode }) {
   const { user_key } = useMe();
-  const { state, signedOut } = useSession();
-  const comeBack = useComeBack();
+  const { state, signedOut, hold } = useSession();
   const onSignedOut = useRef<(code: string) => void>(undefined);
+  const [desks] = useState(() =>
+    createDesks({
+      ...{ user: user_key, device: deviceName(), clock: realClock, canShow },
+      server: writingServer(user_key, deviceName()),
+      drafts: browser.drafts(),
+      ...{ onlyHere, locks: browser.locks(), isEmpty: (text) => plainWords(text).trim() === "" },
+      signedOut: (code) => onSignedOut.current?.(code),
+    }),
+  );
+  const comeBack = useComeBack(desks.keep);
   useLayoutEffect(() => {
     onSignedOut.current = (code) => {
       if (code !== "other_person") signedOut(true);
@@ -45,44 +64,35 @@ export function DesksProvider({ children }: { children: ReactNode }) {
         });
     };
   });
-  const [desks] = useState(() =>
-    createDesks({
-      ...{ user: user_key, device: deviceName(), clock: realClock, canShow },
-      server: writingServer(user_key, deviceName()),
-      drafts: browser.drafts(),
-      locks: browser.locks(),
-      signedOut: (code) => onSignedOut.current?.(code),
-    }),
-  );
+  // The page that shows them would be gone, and with it the way to do something about them.
+  useEffect(() => hold(desks.isAtRisk), [desks, hold]);
 
   const isGone = useRef(false);
   useEffect(() => {
     isGone.current = false;
-    const ask = (event: BeforeUnloadEvent) => {
-      if (desks.isAtRisk()) event.preventDefault();
-    };
     const close = () => {
       desks.hidden(true);
     };
     const hide = () => {
       if (document.visibilityState === "hidden") desks.hidden(false);
     };
-    window.addEventListener("beforeunload", ask);
+    open.set(desks, user_key);
+    window.addEventListener("beforeunload", askToStay); // and it stays there
     window.addEventListener("pagehide", close);
     window.addEventListener("online", desks.retry);
     document.addEventListener("visibilitychange", hide);
     return () => {
-      window.removeEventListener("beforeunload", ask);
       window.removeEventListener("pagehide", close);
       window.removeEventListener("online", desks.retry);
       document.removeEventListener("visibilitychange", hide);
       isGone.current = true;
+      open.delete(desks);
       // StrictMode takes it away and back at once.
       queueMicrotask(() => {
         if (isGone.current) void desks.stop();
       });
     };
-  }, [desks]);
+  }, [desks, user_key]);
 
   // At first, and whenever the person is back.
   const isHere = state.status === "in" && state.expired === undefined;

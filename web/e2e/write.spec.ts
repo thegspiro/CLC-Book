@@ -193,6 +193,44 @@ test("a section is moved to another chapter with its status and note", async ({ 
   expect(there).not.toContain("Finding a home");
 });
 
+test("typed over a title and more, no note is left on the wrong words", async ({ page }) => {
+  await openPiece(page);
+  const title = text(page).locator("h2");
+  const noted = text(page).locator("h2[data-note], h3[data-note]");
+  const start = { position: { x: 1, y: 9 } };
+  await title.first().click(start);
+  await page.keyboard.press("Home");
+  await title.nth(1).click({ modifiers: ["Shift"], ...start });
+  await page.keyboard.type("q");
+  await expect(title).toHaveText(["qFinding a home"]);
+  await expect(title).toHaveAttribute("data-id", "home00000000");
+  await expect(noted).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(title).toHaveCount(2);
+  await title.first().click(start);
+  await page.keyboard.press("Home");
+  for (let word = 0; word < 6; word++) await page.keyboard.press("ControlOrMeta+Shift+ArrowRight");
+  await page.keyboard.type("q");
+  await expect(title).toHaveText(["Finding a home"]);
+  await expect(noted).toHaveCount(0);
+  await expect(text(page).locator("> *").first()).toHaveText(/^q.*Sunday in October/);
+});
+
+test("a planning note is written to its end while a link waits for a save", async ({ page }) => {
+  await openPiece(page);
+  await page.keyboard.type("Long ago. ");
+  await page.route("**/api/pieces/3/text", () => undefined);
+  await chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
+  const note = details(page).getByLabel("Note");
+  await note.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  const words = "Ask who kept the keys, and who had them before.";
+  await page.keyboard.type(words, { delay: 60 });
+  await expect(note).toHaveValue(words);
+  await expect(page).toHaveURL(/\/write\/3$/);
+  expect(JSON.stringify((await stored(page, 4)).text)).not.toContain("Ask who");
+});
+
 test("the editor is loaded after signing in, and a page that is too old for it says so", async ({
   page,
 }) => {

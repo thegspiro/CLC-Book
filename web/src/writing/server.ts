@@ -3,7 +3,7 @@
 import { api, ApiError } from "../api";
 import { codeOf, type Me } from "../session";
 import type { WritingServer } from "./desks";
-import type { PieceText } from "./types";
+import type { PieceText, Version } from "./types";
 
 export function writingServer(userKey: string, device: string): WritingServer {
   /** Someone else may have signed in in another window, and the browser sends their cookie. */
@@ -35,7 +35,14 @@ export function writingServer(userKey: string, device: string): WritingServer {
     async setAside(id, text, signal) {
       await isStillMe();
       const body = { text, reason: "unsent", device };
-      return api.post(`/pieces/${id}/versions`, body, { signal });
+      const version = await api.post<Version>(`/pieces/${id}/versions`, body, { signal });
+      if (typeof version.from_title !== "string") return version;
+      // The piece has gone into another. They are safe, whether or not it can be told into which.
+      const more = api.get<{ piece_id: number }>(`/versions/${version.id}`);
+      return more.then(
+        ({ piece_id }) => ({ ...version, into: piece_id }),
+        () => version,
+      );
     },
     leave: (id, token, closing = false) =>
       api.post(`/pieces/${id}/editing/leave`, { token }, { outlives: closing }),

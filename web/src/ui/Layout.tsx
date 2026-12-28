@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { useAction } from "../action";
 import { api } from "../api";
@@ -8,6 +8,7 @@ import { useMe, useSession } from "../session";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { Notice } from "./Notice";
+import { NotSaved, onlyInWindow } from "./NotSaved";
 
 interface Props {
   /** The links to the parts of the app, once signed in and set up. */
@@ -120,6 +121,8 @@ export function SignOutFailed({ code }: { code: string }) {
 function Account({ ask }: { ask: Props["askBeforeSignOut"] }) {
   const { display_name } = useMe();
   const { busy, error, signOut } = useSignOut();
+  const { isAtRisk } = useSession();
+  const [asks, setAsks] = useState(false);
   return (
     <>
       <div className="account">
@@ -127,14 +130,25 @@ function Account({ ask }: { ask: Props["askBeforeSignOut"] }) {
         <Button
           busy={busy}
           onClick={() => {
-            if (ask === undefined) signOut();
-            else ask(signOut);
+            if (ask !== undefined) ask(signOut);
+            else if (isAtRisk()) setAsks(true);
+            else signOut();
           }}
         >
           Sign out
         </Button>
       </div>
       {error !== null && <SignOutFailed code={error} />}
+      {asks && (
+        <NotSaved
+          words={onlyInWindow}
+          go="Sign out"
+          onGo={signOut}
+          onClose={() => {
+            setAsks(false);
+          }}
+        />
+      )}
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "../api";
 import { createDesks, type Desk, type Desks } from "./desks";
-import { memoryDrafts } from "./drafts";
+import { memoryDrafts, type Draft } from "./drafts";
 import type { Locks } from "./locks";
 import { ModelServer } from "./modelServer";
 import type { Doc } from "./types";
@@ -17,6 +17,10 @@ const never = () => new Promise<never>(() => undefined);
 class Browser {
   readonly drafts = memoryDrafts();
   readonly held = new Map<string, Tab>();
+  /** How the storage is: "full" can still be read, and "hangs" never answers. */
+  disk: "works" | "full" | "fails" | "hangs" = "works";
+  /** The other one, for the last words of a page that closes. */
+  hasLast = true;
   user: number | null = 1;
   online = true;
   /** What happens to the next requests, by default nothing. */
@@ -31,12 +35,16 @@ class Browser {
 /** A window of it, with the same work behind it as the real one has. */
 class Tab {
   alive = true;
+  isReplaced = false;
   readonly desks: Desks;
   desk: Desk | null = null;
   back: number | null = null;
   constructor(
     readonly browser: Browser,
     readonly user = 1,
+    /** What only the window has, which stays when its page is made anew. */
+    readonly onlyHere = new Map<string, Draft>(),
+    readonly before: Tab | null = null,
   ) {
     const { server, drafts, held, name } = browser;
     const wait = (ms: number) =>
@@ -69,11 +77,14 @@ class Tab {
       if ("not" in answer) throw answer.not;
       return answer.is;
     };
-    const stored = async <T>(work: () => Promise<T>): Promise<T> => {
+    const stored = async <T>(work: () => Promise<T>, writes = false): Promise<T> => {
       if (!this.alive) return never();
       // It takes its time, and a window that closes meanwhile takes it along.
       await wait(10);
-      return work();
+      const { disk } = browser;
+      if (disk === "hangs") await wait(5_000);
+      if (disk === "works" || (disk === "full" && !writes)) return work();
+      throw new Error(disk);
     };
     const locks: Locks = {
       hold: (id) => {
@@ -92,6 +103,7 @@ class Tab {
     };
     this.desks = createDesks({
       ...{ user: `user ${user}`, device: name, locks, canShow: () => true },
+      isEmpty: (text) => wordsOf(text).length === 0,
       signedOut: () => undefined,
       server: {
         open: (id, device, take) => ask((who) => server.open(who, id, device, take)),
@@ -109,12 +121,20 @@ class Tab {
           }),
       },
       drafts: {
-        put: (draft) => stored(() => drafts.put(draft)),
-        putNow: drafts.putNow,
-        remove: (id) => stored(() => drafts.remove(id)),
-        replace: (id, draft) => stored(() => drafts.replace(id, draft)),
-        of: (who) => stored(() => drafts.of(who)),
+        put: (draft) => stored(() => drafts.put(structuredClone(draft)), true),
+        putNow: (draft) => browser.hasLast && drafts.putNow(draft),
+        remove: (id, count) => stored(() => drafts.remove(id, count)),
+        replace: (old, draft) => stored(() => drafts.replace(old, draft), true),
+        of: async (who) => {
+          try {
+            return await stored(() => drafts.of(who));
+          } catch {
+            const last = [...drafts.last.values()].filter((one) => one.user === who);
+            return { drafts: browser.hasLast ? last : [], isAll: false };
+          }
+        },
       },
+      onlyHere,
       clock: {
         now: () => Date.now(),
         after: (ms, work) => {
@@ -160,6 +180,14 @@ class Tab {
   close(suddenly = false): void {
     if (!suddenly) this.desks.hidden(true);
     this.alive = false;
+    this.before?.close(true);
+  }
+  /** The page is taken away and made anew in the same window. */
+  renew(user = this.user): Tab {
+    this.isReplaced = true;
+    this.desk = null;
+    void this.desks.stop();
+    return new Tab(this.browser, user, this.onlyHere, this);
   }
 }
 
@@ -427,8 +455,7 @@ test("a text that is refused comes back to be put right", async () => {
 });
 
 test("where nothing can be kept, opening works and says so", async () => {
-  browser.drafts.of = () => Promise.reject(new Error("none"));
-  browser.drafts.put = () => Promise.reject(new Error("none"));
+  browser.disk = "fails";
   const tab = new Tab(browser);
   expect(await done(tab.open(1))).toBe("open");
   expect(tab.state()?.kept).toBe(false);
@@ -437,6 +464,263 @@ test("where nothing can be kept, opening works and says so", async () => {
   await pass(3000);
   expect(textOf(1)).toEqual(["one", "a"]);
   expect(tab.desks.isAtRisk()).toBe(false);
+});
+
+// --- where the browser keeps nothing, or not always
+
+/** Its piece is deleted for good while words are typed in it. */
+async function wordsOfGonePiece(tab: Tab, ...words: string[]) {
+  await done(tab.open(1));
+  server.deleteForGood(1);
+  for (const word of words) tab.type(word);
+  await pass(6_000);
+}
+
+for (const disk of ["works", "full", "fails"] as const)
+  test(`a loose piece gets the words that are offered, when the storage ${disk}`, async () => {
+    const tab = new Tab(browser);
+    await done(tab.open(1));
+    browser.online = false;
+    tab.type("early");
+    await pass(1000);
+    browser.disk = disk;
+    tab.type("late");
+    server.deleteForGood(1);
+    await pass(1000);
+    browser.online = true;
+    tab.desks.retry();
+    await pass(6_000);
+    const [offer] = tab.desks.news().offers;
+    expect(offer).toMatchObject({ why: "not_found", version: null, kept: disk === "works" });
+    if (offer === undefined) return;
+    expect(tab.desks.isAtRisk()).toBe(disk !== "works");
+    server.add(3, doc());
+    await done(tab.desks.putInto(offer, 3));
+    expect(textOf(3)).toEqual(["one", "early", "late"]);
+    expect(tab.desks.news().offers).toEqual([]);
+    expect(tab.desks.isAtRisk()).toBe(false);
+    // Nothing asks about them again, and nothing puts them in the storage again.
+    expect(await done(tab.desk?.saver.flush() ?? Promise.resolve(false))).toBe(true);
+    await pass(100);
+    if (disk !== "fails") expect(browser.drafts.all.size).toBe(0);
+    expect(server.rows.get(3)?.token).toBeNull();
+  });
+
+test("a loose piece that the words do not reach leaves them offered, and is used the next time", async () => {
+  const tab = new Tab(browser);
+  browser.disk = "full";
+  await wordsOfGonePiece(tab, "a");
+  const offered = () => {
+    const [offer] = tab.desks.news().offers;
+    if (offer === undefined) throw new Error("nothing is offered");
+    return offer;
+  };
+  const failing = (id: number) =>
+    done(
+      tab.desks.putInto(offered(), id).then(
+        () => "it says that it worked",
+        () => "failed",
+      ),
+    );
+  server.add(3, doc());
+  browser.online = false;
+  expect(await failing(3)).toBe("failed");
+  expect(offered().loose).toBe(3);
+  browser.online = true;
+  let count = 0;
+  // It is opened, and the save arrives, but its answer does not.
+  browser.fate = () => (++count === 2 ? "loses its answer" : "arrives");
+  expect(await failing(3)).toBe("failed");
+  expect(offered().text).toEqual(doc("one", "a"));
+  await done(tab.desks.putInto(offered(), 3));
+  expect(textOf(3)).toEqual(["one", "a"]);
+  expect(tab.desks.news().offers).toEqual([]);
+});
+
+test("a loose piece whose opening lost its answer is opened again at once", async () => {
+  const tab = new Tab(browser);
+  await wordsOfGonePiece(tab, "a");
+  const [offer] = tab.desks.news().offers;
+  if (offer === undefined) throw new Error("nothing is offered");
+  server.add(3, doc());
+  let count = 0;
+  browser.fate = () => (++count === 1 ? "loses its answer" : "arrives");
+  await done(tab.desks.putInto(offer, 3).catch(() => "failed"));
+  expect(tab.desks.news().offers).toHaveLength(1);
+  await done(tab.desks.putInto(offer, 3).catch(() => "failed"));
+  expect(textOf(3)).toEqual(["one", "a"]);
+});
+
+test("a loose piece that is gone or was written in meanwhile is not used again", async () => {
+  const tab = new Tab(browser);
+  await wordsOfGonePiece(tab, "a");
+  const [offer] = tab.desks.news().offers;
+  if (offer === undefined) throw new Error("nothing is offered");
+  await expect(done(tab.desks.putInto(offer, 3).catch(() => "failed"))).resolves.toBe("failed");
+  expect(tab.desks.news().offers).toMatchObject([{ loose: null }]);
+  server.add(4, doc());
+  browser.fate = () => "is refused";
+  await done(tab.desks.putInto(offer, 4).catch(() => "failed"));
+  expect(tab.desks.news().offers).toMatchObject([{ loose: 4 }]);
+  browser.fate = () => "arrives";
+  server.outlineChanges(1, 4, () => doc("theirs"));
+  await done(tab.desks.putInto(offer, 4).catch(() => "failed"));
+  expect(textOf(4)).toEqual(["theirs"]);
+  expect(tab.desks.news().offers).toMatchObject([{ loose: null }]);
+});
+
+test("refused, and the browser cannot keep it: left for another page, the words are still here", async () => {
+  server.isBad = (text) => wordsOf(text).includes("bad");
+  browser.disk = "full";
+  const tab = new Tab(browser);
+  await done(tab.open(1));
+  tab.type("bad");
+  await pass(3000);
+  await done(tab.leave().then(() => true));
+  await pass(1000);
+  expect(tab.desks.news().offers).toMatchObject([
+    { piece: 1, why: "bad_text", version: null, kept: false, text: doc("one", "bad") },
+  ]);
+  expect(tab.desks.isAtRisk()).toBe(true);
+  // To be put right, as if it had been kept.
+  await done(tab.open(1));
+  expect(tab.text()).toEqual(["one", "bad"]);
+  expect(tab.desks.news().offers).toEqual([]);
+  // And once there is room, it is kept without being asked.
+  await done(tab.leave().then(() => true));
+  browser.disk = "works";
+  await pass(70_000);
+  expect(tab.desks.isAtRisk()).toBe(false);
+  expect(tab.desks.news().offers).toMatchObject([{ why: "bad_text", kept: true }]);
+  expect(browser.drafts.all.size).toBe(1);
+});
+
+test("a page made anew in the window finds what only the window has, but no other person does", async () => {
+  browser.disk = "fails";
+  browser.hasLast = false;
+  const tab = new Tab(browser);
+  await done(tab.open(1));
+  browser.user = null;
+  tab.type("mine");
+  await pass(3000);
+  expect(await done(tab.desks.keep())).toBe(false);
+  const other = tab.renew(2);
+  browser.user = 2;
+  other.desks.run();
+  await done(other.open(1, true));
+  expect(other.text()).toEqual(["one"]);
+  expect(other.desks.news()).toMatchObject({ waiting: [], offers: [] });
+  await pass(60_000);
+  await done(other.leave().then(() => true));
+  const again = other.renew(1);
+  browser.user = 1;
+  expect(again.desks.isAtRisk()).toBe(true);
+  again.desks.run();
+  await pass(10_000);
+  expect(textOf(1)).toEqual(["one", "mine"]);
+  expect(again.desks.isAtRisk()).toBe(false);
+});
+
+test("the storage works again while another person goes on here: the owner's words are kept", async () => {
+  browser.disk = "fails";
+  const tab = new Tab(browser);
+  await done(tab.open(1));
+  browser.user = null;
+  tab.type("mine");
+  await pass(3000);
+  const other = tab.renew(2);
+  browser.user = 2;
+  other.desks.run();
+  await pass(1000);
+  browser.disk = "works";
+  await pass(70_000);
+  expect([...browser.drafts.all.values()]).toMatchObject([
+    { user: "user 1", text: doc("one", "mine") },
+  ]);
+  expect(tab.onlyHere.size).toBe(0);
+  expect(other.desks.news()).toMatchObject({ waiting: [], offers: [] });
+  expect(textOf(1)).toEqual(["one"]);
+});
+
+test("kept for certain, nothing is at risk", async () => {
+  const tab = new Tab(browser);
+  await done(tab.open(1));
+  browser.online = false;
+  tab.type("a");
+  expect(tab.desks.isAtRisk()).toBe(false); // the last words have their own way
+  browser.hasLast = false;
+  tab.type("b");
+  expect(tab.desks.isAtRisk()).toBe(true);
+  await pass(400);
+  expect(tab.desks.isAtRisk()).toBe(false);
+  expect(await done(tab.desks.keep())).toBe(true);
+});
+
+for (const isOpen of [true, false])
+  test(`combined with another elsewhere, ${isOpen ? "open" : "closed"} here: kept as a version`, async () => {
+    const tab = new Tab(browser);
+    await done(tab.open(1));
+    browser.online = false;
+    tab.type("a");
+    await pass(3000);
+    if (!isOpen) tab.close();
+    server.combine(1, 1, 2, (one, two) => doc(...wordsOf(one), ...wordsOf(two)));
+    browser.online = true;
+    const now = isOpen ? tab : new Tab(browser);
+    now.desks.retry();
+    await pass(6_000);
+    expect(now.desks.news().offers).toMatchObject([
+      { piece: 1, why: "not_found", version: { from_title: "Piece 1", into: 2 } },
+    ]);
+    expect(server.versions.map(({ text }) => wordsOf(text))).toEqual([["one", "a"]]);
+    expect(browser.drafts.all.size).toBe(0);
+  });
+
+test("the storage fails for a moment at the start: that is said, and the words are found later", async () => {
+  await unsentWords("a");
+  browser.disk = "fails";
+  const tab = new Tab(browser);
+  tab.desks.run();
+  await pass(100);
+  expect(tab.desks.news().isUnread).toBe(true);
+  browser.disk = "works";
+  await pass(40_000);
+  expect(tab.desks.news()).toMatchObject({ isUnread: false, waiting: [] });
+  expect(textOf(1)).toEqual(["one", "a"]);
+});
+
+test("the same while the piece is being opened: they are kept as an earlier version", async () => {
+  await unsentWords("a");
+  browser.disk = "fails";
+  const tab = new Tab(browser);
+  await done(tab.open(1, true));
+  expect(tab.desks.news().isUnread).toBe(true);
+  expect(tab.text()).toEqual(["one"]);
+  tab.type("b");
+  browser.disk = "works";
+  await pass(40_000);
+  expect(textOf(1)).toEqual(["one", "b"]);
+  expect(server.versions.map(({ text }) => wordsOf(text))).toEqual([["one", "a"]]);
+  expect(tab.desks.news().offers).toMatchObject([{ why: "found_late" }]);
+  expect(tab.state()).toMatchObject({ is: "saved", kept: true });
+});
+
+test("words that only this device has are gone only when they are discarded", async () => {
+  const tab = new Tab(browser);
+  await wordsOfGonePiece(tab, "a");
+  const [offer] = tab.desks.news().offers;
+  if (offer === undefined) throw new Error("nothing is offered");
+  expect(browser.drafts.all.size).toBe(1);
+  tab.desks.discard(offer);
+  expect(tab.desks.news().offers).toEqual([]);
+  expect(tab.desks.isAtRisk()).toBe(false);
+  await done(tab.leave().then(() => true));
+  await pass(100);
+  expect(browser.drafts.all.size).toBe(0);
+  const again = new Tab(browser);
+  again.desks.run();
+  await pass(1000);
+  expect(again.desks.news().offers).toEqual([]);
 });
 
 // --- anything at all, in any order
@@ -460,9 +744,12 @@ async function anything(seed: number, steps: number): Promise<void> {
   const away = new Browser(server, "Safari on iPad");
   const browsers = [home, away];
   const tabs: Tab[] = [];
-  /** Every word that must be somewhere at the end, and when it was typed. */
-  const typed = new Map<string, number>();
+  /** Every word that must be somewhere at the end, when it was typed, and in which window. */
+  const typed = new Map<string, { at: number; tab: Tab | null }>();
+  /** Browsers whose storage has not always worked. */
+  const broken = new Set<Browser>();
   let words = 0;
+  let last = 2;
   let trouble = 0;
   let bad = true;
   server.isBad = (text) => bad && wordsOf(text).some((word) => word.startsWith("bad"));
@@ -473,13 +760,39 @@ async function anything(seed: number, steps: number): Promise<void> {
       return one(["is lost", "loses its answer", "loses its answer", "is refused"] as const);
     };
   }
-  const living = () => tabs.filter((tab) => tab.alive);
+  const living = () => tabs.filter((tab) => tab.alive && !tab.isReplaced);
+  const pieces = () => [...server.rows.values()].filter(({ into }) => into === null);
+  const isIn = (tab: Tab | null, one: Tab): boolean =>
+    tab === one || (one.before !== null && isIn(tab, one.before));
+  /** Where a word is, apart from this window. */
+  const elsewhere = (tab: Tab | null) => {
+    const texts: Doc[] = [...server.rows.values(), ...server.versions].map(({ text }) => text);
+    for (const { drafts } of browsers)
+      for (const one of [...drafts.all.values(), ...drafts.last.values()])
+        texts.push(one.text, ...(one.sent === null ? [] : [one.sent]));
+    for (const one of living())
+      if (one !== tab)
+        texts.push(one.desk?.read() ?? doc(), ...one.desks.news().offers.map(({ text }) => text));
+    return new Set(texts.flatMap(wordsOf));
+  };
+  /** The person was asked, or it was a crash: what was only there may be gone. */
+  const forgive = (tab: Tab, since: number) => {
+    const there = elsewhere(tab);
+    for (const [word, one] of typed)
+      if (one.at >= since && isIn(one.tab, tab) && !there.has(word)) typed.delete(word);
+  };
+  const closeOne = (tab: Tab) => {
+    const isAtRisk = tab.desks.isAtRisk();
+    if (!broken.has(tab.browser)) expect(isAtRisk, `seed ${seed}`).toBe(false);
+    tab.close();
+    if (isAtRisk) forgive(tab, 0);
+  };
   const newTab = async (takes = 0.4) => {
     const where = one(browsers);
     const tab = new Tab(where);
     tabs.push(tab);
     tab.desks.run();
-    void tab.open(1 + below(2), random() < takes);
+    void tab.open(one(pieces()).id, random() < takes);
     await pass(below(3000));
   };
   const steps_: [number, string, () => unknown][] = [
@@ -488,7 +801,10 @@ async function anything(seed: number, steps: number): Promise<void> {
       "type",
       async () => {
         // Now and then a key is quicker than the lock.
-        const mayType = (tab: Tab) => tab.state()?.locked === false || random() < 0.1;
+        const mayType = (tab: Tab) => {
+          const { is = "saved", locked = true, ended = true } = tab.state() ?? {};
+          return !locked || (!(ended && is === "changed") && random() < 0.1);
+        };
         const open = living().filter((tab) => tab.desk !== null && mayType(tab));
         if (open.length === 0) {
           await newTab(0.8);
@@ -498,7 +814,7 @@ async function anything(seed: number, steps: number): Promise<void> {
         for (let count = 1 + below(6); count > 0 && mayType(tab); count--) {
           const word = `${random() < 0.01 ? "bad" : "w"}${++words}`;
           tab.type(word);
-          typed.set(word, Date.now());
+          typed.set(word, { at: Date.now(), tab });
           await pass(below(1200));
         }
       },
@@ -513,7 +829,7 @@ async function anything(seed: number, steps: number): Promise<void> {
         const [tab] = living();
         if (tab === undefined) return;
         void tab.leave();
-        void tab.open(1 + below(2), random() < 0.4);
+        void tab.open(one(pieces()).id, random() < 0.4);
         await pass(below(2000));
       },
     ],
@@ -522,7 +838,7 @@ async function anything(seed: number, steps: number): Promise<void> {
       "close",
       () => {
         const all = living();
-        if (all.length > 0) one(all).close();
+        if (all.length > 0) closeOne(one(all));
       },
     ],
     [
@@ -531,9 +847,12 @@ async function anything(seed: number, steps: number): Promise<void> {
       () => {
         const all = living();
         if (all.length === 0) return;
-        one(all).close(true);
-        // What was typed in the last half second may not be on the disk yet.
-        for (const [word, at] of typed) if (Date.now() - at < 500) typed.delete(word);
+        const tab = one(all);
+        // What was typed there in the last half second may not be on the disk yet, and what a
+        // storage that does not work was given never is.
+        const isKept = tab.onlyHere.size === 0 && tab.browser.disk === "works";
+        tab.close(true);
+        forgive(tab, isKept ? Date.now() - 500 : 0);
       },
     ],
     [
@@ -555,17 +874,17 @@ async function anything(seed: number, steps: number): Promise<void> {
       5,
       "the outline",
       () => {
-        const row = server.rows.get(1 + below(2));
-        if (row === undefined) return;
+        const row = one(pieces());
+        const other = one(pieces().filter((piece) => piece !== row));
         const word = `o${++words}`;
-        typed.set(word, 0);
+        typed.set(word, { at: 0, tab: null });
         if (random() < 0.5) server.outlineChanges(1, row.id, (text) => doc(word, ...wordsOf(text)));
         else {
           // Its second half goes to the other piece.
           const all = wordsOf(row.text);
           const half = all.splice(Math.ceil(all.length / 2));
           server.outlineChanges(1, row.id, () => doc(...all, word));
-          server.outlineChanges(1, 3 - row.id, (text) => doc(...wordsOf(text), ...half));
+          server.outlineChanges(1, other.id, (text) => doc(...wordsOf(text), ...half));
         }
       },
     ],
@@ -573,8 +892,66 @@ async function anything(seed: number, steps: number): Promise<void> {
       2,
       "the trash",
       () => {
-        const row = server.rows.get(1 + below(2));
-        if (row !== undefined) row.place = row.place === "trash" ? "body" : "trash";
+        const row = one(pieces());
+        row.place = row.place === "trash" ? "body" : "trash";
+      },
+    ],
+    [
+      1,
+      "combine",
+      () => {
+        const [from, into] = pieces().filter(({ place }) => place === "body");
+        if (from === undefined || into === undefined) return;
+        server.combine(1, from.id, into.id, (a, b) => doc(...wordsOf(a), ...wordsOf(b)));
+        server.add(++last, doc());
+      },
+    ],
+    [
+      1,
+      "delete for good",
+      () => {
+        const gone = server.deleteForGood(one(pieces()).id);
+        for (const word of gone.flatMap(wordsOf)) typed.delete(word);
+        server.add(++last, doc());
+      },
+    ],
+    [
+      5,
+      "the storage",
+      () => {
+        const where = one(browsers);
+        where.disk = one(["works", "works", "full", "fails", "hangs"] as const);
+        where.hasLast = random() < 0.7;
+        if (where.disk !== "works" || !where.hasLast) broken.add(where);
+      },
+    ],
+    [
+      5,
+      "a loose piece",
+      async () => {
+        for (const tab of living())
+          for (const offer of tab.desks.news().offers) {
+            if (offer.version !== null) {
+              if (random() < 0.5) tab.desks.withdraw(offer);
+              continue;
+            }
+            if (offer.why === "bad_text") continue;
+            const id = offer.loose ?? ++last;
+            if (offer.loose === null) server.add(id, doc());
+            void tab.desks.putInto(offer, id).catch(() => undefined);
+          }
+        await pass(below(3000));
+      },
+    ],
+    [
+      1,
+      "the page anew",
+      () => {
+        const all = living();
+        if (all.length === 0) return;
+        const tab = one(all).renew();
+        tabs.push(tab);
+        tab.desks.run();
       },
     ],
     [
@@ -627,12 +1004,13 @@ async function anything(seed: number, steps: number): Promise<void> {
   // Everyone comes back, and nobody looks at the pieces themselves.
   trouble = 0;
   for (const row of server.rows.values()) if (random() < 0.8) row.place = "body";
-  const second = server.rows.get(2);
-  if (second !== undefined && random() < 0.3) second.place = "trash";
-  for (const tab of living()) tab.close();
+  if (random() < 0.3) one(pieces()).place = "trash";
+  for (const tab of living()) closeOne(tab);
   await pass(200_000);
   for (const where of browsers) {
     where.online = true;
+    where.disk = "works";
+    where.hasLast = true;
     where.user = 1;
     where.delay = () => 5;
     const tab = new Tab(where);
@@ -649,9 +1027,9 @@ async function anything(seed: number, steps: number): Promise<void> {
     say,
   ).toEqual([]);
   // Whatever is still kept here is offered, and only because its text is refused.
-  for (const tab of living())
-    expect(tab.browser.drafts.all.size, say).toBe(
-      tab.desks.news().offers.filter(({ version }) => version === null).length,
+  for (const { browser, desks } of living())
+    expect(new Set([...browser.drafts.all.keys(), ...browser.drafts.last.keys()]).size, say).toBe(
+      desks.news().offers.filter(({ version }) => version === null).length,
     );
   bad = false;
 }

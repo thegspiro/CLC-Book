@@ -8,14 +8,18 @@
  *
  *   open elsewhere, but not changed     the words wait, or come into the text when the person
  *                                       chooses Continue here
- *   changed since, or in the trash      they are kept as an earlier version, and offered
+ *   changed since, in the trash, or     they are kept as an earlier version, and offered
+ *   now part of another piece
  *   gone for good, or never accepted    they stay in this browser, and are offered
+ *
+ * Where the browser does not take a draft, it is in the window's memory instead (see Keeper), and
+ * all of this goes on as it would otherwise. Only closing the window would then lose it.
  *
  * No React here. The browser's part is in useDesks.tsx.
  */
 
 import { ApiError } from "../api";
-import { same, type Draft, type Drafts } from "./drafts";
+import { createKeeper, same, type Draft, type Drafts } from "./drafts";
 import { newId } from "./ids";
 import type { Locks, Release } from "./locks";
 import { createSaver, meaningOf, type Clock, type Saver, type SaveState } from "./saving";
@@ -58,8 +62,14 @@ export interface Offer {
   text: Doc;
   /** The server's code for it. */
   why: string;
-  /** Where they are kept too. Without one, only this browser has them. */
+  /** Where they are kept too. Without one, only this device has them. */
   version: Version | null;
+  /** Whether this browser keeps them. If not, and there is no version, only this window has them. */
+  kept: boolean;
+  /** Of its draft: another window may have a newer one. */
+  count: number;
+  /** The loose piece that was made for them, if they are not in it yet. */
+  loose: number | null;
 }
 
 export interface Waiting {
@@ -68,11 +78,14 @@ export interface Waiting {
   at: number;
   /** Because it is open in another place. */
   held: boolean;
+  kept: boolean;
 }
 
 export interface News {
   waiting: readonly Waiting[];
   offers: readonly Offer[];
+  /** The storage could not be read, so there may be more that is not known yet. */
+  isUnread: boolean;
 }
 
 export interface Desks {
@@ -93,11 +106,18 @@ export interface Desks {
   hidden: (closes: boolean) => void;
   /** Whether closing the window now would lose words. */
   isAtRisk: () => boolean;
+  /** Tries to put everything that is not saved in the storage. Whether nothing is at risk then. */
+  keep: () => Promise<boolean>;
   news: () => News;
   watch: (watcher: () => void) => () => void;
   withdraw: (offer: Offer) => void;
-  /** Lets the words of an offer go into this new piece, whose own text is empty. */
+  /**
+   * Saves the words of an offer in this new piece, whose own text is empty, and only then takes
+   * the offer back. Fails if they are not in it for certain; `loose` then tells where to go on.
+   */
   putInto: (offer: Offer, id: number) => Promise<void>;
+  /** The person does not want these words any more, which only this device has. */
+  discard: (offer: Offer) => void;
   /** Everything that is not saved is left to the drafts. */
   stop: () => Promise<void>;
 }
@@ -107,10 +127,13 @@ interface Env {
   device: string;
   server: WritingServer;
   drafts: Drafts;
+  /** Of this window, for what the drafts do not take. It may be there longer than the desks. */
+  onlyHere: Map<string, Draft>;
   locks: Locks;
   clock: Clock;
   /** Whether the editor can show this text, with nothing missing. */
   canShow: (text: Doc) => boolean | Promise<boolean>;
+  isEmpty: (text: Doc) => boolean;
   /** The session has ended, or, with `other_person`, it is someone else's now. */
   signedOut: (code: string) => void;
 }
@@ -130,6 +153,17 @@ type Outcome =
   | { is: "never" | "signed out"; code: string }
   | { is: "later" };
 
+interface Open {
+  desk: Desk;
+  /** The id of its draft. */
+  draft: string;
+  /** The draft that its words came from, if the storage did not let it be replaced. */
+  from: Draft | null;
+  /** When its last word was typed. */
+  at: () => number;
+  release: Release;
+}
+
 interface Found {
   draft: Draft;
   release: Release;
@@ -137,8 +171,9 @@ interface Found {
 }
 
 export function createDesks(env: Env): Desks {
-  const { user, device, server, drafts, locks, clock, canShow, signedOut } = env;
-  const desks = new Map<number, { desk: Desk; draft: string; release: Release }>();
+  const { user, device, server, locks, clock, canShow, isEmpty, signedOut } = env;
+  const drafts = createKeeper(env.drafts, env.onlyHere);
+  const desks = new Map<number, Open>();
   /** What is being done with the drafts of a piece, so that it is done once at a time. */
   const busy = new Map<number, Promise<unknown>>();
   /** Of windows that are gone, by the draft's id. */
@@ -146,6 +181,7 @@ export function createDesks(env: Env): Desks {
   /** When those were typed that went in and were not told of, by their piece. */
   const wentIn = new Map<number, number>();
   let offers: readonly Offer[] = [];
+  let isUnread = false;
   let stopped = false;
   const isStopped = () => stopped;
   let running = false;
@@ -153,27 +189,50 @@ export function createDesks(env: Env): Desks {
   let callOff = () => undefined as unknown;
   const watchers = new Set<() => void>();
 
-  let news: News = { waiting: [], offers };
+  const ownIds = () => new Set([...desks.values()].map(({ draft }) => draft));
+  const isKept = (id: string) => {
+    const open = [...desks.values()].find(({ draft }) => draft === id);
+    return open === undefined ? !drafts.isOnlyHere(id) : open.desk.saver.state().kept;
+  };
+  let news: News = { waiting: [], offers, isUnread };
   const tell = () => {
     const own = [...desks.values()].flatMap(({ desk }) => {
-      const { is } = desk.saver.state();
+      const { is, kept } = desk.saver.state();
       if (desk.watcher !== null || is === "saved" || is === "refused") return [];
-      return [{ piece: desk.piece.id, title: desk.piece.title, at: clock.now(), held: false }];
+      return [
+        { piece: desk.piece.id, title: desk.piece.title, at: clock.now(), held: false, kept },
+      ];
     });
-    const next: News = { waiting: [...waiting.values(), ...own], offers };
-    const bare = ({ waiting, offers }: News) =>
-      JSON.stringify([waiting.map(({ piece, held }) => [piece, held]), offers.map((o) => o.key)]);
-    if (bare(next) === bare(news)) return;
+    offers = offers.map((one) => {
+      const kept = one.version !== null || isKept(one.key);
+      return kept === one.kept ? one : { ...one, kept };
+    });
+    const all = [...waiting].map(([id, one]) => ({ ...one, kept: isKept(id) }));
+    const next: News = { waiting: [...all, ...own], offers, isUnread };
+    const bare = ({ waiting, isUnread }: News) =>
+      JSON.stringify([isUnread, waiting.map(({ piece, held, kept }) => [piece, held, kept])]);
+    const areSame =
+      offers.length === news.offers.length && offers.every((one, at) => one === news.offers[at]);
+    if (areSame && bare(next) === bare(news)) return;
     news = next;
     for (const watcher of watchers) watcher();
   };
-  const offer = (draft: Omit<Offer, "key" | "why" | "version">, more: Partial<Offer>) => {
-    const { piece, title, at, text } = draft;
+  const offer = (
+    { piece, title, at, text }: Pick<Offer, "piece" | "title" | "at" | "text">,
+    more: Pick<Offer, "key" | "why"> & { version?: Version | null; count?: number },
+  ) => {
+    // One without a count is from this window's own desk, and nobody has a newer one.
+    const { key, why, version = null, count = Infinity } = more;
+    const before = offers.find((one) => one.key === key);
     const made: Offer = {
-      ...{ key: `v${more.version?.id}`, piece, title, at, text, why: "", version: null },
-      ...more,
+      ...{ key, piece, title, at, text, why, version, count },
+      ...{ kept: version !== null || isKept(key), loose: before?.loose ?? null },
     };
-    offers = [...offers.filter(({ key }) => key !== made.key), made];
+    offers = before ? offers.map((one) => (one === before ? made : one)) : [...offers, made];
+    tell();
+  };
+  const withdraw = (key: string) => {
+    offers = offers.filter((one) => one.key !== key);
     tell();
   };
 
@@ -214,11 +273,12 @@ export function createDesks(env: Env): Desks {
     const version = await inTime((signal) => server.setAside(draft.piece, draft.text, signal));
     if (typeof version.id !== "number") throw new ApiError(0, "offline");
     await forget(draft);
-    offer(draft, { why, version });
+    offer(draft, { key: `v${version.id}`, why, version });
     return { is: "aside", why, version };
   };
   // If it stays, its text is compared the next time and found on the server.
-  const forget = (draft: Draft) => drafts.remove(draft.id).catch(() => undefined);
+  const forget = ({ id, count }: Pick<Draft, "id" | "count">) =>
+    drafts.remove(id, count).catch(() => undefined);
 
   /** Ends the work of the window that left it, as that window would have. */
   const finish = async (found: Draft): Promise<Outcome> => {
@@ -233,7 +293,7 @@ export function createDesks(env: Env): Desks {
     const finishText = async (): Promise<Outcome> => {
       if (draft.sent !== null && !same(draft.sent, draft.text)) {
         draft = { ...draft, base: await save(draft.sent), sent: null };
-        await drafts.put(draft).catch(() => undefined);
+        await drafts.update(draft).catch(() => undefined);
       }
       await save(draft.text);
       await forget(draft);
@@ -269,21 +329,36 @@ export function createDesks(env: Env): Desks {
         return await finishText();
       }
     } catch (cause) {
-      const meaning = meaningOf(cause);
-      // It was opened only for this, and must not stand in the way of any other window.
-      if (draft.token !== found.token) await letGo();
-      if (meaning === "later") return { is: "later" };
-      const { code } = cause as ApiError;
-      if (meaning === "signed out") return { is: "signed out", code };
-      if (code === "open_elsewhere" || code === "still_writing") return { is: "held" };
-      // Someone was quicker after all. The next look tells.
-      if (code === "changed_since" || code === "moved_elsewhere") return { is: "later" };
-      return { is: "never", code };
+      // It may have gone into another piece, whose earlier versions then take the words.
+      if (cause instanceof ApiError && cause.code === "not_found")
+        return setAside(draft, "not_found").catch(whyNot);
+      const outcome = whyNot(cause);
+      // It was opened only for this, or is not saved here any more, and must not stand in the way
+      // of any other window.
+      if (draft.token !== found.token || outcome.is === "never") await letGo();
+      return outcome;
     }
   };
+  const whyNot = (cause: unknown): Outcome => {
+    const meaning = meaningOf(cause);
+    if (meaning === "later") return { is: "later" };
+    const { code } = cause as ApiError;
+    if (meaning === "signed out") return { is: "signed out", code };
+    if (code === "open_elsewhere" || code === "still_writing") return { is: "held" };
+    // Someone was quicker after all. The next look tells.
+    if (code === "changed_since" || code === "moved_elsewhere") return { is: "later" };
+    return { is: "never", code };
+  };
+  /** For a draft that was found only after its piece was opened here: it cannot go in any more. */
+  const finishLate = (draft: Draft) => setAside(draft, "found_late").catch(whyNot);
 
   /** Those of this piece that no other window has, each tried once, the newest first. */
-  const endWorkOn = async (id: number, all: Draft[], wait: number): Promise<Found[]> => {
+  const endWorkOn = async (
+    id: number,
+    all: Draft[],
+    wait: number,
+    end = finish,
+  ): Promise<Found[]> => {
     const found: Found[] = [];
     for (const draft of all) {
       if (draft.piece !== id) continue;
@@ -298,13 +373,15 @@ export function createDesks(env: Env): Desks {
       for (const one of found) {
         if (!isLeft(one)) continue;
         // The window may have gone on with it until a moment ago.
-        const fresh = (await drafts.of(user)).find((draft) => draft.id === one.draft.id);
+        const { drafts: now, isAll } = await drafts.look(user);
+        const fresh = now.find((draft) => draft.id === one.draft.id);
+        if (fresh === undefined && !isAll) continue; // later
         if (fresh === undefined) {
           one.outcome = { is: "sent", now: false };
           continue;
         }
         one.draft = fresh;
-        one.outcome = await finish(fresh);
+        one.outcome = await end(fresh);
         if (one.outcome.is === "sent") went = true;
       }
       if (!went || !found.some(isLeft)) break;
@@ -318,10 +395,10 @@ export function createDesks(env: Env): Desks {
         offers = offers.filter(({ key }) => key !== draft.id);
       } else if (outcome.is === "never") {
         waiting.delete(draft.id);
-        offer(draft, { key: draft.id, why: outcome.code });
+        offer(draft, { key: draft.id, why: outcome.code, count: draft.count });
       } else {
         const { piece, title, at } = draft;
-        waiting.set(draft.id, { piece, title, at, held: outcome.is === "held" });
+        waiting.set(draft.id, { piece, title, at, held: outcome.is === "held", kept: true });
       }
     }
     tell();
@@ -346,32 +423,37 @@ export function createDesks(env: Env): Desks {
     askedAgain = false;
     callOff();
     let again: number | null = null;
-    try {
-      const all = await drafts.of(user);
+    await drafts.keepAgain(ownIds());
+    const { drafts: all, isAll } = await drafts.look(user);
+    isUnread = !isAll;
+    if (isAll) {
       const there = new Set(all.map(({ id }) => id));
       for (const id of [...waiting.keys()]) if (!there.has(id)) waiting.delete(id);
-      const known = new Set(offers.map(({ key }) => key));
-      for (const id of new Set(all.map(({ piece }) => piece))) {
-        // What is open here is looked after by its own window.
-        if (stopped || desks.has(id) || busy.has(id)) continue;
-        const left = all.filter((draft) => !known.has(draft.id));
-        const found = await alone(id, async () => {
-          const found = await endWorkOn(id, left, 0);
-          for (const { release } of found) release();
-          return found;
-        });
-        for (const { outcome } of found)
-          if (outcome.is === "signed out") {
-            if (!isStopped()) signedOut(outcome.code);
-            return; // until retry()
-          }
-        const states = new Set(found.map(({ outcome }) => outcome.is));
-        if (states.has("held")) again ??= LOOK_AGAIN_MS;
-        if (states.has("later")) again = AGAIN_MS;
-      }
-    } catch {
-      // Nothing can be read here. The writing page says so.
-      return;
+    } else again = AGAIN_MS;
+    if (env.onlyHere.size > 0) again ??= LOOK_AGAIN_MS;
+    const isKnown = ({ id, count }: Draft) =>
+      offers.some((one) => one.key === id && one.count >= count);
+    for (const id of new Set(all.map(({ piece }) => piece))) {
+      if (stopped || busy.has(id)) continue;
+      const found = await alone(id, async () => {
+        const open = desks.get(id);
+        const left = all.filter(
+          (draft) => !isKnown(draft) && draft.id !== open?.draft && draft.id !== open?.from?.id,
+        );
+        const end = open === undefined ? finish : finishLate;
+        const found = await endWorkOn(id, left, 0, end).catch(() => []);
+        for (const { release } of found) release();
+        return found;
+      });
+      for (const { outcome } of found)
+        if (outcome.is === "signed out") {
+          if (!isStopped()) signedOut(outcome.code);
+          tell();
+          return; // until retry()
+        }
+      const states = new Set(found.map(({ outcome }) => outcome.is));
+      if (states.has("held")) again ??= LOOK_AGAIN_MS;
+      if (states.has("later")) again = AGAIN_MS;
     }
     if (again !== null) later(again);
     tell();
@@ -390,21 +472,32 @@ export function createDesks(env: Env): Desks {
   const close = async (desk: Desk): Promise<void> => {
     const { saver, piece, token } = desk;
     const isSaved = await saver.flush();
-    if (desk.watcher !== null || desks.get(piece.id)?.desk !== desk) return;
+    const here = desks.get(piece.id);
+    if (desk.watcher !== null || here?.desk !== desk) return;
     if (!isSaved) {
       tell();
-      if (saver.state().is !== "refused") return; // it stays, and goes on trying
-      // Nothing more can be done here, so the draft is offered like that of any other window.
-      await saver.stop();
+      const { is, code, ended, locked } = saver.state();
+      if (is !== "refused") return; // it stays, and goes on trying
+      const own = here;
+      const words = { piece: piece.id, title: piece.title, at: own.at(), text: desk.read() };
+      // In the storage if that works, and in any case in this window's memory, from here on.
+      const stopping = saver.stop();
       drop(desk);
+      // Nothing more can be done for it here. The rest is ended like that of any other window.
+      if (ended || !locked) offer(words, { key: own.draft, why: code ?? "" });
+      await stopping;
+      await letGoOf(piece.id, token);
       run();
       return;
     }
     drop(desk);
     if (saver.state().is === "moved") return;
-    // Whoever comes back at once waits for it, or would find it open in this very window.
-    await alone(piece.id, () => {
-      const left = server.leave(piece.id, token).catch(() => undefined);
+    await letGoOf(piece.id, token);
+  };
+  /** Whoever comes back at once waits for it, or would find it open in this very window. */
+  const letGoOf = (id: number, token: string) =>
+    alone(id, () => {
+      const left = server.leave(id, token).catch(() => undefined);
       return Promise.race([
         left,
         new Promise((done) =>
@@ -414,35 +507,34 @@ export function createDesks(env: Env): Desks {
         ),
       ]);
     });
-  };
 
   const openNow = async (id: number, take: boolean) => {
-    let kept = true;
-    let found: Found[] = [];
-    try {
-      const all = await drafts.of(user);
-      found = await endWorkOn(id, all, WAIT_FOR_CLAIM_MS);
-    } catch {
-      kept = false;
-    }
+    const { drafts: all, isAll } = await drafts.look(user);
+    isUnread = !isAll;
+    const found = await endWorkOn(id, all, WAIT_FOR_CLAIM_MS).catch(() => []);
     try {
       const { token, piece } = await server.open(id, device, take);
       const own = newId();
       const release = await locks.hold(own);
       let back = wentIn.get(id) ?? null;
       wentIn.delete(id);
-      let unsent: { text: Doc; at: number } | undefined;
+      let unsent: { text: Doc; at: number; isKept: boolean } | undefined;
+      let from: Draft | null = null;
       for (const { draft, outcome } of found) {
         const { at } = draft;
         if (outcome.is === "sent" || outcome.is === "aside") continue;
         if (same(piece.text, draft.text)) await forget(draft);
         else if (unsent === undefined && fits(draft, piece) && (await canShow(draft.text))) {
-          unsent = { text: draft.text, at };
-          back = at;
           const { title, revision: base } = piece;
-          await drafts
-            .replace(draft.id, { ...draft, id: own, title, token, base, sent: null })
-            .catch(() => undefined);
+          const isKept = await drafts
+            .replace(draft, { ...draft, id: own, title, token, base, sent: null, count: 0 })
+            .then(
+              () => true,
+              () => false,
+            );
+          if (!isKept) from = draft;
+          unsent = { text: draft.text, at, isKept };
+          back = at;
         } else {
           const { is } = await setAside(draft, "changed_since").catch(() => ({ is: "later" }));
           if (is === "later") continue; // it stays, and is tried again by itself
@@ -452,12 +544,19 @@ export function createDesks(env: Env): Desks {
       }
       const { title, revision } = piece;
       const saver = createSaver({
-        ...{ id: own, user, piece: id, title, token, revision, drafts, clock, kept },
+        ...{ id: own, user, piece: id, title, token, revision, drafts, clock },
+        kept: isAll && unsent?.isKept !== false,
         ...(unsent === undefined ? {} : { unsent }),
         send: (text, base, signal) => server.save(id, token, base, text, signal),
         setAside: (text, signal) => server.setAside(id, text, signal),
         onState(state) {
-          if (state.version !== null || (state.is === "refused" && state.locked)) offerFrom(state);
+          if (state.version !== null ? state.version.id !== told : isEnded(state)) offerFrom(state);
+          told = state.version?.id ?? null;
+          const open = desks.get(id);
+          if (state.is === "saved" && open?.desk === desk && open.from !== null) {
+            void forget(open.from);
+            open.from = null;
+          }
           desk.watcher?.(state);
           if (state.is === "signed_out") signedOut(state.code ?? "");
           if (desk.watcher === null && (state.is === "saved" || state.version !== null))
@@ -466,6 +565,8 @@ export function createDesks(env: Env): Desks {
         },
       });
       let changedAt = unsent?.at ?? clock.now();
+      let told: number | null = null;
+      const isEnded = ({ is, ended }: SaveState) => is === "refused" && ended;
       const offerFrom = ({ code, version }: SaveState) => {
         const words = { piece: id, title, at: changedAt, text: desk.read() };
         offer(words, { key: version === null ? own : `v${version.id}`, why: code ?? "", version });
@@ -477,17 +578,30 @@ export function createDesks(env: Env): Desks {
           desk.read = read;
           changedAt = clock.now();
           saver.changed(read);
+          // A last key that was quicker than the lock.
+          if (isEnded(saver.state())) offerFrom(saver.state());
         },
       };
-      desks.set(id, { desk, draft: own, release });
+      desks.set(id, { desk, draft: own, from, at: () => changedAt, release });
       tell();
       return { desk, back };
     } finally {
       for (const { release } of found) release();
-      if (found.some(({ outcome }) => outcome.is === "later" || outcome.is === "held"))
+      if (!isAll || found.some(({ outcome: { is } }) => is === "later" || is === "held"))
         later(AGAIN_MS);
     }
   };
+
+  /** What is only in this window, apart from what is open. */
+  const notOpen = () => {
+    const own = ownIds();
+    return drafts.onlyHere(user).filter(({ id }) => !own.has(id));
+  };
+  const isAtRisk = () =>
+    [...desks.values()].some(({ desk }) => desk.saver.isAtRisk()) ||
+    notOpen().some((draft) => drafts.isOnlyHere(draft.id) || !drafts.putNow(draft));
+  /** Loose pieces that were opened for words to go into. */
+  const tried = new Set<number>();
 
   return {
     open: (id, take) => alone(id, () => openNow(id, take)),
@@ -499,6 +613,7 @@ export function createDesks(env: Env): Desks {
       run();
     },
     hidden(closes) {
+      if (closes) for (const draft of notOpen()) drafts.putNow(draft);
       for (const { desk } of desks.values()) {
         const { piece, token, saver } = desk;
         saver.keepNow();
@@ -511,35 +626,65 @@ export function createDesks(env: Env): Desks {
           server.leave(piece.id, token, true).catch(() => undefined);
       }
     },
-    isAtRisk: () =>
-      [...desks.values()].some(({ desk: { saver } }) => {
-        const { is, kept, version } = saver.state();
-        return is !== "saved" && version === null && !kept;
-      }),
+    isAtRisk,
+    async keep() {
+      await Promise.all([...desks.values()].map(({ desk }) => desk.saver.keep()));
+      await drafts.keepAgain(ownIds());
+      tell();
+      return !isAtRisk();
+    },
     news: () => news,
     watch(watcher) {
       watchers.add(watcher);
       return () => watchers.delete(watcher);
     },
     withdraw(offer) {
-      offers = offers.filter((one) => one !== offer);
-      tell();
+      withdraw(offer.key);
     },
     async putInto(offer, id) {
       const here = desks.get(offer.piece);
-      if (here?.draft === offer.key) {
-        await here.desk.saver.stop(); // or it would keep them for the old piece again
-        drop(here.desk);
+      const own = here?.draft === offer.key ? here : undefined;
+      const read = () => own?.desk.read() ?? offer.text;
+      const isAgain = tried.has(id);
+      tried.add(id); // before it is asked, as only the answer may be lost
+      const remember = (loose: number | null) => {
+        offers = offers.map((one) => (one.key === offer.key ? { ...one, loose } : one));
+        tell();
+      };
+      remember(id);
+      try {
+        // If it was opened for this before, it is still open for this.
+        const { token, piece } = await inTime(() => server.open(id, device, isAgain));
+        let { revision } = piece;
+        while (!same(piece.text, read())) {
+          // Someone has written in it meanwhile, and that is theirs.
+          if (!isEmpty(piece.text)) throw new ApiError(409, "changed_since");
+          const text = read();
+          const saved = await inTime((signal) => server.save(id, token, revision, text, signal));
+          if (typeof saved.revision !== "number") throw new ApiError(0, "offline");
+          ({ revision } = saved);
+          if (same(text, read())) break;
+        }
+        if (own === undefined) await forget({ id: offer.key, count: offer.count });
+        else {
+          own.desk.saver.forget();
+          drop(own.desk);
+        }
+        withdraw(offer.key);
+        await inTime(() => server.leave(id, token)).catch(() => undefined);
+      } catch (cause) {
+        const code = cause instanceof ApiError ? cause.code : "";
+        if (["not_found", "in_trash", "changed_since"].includes(code)) remember(null);
+        throw cause;
       }
-      const draft = (await drafts.of(user)).find((one) => one.id === offer.key);
-      if (draft === undefined) return;
-      const { token, piece } = await server.open(id, device, false);
-      const moved = { ...draft, piece: id, title: piece.title, token };
-      await drafts.replace(draft.id, { ...moved, base: piece.revision, sent: null });
-      offers = offers.filter((one) => one !== offer);
-      tell();
-      const outcome = await finish({ ...moved, base: piece.revision, sent: null });
-      if (outcome.is !== "sent") run();
+    },
+    discard(offer) {
+      const here = desks.get(offer.piece);
+      if (here?.draft === offer.key) {
+        here.desk.saver.forget();
+        drop(here.desk);
+      } else void forget({ id: offer.key, count: offer.count });
+      withdraw(offer.key);
     },
     async stop() {
       stopped = true;

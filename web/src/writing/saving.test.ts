@@ -9,7 +9,7 @@ const wordsOf = (doc: object | null | undefined) => (doc as { words: string } | 
 const version = { id: 7 } as Version;
 
 /** A saver whose server answers as it is told, and all that it was sent. */
-function start(unsent?: { text: object; at: number }) {
+function start(unsent?: { text: object; at: number; isKept: boolean }) {
   const sent: [string | undefined, number][] = [];
   const aside: (string | undefined)[] = [];
   const states: string[] = [];
@@ -264,16 +264,25 @@ test("deleted: kept as a version. Gone for good: the draft stays", async () => {
   await pass(4000);
   expect(one.saver.state()).toMatchObject({ is: "refused", code: "in_trash", version });
 
+  // It may have gone into another piece, which only this tells.
+  const joined = start();
+  joined.fail(404, "not_found");
+  joined.type("a");
+  await pass(5_000);
+  expect(joined.saver.state()).toMatchObject({ is: "refused", code: "not_found", version });
+  expect(joined.draft()).toBeUndefined();
+
   for (const [first, then] of [
-    ["not_found", null],
+    ["not_found", "not_found"],
     ["moved_elsewhere", "not_found"],
   ] as const) {
     const two = start();
     two.fail(first === "not_found" ? 404 : 409, first);
-    if (then !== null) two.failAside(404, then);
+    two.failAside(404, then);
     two.type("a");
     await pass(60_000);
-    expect(two.saver.state()).toMatchObject({ is: "refused", code: "not_found", locked: true });
+    expect(two.saver.state()).toMatchObject({ is: "refused", code: "not_found", ended: true });
+    expect(two.aside).toHaveLength(1);
     expect(two.draft()?.text).toBe("a");
     expect(two.sent).toHaveLength(1);
   }
@@ -324,7 +333,7 @@ test("where nothing can be kept here, it says so, and saves all the same", async
 });
 
 test("words brought back from a draft are sent like any others", async () => {
-  const { sent, saver, draft } = start({ text: text("old"), at: 5 });
+  const { sent, saver, draft } = start({ text: text("old"), at: 5, isKept: true });
   expect(saver.state().is).toBe("waiting");
   await pass(0);
   expect(sent).toEqual([["old", 1]]);
@@ -339,4 +348,48 @@ test("stopped, it keeps its last words and does no more", async () => {
   expect(draft()?.text).toBe("a");
   await pass(60_000);
   expect(sent).toEqual([]);
+});
+
+test("the storage works again: it is kept without another key", async () => {
+  const { type, fail, saver, drafts, draft } = start();
+  for (let at = 0; at < 9; at++) fail(0, "offline");
+  const { put } = drafts;
+  drafts.put = () => Promise.reject(new Error("full"));
+  type("a");
+  await pass(3_000);
+  expect(saver.state().kept).toBe(false);
+  expect(saver.isAtRisk()).toBe(true);
+  drafts.put = put;
+  await pass(12_000);
+  expect(saver.state().kept).toBe(true);
+  expect(saver.isAtRisk()).toBe(false);
+  expect(draft()?.text).toBe("a");
+});
+
+test("each draft counts on, so that the newest of them is known without a clock", async () => {
+  const { type, drafts, saver } = start();
+  type("a");
+  await pass(400);
+  const first = drafts.all.get("mine");
+  vi.setSystemTime(0); // the clock is put back
+  type("ab");
+  expect(saver.isAtRisk()).toBe(false);
+  const last = drafts.last.get("mine");
+  expect(wordsOf(last?.text)).toBe("ab");
+  expect(last?.count).toBeGreaterThan(first?.count ?? Infinity);
+});
+
+test("forgotten, nothing of it is left, and nothing is kept again", async () => {
+  const { type, failAside, fail, saver, draft } = start();
+  fail(404, "not_found");
+  failAside(404, "not_found");
+  type("a");
+  await pass(6_000);
+  saver.forget();
+  expect(await saver.flush()).toBe(true);
+  expect(await saver.keep()).toBe(true);
+  await saver.stop();
+  await pass(1_000);
+  expect(draft()).toBeUndefined();
+  expect(saver.isAtRisk()).toBe(false);
 });
