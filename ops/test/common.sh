@@ -36,7 +36,9 @@ cleanup() {
     if [ -f "$tmp/env" ]; then
         dc down --volumes --remove-orphans --timeout 60 >/dev/null 2>&1 || true
     fi
-    docker image rm "$project-server" "$project-web" "$project-backup" >/dev/null 2>&1 || true
+    docker image rm "$project-server" "$project-web" "$project-backup" "$project-server-next" \
+        "$project-backup-next" >/dev/null 2>&1 || true
+    docker volume rm "${project}_small" >/dev/null 2>&1 || true
     as_root 'find /t -mindepth 1 -delete' >/dev/null 2>&1 || true
     rm -rf "$tmp"
     exit "$status"
