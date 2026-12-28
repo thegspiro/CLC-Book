@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { api } from "./api";
+import { BackupsProvider } from "./backups";
+import { BackupSettings } from "./screens/BackupStatus";
 import { Home } from "./screens/Home";
 import { NotFound } from "./screens/NotFound";
 import { Problem } from "./screens/Problem";
@@ -84,16 +86,19 @@ function Pages() {
       if (state.me.needs_recovery_code || state.wantsNewCode)
         return <RecoveryCode wanted={!state.me.needs_recovery_code} />;
       return (
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/recover" element={<Navigate to="/" replace />} />
-          <Route path="/settings" element={<Settings />}>
-            <Route index element={<ViewingSettings />} />
-            <Route path="passkeys" element={<PasskeySettings />} />
-            <Route path="recovery-code" element={<RecoverySettings />} />
-          </Route>
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+        <BackupsProvider>
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/recover" element={<Navigate to="/" replace />} />
+            <Route path="/settings" element={<Settings />}>
+              <Route index element={<ViewingSettings />} />
+              <Route path="passkeys" element={<PasskeySettings />} />
+              <Route path="recovery-code" element={<RecoverySettings />} />
+              {state.me.role === "admin" && <Route path="backups" element={<BackupSettings />} />}
+            </Route>
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </BackupsProvider>
       );
   }
 }

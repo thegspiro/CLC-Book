@@ -179,6 +179,41 @@ input {
   flex-basis: 100%;
 }
 
+/* Across the whole window, in the color that says it needs the person. */
+.warning {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.25rem 1.25rem;
+  background: var(--acc);
+  color: var(--aon);
+  font-weight: 600;
+}
+
+.warning p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.75rem;
+}
+
+.warning a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+.warning a:hover {
+  text-decoration-thickness: 2px;
+}
+
+.warning a:focus-visible {
+  outline-color: currentcolor;
+  outline-offset: -2px;
+}
+
 .page {
   flex: 1;
   background: var(--page);
@@ -472,6 +507,26 @@ form {
 .section p,
 .section form,
 .section .passkeys,
+.reason {
+  overflow-wrap: anywhere;
+}
+
+/* Something to type on the server. */
+.command {
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: var(--hairline);
+  border-radius: 0.375rem;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.command span {
+  display: inline-block;
+  white-space: pre;
+}
+
 .section .notice {
   max-width: 42rem;
 }

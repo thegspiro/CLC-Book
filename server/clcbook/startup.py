@@ -13,7 +13,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Engine, text
+from sqlalchemy import Connection, Engine, inspect, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from clcbook.locks import LockBusy
@@ -31,6 +31,8 @@ OTHER_VERSION = (
     "The database was last changed by another version of the server. Run the version that "
     "matches it, or restore a backup made with this one."
 )
+# Made by ops/backup/restore.sh before it empties the database, and dropped when it is done.
+UNFINISHED_TABLE = "restore_unfinished"
 NOT_UP_TO_DATE = (
     "The database is not up to date. Run the migrations first: docker compose run --rm migrate"
 )
@@ -100,10 +102,25 @@ def _config() -> Config:
     return config
 
 
+def restore_problem(connection: Connection) -> str | None:
+    """Why a database that a restore did not finish filling must not be used."""
+    if not inspect(connection).has_table(UNFINISHED_TABLE):
+        return None
+    saved = connection.scalar(text(f"SELECT saved FROM {UNFINISHED_TABLE} LIMIT 1"))
+    back = f" To go back to how it was before: docker compose run --rm restore {saved}"
+    return (
+        "A restore was not finished, so the database holds only part of the book. Restore the "
+        f"backup again, as docs/restore.md says.{back if saved else ''}"
+    )
+
+
 def schema_problem(engine: Engine) -> str | None:
     """Why this code must not use the database as it stands."""
     scripts = ScriptDirectory.from_config(_config())
     with engine.connect() as connection:
+        unfinished = restore_problem(connection)
+        if unfinished is not None:
+            return unfinished
         current = set(MigrationContext.configure(connection).get_current_heads())
     if current == set(scripts.get_heads()):
         return None
@@ -115,8 +132,9 @@ def upgrade(engine: Engine) -> None:
     """Brings the database up to date, saying what was done."""
     applied: list[Any] = []
     try:
-        if schema_problem(engine) == OTHER_VERSION:
-            raise StartupError(OTHER_VERSION)
+        problem = schema_problem(engine)
+        if problem not in (None, NOT_UP_TO_DATE):
+            raise StartupError(problem)
         config = _config()
         config.attributes["applied"] = applied
         command.upgrade(config, "head")
@@ -139,7 +157,10 @@ def _migration_failure(error: Exception) -> str:
         number = error.orig.args[0]
     named = type(error).__name__ + (f" {number}" if isinstance(number, int) else "")
     if isinstance(error, LockBusy):
-        advice = "Another migration or setup-link command is still running. Wait for it to finish"
+        advice = (
+            "Another migration, a setup-link command, a backup or a restore is still running. "
+            "Wait for it to finish"
+        )
     else:
         advice = (
             "Check the free space on the database's drive and read the db service's log "

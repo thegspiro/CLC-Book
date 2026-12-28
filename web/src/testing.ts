@@ -11,12 +11,21 @@ export const me = {
   needs_recovery_code: false,
 };
 
+/** How the backups are, unless a test says otherwise. */
+export const backups = {
+  state: "ok",
+  last_success: "2026-03-01T09:00:00Z",
+  message: null,
+  needs_attention: false,
+};
+
 /** An object is sent as JSON; null means nothing, and { error, status } a refusal. */
 type Answer = object | null;
 type Handler = object | null | ((body: unknown) => Answer | Promise<Answer>);
 
 /** Answers these routes, such as "GET /me", and lists the calls it got. */
-export function fakeServer(routes: Record<string, Handler>) {
+export function fakeServer(given: Record<string, Handler>) {
+  const routes: Record<string, Handler> = { "GET /backups/status": backups, ...given };
   const calls: string[] = [];
   const bodies: Record<string, unknown> = {};
   const answerTo = async (url: string, init?: RequestInit) => {

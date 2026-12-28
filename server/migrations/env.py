@@ -9,6 +9,7 @@ from clcbook.config import Settings
 from clcbook.db import make_engine
 from clcbook.locks import DATABASE_LOCK, LockBusy
 from clcbook.models import Base
+from clcbook.startup import StartupError, restore_problem
 
 # The lock is held for the whole run, so that a second run waits and then finds nothing left
 # to do, and no account is made while a downgrade checks that there is none to lose.
@@ -33,7 +34,11 @@ def run() -> None:
                 {"name": DATABASE_LOCK, "seconds": LOCK_WAIT_SECONDS},
             )
             if locked != 1:
-                raise LockBusy("another migration, or a setup-link command, is still running")
+                raise LockBusy("another migration, or something else, is still running")
+            # A restore may have held the lock until now, and been cut off.
+            unfinished = restore_problem(connection)
+            if unfinished is not None:
+                raise StartupError(unfinished)
             connection.commit()  # the lock belongs to the connection, not the transaction
             context.configure(
                 connection=connection,

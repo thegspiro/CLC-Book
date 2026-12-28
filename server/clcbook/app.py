@@ -13,6 +13,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from clcbook import backups
 from clcbook.auth import routes
 from clcbook.auth.guard import check_guards, public
 from clcbook.auth.transactions import AuthError
@@ -198,6 +199,7 @@ def create_app(settings: Settings) -> FastAPI:
         return Site(public_origin=settings.public_origin)
 
     app.include_router(routes.router)
+    app.include_router(backups.router)
     check_guards(app)
     return app
 

@@ -6,65 +6,12 @@
 # To add a Compose file of your own (for a build proxy, say), set COMPOSE_FILE to
 # "<repository>/compose.yaml:<your file>".
 set -eu
+test_name=stack
+# shellcheck source=ops/test/common.sh
+. "$(dirname -- "$0")/common.sh"
 
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-project="clc-stack-$$"
-tmp=$(mktemp -d)
-
-# Settings come from the test's own file only, never from this shell or a .env file.
-required="PUBLIC_ORIGIN WEB_PORT DB_NAME DB_USER DB_PASSWORD DB_ROOT_PASSWORD DB_PATH DATA_PATH
-BACKUP_PATH APP_UID APP_GID TZ BACKUP_HOUR"
-for name in $required; do
-    unset "$name"
-done
-unset COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
-COMPOSE_FILE="${COMPOSE_FILE:-$root/compose.yaml}:$tmp/test.yaml"
-export COMPOSE_FILE
-
-dc() {
-    docker compose --progress quiet --env-file "$tmp/env" -p "$project" "$@"
-}
-
-# Runs a command as root on the temporary folders, which the containers give other owners.
-as_root() {
-    docker run --rm -v "$tmp:/t" --entrypoint sh mysql:9.7 -c "$1"
-}
-
-cleanup() {
-    status=$?
-    trap - EXIT INT TERM
-    if [ "$status" -ne 0 ] && [ -f "$tmp/env" ]; then
-        echo "--- the stack's last log lines ---" >&2
-        dc logs --no-color --tail 30 >&2 || true
-    fi
-    if [ -f "$tmp/env" ]; then
-        dc down --volumes --remove-orphans --timeout 60 >/dev/null 2>&1 || true
-    fi
-    docker image rm "$project-server" "$project-web" >/dev/null 2>&1 || true
-    as_root 'rm -rf /t/db /t/data /t/backup /t/unmounted' >/dev/null 2>&1 || true
-    rm -rf "$tmp"
-    exit "$status"
-}
-trap cleanup EXIT
-trap 'exit 130' INT TERM
-
-passed=0
-ok() {
-    passed=$((passed + 1))
-    echo "ok $passed - $1"
-}
-fail() {
-    echo "not ok $((passed + 1)) - $1" >&2
-    exit 1
-}
-
-# request NAME CURL-ARGUMENTS...: the status is printed, the answer is kept in $tmp/NAME.*
-request() {
-    answer=$1
-    shift
-    curl -sS --noproxy localhost,127.0.0.1 --max-time 20 \
-        -D "$tmp/$answer.head" -o "$tmp/$answer.body" -w '%{http_code}' "$@"
-}
+mkdir "$tmp/hold"
+chmod 755 "$tmp/hold"
 
 header() {
     grep -i "^$2:" "$tmp/$1.head" | sed 's/^[^:]*: *//' | tr -d '\r'
@@ -90,73 +37,6 @@ check_headers() {
     if grep -qi '^server:.*[0-9]' "$tmp/$1.head"; then fail "$1: the server's version shows"; fi
 }
 
-health_is_ok() {
-    [ "$(request health "$origin/api/health" 2>/dev/null)" = 200 ] &&
-        [ "$(cat "$tmp/health.body")" = '{"status":"ok"}' ]
-}
-
-# wait_for SECONDS COMMAND...
-wait_for() {
-    end=$(($(date +%s) + $1))
-    shift
-    until "$@"; do
-        [ "$(date +%s)" -lt "$end" ] || return 1
-        sleep 2
-    done
-}
-
-sql() {
-    # shellcheck disable=SC2016  # the variables are the container's
-    dc exec -T db sh -c \
-        'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -e "$1" "$MYSQL_DATABASE"' sql "$1"
-}
-
-free_port() {
-    tried=0
-    while [ "$tried" -lt 50 ]; do
-        candidate=$(awk -v seed="$$$tried" 'BEGIN { srand(seed); print 20000 + int(rand() * 20000) }')
-        code=0
-        curl -s -o /dev/null --noproxy 127.0.0.1 --max-time 2 "http://127.0.0.1:$candidate/" ||
-            code=$?
-        if [ "$code" = 7 ]; then # nothing listens there
-            echo "$candidate"
-            return
-        fi
-        tried=$((tried + 1))
-    done
-    fail "no free port found"
-}
-
-app_uid=$(id -u)
-app_gid=$(id -g)
-if [ "$app_uid" = 0 ]; then
-    app_uid=10001
-    app_gid=10001
-fi
-mkdir "$tmp/db" "$tmp/data" "$tmp/backup" "$tmp/hold"
-chmod 755 "$tmp/hold"
-if [ "$(id -u)" = 0 ]; then
-    chown "$app_uid:$app_gid" "$tmp/data" "$tmp/backup"
-fi
-port=$(free_port)
-origin="http://localhost:$port"
-db_password="stack-app-$$-password"
-root_password="stack-root-$$-password"
-cat >"$tmp/env" <<END
-PUBLIC_ORIGIN=$origin
-WEB_PORT=$port
-DB_NAME=clc_book
-DB_USER=clcbook
-DB_PASSWORD=$db_password
-DB_ROOT_PASSWORD=$root_password
-DB_PATH=$tmp/db
-DATA_PATH=$tmp/data
-BACKUP_PATH=$tmp/backup
-APP_UID=$app_uid
-APP_GID=$app_gid
-TZ=Europe/London
-BACKUP_HOUR=3
-END
 # Lets the test hold MySQL back: while the flag file is there, the server starts a minute late.
 cat >"$tmp/test.yaml" <<END
 services:
@@ -201,7 +81,7 @@ esac
 ok "the database has no published port"
 
 # 5
-for service in api web; do
+for service in api web backup; do
     # shellcheck disable=SC2016
     users=$(dc exec -T "$service" sh -c \
         'for p in /proc/[0-9]*; do awk "/^Uid:/ { print \$2 }" "$p/status" 2>/dev/null; done; true')
@@ -209,7 +89,7 @@ for service in api web; do
     if echo "$users" | grep -qx 0; then fail "a $service process runs as root"; fi
 done
 [ "$(dc exec -T api id -u)" = "$app_uid" ] || fail "api does not run as APP_UID"
-ok "api and web do not run as root"
+ok "api, web and backup do not run as root"
 
 # 6
 check_headers page
@@ -364,7 +244,7 @@ ok "a folder with the wrong owner is named, with the fix"
 # 15
 dc logs --no-color >"$tmp/logs"
 if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi
-for service in db api web; do
+for service in db api web backup; do
     id=$(dc ps -q "$service")
     if docker inspect -f '{{.State.Health}}' "$id" | grep -q -e "$db_password" -e "$root_password"
     then fail "a password is in $service's health output"; fi

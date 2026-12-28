@@ -139,6 +139,47 @@ for (const scheme of ["light", "dark", "contrast"])
       await page.goto("/");
       await heading("Welcome");
       await shot("home");
+      // How the backups are. The real server has none yet, which is calm on the first day.
+      const good = "2026-12-28T09:00:09Z";
+      const states: [string, string, object | null][] = [
+        ["backups-never", "No backup has been made yet.", null],
+        ["backups-ok", "Your backups are working.", { state: "ok", needs_attention: false }],
+        [
+          "backups-failed",
+          "The last backup failed.",
+          {
+            state: "failed",
+            message:
+              "There is no room left on the drive that holds /mnt/user/backups/clc-book. Make room on it.",
+          },
+        ],
+        ["backups-late", "The last backup is more than a day old.", { state: "late" }],
+        [
+          "backups-never-late",
+          "No backup has been made yet.",
+          { state: "never", last_success: null },
+        ],
+      ];
+      for (const [name, title, answer] of states) {
+        if (answer !== null)
+          await page.route("**/api/backups/status", (route) =>
+            route.fulfill({
+              json: { last_success: good, message: null, needs_attention: true, ...answer },
+            }),
+          );
+        await page.goto("/settings/backups");
+        await heading("Backups");
+        await heading(title);
+        expect(await axeViolations(page)).toEqual([]);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await shot(name);
+      }
+      await page.goto("/");
+      await expect(page.getByRole("region", { name: "Backups need attention" })).toBeVisible();
+      await shot("home-backups-warning");
+      await page.unroute("**/api/backups/status");
+      await page.goto("/");
+      await heading("Welcome");
       await page.route("**/api/auth/sign-out", (route) => route.abort());
       await page.getByRole("button", { name: "Sign out" }).click();
       await expect(page.getByRole("alert")).toBeVisible();

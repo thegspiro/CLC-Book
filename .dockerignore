@@ -1,5 +1,6 @@
 # Nothing goes to the builds unless it is named here, so no .env file or working note can.
 *
+!ops/backup
 !ops/nginx
 !server/alembic.ini
 !server/clcbook

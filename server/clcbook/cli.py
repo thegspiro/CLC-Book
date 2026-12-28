@@ -20,7 +20,7 @@ from clcbook.auth.tokens import create_setup_link
 from clcbook.auth.transactions import log
 from clcbook.config import Settings
 from clcbook.db import make_engine
-from clcbook.locks import DATABASE_LOCK
+from clcbook.locks import DATABASE_LOCK, ServerLock
 from clcbook.models import Role, User
 from clcbook.startup import (
     StartupError,
@@ -33,6 +33,8 @@ from clcbook.startup import (
 LOCK_WAIT_SECONDS = 30
 MAX_NAME = 120  # the column's
 _NO_SUCH_TABLE = 1146
+# How long to wait for a server that is just stopping, or was cut off, to be gone.
+SERVER_WAIT_SECONDS = 10
 # How long requests under way may take to finish when the server is told to stop.
 STOP_SECONDS = 20
 
@@ -87,7 +89,8 @@ def _locked(engine: Engine, name: str, settings: Settings) -> None:
         )
         if taken != 1:
             raise CommandError(
-                "Another setup-link command or a migration is still running. Try again."
+                "Another setup-link command, a migration, a backup or a restore is still running. "
+                "Try again in a minute."
             )
         try:
             with Session(engine) as db:
@@ -142,13 +145,18 @@ def _serve(host: str, port: int, check_folders: bool) -> None:
     if check_folders:
         _check_folders(settings, write_backups=False)
     engine = make_engine(settings)
-    try:
-        wait_for_database(engine)
-        problem = schema_problem(engine)
-    finally:
-        engine.dispose()
+    wait_for_database(engine)
+    lock = ServerLock(engine)
+    # Before the database is looked at, so that no restore can change it after that.
+    if not lock.take(SERVER_WAIT_SECONDS):
+        raise CommandError(
+            "A restore is running, or another copy of the server. This one starts when that has "
+            "ended."
+        )
+    problem = schema_problem(engine)
     if problem is not None:
         raise CommandError(problem)
+    lock.keep()
     uvicorn.run(
         create_app(settings),
         host=host,

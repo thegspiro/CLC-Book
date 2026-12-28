@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
-import { NavLink, useNavigate } from "react-router";
+import { Link, NavLink, useNavigate } from "react-router";
 import { useAction } from "../action";
 import { api } from "../api";
+import { useBackups } from "../backups";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
 import { Button } from "./Button";
+import { Icon } from "./Icon";
 import { Notice } from "./Notice";
 
 interface Props {
@@ -36,6 +38,7 @@ export function Layout(props: Props) {
         )}
         {account && <Account ask={askBeforeSignOut} />}
       </header>
+      <BackupWarning />
       {sheet ? (
         <main className="desk">
           <div className="sheet">{children}</div>
@@ -44,6 +47,34 @@ export function Layout(props: Props) {
         <main className="page">{children}</main>
       )}
     </div>
+  );
+}
+
+/** Stays until the backups work again. There is no way to put it aside. */
+function BackupWarning() {
+  const backups = useBackups();
+  if (backups === null) return null;
+  const { status, error } = backups;
+  let words: string;
+  if (status?.needs_attention) {
+    words = {
+      ok: "",
+      failed: "The last backup failed.",
+      late: "The last backup is more than a day old.",
+      never: "No backup has been made yet.",
+    }[status.state];
+  } else if (error !== null && error !== "offline") {
+    words = "The backups could not be checked.";
+  } else {
+    return null; // with no connection, nothing else works either, and says so
+  }
+  return (
+    <section className="warning" aria-label="Backups need attention">
+      <Icon name="attention" />
+      <p>
+        {words} <Link to="/settings/backups">See what to do</Link>
+      </p>
+    </section>
   );
 }
 

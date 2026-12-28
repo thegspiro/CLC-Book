@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { NavLink, Outlet } from "react-router";
+import { useBackups } from "../backups";
 import { useSession } from "../session";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -11,6 +12,7 @@ import { useViewing } from "../viewing/viewing";
 
 /** The list of sections, with the chosen one beside it. */
 export function Settings() {
+  const admin = useBackups() !== null;
   return (
     <Layout menu account>
       <div className="settings">
@@ -20,6 +22,7 @@ export function Settings() {
           </NavLink>
           <NavLink to="/settings/passkeys">Passkeys</NavLink>
           <NavLink to="/settings/recovery-code">Recovery code</NavLink>
+          {admin && <NavLink to="/settings/backups">Backups</NavLink>}
         </nav>
         <div className="section">
           <Outlet />

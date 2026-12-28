@@ -36,9 +36,43 @@ x-server-settings: &server-settings
   # The folders' names on the host, for messages about them.
   DATA_PATH: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
   BACKUP_PATH: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
-  # For the backups, which a later version makes.
-  BACKUP_HOUR: "${BACKUP_HOUR:?set BACKUP_HOUR to the hour for the nightly backup}"
   TZ: "${TZ:?set TZ to your time zone}"
+
+# Shared by backup and restore, which is run by hand: docs/restore.md.
+x-backup: &backup
+  image: ${COMPOSE_PROJECT_NAME}-backup
+  build:
+    context: .
+    dockerfile: ops/backup/Dockerfile
+  # As the server, so that each can read what the other wrote.
+  user: "${APP_UID:?set APP_UID to the number of the user that owns the folders}:${APP_GID:?set APP_GID to the number of the group that owns the folders}"
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+    # The image asks for a volume here, which only a database needs.
+    - /var/lib/mysql
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  environment:
+    DB_HOST: db
+    DB_PORT: "3306"
+    DB_NAME: "${DB_NAME:?set DB_NAME to a name for the database}"
+    DB_USER: "${DB_USER:?set DB_USER to a name for the database user}"
+    DB_PASSWORD: "${DB_PASSWORD:?set DB_PASSWORD to a long password for that user}"
+    # The folders' names on the host, for messages about them.
+    DATA_PATH: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
+    BACKUP_PATH: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
+    BACKUP_HOUR: "${BACKUP_HOUR:?set BACKUP_HOUR to the hour for the nightly backup}"
+    TZ: "${TZ:?set TZ to your time zone}"
+  networks:
+    - db
+  depends_on:
+    db:
+      condition: service_healthy
+  logging: *logging
 
 services:
   db:
@@ -168,8 +202,51 @@ services:
       start_interval: 2s
     logging: *logging
 
+  backup:
+    <<: *backup
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
+        target: /backups
+        bind:
+          create_host_path: false
+    healthcheck:
+      # Whether the nightly loop is alive. How the backups themselves went is for the site to say:
+      # starting this again would not mend them.
+      test: ["CMD-SHELL", 'test -n "$$(find /tmp/alive -mmin -5 2>/dev/null)"']
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  restore:
+    <<: *backup
+    entrypoint: ["restore"]
+    # Never started with the others.
+    profiles: ["restore"]
+    restart: "no"
+    volumes:
+      - type: bind
+        source: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
+        target: /backups
+        bind:
+          create_host_path: false
+
 networks:
-  # Only migrate and api share a network with the database.
+  # Only migrate, api, backup and restore share a network with the database.
   db:
     internal: true
   # web to api.
