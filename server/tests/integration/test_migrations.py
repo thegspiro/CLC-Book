@@ -6,6 +6,7 @@ from alembic.migration import MigrationContext
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.orm import Session
 
+from clcbook.audit import record
 from clcbook.models import Base
 from tests.integration.conftest import Alembic, make_user
 
@@ -126,6 +127,22 @@ def test_only_yes_allows_data_loss(
     monkeypatch.setenv("ALLOW_DATA_LOSS", value)
     with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
         alembic.downgrade("base")
+
+
+@pytest.mark.parametrize("users_table", ["empty", "missing"])
+def test_downgrade_refuses_to_discard_the_audit_log(
+    alembic: Alembic, db: Session, engine: Engine, users_table: str
+) -> None:
+    record(db, "sign_in_refused", None, "203.0.113.9")  # before any account exists
+    db.commit()
+    if users_table == "missing":  # as if an earlier downgrade had stopped partway
+        with engine.begin() as connection:
+            connection.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+            connection.execute(text("DROP TABLE users"))
+            connection.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+    with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
+        alembic.downgrade("base")
+    assert db.scalar(text("SELECT COUNT(*) FROM audit_log")) == 1
 
 
 def test_downgrade_discards_accounts_when_told_to(

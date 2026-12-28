@@ -82,8 +82,7 @@ def client(db: Session, settings: Settings) -> Iterator[TestClient]:
             request_db.flush()
             raise RuntimeError("boom")
         if outcome == "logged-refusal":
-            request_db.flush()
-            request_db.rollback()
+            request_db.commit()  # stands for consuming a challenge
             record(request_db, "refused", None, None)
             request_db.commit()
             raise ApiError(403, "no")
@@ -121,11 +120,11 @@ def test_failed_commit_is_not_answered_as_success(client: TestClient, db: Sessio
     assert response.json() == {"error": "server_error"}
 
 
-def test_refusal_can_be_logged_though_the_request_is_undone(
+def test_refusal_is_logged_and_what_was_consumed_stays_consumed(
     client: TestClient, db: Session
 ) -> None:
     assert client.post("/test/logged-refusal").status_code == 403
-    assert count_users(db) == 0
+    assert count_users(db) == 1
     assert [entry.action for entry in db.scalars(select(AuditEntry))] == ["refused"]
 
 

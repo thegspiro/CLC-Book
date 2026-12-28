@@ -36,7 +36,8 @@ def make_engine(settings: Settings) -> Engine:
         url,
         pool_pre_ping=True,
         pool_recycle=POOL_RECYCLE_SECONDS,
-        # Keeps bound values, such as hashes of tokens, out of error messages and logs.
+        # Leaves SQLAlchemy's list of bound values out of errors and logs. MySQL's own error
+        # text is kept and can still quote one, as in "Duplicate entry '...' for key".
         hide_parameters=True,
         connect_args={
             "init_command": _SESSION_SETUP,

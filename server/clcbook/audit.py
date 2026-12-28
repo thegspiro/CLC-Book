@@ -16,15 +16,15 @@ def record(
 ) -> None:
     """Adds an entry to the caller's transaction. Never pass a secret, a token, or its hash.
 
-    A refusal usually ends in an exception, which rolls the transaction back and the entry
-    with it. To keep the entry, undo the request's work first, then write and commit:
+    A refusal ends in an exception, which rolls the transaction back, so commit whatever
+    must survive it before raising:
 
-        db.rollback()
-        record(db, "sign_in_refused", user_id, ip)
-        db.commit()
-        raise ...
+    1. Consume the challenge or link, and commit.
+    2. Verify.
+    3. On refusal, record and commit, then raise.
 
-    Read any ids you need before the rollback. Writing through a second session while this
-    one is open could instead wait on this one's locks.
+    Do not roll back first: that also undoes anything the request consumed. The commit in
+    step 3 keeps every pending change, so change nothing else before verifying. Writing the
+    entry through a second session instead could wait on this one's locks.
     """
     db.add(AuditEntry(at=datetime.now(UTC), action=action, user_id=user_id, ip=ip, detail=detail))

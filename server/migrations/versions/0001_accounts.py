@@ -174,13 +174,14 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     existing = set(sa.inspect(bind).get_table_names())
-    if (
-        "users" in existing
-        and os.environ.get("ALLOW_DATA_LOSS") != "yes"
-        and bind.scalar(sa.text("SELECT EXISTS (SELECT 1 FROM users)"))
+    if os.environ.get("ALLOW_DATA_LOSS") != "yes" and any(
+        # The log is checked too: it outlives its users, and can have entries before any.
+        table in existing and bind.scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {table})"))
+        for table in ("users", "audit_log")
     ):
         raise RuntimeError(
-            "this would delete every account; set ALLOW_DATA_LOSS=yes if that is what you want"
+            "this would delete accounts or the audit log; "
+            "set ALLOW_DATA_LOSS=yes if that is what you want"
         )
     for table in reversed(TABLES):
         if table in existing:
