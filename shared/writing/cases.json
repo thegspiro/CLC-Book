@@ -1,0 +1,596 @@
+[
+  {
+    "name": "empty",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph"
+        }
+      ]
+    },
+    "words": 0,
+    "sections": []
+  },
+  {
+    "name": "an em dash separates words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "river—stone"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "a spaced dash is not a word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "river – stone —"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "an en dash between letters separates words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "north–south"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "an en dash between digits joins one word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "born 1977–1980"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "a hyphenated word is one",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "well-known"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "an apostrophe is inside a word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "don’t can't"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "Hebrew",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "בְּרֵאשִׁית בָּרָא אֱלֹהִים את"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 4,
+    "sections": []
+  },
+  {
+    "name": "Greek",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Ἐν ἀρχῇ ἦν ὁ"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 4,
+    "sections": []
+  },
+  {
+    "name": "an emoji and lone punctuation are not words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "hello 😀 ... there !"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "non-breaking and other Unicode spaces separate",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one\u00a0two\u3000three\u2009four"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 4,
+    "sections": []
+  },
+  {
+    "name": "a word split across bold and plain is one",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "won",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "der"
+            },
+            {
+              "type": "text",
+              "text": "ful",
+              "marks": [
+                {
+                  "type": "italic"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "a hard break separates words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "two"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "a stop does not split a word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "some"
+            },
+            {
+              "type": "stop",
+              "attrs": {
+                "id": "stop00000001",
+                "note": "add the date"
+              }
+            },
+            {
+              "type": "text",
+              "text": "thing"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "block edges separate words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            }
+          ]
+        },
+        {
+          "type": "blockquote",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "two"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "three"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "sceneBreak"
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "four"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 4,
+    "sections": []
+  },
+  {
+    "name": "nested lists",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "bulletList",
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "alpha"
+                    }
+                  ]
+                },
+                {
+                  "type": "orderedList",
+                  "content": [
+                    {
+                      "type": "listItem",
+                      "content": [
+                        {
+                          "type": "paragraph",
+                          "content": [
+                            {
+                              "type": "text",
+                              "text": "beta"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "paragraph",
+                          "content": [
+                            {
+                              "type": "text",
+                              "text": "gamma"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "delta"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 4,
+    "sections": []
+  },
+  {
+    "name": "headings count as words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "before any heading"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1,
+            "id": "aaaaaaaaaaaa",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "The first part"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "some words here"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 2,
+            "id": "bbbbbbbbbbbb",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "A topic"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "more"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1,
+            "id": "cccccccccccc",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Second"
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "one"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 14,
+    "sections": [
+      {
+        "title": "The first part",
+        "level": 1,
+        "words": 9
+      },
+      {
+        "title": "A topic",
+        "level": 2,
+        "words": 3
+      },
+      {
+        "title": "Second one",
+        "level": 1,
+        "words": 2
+      }
+    ]
+  },
+  {
+    "name": "a topic before any section, and an untitled section",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 2,
+            "id": "dddddddddddd",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Early"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "text"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1,
+            "id": "eeeeeeeeeeee",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          }
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "after"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 3,
+    "sections": [
+      {
+        "title": "Early",
+        "level": 2,
+        "words": 2
+      },
+      {
+        "title": "",
+        "level": 1,
+        "words": 1
+      }
+    ]
+  }
+]
