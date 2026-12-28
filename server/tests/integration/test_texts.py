@@ -86,6 +86,7 @@ class Author(Writer):
     def unsent(self, piece_id: int, *blocks: Json) -> Json:
         body = {"text": doc(*blocks), "reason": "unsent"}
         kept: Json = self.call("POST", f"/pieces/{piece_id}/versions", body)
+        assert self.call("GET", f"/versions/{kept['id']}")["piece_id"] == kept.pop("piece_id")
         return kept
 
     def restore(self, piece_id: int, version_id: int, **more: Any) -> Json:
@@ -978,6 +979,8 @@ def test_unsent_words_for_a_piece_that_was_combined_meanwhile(
     author.no_open("not_found", two)
     kept = author.unsent(two, p("x, and an hour"))
     assert kept["from_title"] == "Two"
+    body = {"text": doc(p("x, and an hour")), "reason": "unsent"}
+    assert author.call("POST", f"/pieces/{two}/versions", body) == kept | {"piece_id": one}
     assert author.unsent(two, p("x, and an hour")) == kept  # sent again
     assert kept in author.versions(one)
     found = author.call("GET", f"/versions/{kept['id']}")
@@ -1321,6 +1324,7 @@ def test_naming_the_present_text_again_is_the_same_version(admin: Author, one: i
 
 def test_names(admin: Author, helper: Author, one: int) -> None:
     named = admin.call("POST", f"/pieces/{one}/versions", {"name": " Before the cut "})
+    assert named.pop("piece_id") == one
     assert (named["reason"], named["name"]) == ("named", "Before the cut")
     found = admin.call("GET", f"/versions/{named['id']}")
     assert (found["text"], found["words"]) == (doc(*book_text()), 11)

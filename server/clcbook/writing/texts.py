@@ -119,10 +119,13 @@ class VersionOut(BaseModel):
     from_title: str | None  # of the piece it is a version of, if that went into this one
 
 
-class VersionTextOut(VersionOut):
-    """`piece_id` is the piece in whose list it is."""
+class KeptOut(VersionOut):
+    """`piece_id` is the piece in whose list it is, which need not be the one it was sent for."""
 
     piece_id: int
+
+
+class VersionTextOut(KeptOut):
     title: str
     text: dict[str, Any]
 
@@ -491,6 +494,13 @@ def _listed(db: Session, version_id: int) -> VersionOut:
     return found
 
 
+def _kept(db: Session, version_id: int) -> KeptOut:
+    hidden = _Hidden(db)
+    (found,) = _version_rows(db, hidden, PieceVersion.id == version_id)
+    piece_id = hidden.holder(_find_version(db, version_id).piece_id)
+    return KeptOut(**found.model_dump(), piece_id=piece_id)
+
+
 def list_versions(db: Session, piece_id: int, now: datetime) -> list[VersionOut]:
     """Those of this piece, and of the pieces that went into it and are there still."""
     _find(db, piece_id, now)
@@ -534,7 +544,7 @@ def name_version(db: Session, version_id: int, name: str | None, now: datetime) 
 
 def name_present(
     db: Session, person: Person, piece_id: int, name: str, device: str | None, now: datetime
-) -> VersionOut:
+) -> KeptOut:
     piece = _hold(db, piece_id, now)
     named = select(PieceVersion.id, PieceVersion.name, PieceVersion.title).where(
         PieceVersion.piece_id == piece_id,
@@ -544,16 +554,16 @@ def name_present(
     for version_id, *what in db.execute(named):
         # Compared here, because to MySQL "Draft" and "draft" are the same.
         if what == [name, piece.title]:
-            return _listed(db, version_id)  # sent again, because the answer was lost
+            return _kept(db, version_id)  # sent again, because the answer was lost
     device = _clean_device(device or "")
     version = keep_version(db, piece, VersionReason.NAMED, person.id, now, name=name, device=device)
     db.flush()
-    return _listed(db, version.id)
+    return _kept(db, version.id)
 
 
 def keep_unsent(
     db: Session, person: Person, piece_id: int, text: object, device: str | None, now: datetime
-) -> VersionOut:
+) -> KeptOut:
     """Keeps words that could not be saved. The piece itself stays as it is, so it does not
     matter who has it open, whether it is in the trash, or whether it went into another."""
     new = _checked(text)
@@ -568,13 +578,13 @@ def keep_unsent(
     for version_id in db.scalars(newest_first.limit(SAME_UNSENT_AMONG)).all():
         text_there = select(PieceVersion.text).where(PieceVersion.id == version_id)
         if db.scalar(text_there) == new.text:
-            return _listed(db, version_id)  # sent again, because the answer was lost
+            return _kept(db, version_id)  # sent again, because the answer was lost
     device = _clean_device(device or "")
     version = keep_version(
         db, piece, VersionReason.UNSENT, person.id, now, other=new, device=device
     )
     db.flush()
-    return _listed(db, version.id)
+    return _kept(db, version.id)
 
 
 def restore(
