@@ -1,0 +1,128 @@
+"""The web application, and the checks that run in front of every route."""
+
+from http import HTTPStatus
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from clcbook.config import Settings
+
+MAX_BODY_BYTES = 1024 * 1024
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "same-origin",
+    "X-Robots-Tag": "noindex, nofollow",
+}
+
+
+def _error(status: int, code: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse({"error": code}, status_code=status, headers=headers)
+
+
+class SecurityHeaders:
+    """Adds the security headers to every response, including the one for a crash."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def send_with_headers(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                MutableHeaders(scope=message).update(SECURITY_HEADERS)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_headers)
+        except Exception:
+            # Starlette's own 500 is sent from outside all middleware and would lack the
+            # headers, so answer here and re-raise for the server to log.
+            if not started:
+                await _error(500, "server_error")(scope, receive, send_with_headers)
+            raise
+
+
+class RequestChecks:
+    """Refuses writes from other sites and oversized bodies before any route is chosen."""
+
+    def __init__(self, app: ASGIApp, origin: str) -> None:
+        self.app = app
+        self.origin = origin
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        if scope["method"] not in ("GET", "HEAD") and headers.getlist("origin") != [self.origin]:
+            await _error(403, "wrong_origin")(scope, receive, send)
+            return
+
+        declared = headers.get("content-length", "")
+        too_large = declared.isdecimal() and int(declared) > MAX_BODY_BYTES
+        # Content-Length may be absent or false, so read the body here and count it. A route
+        # that never reads its body is then covered too.
+        body = bytearray()
+        more = True
+        while more and not too_large:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            body += message.get("body", b"")
+            more = message.get("more_body", False)
+            too_large = len(body) > MAX_BODY_BYTES
+        if too_large:
+            await _error(413, "too_large")(scope, receive, send)
+            return
+
+        replayed = False
+
+        async def replay() -> Message:
+            nonlocal replayed
+            if replayed:
+                return await receive()
+            replayed = True
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+        await self.app(scope, replay, send)
+
+
+async def _http_error(request: Request, exc: HTTPException) -> JSONResponse:
+    code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
+    return _error(exc.status_code, code, dict(exc.headers or {}))
+
+
+async def _invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # FastAPI's own answer repeats the input, which may be a secret.
+    return _error(422, "invalid_request")
+
+
+def create_app(settings: Settings) -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_exception_handler(HTTPException, _http_error)  # type: ignore[arg-type]
+    app.add_exception_handler(RequestValidationError, _invalid_request)  # type: ignore[arg-type]
+    # The middleware added last runs first.
+    app.add_middleware(RequestChecks, origin=settings.public_origin)
+    app.add_middleware(SecurityHeaders)
+
+    @app.get("/api/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    return app
+
+
+def from_environment() -> FastAPI:
+    """Entry point: `uvicorn --factory clcbook.app:from_environment`."""
+    return create_app(Settings())

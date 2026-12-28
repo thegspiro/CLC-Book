@@ -1,0 +1,53 @@
+[build-system]
+requires = ["uv_build==0.11.32"]
+build-backend = "uv_build"
+
+[project]
+name = "clcbook"
+version = "0.1.0"
+description = "Server for a private, self-hosted writing platform."
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "alembic==1.20.1",
+    "cryptography==51.0.1",
+    "fastapi==0.169.1",
+    "pydantic-settings==2.16.4",
+    "pymysql==1.2.4",
+    "sqlalchemy==2.1.10",
+    "uvicorn==0.58.0",
+    "webauthn==3.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "cbor2==6.3.0",
+    "httpx==0.29.0",
+    "mypy==2.5.0",
+    "pytest==9.2.0",
+    "ruff==0.17.8",
+    "testcontainers==4.16.0",
+]
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["--strict-config", "--strict-markers"]
+filterwarnings = [
+    "error",
+    # Starlette's test client wants httpx2; the project is pinned to httpx. Raised on import.
+    "ignore:Using `httpx` with `starlette.testclient`:starlette.exceptions.StarletteDeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["clcbook", "tests"]
