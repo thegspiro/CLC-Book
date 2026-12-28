@@ -10,6 +10,7 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from clcbook.config import Settings
+from clcbook.db import make_engine
 from clcbook.errors import ApiError
 
 MAX_BODY_BYTES = 1024 * 1024
@@ -118,6 +119,7 @@ async def _invalid_request(request: Request, exc: RequestValidationError) -> JSO
 
 def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.engine = make_engine(settings)  # connects on first use
     app.add_exception_handler(HTTPException, _http_error)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, _invalid_request)  # type: ignore[arg-type]
     app.add_exception_handler(ApiError, _api_error)  # type: ignore[arg-type]

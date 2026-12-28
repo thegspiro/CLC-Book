@@ -1,0 +1,164 @@
+"""The tables. Migrations create them; a test checks that the two agree."""
+
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, ClassVar
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Enum,
+    ForeignKey,
+    LargeBinary,
+    MetaData,
+    String,
+    TypeDecorator,
+)
+from sqlalchemy.dialects import mysql
+from sqlalchemy.engine import Dialect
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class UTCDateTime(TypeDecorator[datetime]):
+    """DATETIME(6) holding UTC. Takes and returns only datetimes that carry a time zone."""
+
+    impl = mysql.DATETIME(fsp=6)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.utcoffset() is None:
+            raise ValueError("a datetime needs a time zone")
+        return value.astimezone(UTC).replace(tzinfo=None)
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> datetime | None:
+        return None if value is None else value.replace(tzinfo=UTC)
+
+
+class Role(StrEnum):
+    ADMIN = "admin"
+    CONTRIBUTOR = "contributor"
+    REVIEWER = "reviewer"
+
+
+class Purpose(StrEnum):
+    REGISTER = "register"
+    SIGN_IN = "sign_in"
+
+
+def _values(enum: type[StrEnum]) -> list[str]:
+    return [member.value for member in enum]
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(
+        naming_convention={
+            "pk": "pk_%(table_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+            "ix": "ix_%(table_name)s_%(column_0_name)s",
+        }
+    )
+    type_annotation_map: ClassVar = {datetime: UTCDateTime}
+
+
+_TABLE = {
+    "mysql_engine": "InnoDB",
+    "mysql_charset": "utf8mb4",
+    "mysql_collate": "utf8mb4_0900_ai_ci",
+}
+
+
+def _user_id(**options: Any) -> Mapped[Any]:
+    """A column that goes when its user goes."""
+    return mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), **options)
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    handle: Mapped[bytes] = mapped_column(mysql.BINARY(64), unique=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    role: Mapped[Role] = mapped_column(Enum(Role, values_callable=_values))
+    created_at: Mapped[datetime]
+    disabled_at: Mapped[datetime | None]
+
+
+class Passkey(Base):
+    __tablename__ = "passkeys"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = _user_id(index=True)
+    credential_id: Mapped[bytes] = mapped_column(mysql.VARBINARY(1023), unique=True)
+    public_key: Mapped[bytes] = mapped_column(LargeBinary)
+    sign_count: Mapped[int] = mapped_column(mysql.BIGINT(unsigned=True))
+    label: Mapped[str] = mapped_column(String(80))
+    transports: Mapped[list[str]] = mapped_column(JSON)
+    created_at: Mapped[datetime]
+    last_used_at: Mapped[datetime | None]
+
+
+class Challenge(Base):
+    __tablename__ = "challenges"
+    __table_args__ = _TABLE
+
+    id: Mapped[bytes] = mapped_column(mysql.BINARY(32), primary_key=True)
+    user_id: Mapped[int | None] = _user_id(index=True)
+    purpose: Mapped[Purpose] = mapped_column(Enum(Purpose, values_callable=_values))
+    challenge: Mapped[bytes] = mapped_column(mysql.BINARY(32))
+    expires_at: Mapped[datetime] = mapped_column(index=True)
+
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+    __table_args__ = _TABLE
+
+    token_hash: Mapped[bytes] = mapped_column(mysql.BINARY(32), primary_key=True)
+    user_id: Mapped[int] = _user_id(index=True)
+    created_at: Mapped[datetime]
+    last_seen_at: Mapped[datetime]
+    expires_at: Mapped[datetime] = mapped_column(index=True)
+    user_agent: Mapped[str] = mapped_column(String(255))
+
+
+class RecoveryCode(Base):
+    """At most one per user. It counts only once the user has confirmed saving it."""
+
+    __tablename__ = "recovery_codes"
+    __table_args__ = _TABLE
+
+    user_id: Mapped[int] = _user_id(primary_key=True, autoincrement=False)
+    code_hash: Mapped[bytes] = mapped_column(mysql.BINARY(32), unique=True)
+    created_at: Mapped[datetime]
+    confirmed_at: Mapped[datetime | None]
+
+
+class SetupLink(Base):
+    __tablename__ = "setup_links"
+    __table_args__ = _TABLE
+
+    token_hash: Mapped[bytes] = mapped_column(mysql.BINARY(32), primary_key=True)
+    user_id: Mapped[int] = _user_id(index=True)
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime] = mapped_column(index=True)
+    used_at: Mapped[datetime | None]
+
+
+class AuditEntry(Base):
+    """Kept when its user is deleted, with user_id set to null."""
+
+    __tablename__ = "audit_log"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    at: Mapped[datetime]
+    user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    action: Mapped[str] = mapped_column(String(64))
+    ip: Mapped[str | None] = mapped_column(String(45))
+    detail: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))
