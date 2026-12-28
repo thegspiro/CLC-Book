@@ -10,6 +10,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
@@ -21,12 +22,23 @@ import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
 import { useMedia } from "../useMedia";
+import { useBookMarks } from "../writing/bookMarks";
 import * as changes from "../writing/changes";
 import { copyWords } from "../writing/copyWords";
 import { ChapterList } from "../writing/ChapterList";
 import { setHeading } from "../writing/commands";
 import { Editor } from "../writing/Editor";
 import { forgetPlace, keepPlace, lastPlace } from "../writing/lastPlace";
+import { markSection, marksOf, placeOf, removeMark, setNote, stopHere } from "../writing/marking";
+import {
+  MarkList,
+  MarkPanel,
+  MarkStrip,
+  SectionMarks,
+  seenIn,
+  spoken,
+  titleOf,
+} from "../writing/Marks";
 import { useOutline } from "../writing/outline";
 import { PageTitle } from "../writing/PageTitle";
 import { usePanels, type Side } from "../writing/panels";
@@ -34,13 +46,14 @@ import { may } from "../writing/places";
 import { countWords, headingsOf, positionOf, type Place } from "../writing/reading";
 import { SaidAloud, SaveState } from "../writing/SaveState";
 import { SidePanel, useSettled, type About } from "../writing/SidePanel";
-import { TextSize, Toolbar, UndoButtons } from "../writing/Toolbar";
+import { FocusBar, TextSize, Toolbar, UndoButtons, ViewSwitch } from "../writing/Toolbar";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
 import type { Heading, OutlineData, PieceText, Shelf } from "../writing/types";
 import { useKeyboard } from "../writing/useKeyboard";
 import { OfferButtons, useOffered, WaitingWords, whenOf } from "../writing/UnsentWords";
 import { useNews } from "../writing/useDesks";
 import { useOpenPiece } from "../writing/useOpenPiece";
+import { useMarkKeys, useView } from "../writing/views";
 import { NotFound } from "./NotFound";
 
 export function Write() {
@@ -69,10 +82,16 @@ const inTime = (work: Promise<boolean>, ms: number) => {
 const chapterShelves: Shelf[] = ["front", "body", "back", "loose"];
 
 /** The outline with the sections of the open piece as they are in its text now. */
-function withLive(outline: OutlineData, id: number, live: Heading[], words: number): OutlineData {
+function withLive(
+  outline: OutlineData,
+  id: number,
+  live: Heading[],
+  words: number,
+  come_back: number,
+): OutlineData {
   const put = <T extends OutlineData["body"][number]>(entry: T): T => {
     if (isPart(entry)) return { ...entry, chapters: entry.chapters.map(put) };
-    return entry.id === id ? { ...entry, sections: live, words } : entry;
+    return entry.id === id ? { ...entry, sections: live, words, come_back } : entry;
   };
   return {
     ...outline,
@@ -96,7 +115,7 @@ function WritePiece({ id }: { id: number }) {
   const [sheet, setSheet] = useState<Side | null>(null);
   const [editor, setEditor] = useState<TextEditor | null>(null);
   const [text, setText] = useState<Node | null>(null);
-  const [place, setPlace] = useState<Place>({ heading_id: null, mark: null });
+  const [place, setPlace] = useState<Place>({ heading_id: null, marks: [] });
   const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set([id]));
   const [stuck, setStuck] = useState<{ go: () => void; signsOut: boolean } | null>(null);
   const isWide = useMedia("(width >= 48rem)");
@@ -115,6 +134,7 @@ function WritePiece({ id }: { id: number }) {
 
   const follow = useRef<ReturnType<typeof setTimeout>>(undefined);
   const latest = useRef<TextEditor | null>(null);
+  const isShown = (side: Side) => fits[side] && panels[side];
   const settleText = () => {
     clearTimeout(follow.current);
     follow.current = undefined;
@@ -146,6 +166,7 @@ function WritePiece({ id }: { id: number }) {
 
   const live = useMemo(() => (text === null ? null : headingsOf(text)), [text]);
   const words = text === null ? (piece?.words ?? 0) : countWords(text);
+  const marks = useMemo(() => (text === null ? null : marksOf(text)), [text]);
 
   // --- going to a place
 
@@ -153,6 +174,11 @@ function WritePiece({ id }: { id: number }) {
     if (editor === null) return;
     const { doc, tr } = editor.state;
     const at = heading === null ? 0 : positionOf(doc, heading);
+    const mark = heading === null || at !== null ? null : placeOf(doc, heading);
+    if (mark !== null) {
+      toMark(editor, mark);
+      if (focus) editor.view.focus();
+    }
     if (at === null) return;
     editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at + 1))));
     if (focus) editor.view.focus();
@@ -165,9 +191,11 @@ function WritePiece({ id }: { id: number }) {
   const arrive = (made: TextEditor) => {
     const { doc, tr } = made.state;
     const asked = hash === "" ? null : positionOf(doc, hash.slice(1));
+    const mark = hash === "" || asked !== null ? null : placeOf(doc, hash.slice(1));
     const last = lastPlace(user_key);
-    let at = asked === null ? 0 : asked + 1;
-    if (asked === null && last?.piece === id) at = Math.min(last.position, doc.content.size);
+    let at = asked === null ? (mark ?? 0) : asked + 1;
+    if (asked === null && mark === null && last?.piece === id)
+      at = Math.min(last.position, doc.content.size);
     made.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
     // Whoever has gone somewhere else while it was opening stays there.
     const active = document.activeElement;
@@ -250,8 +278,17 @@ function WritePiece({ id }: { id: number }) {
   // --- the lists beside the text
 
   const now = useMemo(
-    () => (outline === null || live === null ? outline : withLive(outline, id, live, words)),
-    [outline, live, words, id],
+    () =>
+      outline === null || live === null
+        ? outline
+        : withLive(
+            outline,
+            id,
+            live,
+            words,
+            (marks ?? []).filter(({ kind }) => kind === "comeBack").length,
+          ),
+    [outline, live, words, marks, id],
   );
   const freshRows = useMemo(() => {
     if (now === null) return [];
@@ -331,30 +368,136 @@ function WritePiece({ id }: { id: number }) {
           ...{ where: number === null ? null : `Chapter ${number}`, words },
           note: drafts.notes.get(`${id}`) ?? entry?.note ?? piece?.note ?? "",
         };
-  const detailsTitle = { 0: `This ${kind}`, 1: "This section", 2: "This topic" }[
+  const headingTitle = { 0: `This ${kind}`, 1: "This section", 2: "This topic" }[
     heading?.level ?? 0
   ];
 
+  // --- the views, and the private marks
+
+  const { view, setView, leaveFocus } = useView(user_key, editor);
+  const isFocus = view === "focus";
+  const seen = seenIn(view);
+  const visible = (marks ?? []).filter(({ kind }) => seen.includes(kind));
+  const atCursor = visible.filter((mark) => mark.on !== "section" && place.marks.includes(mark.id));
+  const ofSection = visible.filter(
+    (mark) => mark.on === "section" && mark.heading_id === place.heading_id,
+  );
+  /** The mark whose note is over the page, where the details are not beside it. */
+  const [noteOf, setNoteOf] = useState<string | null>(null);
+  const stripped = [...atCursor, ...ofSection].find((mark) => mark.id === noteOf);
+  const toText = () => {
+    editor?.view.focus();
+  };
+  /** Shows the note of a mark that the cursor is at, to write in at once. */
+  const openNote = (mark: string, focus = true) => {
+    flushSync(() => {
+      settle.current();
+      setNoteOf(isShown("details") && !isFocus ? null : mark);
+    });
+    if (!focus) return;
+    // In Focus the one in the details is there too, but hidden.
+    const field = document.querySelector<HTMLTextAreaElement>(
+      `[data-mark-note="${mark}"]:not([hidden] *)`,
+    );
+    field?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
+  };
+  const stop = () => {
+    if (editor === null || !editable) return;
+    const made = stopHere(editor);
+    if (made !== null) openNote(made);
+  };
+  /** One of these was pressed: the next after the one the cursor is at. */
+  const onMarks = (ids: string[]) => {
+    const known = ids.filter((one) => visible.some((mark) => mark.id === one));
+    const last = known.findLastIndex(
+      (one) => place.marks.includes(one) || one === noteOf || ofSection.some((m) => m.id === one),
+    );
+    const next = known[(last + 1) % known.length];
+    if (editor === null || next === undefined) return;
+    const at = placeOf(editor.state.doc, next);
+    if (at === null) return;
+    const { doc, tr } = editor.state;
+    editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
+    openNote(next, !hasFinger);
+  };
+  const [only] = atCursor;
+  const detailsTitle =
+    only === undefined ? headingTitle : atCursor.length === 1 ? titleOf(only) : "Your marks here";
+  const markActions = {
+    editable,
+    onNote: (mark: string, words: string, visit: number) => {
+      if (editor !== null) setNote(editor, mark, words, visit);
+    },
+    onRemove: (mark: string) => {
+      if (editor !== null) removeMark(editor, mark);
+      setNoteOf(null);
+      if (!hasFinger) toText();
+    },
+    onLeave: () => {
+      setNoteOf(null);
+      toText();
+    },
+  };
+  useMarkKeys({ editor, editable, view, setView, leaveFocus, stop });
+  // Focus takes the button away that was pressed with a key, and so does leaving it.
+  const wasFocus = useRef(isFocus);
+  useEffect(() => {
+    if (wasFocus.current === isFocus) return;
+    wasFocus.current = isFocus;
+    if (document.activeElement === null || document.activeElement === document.body) toText();
+  });
+  const spokenOf = atCursor.map(({ id }) => id).join(" ");
+  // Said when the cursor comes to them, and not at each letter of a note.
+  const said = useMemo(() => spoken(atCursor), [spokenOf]);
+
   // --- the screen
 
-  const list = <ChapterList rows={rows} current={current} piece={id} onFold={onFold} />;
-  const panel = piece !== null && (
-    <SidePanel
-      about={about}
-      editable={editable}
-      onStatus={(status) => {
-        if (heading === null) void change(changes.setStatus(item, title, status));
-        else if (editor !== null) setHeading(editor, heading.id, { status });
-      }}
-      onNote={(words, visit) => {
-        if (heading === null) {
-          drafts.notes.set(`${id}`, words);
-          drafts.sending.add(`${id}`);
-          note.later(words);
-        } else if (editor !== null) setHeading(editor, heading.id, { note: words }, visit);
-      }}
-    />
+  const isListed = sheet === "chapters" || (fits.chapters && panels.chapters && !isFocus);
+  const isEditing = view === "editing";
+  const book = useBookMarks({
+    ...{ userKey: user_key, outline: now, id, live: marks, all: isEditing, on: isListed },
+  });
+  const list = (
+    <>
+      <ChapterList rows={rows} current={current} piece={id} onFold={onFold} />
+      <MarkList book={book} editing={isEditing} now={new Set(place.marks)} />
+    </>
   );
+  const panel =
+    atCursor.length > 0 ? (
+      <MarkPanel marks={atCursor} {...markActions} />
+    ) : (
+      piece !== null && (
+        <SidePanel
+          about={about}
+          editable={editable}
+          onStatus={(status) => {
+            if (heading === null) void change(changes.setStatus(item, title, status));
+            else if (editor !== null) setHeading(editor, heading.id, { status });
+          }}
+          onNote={(words, visit) => {
+            if (heading === null) {
+              drafts.notes.set(`${id}`, words);
+              drafts.sending.add(`${id}`);
+              note.later(words);
+            } else if (editor !== null) setHeading(editor, heading.id, { note: words }, visit);
+          }}
+        >
+          {heading !== null && (
+            <SectionMarks
+              marks={ofSection}
+              seen={seen}
+              onMark={(kind) => {
+                if (editor !== null) markSection(editor, heading.id, kind);
+                settle.current();
+              }}
+              {...markActions}
+            />
+          )}
+        </SidePanel>
+      )
+    );
   const toggle = (side: Side, on: boolean) => {
     if (fits[side]) showPanel(side, on);
     else setSheet(side);
@@ -366,7 +509,6 @@ function WritePiece({ id }: { id: number }) {
     page.current?.querySelector<HTMLElement>(`[data-side="${pressed.current}"]`)?.focus();
     pressed.current = null;
   });
-  const isShown = (side: Side) => fits[side] && panels[side];
   const hide = (side: Side) => <SideButton side={side} shown onPress={toggle} />;
   const bringBack = (side: Side) =>
     !isShown(side) && <SideButton side={side} shown={false} onPress={toggle} />;
@@ -387,12 +529,13 @@ function WritePiece({ id }: { id: number }) {
   else
     main = (
       <>
-        {isWide && (
+        {isWide && !isFocus && (
           <div className="tools">
             {bringBack("chapters")}
-            <Toolbar editor={editor} editable={editable} />
+            <Toolbar {...{ editor, editable, view }} onStop={stop} />
             {hasFinger && <UndoButtons editor={editor} editable={editable} />}
-            <TextSize />
+            {fits.details && <TextSize />}
+            <ViewSwitch view={view} onView={setView} />
             {bringBack("details")}
           </div>
         )}
@@ -442,14 +585,16 @@ function WritePiece({ id }: { id: number }) {
                   setPlace(next);
                   soon();
                 }}
+                onMarks={onMarks}
                 onReady={ready}
               />
             </>
           )}
         </div>
-        {!isWide && (
+        {!isWide && !isFocus && (
           <div className="tools-below">
-            <Toolbar editor={editor} editable={editable} />
+            <Toolbar {...{ editor, editable, view }} onStop={stop} />
+            <ViewSwitch view={view} onView={setView} />
           </div>
         )}
       </>
@@ -457,14 +602,16 @@ function WritePiece({ id }: { id: number }) {
 
   const state = <SaveState state={saving} reading={reading} />;
   return (
-    <div className="contents" onClickCapture={onLink}>
+    <div className={`contents view-${view}`} onClickCapture={onLink}>
       <Layout
         menu
         account
         state={piece !== null && state}
         askBeforeSignOut={(go) => void signOut(go)}
         bar={
-          isWide ? undefined : (
+          isFocus ? (
+            <FocusBar editable={editable} state={state} onStop={stop} onLeave={leaveFocus} />
+          ) : isWide ? undefined : (
             <PhoneBar
               title={piece === null ? "" : numbered({ title, number })}
               state={piece !== null && state}
@@ -477,7 +624,7 @@ function WritePiece({ id }: { id: number }) {
       >
         <div ref={page} className="write">
           {isShown("chapters") && (
-            <nav aria-label="Chapters" className="side" data-scrolls="">
+            <nav aria-label="Chapters" className="side" data-scrolls="" hidden={isFocus}>
               <div className="side-head">
                 <h2>Chapters</h2>
                 {hide("chapters")}
@@ -488,7 +635,7 @@ function WritePiece({ id }: { id: number }) {
           )}
           <div className="write-page">{main}</div>
           {isShown("details") && piece !== null && (
-            <section aria-label="Details" className="side side-details">
+            <section aria-label="Details" className="side side-details" hidden={isFocus}>
               <div className="side-head">
                 <h2>{detailsTitle}</h2>
                 {hide("details")}
@@ -521,14 +668,18 @@ function WritePiece({ id }: { id: number }) {
             }}
           >
             {panel}
-            {!isWide && (
-              <div className="about-line">
-                <span>Text size</span>
-                <TextSize />
-              </div>
-            )}
+            <div className="about-line">
+              <span>Text size</span>
+              <TextSize />
+            </div>
           </Dialog>
         )}
+        {stripped !== undefined && (isFocus || !isShown("details")) && sheet === null && (
+          <MarkStrip key={stripped.id} mark={stripped} {...markActions} />
+        )}
+        <p className="sr-only" role="status">
+          {isFocus && atCursor.length === 0 ? "Focus. Press Escape to leave it." : said}
+        </p>
         <SaidAloud state={saving} />
         <Trouble {...{ here, error, clearError }} />
         {stuck !== null && (
@@ -569,6 +720,15 @@ function WritePiece({ id }: { id: number }) {
       </Layout>
     </div>
   );
+}
+
+/** The cursor at a mark, in the middle of the window. */
+function toMark(editor: TextEditor, at: number) {
+  const { doc, tr } = editor.state;
+  editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
+  const { node } = editor.view.domAtPos(editor.state.selection.head);
+  const target = node instanceof Element ? node : node.parentElement;
+  target?.scrollIntoView({ block: "center" });
 }
 
 function headingAt(live: Heading[] | null, id: string | null): Heading | null {

@@ -2,10 +2,22 @@ import type { Editor } from "@tiptap/core";
 import { redoDepth, undoDepth } from "@tiptap/pm/history";
 import { useSyncExternalStore } from "react";
 import { listAround, selected } from "./commands";
+import { privateKinds, type PrivateKind } from "./kinds";
+import { canMark, isMarked } from "./marking";
 
 /** What the toolbar says about the place where the cursor is. */
 export type Fact =
-  "bold" | "italic" | "section" | "topic" | "quote" | "bullets" | "numbers" | "canUndo" | "canRedo";
+  | "bold"
+  | "italic"
+  | "section"
+  | "topic"
+  | "quote"
+  | "bullets"
+  | "numbers"
+  | "canUndo"
+  | "canRedo"
+  | PrivateKind
+  | "canMark";
 
 function factsOf(editor: Editor): string {
   const { doc, selection } = editor.state;
@@ -23,9 +35,14 @@ function factsOf(editor: Editor): string {
     quote: all(({ pos }) => doc.resolve(pos).parent.type.name === "blockquote"),
     bullets: list === "bulletList",
     numbers: list === "orderedList",
+    comeBack: false,
+    reEdit: false,
+    like: false,
+    canMark: canMark(editor.state, "like"),
     canUndo: undoDepth(editor.state) > 0,
     canRedo: redoDepth(editor.state) > 0,
   };
+  for (const kind of privateKinds) facts[kind] = isMarked(editor.state, kind);
   return Object.entries(facts)
     .flatMap(([name, is]) => (is ? [name] : []))
     .join(" ");

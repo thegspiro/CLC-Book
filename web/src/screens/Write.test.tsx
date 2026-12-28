@@ -126,29 +126,41 @@ test("the page has the title, the text, the chapters, and what the cursor is in"
   ).toBe("location");
 });
 
-test("buttons say what is on, and the arrows go along them", async () => {
+test("buttons and the style say what is on, and the arrows go along them", async () => {
   open();
   await goTo("The first gathering");
   const toolbar = within(await screen.findByRole("toolbar", { name: "Text" }));
-  const pressed = () =>
-    toolbar
-      .getAllByRole("button", { pressed: true })
-      .map((one) => one.getAttribute("aria-label") ?? one.textContent);
-  expect(pressed()).toEqual(["Section"]);
-  fireEvent.click(toolbar.getByRole("button", { name: "Topic" }));
-  await settle();
-  expect(pressed()).toEqual(["Topic"]);
+  const style = () => toolbar.getByRole("button", { name: /^Style/ });
+  const choose = async (name: string) => {
+    fireEvent.click(style());
+    fireEvent.click(toolbar.getByRole("menuitemradio", { name }));
+    await settle();
+    expect(document.activeElement).toBe(await text());
+  };
+  const on = () => [
+    ...toolbar
+      .queryAllByRole("button", { pressed: true })
+      .map((one) => one.getAttribute("aria-label")),
+    style().getAttribute("aria-label"),
+  ];
+  expect(on()).toEqual(["Style: Section"]);
+  fireEvent.click(style());
+  expect(toolbar.getByRole("menuitemradio", { name: "Section" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  fireEvent.click(style());
+  await choose("Topic");
+  expect(on()).toEqual(["Style: Topic"]);
   await goTo("In spring");
-  for (const name of ["Bold", "Italic", "Bulleted list"])
-    fireEvent.click(toolbar.getByRole("button", { name }));
-  await settle();
-  expect(pressed()).toEqual(["Bold", "Italic", "Bulleted list"]);
-  fireEvent.click(toolbar.getByRole("button", { name: "Numbered list" }));
-  await settle();
-  expect(pressed()).toEqual(["Bold", "Italic", "Numbered list"]);
-  fireEvent.click(toolbar.getByRole("button", { name: "Quote" }));
-  await settle();
-  expect(pressed()).toEqual(["Bold", "Italic", "Quote"]);
+  for (const name of ["Bold", "Italic"]) fireEvent.click(toolbar.getByRole("button", { name }));
+  await choose("Bulleted list");
+  expect(on()).toEqual(["Bold", "Italic", "Style: Bulleted list"]);
+  await choose("Numbered list");
+  expect(on()).toEqual(["Bold", "Italic", "Style: Numbered list"]);
+  await choose("Quote");
+  expect(on()).toEqual(["Bold", "Italic", "Style: Quote"]);
+  await choose("Body");
+  expect(on()).toEqual(["Bold", "Italic", "Style: Body"]);
 
   const all = toolbar.getAllByRole("button");
   expect(all.filter((one) => one.tabIndex === 0)).toHaveLength(1);

@@ -101,6 +101,18 @@ export const toggleHeading = (editor: Editor, level: Level) =>
     return true;
   });
 
+/** Plain paragraphs again, whatever they were. */
+export const toBody = (editor: Editor) =>
+  run(editor, (state, dispatch) => {
+    const { tr, schema } = state;
+    const { paragraph } = schema.nodes;
+    if (paragraph === undefined || selected(tr.doc, tr.selection).length === 0) return false;
+    if (!liftOut(tr)) return false;
+    toParagraphs(tr, paragraph);
+    dispatch?.(tr.scrollIntoView());
+    return true;
+  });
+
 const isInQuote = ($pos: ResolvedPos) => $pos.parent.type.name === "blockquote";
 
 export const toggleQuote = (editor: Editor) =>
@@ -196,9 +208,18 @@ export const addSceneBreak = (editor: Editor) =>
 const visits = new WeakMap<Editor, number>();
 
 /**
- * Changes what a section or topic has beside its words. All that is written into a note in one
- * visit is one step to undo, or it would push out what was done to the text before it.
+ * All that is written into a note in one visit is one step to undo, or it would push out what was
+ * done to the text before it.
  */
+export function inVisit(editor: Editor, tr: Transaction, visit: number | undefined): void {
+  if (visit === undefined) return;
+  if (visits.get(editor) !== visit) closeHistory(tr);
+  visits.set(editor, visit);
+  // The history keeps together what has the same name here, as it does with one composed word.
+  tr.setMeta("composition", `note ${visit}`);
+}
+
+/** Changes what a section or topic has beside its words. For `visit` see inVisit. */
 export function setHeading(
   editor: Editor,
   id: string,
@@ -211,12 +232,7 @@ export function setHeading(
   const { status, note } = change;
   if (status !== undefined) tr.setNodeAttribute(at, "status", status);
   if (note !== undefined) tr.setNodeAttribute(at, "note", noteOf(note, HEADING_NOTE_LENGTH));
-  if (visit !== undefined) {
-    if (visits.get(editor) !== visit) closeHistory(tr);
-    visits.set(editor, visit);
-    // The history keeps together what has the same name here, as it does with one composed word.
-    tr.setMeta("composition", `note ${visit}`);
-  }
+  inVisit(editor, tr, visit);
   editor.view.dispatch(tr);
   return true;
 }

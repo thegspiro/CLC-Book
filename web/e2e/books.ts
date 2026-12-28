@@ -107,6 +107,68 @@ export const writtenBook: Piece[] = smallBook.map((piece) =>
   piece.id === 3 ? { ...piece, text: everyKind, words: 116, sections: [] } : piece,
 );
 
+const own = (text: string, ...marks: [kind: string, id: string, note?: string][]) => ({
+  ...{ type: "text", text },
+  marks: marks.map(([type, id, note = ""]) => ({
+    ...{ type, attrs: { id: id.padEnd(12, "0"), note } },
+  })),
+});
+const stop = (id: string, note = "") => ({
+  ...{ type: "stop", attrs: { id: id.padEnd(12, "0"), note } },
+});
+
+/** The small book with private marks of each kind: on paragraphs, words, a section, and a place. */
+export const markedBook: Piece[] = smallBook.map((piece) => {
+  if (piece.id === 3)
+    return {
+      ...{ ...piece, words: 110, sections: [] },
+      text: block(
+        "doc",
+        heading(1, "The first gathering", "gathering"),
+        line(
+          own(
+            "On a wet Sunday in October, eleven people carried folding chairs into a hall they had rented for the morning. Someone had borrowed a piano, and her brother spent the first hour tuning it.",
+            ["like", "liked1"],
+          ),
+        ),
+        line(
+          own(
+            "Nobody expected it to last the winter. By spring there was a list of families who wanted to come.",
+            ["reEdit", "again1", "Too quick. Say who doubted it, and why."],
+          ),
+        ),
+        line(
+          words("The piano stayed too. Its owner "),
+          own("came to hear it", ["reEdit", "again2"]),
+          words(" one Sunday and "),
+          own("never asked", ["reEdit", "again2x"], ["like", "liked2"]),
+          own(" for it back", ["like", "liked2"]),
+          words("."),
+        ),
+        line(
+          words("The second winter was harder."),
+          stop("stop1", "Tell how they got through the second winter."),
+        ),
+        heading(1, "Finding a home", "home", {
+          marks: [{ kind: "comeBack", id: "back10000000", note: "Ask about the lease" }],
+        }),
+        line(own("In spring they moved.", ["comeBack", "back2"], ["like", "liked3"])),
+        line(words("They looked at "), own("four houses", ["comeBack", "back3"]), words(".")),
+      ),
+    };
+  if (piece.id === 6)
+    return {
+      ...{ ...piece, words: 12, sections: [] },
+      text: block(
+        "doc",
+        heading(1, "The roof", "roof"),
+        line(words("It cost more than they had."), stop("cost1", "Look up the final cost")),
+        line(own("It leaked, and then it did not.", ["reEdit", "again3"])),
+      ),
+    };
+  return piece;
+});
+
 /** 20,000 words in one chapter, with a section every thousand. */
 export const longChapter: Piece[] = [
   {

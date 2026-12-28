@@ -1,0 +1,270 @@
+/** The private marks beside the page: the list under the chapters, and the note of each. */
+
+import { useState, type ReactNode } from "react";
+import { Link } from "react-router";
+import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import type { BookMarks, BookPlace } from "./bookMarks";
+import { kinds, type PrivateKind } from "./kinds";
+import type { MarkPlace } from "./marking";
+import { MARK_NOTE_LENGTH } from "./notes";
+import { NoteField } from "./NoteField";
+import type { View } from "./views";
+import { count, counted } from "./words";
+
+export const MarkIcon = ({ kind }: { kind: PrivateKind }) => (
+  <span className={`mark-icon mark-icon-${kind}`}>
+    <Icon name={kinds[kind].icon} />
+  </span>
+);
+
+/** Which kinds a view shows. */
+export const seenIn = (view: View): readonly PrivateKind[] =>
+  view === "editing" ? ["like", "reEdit", "comeBack"] : ["comeBack"];
+
+/** What the panel of a mark is called. */
+export const titleOf = ({ kind, on }: MarkPlace) =>
+  on === "place" ? "Come back here" : kinds[kind].name;
+
+/** What a screen reader hears when the cursor comes to them. */
+export const spoken = (marks: MarkPlace[]) =>
+  marks.map((mark) => `${titleOf(mark)}. ${mark.note}`.trim()).join(" ");
+
+interface Actions {
+  editable: boolean;
+  onNote: (id: string, words: string, visit: number) => void;
+  onRemove: (id: string) => void;
+  /** Back to the text. */
+  onLeave: () => void;
+}
+
+function MarkNote({
+  mark,
+  editable,
+  onNote,
+  onRemove,
+  onLeave,
+  label,
+}: Actions & {
+  mark: MarkPlace;
+  label: string;
+}) {
+  const { id, kind, note } = mark;
+  return (
+    <>
+      <NoteField
+        {...{ label, editable }}
+        value={note}
+        rows={4}
+        limit={MARK_NOTE_LENGTH}
+        mark={id}
+        onChange={(words, visit) => {
+          onNote(id, words, visit);
+        }}
+        onLeave={onLeave}
+      />
+      {editable && (
+        <div>
+          <Button
+            onClick={() => {
+              onRemove(id);
+            }}
+          >
+            {kind === "comeBack" ? "Finished" : "Remove mark"}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+const PRIVATE = "Reviewers and guests do not see this, and it never prints.";
+
+/** What the panel says when the cursor is at marks. Each has its own note. */
+export function MarkPanel({ marks, ...actions }: Actions & { marks: MarkPlace[] }) {
+  return (
+    <div className="about">
+      {marks.map((mark) => (
+        <section key={mark.id} className="about-mark">
+          {marks.length > 1 && (
+            <h3>
+              <MarkIcon kind={mark.kind} />
+              {titleOf(mark)}
+            </h3>
+          )}
+          <p className="quiet">{kinds[mark.kind].means}</p>
+          <MarkNote mark={mark} label={kinds[mark.kind].note} {...actions} />
+        </section>
+      ))}
+      <p className="quiet">{PRIVATE}</p>
+    </div>
+  );
+}
+
+/** In the panel of a section or topic: marks for all of it. */
+export function SectionMarks(
+  props: Actions & {
+    marks: MarkPlace[];
+    seen: readonly PrivateKind[];
+    onMark: (kind: PrivateKind) => void;
+  },
+) {
+  const { marks, seen, onMark, ...actions } = props;
+  const { editable } = actions;
+  return (
+    <div className="about-marks">
+      <div role="group" aria-label="Mark the whole section" className="about-kinds">
+        <p aria-hidden="true">Mark all of it</p>
+        {seen.map((kind) => (
+          <button
+            key={kind}
+            type="button"
+            className="tool tool-mark"
+            aria-pressed={marks.some((one) => one.kind === kind)}
+            aria-disabled={!editable || undefined}
+            onClick={() => {
+              if (editable) onMark(kind);
+            }}
+          >
+            <MarkIcon kind={kind} />
+            {kinds[kind].name}
+          </button>
+        ))}
+      </div>
+      {marks
+        .filter(({ kind }) => seen.includes(kind))
+        .map((mark) => {
+          const { name, note } = kinds[mark.kind];
+          const label = `${name}: ${note.charAt(0).toLowerCase()}${note.slice(1)}`;
+          return <MarkNote key={mark.id} {...{ mark, label }} {...actions} />;
+        })}
+      <p className="quiet">{PRIVATE}</p>
+    </div>
+  );
+}
+
+/** The note of one mark over the page, where the panel is not beside it. */
+export function MarkStrip({ mark, ...actions }: Actions & { mark: MarkPlace }) {
+  const title = titleOf(mark);
+  return (
+    <section
+      aria-label={title}
+      className="mark-strip"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        actions.onLeave();
+      }}
+    >
+      <div className="dialog-head">
+        <h2>
+          <MarkIcon kind={mark.kind} />
+          {title}
+        </h2>
+        <button type="button" className="tool" aria-label="Close" onClick={actions.onLeave}>
+          <Icon name="close" />
+        </button>
+      </div>
+      <MarkNote mark={mark} label={kinds[mark.kind].note} {...actions} />
+      <p className="quiet">{PRIVATE}</p>
+    </section>
+  );
+}
+
+/** More than these are shown when they are asked for. */
+const FEW = 12;
+
+function Places({ places, now }: { places: BookPlace[]; now: ReadonlySet<string> }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? places : places.slice(0, FEW);
+  return (
+    <>
+      <ul className="places-marked">
+        {shown.map(({ id, piece_id, kind, title, where, note, excerpt }) => (
+          <li key={`${piece_id} ${id}`}>
+            <Link
+              to={`/write/${piece_id}#${id}`}
+              className="place-marked"
+              aria-current={now.has(id) ? "location" : undefined}
+            >
+              <MarkIcon kind={kind} />
+              <span dir="auto">
+                <b>{title}</b>
+                <span className="place-words">{note === "" ? excerpt : note}</span>
+                {where !== null && <span className="place-words">{where}</span>}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {places.length > shown.length && (
+        <button
+          type="button"
+          className="tool tool-words"
+          onClick={() => {
+            setAll(true);
+          }}
+        >
+          {`Show all ${count(places.length)}`}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** Under the chapters: what to come back to, and in Editing all three kinds with their counts. */
+export function MarkList(props: { book: BookMarks; editing: boolean; now: ReadonlySet<string> }) {
+  const { book, editing, now } = props;
+  const { places, counts, state, again } = book;
+  const [open, setOpen] = useState<PrivateKind | null>(null);
+  const of = (kind: PrivateKind) => places.filter((one) => one.kind === kind);
+  let body: ReactNode;
+  if (editing)
+    body = (["reEdit", "comeBack", "like"] as const).map((kind) => {
+      const name = kind === "comeBack" ? "Come back to" : kinds[kind].name;
+      const isKnown = state === "done" || kind === "comeBack";
+      return (
+        <div key={kind}>
+          <button
+            type="button"
+            className="marks-kind"
+            aria-expanded={open === kind}
+            onClick={() => {
+              setOpen(open === kind ? null : kind);
+            }}
+          >
+            <MarkIcon kind={kind} />
+            <span>{name}</span>
+            <span className="marks-count">{isKnown ? count(counts[kind]) : "…"}</span>
+          </button>
+          {open === kind && of(kind).length > 0 && <Places places={of(kind)} now={now} />}
+          {open === kind && counts[kind] === 0 && state === "done" && (
+            <p className="quiet marks-none">None yet</p>
+          )}
+        </div>
+      );
+    });
+  else if (counts.comeBack === 0) return null;
+  else body = <Places places={of("comeBack")} now={now} />;
+  return (
+    <section
+      aria-label={editing ? "Your marks" : "Come back to"}
+      className="marks-list"
+      aria-busy={state === "reading" || undefined}
+    >
+      <h3>{editing ? "Your marks" : "Come back to"}</h3>
+      {body}
+      {state === "reading" && !editing && counts.comeBack > of("comeBack").length && (
+        <p className="quiet marks-none">
+          {`Looking up ${counted(counts.comeBack - of("comeBack").length, "more place")}`}
+        </p>
+      )}
+      {state === "failed" && (
+        <div className="marks-none">
+          <p className="quiet">Marks in other chapters could not be read.</p>
+          <Button onClick={again}>Try again</Button>
+        </div>
+      )}
+    </section>
+  );
+}

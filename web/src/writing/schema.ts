@@ -8,15 +8,11 @@ import { getSchema, Mark, Node, type Extensions } from "@tiptap/core";
 import { Dropcursor, Gapcursor, UndoRedo } from "@tiptap/extensions";
 import { isId } from "./ids";
 import { Keys } from "./keys";
+import { isKind, privateKinds, type PrivateKind } from "./kinds";
+import { markIcon, MarkLook } from "./markLook";
 import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, noteOf } from "./notes";
 import { Repair } from "./repair";
 import { statuses } from "./words";
-
-export const privateKinds = ["comeBack", "reEdit", "like"] as const;
-export type PrivateKind = (typeof privateKinds)[number];
-
-const isKind = (value: unknown): value is PrivateKind =>
-  privateKinds.some((kind) => kind === value);
 
 /** Everything that comes from HTML is checked, since any page can put anything on the clipboard. */
 const idIn = (element: HTMLElement) => {
@@ -164,6 +160,8 @@ const ownInHtml = (element: HTMLElement) => {
 const privateMark = (name: PrivateKind) =>
   Mark.create({
     name,
+    // A new paragraph after a marked one is not marked.
+    keepOnSplit: false,
     addAttributes: ownAttributes,
     parseHTML: () => [{ tag: `span[data-mark="${name}"]`, getAttrs: ownInHtml }],
     renderHTML: ({ mark }) => [
@@ -183,6 +181,8 @@ const Stop = Node.create({
   group: "inline",
   inline: true,
   atom: true,
+  // Selected, it would be gone with the next letter.
+  selectable: false,
   addAttributes: ownAttributes,
   parseHTML: () => [{ tag: "span[data-stop]", getAttrs: ownInHtml }],
   renderHTML: ({ node }) => [
@@ -194,6 +194,16 @@ const Stop = Node.create({
     },
   ],
   renderText: () => "",
+  // Its box after the paragraph says what it is: see markLook.ts.
+  addNodeView:
+    () =>
+    ({ node }) => {
+      const dom = document.createElement("span");
+      dom.className = "stop";
+      dom.dataset.marks = node.attrs.id as string;
+      dom.append(markIcon("comeBack"));
+      return { dom };
+    },
 });
 
 const nodesAndMarks: Extensions = [
@@ -210,6 +220,7 @@ export const extensions: Extensions = [
   ...nodesAndMarks,
   Keys,
   Repair,
+  MarkLook,
   UndoRedo,
   Gapcursor,
   Dropcursor.configure({ color: false, width: 3, class: "drop-line" }),

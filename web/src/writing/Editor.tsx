@@ -13,6 +13,8 @@ interface Props {
   /** After every change. The text itself is never changed afterwards, so it can be kept. */
   onChange: (text: Node) => void;
   onPlace: (place: Place) => void;
+  /** Private marks were pressed: on their label, or on the box of a place to come back to. */
+  onMarks: (ids: string[]) => void;
   /** The editor itself, for the toolbar, and null when it goes. */
   onReady: (editor: TextEditor | null) => void;
 }
@@ -49,10 +51,16 @@ export function Editor(props: Props) {
       if (changed) latest.current.onChange(editor.state.doc);
       tellPlace();
     });
+    const onClick = ({ target }: MouseEvent) => {
+      const at = target instanceof Element ? target.closest<HTMLElement>("[data-marks]") : null;
+      if (at !== null) latest.current.onMarks((at.dataset.marks ?? "").split(" "));
+    };
+    element.addEventListener("click", onClick);
     made.current = editor;
     onReady(editor);
     tellPlace();
     return () => {
+      element.removeEventListener("click", onClick);
       made.current = null;
       onReady(null);
       editor.destroy();

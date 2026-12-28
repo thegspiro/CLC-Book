@@ -73,8 +73,8 @@ export function headingsOf(doc: Node): Heading[] {
 export interface Place {
   /** The section or topic, or null before the first. */
   heading_id: string | null;
-  /** The private mark there, by its id. */
-  mark: string | null;
+  /** The private marks there, by their ids. Those of a whole section are not among them. */
+  marks: string[];
 }
 
 export function placeAt(doc: Node, selection: Selection): Place {
@@ -86,9 +86,14 @@ export function placeAt(doc: Node, selection: Selection): Place {
     heading_id = block.attrs.id as string;
     break;
   }
-  const own = $head.marks().find((mark) => "note" in mark.attrs);
-  const stop = [$head.nodeBefore, $head.nodeAfter].find((node) => node?.type.name === "stop");
-  return { heading_id, mark: ((own ?? stop)?.attrs.id as string | undefined) ?? null };
+  // On either side of the cursor, so that it is at a mark as soon as it touches it.
+  const marks = [$head.nodeBefore, $head.nodeAfter].flatMap((node) => {
+    if (node === null) return [];
+    const stop = node.type.name === "stop" ? [node.attrs.id as string] : [];
+    const own = node.marks.filter((mark) => "note" in mark.attrs);
+    return [...stop, ...own.map((mark) => mark.attrs.id as string)];
+  });
+  return { heading_id, marks: [...new Set(marks)] };
 }
 
 /** Where a section or topic begins, or null if it is not there. */

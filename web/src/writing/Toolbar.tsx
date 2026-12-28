@@ -1,61 +1,54 @@
 import type { Editor } from "@tiptap/core";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { forReaders, keysOf } from "../keyNames";
+import { Dialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
+import { Menu, type MenuItem } from "../ui/Menu";
 import { textSizes, useViewing } from "../viewing/viewing";
-import { addSceneBreak, toggleHeading, toggleList, toggleQuote } from "./commands";
+import { addSceneBreak, toBody, toggleHeading, toggleList, toggleQuote } from "./commands";
+import { kinds, STOP_KEYS } from "./kinds";
+import { toggleMark } from "./marking";
+import { MarkIcon, seenIn } from "./Marks";
 import { useFacts, type Fact } from "./useFacts";
+import { views, type View } from "./views";
 
-const isApple = /Mac|iPhone|iPad/.test(navigator.userAgent);
-/** As it is written on the keys: "Ctrl+B", or "⌘B". */
-const keysOf = (keys: string) =>
-  isApple ? keys.replace("Ctrl+", "⌘").replace("Alt+", "⌥").replace("Shift+", "⇧") : keys;
-const forReaders = (keys: string) => keys.replace("Ctrl", isApple ? "Meta" : "Control");
-
-interface Tool {
+interface Style {
   name: string;
-  keys: string;
+  /** On the button, where there is less room. */
+  short?: string;
+  keys?: string;
   fact?: Fact;
-  show: ReactNode;
   run: (editor: Editor) => unknown;
 }
 
-const tools: Tool[] = [
-  {
-    ...{ name: "Bold", keys: "Ctrl+B", fact: "bold", show: <span className="tool-bold">B</span> },
-    run: (editor) => editor.commands.toggleMark("bold"),
-  },
-  {
-    ...{ name: "Italic", keys: "Ctrl+I", fact: "italic" },
-    show: <span className="tool-italic">I</span>,
-    run: (editor) => editor.commands.toggleMark("italic"),
-  },
-  {
-    ...{ name: "Section", keys: "Ctrl+Alt+1", fact: "section", show: "Section" },
-    run: (editor) => toggleHeading(editor, 1),
-  },
-  {
-    ...{ name: "Topic", keys: "Ctrl+Alt+2", fact: "topic", show: "Topic" },
-    run: (editor) => toggleHeading(editor, 2),
-  },
-  {
-    ...{ name: "Quote", keys: "Ctrl+Shift+9", fact: "quote", show: <Icon name="quote" /> },
-    run: toggleQuote,
-  },
-  {
-    ...{ name: "Bulleted list", keys: "Ctrl+Shift+8", fact: "bullets" },
-    show: <Icon name="bullets" />,
-    run: (editor) => toggleList(editor, "bulletList"),
-  },
-  {
-    ...{ name: "Numbered list", keys: "Ctrl+Shift+7", fact: "numbers" },
-    show: <Icon name="numbers" />,
-    run: (editor) => toggleList(editor, "orderedList"),
-  },
-  {
-    ...{ name: "Scene break", keys: "Ctrl+Shift+Enter", show: <Icon name="scene" /> },
-    run: addSceneBreak,
-  },
+/** What a paragraph can be. It is always one of these. */
+const body: Style = { name: "Body", run: toBody };
+const styles: Style[][] = [
+  [
+    body,
+    ...([1, 2] as const).map((level) => ({
+      ...{ name: level === 1 ? "Section" : "Topic", keys: `Ctrl+Alt+${level}` },
+      fact: level === 1 ? ("section" as const) : ("topic" as const),
+      run: (editor: Editor) => toggleHeading(editor, level),
+    })),
+  ],
+  [
+    { name: "Quote", keys: "Ctrl+Shift+9", fact: "quote", run: toggleQuote },
+    {
+      ...{ name: "Bulleted list", short: "Bullets", keys: "Ctrl+Shift+8", fact: "bullets" },
+      run: (editor) => toggleList(editor, "bulletList"),
+    },
+    {
+      ...{ name: "Numbered list", short: "Numbers", keys: "Ctrl+Shift+7", fact: "numbers" },
+      run: (editor) => toggleList(editor, "orderedList"),
+    },
+  ],
 ];
+const SCENE_KEYS = "Ctrl+Shift+Enter";
+const looks = [
+  { name: "Bold", keys: "Ctrl+B", mark: "bold", show: <span className="tool-bold">B</span> },
+  { name: "Italic", keys: "Ctrl+I", mark: "italic", show: <span className="tool-italic">I</span> },
+] as const;
 
 /** So that a press leaves the cursor, and the keys of a phone, where they are. */
 const stay = (event: { preventDefault: () => void }) => {
@@ -67,51 +60,238 @@ interface Props {
   editable: boolean;
 }
 
-/** One stop for the Tab key. The arrows go from button to button, and Escape to the text. */
-export function Toolbar({ editor, editable }: Props) {
+/** Said as text, and shown where there is a pointer to rest on it. */
+const withKeys = (name: string, keys: string) => ({
+  title: `${name} (${keysOf(keys)})`,
+  "aria-keyshortcuts": forReaders(keys),
+});
+
+/**
+ * In Writing what the text can look like, and in Editing the private marks. One stop for the Tab
+ * key. The arrows go from button to button, and Escape to the text.
+ */
+export function Toolbar(props: Props & { view: View; onStop: () => void }) {
+  const { editor, editable, view, onStop } = props;
   const is = useFacts(editor);
   const [current, setCurrent] = useState(0);
+  const [listsKeys, setListsKeys] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
+  const buttons = () => [
+    ...(bar.current?.querySelectorAll<HTMLElement>("button:not([role=menu] *)") ?? []),
+  ];
   const onKeyDown = (event: KeyboardEvent) => {
-    const { key } = event;
+    const { key, target } = event;
+    if (target instanceof Element && target.closest("[role=menu], dialog") !== null) return;
     if (key === "Escape") {
       editor?.view.focus();
       return;
     }
-    const last = tools.length - 1;
+    const all = buttons();
+    const last = all.length - 1;
+    const now = all.findIndex((one) => one === document.activeElement);
     const to = {
-      ArrowRight: current === last ? 0 : current + 1,
-      ArrowLeft: current === 0 ? last : current - 1,
+      ArrowRight: now === last ? 0 : now + 1,
+      ArrowLeft: now <= 0 ? last : now - 1,
       Home: 0,
       End: last,
     }[key];
     if (to === undefined) return;
     event.preventDefault();
-    setCurrent(to);
-    bar.current?.querySelectorAll("button")[to]?.focus();
+    all[to]?.focus();
   };
+  /** What a button here has, and what it does if the text can be written in. */
+  const tool = (index: number, run: (editor: Editor) => unknown, can = true) => ({
+    ...{ type: "button" as const, tabIndex: index === current ? 0 : -1, onMouseDown: stay },
+    "aria-disabled": !editable || !can || undefined,
+    onClick: () => {
+      if (editable && can && editor !== null) run(editor);
+    },
+  });
+  const isEditing = view === "editing";
+  // Another view has other buttons, and begins with the first.
+  const [shown, setShown] = useState(view);
+  if (shown !== view) {
+    setShown(view);
+    setCurrent(0);
+  }
+
+  const style = styles.flat().find(({ fact }) => fact !== undefined && is(fact)) ?? body;
+  const items = (): MenuItem[][] => {
+    // The menu took the focus from the text, and gives it back.
+    const choose = (run: Style["run"]) => () => {
+      if (editor === null) return;
+      run(editor);
+      editor.view.focus();
+    };
+    const keysFor = (keys: string | undefined) => (keys === undefined ? {} : { keys });
+    return [
+      ...styles.map((group) =>
+        group.map((one) => ({
+          ...{ label: one.name, checked: one === style, ...keysFor(one.keys) },
+          onSelect: choose(one.run),
+        })),
+      ),
+      [{ label: "Scene break", keys: SCENE_KEYS, onSelect: choose(addSceneBreak) }],
+      [
+        {
+          label: "Keyboard shortcuts",
+          onSelect: () => {
+            setListsKeys(true);
+          },
+        },
+      ],
+    ];
+  };
+
   return (
-    <div ref={bar} role="toolbar" aria-label="Text" className="toolbar" onKeyDown={onKeyDown}>
-      {tools.map(({ name, keys, fact, show, run }, index) => (
+    <div
+      ref={bar}
+      role="toolbar"
+      aria-label={isEditing ? "Marks" : "Text"}
+      className={isEditing ? "toolbar toolbar-marks" : "toolbar"}
+      onKeyDown={onKeyDown}
+      onFocus={({ target }) => {
+        const index = buttons().indexOf(target);
+        if (index !== -1) setCurrent(index);
+      }}
+    >
+      {isEditing ? (
+        seenIn(view).map((kind, index) => {
+          const { name, keys } = kinds[kind];
+          return (
+            <button
+              key={kind}
+              className="tool tool-mark"
+              {...withKeys(name, keys)}
+              aria-pressed={is(kind)}
+              {...tool(
+                index,
+                (editor) => toggleMark(editor, kind),
+                kind === "comeBack" || is("canMark"),
+              )}
+            >
+              <MarkIcon kind={kind} />
+              {name}
+            </button>
+          );
+        })
+      ) : (
+        <>
+          {looks.map(({ name, keys, mark, show }, index) => (
+            <button
+              key={name}
+              className="tool"
+              aria-label={name}
+              {...withKeys(name, keys)}
+              aria-pressed={is(mark)}
+              {...tool(index, (editor) => editor.commands.toggleMark(mark))}
+            >
+              {show}
+            </button>
+          ))}
+          <Menu
+            className="tool tool-style"
+            label={`Style: ${style.name}`}
+            tabIndex={current === looks.length ? 0 : -1}
+            off={!editable}
+            items={items}
+          >
+            {style.short ?? style.name}
+            <Icon name="down" />
+          </Menu>
+          <button
+            className="tool tool-stop"
+            aria-label="Stop here"
+            {...withKeys("Stop here", STOP_KEYS)}
+            {...tool(looks.length + 1, onStop)}
+          >
+            <MarkIcon kind="comeBack" />
+            <span className="tool-name">Stop here</span>
+          </button>
+        </>
+      )}
+      {listsKeys && (
+        <KeyList
+          onClose={() => {
+            setListsKeys(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** All keys that do something here. */
+function KeyList({ onClose }: { onClose: () => void }) {
+  const { like, reEdit, comeBack } = kinds;
+  const groups: [string, [string, string][]][] = [
+    [
+      "Text",
+      [
+        ...looks.map(({ name, keys }): [string, string] => [name, keys]),
+        ...styles
+          .flat()
+          .flatMap(({ name, keys }): [string, string][] =>
+            keys === undefined ? [] : [[name, keys]],
+          ),
+        ["Scene break", SCENE_KEYS],
+        ["New line in the same paragraph", "Shift+Enter"],
+        ["Undo", "Ctrl+Z"],
+        ["Redo", "Ctrl+Shift+Z"],
+      ],
+    ],
+    [
+      "Your marks",
+      [
+        ["Stop here", STOP_KEYS],
+        [comeBack.name, comeBack.keys],
+        [`${reEdit.name}, in Editing`, reEdit.keys],
+        [`${like.name}, in Editing`, like.keys],
+      ],
+    ],
+    [
+      "Views",
+      views.map(({ view, name, keys }) => [view === "focus" ? `${name}, and back` : name, keys]),
+    ],
+  ];
+  return (
+    <Dialog sheet title="Keyboard shortcuts" onClose={onClose}>
+      {groups.map(([title, rows]) => (
+        <section key={title} className="key-list">
+          <h3>{title}</h3>
+          <dl>
+            {rows.map(([name, keys]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>
+                  <kbd>{keysOf(keys)}</kbd>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ))}
+    </Dialog>
+  );
+}
+
+/** Writing, Editing, or Focus. */
+export function ViewSwitch({ view, onView }: { view: View; onView: (view: View) => void }) {
+  return (
+    <div role="group" aria-label="View" className="views">
+      {views.map((one) => (
         <button
-          key={name}
+          key={one.view}
           type="button"
           className="tool"
-          aria-label={typeof show === "string" ? undefined : name}
-          title={`${name} (${keysOf(keys)})`}
-          aria-keyshortcuts={forReaders(keys)}
-          aria-pressed={fact === undefined ? undefined : is(fact)}
-          aria-disabled={!editable || undefined}
-          tabIndex={index === current ? 0 : -1}
+          {...withKeys(one.name, one.keys)}
+          aria-pressed={one.view === view}
           onMouseDown={stay}
-          onFocus={() => {
-            setCurrent(index);
-          }}
           onClick={() => {
-            if (editable && editor !== null) run(editor);
+            onView(one.view);
           }}
         >
-          {show}
+          {one.name}
         </button>
       ))}
     </div>
@@ -171,6 +351,41 @@ export function TextSize() {
       <span className="sr-only" role="status">
         {`Text size ${at + 1} of ${textSizes.length}`}
       </span>
+    </div>
+  );
+}
+
+/** All that is over the page in Focus. */
+export function FocusBar(props: {
+  editable: boolean;
+  state: ReactNode;
+  onStop: () => void;
+  onLeave: () => void;
+}) {
+  const { editable, state, onStop, onLeave } = props;
+  return (
+    <div className="focus-bar">
+      {state}
+      <button
+        type="button"
+        className="tool"
+        {...withKeys("Stop here", STOP_KEYS)}
+        aria-disabled={!editable || undefined}
+        onMouseDown={stay}
+        onClick={onStop}
+      >
+        <MarkIcon kind="comeBack" />
+        Stop here
+      </button>
+      <button
+        type="button"
+        className="tool"
+        {...withKeys("Leave focus", "Escape")}
+        onMouseDown={stay}
+        onClick={onLeave}
+      >
+        Leave focus
+      </button>
     </div>
   );
 }

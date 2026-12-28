@@ -286,12 +286,41 @@ test("whatever is done to a text, the server accepts it and counts the same word
         if (!("between" in kind)) return void editor.commands.setTextSelection(1);
         editor.view.dispatch(tr.setSelection(kind.between(doc.resolve(from), doc.resolve(to))));
       };
-      const buttons = [...document.querySelectorAll<HTMLElement>("[role=toolbar] button")];
+      const every = (which: string) => [...document.querySelectorAll<HTMLElement>(which)];
+      const toolbar = async () => {
+        one(every("[role=toolbar] button")).click();
+        await Promise.resolve(); // until a menu is there
+        const choices = every("[role=menu] button").filter(
+          ({ textContent }) => textContent !== "Keyboard shortcuts",
+        );
+        if (choices.length > 0) one(choices).click();
+      };
+      const withShortcut = () => {
+        dom.focus();
+        press(one(["3", "4", "5", "6", "7", "9"]), { ctrlKey: true, altKey: true });
+      };
+      const note = () => {
+        const field = one(every("textarea[data-mark-note]")) as HTMLTextAreaElement | undefined;
+        if (field === undefined) return;
+        field.focus();
+        field.setRangeText(words(), 0, field.value.length);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const move = () => {
+        const event = (type: string) =>
+          dom.dispatchEvent(
+            new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }),
+          );
+        const clipboardData = new DataTransfer();
+        event(one(["cut", "copy"]));
+        select();
+        event("paste");
+      };
       const result: string[] = [];
       for (let step = 0; step < 300; step++) {
         if (random() < 0.7) select();
-        const what = below(16);
-        if (what < 5) one(buttons).click();
+        const what = below(20);
+        if (what < 5) await toolbar();
         else if (what < 6) press("Enter");
         else if (what < 7) press("Tab", { shiftKey: random() < 0.4 });
         else if (what < 8) press("Backspace");
@@ -301,6 +330,9 @@ test("whatever is done to a text, the server accepts it and counts the same word
         else if (what < 12) editor.view.dispatch(editor.state.tr.insertText(words()));
         else if (what < 13) editor.view.pasteText(words() + "\n" + words());
         else if (what < 14) one([() => editor.commands.selectAll(), press.bind(null, "ArrowUp")])();
+        else if (what < 16) withShortcut();
+        else if (what < 17) note();
+        else if (what < 18) move();
         else {
           const own = random() < 0.5;
           const pasted = html();
@@ -341,6 +373,9 @@ test("the keys of a keyboard, as they come from the browser itself", async ({ pa
       " ",
     ),
     ..."Control+Shift+z Control+c Control+v Control+x a b 7 Space".split(" "),
+    ..."Control+Alt+3 Control+Alt+4 Control+Alt+5 Control+Alt+6 Control+Alt+7 Control+Alt+9 Control+Alt+0".split(
+      " ",
+    ),
   ];
   let state = Number(process.env.SEED ?? 11);
   const texts: object[] = [];
@@ -475,11 +510,12 @@ test("on a phone: sheets that give the focus back, the buttons at the bottom, un
 
   await text(phone).getByText("In spring they moved").tap();
   await expect(text(phone)).toBeFocused();
-  await tool(phone, "Quote").tap();
-  await expect(tool(phone, "Quote")).toHaveAttribute("aria-pressed", "true");
+  await tool(phone, "Style: Body").tap();
+  await phone.getByRole("menuitemradio", { name: "Quote" }).tap();
+  await expect(tool(phone, "Style: Quote")).toBeVisible();
   await expect(text(phone)).toBeFocused();
   await button("Undo").tap();
-  await expect(tool(phone, "Quote")).toHaveAttribute("aria-pressed", "false");
+  await expect(tool(phone, "Style: Body")).toBeVisible();
   const box = await phone.getByRole("toolbar", { name: "Text" }).boundingBox();
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThan(830);
   await context.close();

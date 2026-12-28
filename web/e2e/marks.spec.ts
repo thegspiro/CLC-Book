@@ -1,0 +1,403 @@
+import type { Editor } from "@tiptap/core";
+import type { Page } from "@playwright/test";
+import { block, heading, line, words } from "../src/writing/sampleText";
+import { markedBook, writeBook, writtenBook } from "./books";
+import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
+
+type Dom = HTMLElement & { editor: Editor };
+
+const text = (page: Page) => page.getByRole("textbox", { name: /^Text of/ });
+const saved = (page: Page) => expect(page.getByText("All changes saved")).toBeVisible();
+const chapters = (page: Page) => page.getByRole("navigation", { name: "Chapters" });
+const details = (page: Page) => page.getByRole("region", { name: "Details" });
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const words_ = (page: Page, given: string) => text(page).getByText(given, { exact: true });
+/** How far down the window something is. */
+const down = async (page: Page, given: string) =>
+  (await text(page).locator("p", { hasText: given }).first().boundingBox())?.y ?? NaN;
+
+async function openPiece(page: Page, path = "/write/3") {
+  await page.goto(path);
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+}
+async function stored(page: Page, id = 3): Promise<string> {
+  return JSON.stringify(await (await page.request.get(`/api/pieces/${id}`)).json());
+}
+const inEditor = (page: Page) =>
+  text(page).evaluate((dom) => JSON.stringify((dom as Dom).editor.getJSON()));
+const cursor = (page: Page) =>
+  text(page).evaluate((dom) => (dom as Dom).editor.state.selection.from);
+
+test.beforeEach(async ({ page, setupUrl, stack }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setUp(page, setupUrl);
+  await writeBook(stack.database, markedBook);
+});
+
+test("another view keeps the cursor, the scroll, and the panels", async ({ page, stack }) => {
+  const long = Array.from({ length: 60 }, (_, at) =>
+    line(words(`Line ${at}. ${"They carried the chairs in and out again. ".repeat(6)}`)),
+  );
+  await writeBook(stack.database, [
+    {
+      ...{ id: 90, kind: "chapter", title: "All of it", words: 3000 },
+      text: block("doc", heading(1, "One", "one"), ...long),
+    },
+    // More than fits beside the page.
+    ...Array.from({ length: 40 }, (_, at) => ({
+      ...{ id: 100 + at, kind: "chapter" as const, title: `Another ${at}` },
+    })),
+  ]);
+  await openPiece(page, "/write/90");
+  await text(page).locator("p", { hasText: "Line 30." }).click();
+  await page.mouse.wheel(0, 150);
+  await page.waitForTimeout(200);
+  await chapters(page).evaluate((side) => (side.scrollTop = 40));
+  const place = await cursor(page);
+  const at = await down(page, "Line 30.");
+  const side = await chapters(page).evaluate((one) => one.scrollTop);
+  expect(side).toBe(40);
+  for (const key of [
+    "Control+Alt+9",
+    "Control+Alt+0",
+    "Escape",
+    "Control+Alt+7",
+    "Control+Alt+0",
+  ]) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(50);
+    // Its lines may be divided at other places, but the one with the cursor stays.
+    expect(Math.abs((await down(page, "Line 30.")) - at), key).toBeLessThan(40);
+    expect(await cursor(page)).toBe(place);
+    await expect(text(page)).toBeFocused();
+  }
+  await expect(page.locator("nav:visible, [role=toolbar], aside")).toHaveCount(0);
+  await expect(details(page)).toHaveCount(0);
+  await expect(page.getByText("All changes saved")).toBeVisible();
+  await button(page, "Leave focus").click();
+  expect(Math.abs((await down(page, "Line 30.")) - at)).toBeLessThan(2);
+  expect(await chapters(page).evaluate((one) => one.scrollTop)).toBe(side);
+  await button(page, "Editing").click();
+  await page.keyboard.press("Control+Alt+0");
+  await page.reload();
+  // The device remembers Editing, and not Focus.
+  await expect(button(page, "Editing")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("back after two weeks: what to come back to, here and in another chapter", async ({
+  page,
+}) => {
+  await openPiece(page, "/write/4");
+  const list = chapters(page).getByRole("region", { name: "Come back to" });
+  await expect(list.getByRole("link")).toHaveText([
+    /^The first gatheringTell how they got through/,
+    /^Finding a homeAsk about the lease/,
+    /^Finding a homeIn spring they moved/,
+    /^Finding a homefour houses/,
+    /^The roofLook up the final costIn 3\. The new building$/,
+  ]);
+  // The words typed just before go to the server first, as with any link.
+  await text(page).click();
+  await page.keyboard.type("Dug by hand.");
+  await list.getByRole("link", { name: /second winter/ }).click();
+  await expect(page).toHaveURL(/\/write\/3$/);
+  await expect(details(page).getByRole("heading", { name: "Come back here" })).toBeVisible();
+  await expect(details(page).getByLabel("What is left to do")).toHaveValue(/second winter/);
+  await expect(text(page).locator(".stop-box")).toBeInViewport();
+  await expect(text(page)).toBeFocused();
+  expect(await stored(page, 4)).toContain("Dug by hand.");
+  // The cursor is where the writing stopped.
+  await page.keyboard.type(" They burned the chairs.");
+  await saved(page);
+  expect(await stored(page)).toContain(" They burned the chairs.");
+  await list.getByRole("link", { name: /lease/ }).click();
+  await expect(details(page).getByRole("heading", { name: "This section" })).toBeVisible();
+  await expect(details(page).getByLabel("Come back: what is left to do")).toHaveValue(
+    "Ask about the lease",
+  );
+
+  // Finished, it is gone from the list and from the outline.
+  await details(page).getByRole("button", { name: "Finished" }).click();
+  await expect(list.getByRole("link")).toHaveCount(4);
+  await saved(page);
+  await page.goto("/outline");
+  await expect(page.getByText(/4 places to come back to/)).toBeVisible();
+});
+
+test("the counts are those of the outline, and of the server's own reading", async ({ page }) => {
+  await openPiece(page);
+  await button(page, "Editing").click();
+  const list = chapters(page).getByRole("region", { name: "Your marks" });
+  await expect(list.getByRole("button")).toHaveText(["Re-edit4", "Come back to5", "I like this3"]);
+  await words_(page, "four houses").click();
+  await page.keyboard.press("Control+Alt+4");
+  await expect(list.getByRole("button", { name: /Re-edit/ })).toHaveText("Re-edit5");
+  await page.keyboard.press("Control+Alt+6");
+  await page.keyboard.press("Escape");
+  await expect(list.getByRole("button", { name: /Come back/ })).toHaveText("Come back to6");
+  await saved(page);
+  const outline = await page.request.get("/api/outline");
+  const { totals } = (await outline.json()) as { totals: { come_back: number } };
+  expect(totals.come_back).toBe(6);
+  await list.getByRole("button", { name: /Re-edit/ }).click();
+  await list.getByRole("link", { name: /It leaked/ }).click();
+  await expect(page).toHaveURL(/\/write\/6$/);
+  await expect(details(page).getByRole("heading", { name: "Re-edit" })).toBeVisible();
+});
+
+test("Stop here in Focus: a note, saved, and the writing goes on", async ({ page }) => {
+  await openPiece(page);
+  await words_(page, "four houses").click();
+  await page.keyboard.press("End");
+  await button(page, "Focus").click();
+  await button(page, "Stop here").click();
+  const note = page.getByRole("region", { name: "Come back here" }).getByRole("textbox");
+  await expect(note).toBeFocused();
+  await page.keyboard.type("Which street?");
+  await page.keyboard.press("Escape");
+  await expect(note).toHaveCount(0);
+  await expect(button(page, "Leave focus")).toBeVisible();
+  await page.keyboard.type(" None had a porch.");
+  await saved(page);
+  const text_ = await stored(page);
+  expect(text_).toContain("Which street?");
+  expect(text_).toContain(" None had a porch.");
+  // A second one, without a note: writing on closes it.
+  await page.keyboard.press("Control+Alt+6");
+  await expect(note).toBeFocused();
+  await text(page).focus();
+  await page.keyboard.type(" Not one.");
+  await expect(note).toHaveCount(0);
+  // One step to undo for each thing.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("toolbar")).toBeVisible();
+});
+
+test("in Focus trouble with saving is said, and the way to sign in comes", async ({ page }) => {
+  await openPiece(page);
+  await words_(page, "four houses").click();
+  await button(page, "Focus").click();
+  await page.route("**/api/pieces/3/text", (route) => route.abort());
+  await page.keyboard.type("x");
+  await expect(page.getByText(/Not saved yet: no connection/)).toBeVisible();
+  await page.unroute("**/api/pieces/3/text");
+  await page.context().clearCookies();
+  await page.keyboard.type("y");
+  await expect(page.getByRole("dialog").getByRole("button", { name: /Sign in/ })).toBeVisible({
+    timeout: 45_000,
+  });
+});
+
+test("copied words leave their mark behind, and cut ones take it to another chapter", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openPiece(page);
+  await button(page, "Editing").click();
+  await words_(page, "came to hear it").dblclick();
+  await text(page).evaluate((dom) => {
+    const { editor } = dom as Dom;
+    let at = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.text === "came to hear it") at = pos;
+    });
+    editor.commands.setTextSelection({ from: at, to: at + 15 });
+  });
+  await page.keyboard.press("ControlOrMeta+c");
+  const html = () =>
+    page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      return item === undefined ? "" : (await item.getType("text/html")).text();
+    });
+  expect(await html()).toContain("came to hear it");
+  expect(await html()).not.toContain("data-mark");
+  await page.keyboard.press("ControlOrMeta+x");
+  await saved(page);
+  expect(await stored(page)).not.toContain("again2000000");
+  await chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
+  await expect(page).toHaveURL(/\/write\/4$/);
+  await text(page).click();
+  await page.keyboard.press("ControlOrMeta+v");
+  await saved(page);
+  expect(await stored(page, 4)).toContain("again2000000");
+  await expect(details(page).getByRole("heading", { name: "Re-edit" })).toBeVisible();
+});
+
+test("marked words dragged to another place stay marked", async ({ page }) => {
+  await openPiece(page);
+  await button(page, "Editing").click();
+  await words_(page, "four houses").dblclick();
+  await page.keyboard.press("Home");
+  for (let at = 0; at < 15; at++) await page.keyboard.press("ArrowRight");
+  for (let at = 0; at < 11; at++) await page.keyboard.press("Shift+ArrowRight");
+  await words_(page, "four houses").dragTo(words_(page, "In spring they moved."), {
+    targetPosition: { x: 3, y: 12 },
+  });
+  await expect
+    .poll(async () => (await inEditor(page)).match(/"id":"back30000000"/g)?.length)
+    .toBe(1);
+  await expect(words_(page, "four houses")).toHaveCount(1);
+  await saved(page);
+});
+
+test("a mark cannot be seen where it is not for the view, and never on paper", async ({ page }) => {
+  await openPiece(page);
+  const reEdit = words_(page, "came to hear it");
+  const line_ = () => reEdit.evaluate((one) => getComputedStyle(one).textDecorationLine);
+  expect(await line_()).toBe("none");
+  await expect(text(page).locator(".mark-name:visible")).toHaveCount(0);
+  await expect(text(page).locator(".mark-label:visible")).toHaveCount(3);
+  await button(page, "Editing").click();
+  expect(await line_()).toBe("underline");
+  // By its name too, for whoever hears the page.
+  await expect(text(page).getByText("Re-edit", { exact: true }).first()).toBeVisible();
+  await page.emulateMedia({ media: "print" });
+  expect(await line_()).toBe("none");
+  await expect(
+    text(page).locator(".mark-labels:visible, .stop-box:visible, .stop:visible"),
+  ).toHaveCount(0);
+  await page.emulateMedia({ media: "screen" });
+  await button(page, "Focus").click();
+  await expect(text(page).locator(".mark-name:visible")).toHaveCount(0);
+  await expect(text(page).locator(".mark-label:visible")).toHaveCount(3);
+  await expect(text(page).locator(".stop-box:visible")).toHaveCount(1);
+});
+
+test("a first mark moves nothing in Writing", async ({ page, stack }) => {
+  await writeBook(stack.database, [{ ...writtenBook[2], id: 91 } as (typeof writtenBook)[0]]);
+  await openPiece(page, "/write/91");
+  const at = () => down(page, "Nobody expected");
+  const before = await at();
+  await text(page).getByText("Nobody expected").click();
+  await page.keyboard.press("Control+Alt+5");
+  await expect(details(page).getByRole("heading", { name: "Come back" })).toBeVisible();
+  expect(await at()).toBe(before);
+  await text(page).getByText("The first gathering").click();
+  await details(page).getByRole("button", { name: "Come back" }).click();
+  await expect(text(page).locator("h2.marked-comeBack")).toHaveCount(1);
+  expect(await at()).toBe(before);
+});
+
+test("typing in 20,000 words with 300 marks stays under 50 ms a key", async ({ page, stack }) => {
+  test.setTimeout(120_000);
+  const kinds = ["comeBack", "reEdit", "like"];
+  let number = 0;
+  const marked = (text: string) => {
+    const type = kinds[number % 3] ?? "";
+    const attrs = { id: `m${number++}`.padEnd(12, "x"), note: "Look at this again" };
+    return { ...words(text), marks: [{ type, attrs }] };
+  };
+  const long = Array.from({ length: 20 }, (_, section) => [
+    heading(1, `Part ${section + 1}`, `part${section}`),
+    ...Array.from({ length: 15 }, (_, at) =>
+      line(
+        words(`Line ${at}. ${"They carried the chairs in and out again. ".repeat(4)}`),
+        marked("They carried the chairs"),
+        words(` in and out. ${"They carried the chairs in and out again. ".repeat(4)}`),
+      ),
+    ),
+  ]).flat();
+  await writeBook(stack.database, [
+    { id: 90, kind: "chapter", title: "All of it", words: 20_000, text: block("doc", ...long) },
+  ]);
+  await openPiece(page, "/write/90");
+  for (const view of ["Writing", "Editing"]) {
+    await button(page, view).click();
+    // In marked words, where the panel follows too.
+    await text(page).locator("p").nth(140).locator("[data-mark]").click();
+    await page.evaluate(() => {
+      const times: number[] = [];
+      Object.assign(window, { times });
+      if ("timed" in window) return;
+      Object.assign(window, { timed: true });
+      document.addEventListener(
+        "keydown",
+        ({ timeStamp }) => {
+          requestAnimationFrame(() => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () =>
+              (window as unknown as { times: number[] }).times.push(performance.now() - timeStamp);
+            channel.port2.postMessage(null);
+          });
+        },
+        { capture: true },
+      );
+    });
+    await page.keyboard.type("They sang until it was dark, and then a while longer. ".repeat(4), {
+      delay: 60,
+    });
+    const times = await page.evaluate(() => (window as unknown as { times: number[] }).times);
+    times.sort((a, b) => a - b);
+    const at = (part: number) => Math.round(times[Math.floor(times.length * part)] ?? 0);
+    process.stdout.write(
+      `${view}, a key: middle ${at(0.5)} ms, 95 in 100 ${at(0.95)} ms, slowest ${at(0.999)} ms\n`,
+    );
+    expect(times.length).toBeGreaterThan(200);
+    expect(at(0.95)).toBeLessThan(50);
+  }
+});
+
+for (const width of [390, 820, 1280])
+  test(`the views have no sideways scrolling, and nothing amiss for anyone, at ${width}`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const check = async (what: string) => {
+      expect(await overflow(page), what).toBe(0);
+      expect(await axeViolations(page), what).toEqual([]);
+      if (width > 820) return;
+      const small = await page
+        .locator("button:visible, .places-marked a:visible, .stop-box:visible")
+        .evaluateAll((all) =>
+          all
+            .map((one) => ({ box: one.getBoundingClientRect(), name: one.textContent }))
+            // The buttons for a view share an outline.
+            .filter(({ box }) => box.width < 43.5 || box.height < 41.5)
+            .map(({ name }) => name),
+        );
+      expect(small, what).toEqual([]);
+    };
+    for (const scheme of ["Light", "Dark", "High contrast"]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/settings");
+      await page.getByRole("radio", { name: scheme }).check();
+      await openPiece(page);
+      if (scheme !== "Light") await button(page, "Writing").click();
+      await page.evaluate(() => document.fonts.ready);
+      await words_(page, "four houses").click();
+      await check("Writing");
+      await page.getByRole("button", { name: /^Style/ }).click();
+      await check("the styles");
+      await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).click();
+      await check("the keys");
+      await page.keyboard.press("Escape");
+      await button(page, "Editing").click();
+      await words_(page, "never asked").click();
+      await check("Editing");
+      if (width < 1088) {
+        await text(page).locator(".mark-label-reEdit").first().click();
+        await check("the note");
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: /details$/i }).click();
+        await check("the details");
+        await page.keyboard.press("Escape");
+      }
+      if (width < 768) {
+        await button(page, "Chapters").click();
+        await page
+          .getByRole("button", { name: /^Re-edit/ })
+          .last()
+          .click();
+        await check("the list");
+        await page.keyboard.press("Escape");
+      }
+      await button(page, "Focus").click();
+      await check("Focus");
+      // Not between two words that the next scheme looks for.
+      await text(page).locator("p", { hasText: "Nobody expected" }).click();
+      await button(page, "Stop here").click();
+      await check("Focus with a note");
+      await saved(page);
+    }
+  });

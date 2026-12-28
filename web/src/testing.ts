@@ -79,6 +79,20 @@ export function findCode(code: string): Promise<void> {
   });
 }
 
+/** What a copy or cut puts on the clipboard. A cut also takes out what is selected. */
+export function toClipboard(dom: HTMLElement, how: "copy" | "cut"): string {
+  let html = "";
+  const clipboardData = {
+    clearData: () => undefined,
+    setData: (type: string, data: string) => {
+      if (type === "text/html") html = data;
+    },
+  };
+  const event = new Event(how, { bubbles: true, cancelable: true });
+  dom.dispatchEvent(Object.assign(event, { clipboardData }));
+  return html;
+}
+
 let dark = false;
 let finger = false;
 let rem = 80; // how wide the window is

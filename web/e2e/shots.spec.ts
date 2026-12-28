@@ -1,4 +1,4 @@
-import { longBook, smallBook, writeBook, writtenBook } from "./books";
+import { longBook, markedBook, smallBook, writeBook, writtenBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { sql } from "./run";
 
@@ -391,4 +391,62 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await page.keyboard.type("y");
       await page.getByRole("alert").waitFor();
       await shot("trouble");
+    });
+
+for (const scheme of ["Light", "Dark", "High contrast"])
+  for (const [width, height] of sizes)
+    test(`the views in ${scheme} at ${width}`, async ({ page, setupUrl, stack }) => {
+      test.setTimeout(90_000);
+      await setUp(page, setupUrl);
+      await page.setViewportSize({ width, height });
+      await page.goto("/settings");
+      await page.getByRole("radio", { name: scheme, exact: true }).check();
+      await writeBook(stack.database, markedBook);
+      const look = scheme.toLowerCase().replace(" ", "-");
+      const shot = async (name: string) => {
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: `${folder}/marks-${name}-${look}-${width}.png` });
+      };
+      const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+      const text = page.getByRole("textbox", { name: /^Text of/ });
+      await page.goto("/write/3#stop10000000");
+      await expect(text).toHaveAttribute("contenteditable", "true");
+      await shot("writing");
+      await page.getByRole("button", { name: /^Style/ }).click();
+      await shot("style");
+      await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).click();
+      await shot("keys");
+      await page.keyboard.press("Escape");
+      if (width < 768) {
+        await press("Chapters");
+        await page.getByRole("region", { name: "Come back to" }).scrollIntoViewIfNeeded();
+        await shot("list");
+        await page.keyboard.press("Escape");
+      }
+      await press("Editing");
+      await text.getByText("Nobody expected").click();
+      await shot("editing");
+      if (width < 1088) {
+        await text.locator(".mark-label-reEdit").first().click();
+        await shot("note");
+        await page.keyboard.press("Escape");
+        await press(width < 768 ? "Details" : "Show details");
+        await shot("editing-details");
+        await page.keyboard.press("Escape");
+      }
+      await text.getByText("never asked", { exact: true }).click();
+      await shot("editing-two");
+      await text.getByText("Finding a home").click();
+      await shot("editing-section");
+      await press("Focus");
+      await shot("focus");
+      await text.getByText("On a wet Sunday").click();
+      await press("Stop here");
+      await page.keyboard.type("Begin with the rain");
+      await shot("focus-stop");
+      await page.keyboard.press("Escape");
+      await press("Leave focus");
+      await press("Writing");
+      await shot("back");
     });
