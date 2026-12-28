@@ -92,3 +92,18 @@ test.each([
 ])("%s", (_, given, expected) => {
   expect(cleanHtml(given)).toBe(expected);
 });
+
+test("Word: comments and what was deleted with changes tracked are not in the text", () => {
+  // As Word puts them on the clipboard: a mark after the words, and the comments at the end.
+  const html = `<body><p class=MsoNormal>It was <a style='mso-comment-reference:TA_1;mso-comment-date:20260301T0900'>cold
+that</a><span class=MsoCommentReference><span style='font-size:8.0pt'><a class=msocomanchor id="_anchor_1"
+onmouseover="msoCommentShow('_anchor_1','_com_1')" href="#_msocom_1" name="_msoanchor_1">[TA1]</a><span
+style='mso-special-character:comment'>&nbsp;</span></span></span> winter. <del cite="mailto:T"
+datetime="2026-03-01T09:00">twelve</del><ins cite="mailto:T" datetime="2026-03-01T09:00">eleven</ins> chairs<a
+style='mso-footnote-id:ftn1' href="#_ftn1"><span class=MsoFootnoteReference>[1]</span></a></p>
+<div style='mso-element:comment-list'><![if !supportAnnotations]><hr class=msocomoff align=left size=1 width="33%"><![endif]>
+<div style='mso-element:comment'><div id="_com_1" class=msocomtxt><span style='mso-comment-author:T'></span>
+<p class=MsoCommentText><span class=MsoCommentReference>&nbsp;<a class=msocomoff href="#_msoanchor_1">[TA1]</a></span>Check
+this with the pastor</p></div></div></div></body>`;
+  expect(cleanHtml(html)).toBe("<p>It was cold that winter. eleven chairs[1]</p>");
+});

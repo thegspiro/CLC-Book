@@ -1,4 +1,5 @@
 import { Editor } from "@tiptap/core";
+import { copied, pasteSection } from "./moving";
 import { cleanHtml, isOwn } from "./paste";
 import { extensions, schema } from "./schema";
 
@@ -31,6 +32,12 @@ export function makeEditor(options: Options): Editor {
     editorProps: {
       attributes: { role: "textbox", "aria-multiline": "true", ...attributes },
       transformPastedHTML: (html) => (isOwn(html) ? html : cleanHtml(html)),
+      transformCopied: (slice, { state }) => copied(slice, state.doc),
+      handlePaste: ({ state, dispatch }, _, slice) => {
+        const tr = pasteSection(state, slice);
+        if (tr !== null) dispatch(tr);
+        return tr !== null;
+      },
       scrollMargin: edges,
       scrollThreshold: edges,
     },

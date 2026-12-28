@@ -8,6 +8,7 @@ import { makeEditor } from "./makeEditor";
 import { noteOf } from "./notes";
 import { countWords, headingsOf } from "./reading";
 import { schema } from "./schema";
+import * as sample from "./sampleText";
 import type { Heading } from "./types";
 
 interface Case {
@@ -328,4 +329,43 @@ test("undo stays right when it empties a text of which all was selected", () => 
   editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 3, 4)));
   editor.commands.undo();
   expect(editor.getJSON()).toEqual(listed);
+});
+
+test("a visit to a note is one step to undo, however long, and the next visit another", () => {
+  editor = makeEditor({
+    element: document.createElement("div"),
+    text: sample.block(
+      "doc",
+      sample.heading(1, "Alpha", "alpha"),
+      ...["one", "two"].map((text) => sample.line(sample.words(text))),
+    ),
+  });
+  const id = "alpha0000000";
+  const note = () => editor.state.doc.firstChild?.attrs.note as string;
+  const seen: string[] = [];
+  editor.on("update", () => seen.push(note()));
+  const write = (words: string, visit: number) => {
+    for (let at = 1; at <= words.length; at++)
+      setHeading(editor, id, { note: words.slice(0, at) }, visit);
+  };
+  editor.commands.deleteRange({ from: 7, to: 12 });
+  const first = "a".repeat(127);
+  write(first, 1);
+  expect(seen).toHaveLength(128); // each letter is told, to be saved
+  write("again", 2);
+  editor.commands.undo();
+  expect(note()).toBe(first);
+  editor.commands.undo();
+  expect(note()).toBe("");
+  expect(editor.getText()).not.toContain("one");
+  editor.commands.undo();
+  expect(editor.getText()).toContain("one");
+  editor.commands.redo();
+  editor.commands.redo();
+  expect(note()).toBe(first);
+  // Undone in the middle of a visit, what is written after it can be undone as well.
+  editor.commands.undo();
+  write("more", 1);
+  editor.commands.undo();
+  expect(note()).toBe("");
 });

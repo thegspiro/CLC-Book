@@ -19,8 +19,8 @@ interface Props {
   about: About;
   editable: boolean;
   onStatus: (status: Status) => void;
-  /** At every key. */
-  onNote: (note: string) => void;
+  /** At every key. Each time the person comes to the field is another visit. */
+  onNote: (note: string, visit: number) => void;
 }
 
 export function SidePanel({ about, editable, onStatus, onNote }: Props) {
@@ -61,10 +61,13 @@ export function SidePanel({ about, editable, onStatus, onNote }: Props) {
   );
 }
 
+let visits = 0;
+
 function NoteField(props: Pick<Props, "about" | "editable" | "onNote"> & { id: string }) {
   const { about, editable, onNote, id } = props;
   const [text, setText] = useState(about.note);
   const field = useRef<HTMLTextAreaElement>(null);
+  const visit = useRef(0);
   // What comes from elsewhere, such as undo in the text, but never into what is being typed.
   const [known, setKnown] = useState(about.note);
   if (known !== about.note) {
@@ -83,9 +86,12 @@ function NoteField(props: Pick<Props, "about" | "editable" | "onNote"> & { id: s
         readOnly={!editable}
         aria-describedby={`${id}-help`}
         value={text}
+        onFocus={() => {
+          visit.current = ++visits;
+        }}
         onChange={(event) => {
           setText(event.target.value);
-          onNote(event.target.value);
+          onNote(event.target.value, visit.current);
         }}
       />
       <p id={`${id}-help`} className="quiet">

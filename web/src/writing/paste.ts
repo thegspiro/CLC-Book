@@ -18,7 +18,7 @@ type Block =
   | { type: "list"; kind: Kind; items: Block[][] };
 
 const SKIPPED = new Set(
-  "head title style script noscript template svg math img picture video audio canvas iframe object embed map button input select textarea datalist xml meta link".split(
+  "del head title style script noscript template svg math img picture video audio canvas iframe object embed map button input select textarea datalist xml meta link".split(
     " ",
   ),
 );
@@ -69,6 +69,11 @@ function wordItem(element: Element): { depth: number; kind: Kind } | null {
 }
 const isMarker = (element: Element) => styled(element, "mso-list") === "ignore";
 
+/** A comment, or the mark of one in the text. Those of footnotes stay. */
+const isComment = (element: Element) =>
+  /(^|\s)(MsoCommentReference|msocomanchor|msocomoff)(\s|$)/i.test(element.className) ||
+  /^comment(-list)?$/.test(styled(element, "mso-element"));
+
 class Reader {
   readonly blocks: Block[] = [];
   private line: Part[] = [];
@@ -90,7 +95,7 @@ class Reader {
 
   private element(element: Element, around: Look): void {
     const tag = element.localName;
-    if (SKIPPED.has(tag) || isMarker(element)) return;
+    if (SKIPPED.has(tag) || isMarker(element) || isComment(element)) return;
     if (styled(element, "display") === "none" || element.hasAttribute("hidden")) return;
     const look = lookOf(element, around);
     if (tag === "br") {

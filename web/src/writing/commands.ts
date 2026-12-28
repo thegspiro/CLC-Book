@@ -5,6 +5,7 @@
 
 import type { Editor } from "@tiptap/core";
 import { joinTextblockBackward, joinTextblockForward, lift } from "@tiptap/pm/commands";
+import { closeHistory } from "@tiptap/pm/history";
 import type { Node, NodeType, ResolvedPos } from "@tiptap/pm/model";
 import { liftListItem, sinkListItem, wrapRangeInList } from "@tiptap/pm/schema-list";
 import {
@@ -191,11 +192,18 @@ export const addSceneBreak = (editor: Editor) =>
     return true;
   });
 
-/** Changes what a section or topic has beside its words. */
+/** The last visit to a note in each editor. */
+const visits = new WeakMap<Editor, number>();
+
+/**
+ * Changes what a section or topic has beside its words. All that is written into a note in one
+ * visit is one step to undo, or it would push out what was done to the text before it.
+ */
 export function setHeading(
   editor: Editor,
   id: string,
   change: { status?: string; note?: string },
+  visit?: number,
 ): boolean {
   const at = positionOf(editor.state.doc, id);
   if (at === null) return false;
@@ -203,6 +211,12 @@ export function setHeading(
   const { status, note } = change;
   if (status !== undefined) tr.setNodeAttribute(at, "status", status);
   if (note !== undefined) tr.setNodeAttribute(at, "note", noteOf(note, HEADING_NOTE_LENGTH));
+  if (visit !== undefined) {
+    if (visits.get(editor) !== visit) closeHistory(tr);
+    visits.set(editor, visit);
+    // The history keeps together what has the same name here, as it does with one composed word.
+    tr.setMeta("composition", `note ${visit}`);
+  }
   editor.view.dispatch(tr);
   return true;
 }

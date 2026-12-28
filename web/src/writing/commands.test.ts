@@ -3,10 +3,12 @@ import { NodeSelection, Selection, TextSelection, type Command } from "@tiptap/p
 import { expect, test } from "vitest";
 import * as all from "./commands";
 import { makeEditor } from "./makeEditor";
+import { headingsOf } from "./reading";
 import { everyKind } from "./sampleText";
 
 const by = (command: Command) => (editor: Editor) =>
   command(editor.state, editor.view.dispatch, editor.view);
+let clipboard = "";
 const things: Record<string, (editor: Editor) => boolean> = {
   section: (editor) => all.toggleHeading(editor, 1),
   topic: (editor) => all.toggleHeading(editor, 2),
@@ -24,6 +26,16 @@ const things: Record<string, (editor: Editor) => boolean> = {
   undo: (editor) => editor.commands.undo(),
   redo: (editor) => editor.commands.redo(),
   all: (editor) => editor.commands.selectAll(),
+  copy: (editor) => {
+    const { view, state } = editor;
+    clipboard = view.serializeForClipboard(state.selection.content()).dom.innerHTML;
+    return true;
+  },
+  paste: (editor) => editor.view.pasteHTML(clipboard),
+  note: (editor) => {
+    const id = headingsOf(editor.state.doc)[0]?.id ?? "";
+    return all.setHeading(editor, id, { note: `${editor.state.doc.nodeSize}` }, 1);
+  },
   cut: (editor) => editor.commands.deleteSelection(),
 };
 
