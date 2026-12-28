@@ -101,6 +101,8 @@ explain() {
     elif grep -qi -e 'permission denied' -e 'read-only file system' \
         -e 'operation not permitted' "$1"; then
         why="$where cannot be used by user $(id -u):$(id -g), which the backups run as. Check that its drive is mounted. If it is, on the server run: sudo chown -R $(id -u):$(id -g) \"$where\""
+    elif grep -qi -e 'not a directory' -e 'file exists' "$1"; then
+        why="Something else in $where is in the way. Move it away first. $to_see_more"
     elif grep -q -e '\<104[459]\>' "$1"; then
         why="The database refuses DB_NAME, DB_USER or DB_PASSWORD. Check them in the settings file, .env."
     elif grep -q -e '\<200[2356]\>' -e '\<2013\>' "$1"; then
@@ -150,7 +152,7 @@ open_session() {
     mkfifo "$work/session.in" || return 1
     : >"$work/session.out"
     mysql --defaults-file="$OPTIONS" --batch --skip-column-names --unbuffered \
-        --connect-timeout=10 \
+        --skip-reconnect --connect-timeout=10 \
         <"$work/session.in" >"$work/session.out" 2>"$work/session.err" &
     session=$!
     exec 8>"$work/session.in"
@@ -185,6 +187,18 @@ lock() {
 
 unlock() {
     session_says "SELECT IFNULL(RELEASE_LOCK('$1'), 0);"
+}
+
+# still_holds NAME...: whether that connection is still there and has these locks. MySQL is asked,
+# because the program at this end can be alive with its connection gone.
+still_holds() {
+    for held in "$@"; do
+        if ! session_says "SELECT IFNULL(IS_USED_LOCK('$held') = CONNECTION_ID(), 0);" ||
+            [ "$answer" != 1 ]; then
+            why="The connection to the database was lost."
+            return 1
+        fi
+    done
 }
 
 # list_tables FILE: writes the names of the database's tables there, in order
@@ -308,8 +322,11 @@ list_files() {
 #   differs  TO has one of another size
 #   same     nothing about it has changed since both were found to be equal, says RECORD
 #   check    the sizes are equal, and only reading both can tell more
+# If part of a folder cannot be read it fails, but what could be read is in $work/kinds.
 compare_files() {
-    list_files "$1" "$work/from" && list_files "$2" "$work/to" || return 1
+    unread=
+    list_files "$1" "$work/from" || unread=$why
+    list_files "$2" "$work/to" || unread=${unread:-$why}
     LC_ALL=C awk -F '\t' -v record="$3" -v to="$work/to" '
         function path(skip,  line) {
             line = $0
@@ -329,31 +346,47 @@ compare_files() {
         explain "$work/awk.err"
         return 1
     }
+    why=$unread
+    [ -z "$unread" ]
+}
+
+# read_sum FILE: puts its checksum in $sum. 2 if it is no longer there.
+read_sum() {
+    { sum=$(sha256sum <"$1"); } 2>"$work/read.err" && return 0
+    if grep -qi 'no such file' "$work/read.err"; then return 2; fi
+    cat "$work/read.err" >&2
+    why="The file $(host_path "$1") cannot be read."
+    if grep -qi 'permission denied' "$work/read.err"; then
+        why="$why On the server run: sudo chown $(id -u):$(id -g) \"$(host_path "$1")\""
+    else
+        why="$why Its drive may be failing."
+    fi
+    return 1
 }
 
 # copy_file FROM TO PATH PARTIAL: 2 if FROM no longer has it, which is no failure
 copy_file() {
-    if ! cp --preserve=timestamps -- "$1/$3" "$4" 2>"$work/copy.err" ||
-        ! sum=$(sha256sum <"$1/$3") 2>>"$work/copy.err"; then
-        rm -f -- "${4:?}"
-        [ -e "$1/$3" ] || return 2
+    # Read by itself first, so that what fails after this is known to be the writing.
+    read_sum "$1/$3" || return $?
+    wanted=$sum
+    # Never over something that is there.
+    if [ -e "$2/$3" ] || [ -L "$2/$3" ]; then
+        why="Something else is in the place of $(host_path "$2/$3"). Move it away first."
+        return 1
+    fi
+    if ! cp --preserve=timestamps -- "$1/$3" "$4" 2>"$work/copy.err"; then
+        rm -f -- "${4:?}" 2>/dev/null || true
         explain "$work/copy.err" "$2"
         return 1
     fi
-    if [ "$(sha256sum <"$4")" != "$sum" ]; then
-        rm -f -- "${4:?}"
+    if ! read_sum "$4" || [ "$sum" != "$wanted" ]; then
+        rm -f -- "${4:?}" || true
         why="The file $3 changed while it was being copied."
-        return 1
-    fi
-    # Never over a file that is there.
-    if [ -e "$2/$3" ] || [ -L "$2/$3" ]; then
-        rm -f -- "${4:?}"
-        why="The file $3 appeared while it was being copied."
         return 1
     fi
     if ! { mkdir -p -- "$(dirname -- "$2/$3")" && sync "$4" && mv -nT -- "$4" "$2/$3"; } \
         2>"$work/copy.err"; then
-        rm -f -- "${4:?}"
+        rm -f -- "${4:?}" || true
         explain "$work/copy.err" "$2"
         return 1
     fi

@@ -84,10 +84,12 @@ You need two things from the old one:
 
 If the old `.env` is lost, make a new one from `.env.example`. The passwords in it may be new ones, but `PUBLIC_ORIGIN` must be the book's old address.
 
-**3. Make the folders.** This reads their names from `.env`:
+**3. Make the folders.** These commands read their names from `.env`:
 
 ```sh
-(. ./.env && sudo mkdir -p "$DB_PATH" "$DATA_PATH" "$BACKUP_PATH")
+D=$(sh ops/setting.sh DB_PATH) && sudo mkdir -p "$D"
+D=$(sh ops/setting.sh DATA_PATH) && sudo mkdir -p "$D"
+D=$(sh ops/setting.sh BACKUP_PATH) && sudo mkdir -p "$D"
 ```
 
 You should see: nothing, or a question for your password.
@@ -95,15 +97,16 @@ You should see: nothing, or a question for your password.
 **4. Copy the old backup folder to its new place.** Put the place where your copy is now in place of `/path/to/old-backups`. Keep the `/.` at the end of it:
 
 ```sh
-(. ./.env && sudo cp -a /path/to/old-backups/. "$BACKUP_PATH/")
+D=$(sh ops/setting.sh BACKUP_PATH) && sudo cp -a /path/to/old-backups/. "$D/"
 ```
 
 You should see: nothing. With many pictures it can take a long time.
 
-**5. Give the folders to the user that the platform runs as:**
+**5. Give two of the folders to the user that the platform runs as.** Look up the numbers after `APP_UID=` and `APP_GID=` in `.env`, and type them in place of `99:100`:
 
 ```sh
-(. ./.env && sudo chown -R "$APP_UID:$APP_GID" "$DATA_PATH" "$BACKUP_PATH")
+D=$(sh ops/setting.sh DATA_PATH) && sudo chown -R 99:100 "$D"
+D=$(sh ops/setting.sh BACKUP_PATH) && sudo chown -R 99:100 "$D"
 ```
 
 You should see: nothing.
@@ -139,24 +142,45 @@ docker compose build
 
 **`There is no room left on the drive`.** Make room on the drive it names, then do the same step again.
 
+**`The writing is restored. These files are not:`** Your writing is back. Some pictures or other uploaded files could not be copied, and each is named with the reason. Their copies are still in the backup folder. Do step 6 of Part 1 to open the book. To get the files too, do what the reasons say, and then do Part 1 again with the same backup, before you write anything new.
+
 **`The restore was not finished`.** Nothing is lost. Below that line are two commands: one tries again, and one puts the book back as it was before you began. Copy either one. Then do step 6 of Part 1.
 
-**`The database as it is now could not be saved first`.** If making room does not help, the database itself is damaged. Set it aside and begin with an empty one. This does not delete it:
+**`The database does not start`, `dependency failed to start`, `is unhealthy`, or `The database as it is now could not be saved first`.** The database cannot be used as it is. On a new server, first wait five minutes and do the same step again: the first start can be slow. Otherwise go to [If the database does not start](#if-the-database-does-not-start).
 
-```sh
-docker compose down
-(. ./.env && sudo mv "$DB_PATH" "$DB_PATH-damaged" && sudo mkdir "$DB_PATH")
-```
-
-Then do steps 3 to 7 of Part 1.
-
-**Step 6 ends with an error.** Read why, and do what it says:
+**Step 6 ends with another error.** Read why, and do what it says:
 
 ```sh
 docker compose logs --tail 20 migrate
 ```
 
 **You chose the wrong backup.** Do Part 1 again with another one. What the book was like before each restore is at the end of the list, under `Saved before an earlier restore`.
+
+## If the database does not start
+
+Your backups are not touched by any of this. First make sure that the drive is not the reason, because then the database itself may be fine.
+
+**1. Is the drive there, and is there room on it?**
+
+```sh
+D=$(sh ops/setting.sh DB_PATH) && df -h "$D" && sudo ls "$D"
+```
+
+You should see: a line with the drive's size and, under `Use%`, how full it is. Below that, a list of names, one of which is `ibdata1`.
+
+- If `Use%` is 100% or close to it, the drive is full. Make room on it, then do step 6 of Part 1. Most likely the book opens, and you need no backup at all.
+- If the folder is empty, or it says `No such file or directory`, the drive is not connected. Connect it, restart the server, and do step 6 of Part 1. (On a new server it may be empty. Then go on.)
+
+**2. Set the damaged database aside, and make an empty folder in its place.** This does not delete it. It gets the date and time at the end of its name, in case somebody can still use it.
+
+```sh
+docker compose down
+D=$(sh ops/setting.sh DB_PATH) && sudo mv "$D" "$D-damaged-$(date +%Y%m%d-%H%M%S)" && sudo mkdir "$D"
+```
+
+You should see: a few lines that end in `Removed`, and nothing after them.
+
+**3. Do steps 3 to 7 of [Part 1](#part-1-on-the-same-server).** It will say that the database is empty, so there is nothing to save first. That is right.
 
 ## If you cannot sign in
 
@@ -172,6 +196,6 @@ You should see: `An admin already exists`, which is right, and then a web addres
 
 - To make a backup right now, at any time: `docker compose run --rm backup backup-now`
 - A backup on the same server does not protect against fire or theft. Now and then, copy the whole backup folder and the file `.env` to a drive that you keep somewhere else. Keep that drive safe: those two are the whole book.
-- A restore brings back uploaded files that are missing, but never replaces one that is there. If one is not the same as its copy, it is named on the screen, and you can copy the right one yourself from the folder `files` in the backup folder.
+- A restore brings back uploaded files that are missing, but never replaces one that is there. If one is not the same as its copy, it is named, and you can copy the right one yourself from the folder `files` in the backup folder.
 - Uploaded files are never deleted from the backup folder, so a picture you deleted by mistake is still in its folder `files`.
 - The copies in the folder `before-restore` are never deleted by themselves. Once you are sure all is well, you may delete old ones.

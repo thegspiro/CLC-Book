@@ -25,11 +25,26 @@ printf '%s\n' "$@" >/say/dump.arguments
 if [ -e /say/hold ]; then
     /usr/bin/mysqldump "$@" | head -c 3000
     touch /say/held
-    exec sleep 300
+    while [ -e /say/hold ]; do sleep 0.2; done
+    exit 1
 fi
 exec /usr/bin/mysqldump "$@"
 END
-chmod 755 "$tmp/bin/date" "$tmp/bin/mysqldump"
+# The same for the program that loads a backup.
+cat >"$tmp/bin/mysql" <<'END'
+#!/bin/sh
+case " $* " in
+*" --binary-mode "*)
+    if [ -e /say/hold ]; then
+        head -c 3000 | /usr/bin/mysql "$@"
+        touch /say/held
+        exec sleep 300
+    fi
+    ;;
+esac
+exec /usr/bin/mysql "$@"
+END
+chmod 755 "$tmp/bin/"*
 cp "$root/server/tests/__init__.py" "$root/server/tests/soft_passkey.py" "$tmp/tests/"
 cp "$root/ops/test/passkey.py" "$tmp/tests/"
 chmod 644 "$tmp/tests/"*
@@ -42,6 +57,7 @@ services:
       - $tmp/say:/say
   restore:
     volumes:
+      - $tmp/bin/mysql:/usr/local/bin/mysql:ro
       - $tmp/say:/say
 END
 
@@ -72,6 +88,36 @@ restore() {
 }
 must_restore() {
     restore "$1" || fail "restore $1: $(cat "$tmp/restore.out")"
+}
+# Restores the writing, but says that some files are not.
+restore_without_files() {
+    code=0
+    restore "$1" || code=$?
+    [ "$code" = 4 ] || fail "restore ended with $code: $(cat "$tmp/restore.out")"
+    contents | diff "$tmp/book" - >&2 || fail "the writing is not back"
+    for words in "The writing is restored. These files are not:" "docker compose up -d --wait"; do
+        grep -q "$words" "$tmp/restore.out" || fail "'$words' is not said: $(cat "$tmp/restore.out")"
+    done
+}
+restore_says() {
+    grep -Fq -- "$1" "$tmp/restore.out" || fail "'$1' is not said: $(cat "$tmp/restore.out")"
+}
+# Starts a restore that can be typed to through descriptor 7, and waits for some words of it.
+begin_restore() { # NAME WORDS
+    rm -f "$tmp/typing"
+    mkfifo "$tmp/typing"
+    waited_for=$2
+    : >"$tmp/restore.out"
+    dc run --rm -T --name "$project-typed" restore "$1" <"$tmp/typing" >"$tmp/restore.out" 2>&1 &
+    restoring=$!
+    exec 7>"$tmp/typing"
+    said_so() { grep -q "$waited_for" "$tmp/restore.out"; }
+    wait_for 60 said_so || fail "restore does not say '$waited_for': $(cat "$tmp/restore.out")"
+}
+end_restore() { # sets $code
+    exec 7>&-
+    code=0
+    wait "$restoring" || code=$?
 }
 # refused NAME WORDS: and the database is exactly as it was
 refused() {
@@ -254,16 +300,135 @@ contents | diff "$tmp/newer" - >&2 || fail "going back did not bring everything 
 as_root 'rm /t/backup/daily/broken.sql.gz'
 dc stop api >/dev/null 2>&1
 printf 'a pictur?' >"$data/photos/1910 – façade/שלום 😀.jpg" # damaged, and as long as before
-must_restore "daily/$good"
-grep -q "not the same as its backup copy: $data/photos" "$tmp/restore.out" ||
-    fail "a damaged file is not mentioned: $(cat "$tmp/restore.out")"
+restore_without_files "daily/$good"
+restore_says "שלום 😀.jpg: it is there, but not the same as its backup copy"
 printf 'a picture' >"$data/photos/1910 – façade/שלום 😀.jpg"
 [ -z "$(sql "SHOW TABLES LIKE 'only_in_newer'")" ] || fail "a newer table is left behind"
 up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 ok "a restore that fails half-way is known as such everywhere, and its way back works as printed"
 
-# 6, an older backup under a newer version, which here is this one with one more migration
+# 6, no file may stand in the way of the writing
+dc stop api >/dev/null 2>&1
+as_root 'chown 0:0 "/t/backup/files/.odd/empty" && chmod 600 "/t/backup/files/.odd/empty"'
+rm "$data/.odd/empty" "$data/photos/1910 – façade/שלום 😀.jpg"
+mkdir "$data/photos/1910 – façade/שלום 😀.jpg"
+restore_without_files "$good"
+restore_says "$data/.odd/empty"
+restore_says "$data/photos/1910 – façade/שלום 😀.jpg"
+restore_says "$backups/files/.odd/empty cannot be read"
+rmdir "$data/photos/1910 – façade/שלום 😀.jpg"
+as_root "chmod 000 '/t/backup/files/photos' && chown -R 0:0 '/t/backup/files/photos'"
+restore_without_files "$good" # a whole folder
+restore_says "$backups/files"
+as_root "chmod 750 '/t/backup/files/photos' && chown -R $app_uid:$app_gid /t/backup/files"
+# A drive for the files that is too small for one of them.
+as_root "dd if=/dev/zero of=/t/backup/files/large bs=1M count=2 2>/dev/null && chown $app_uid:$app_gid /t/backup/files/large"
+cat >"$tmp/tiny.yaml" <<END
+services:
+  restore:
+    volumes:
+      - tiny:/data
+volumes:
+  tiny:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=1m,uid=$app_uid,gid=$app_gid,mode=750" }
+END
+whole=$COMPOSE_FILE
+COMPOSE_FILE=$COMPOSE_FILE:$tmp/tiny.yaml
+restore_without_files "$good"
+restore_says "$data/large"
+restore_says "no room left on the drive that holds $data"
+COMPOSE_FILE=$whole
+as_root 'rm /t/backup/files/large'
+must_restore "$good"
+files "$data" | diff "$tmp/files" - >&2 || fail "the files are not the same"
+ok "files that cannot be copied back are named, and the writing is restored all the same"
+
+# 7, cut off while it loads: by Ctrl-C, which sends INT, and by a crash
+load_held() { [ -e "$tmp/say/held" ]; }
+for signal in INT KILL; do
+    rm -f "$tmp/say/held"
+    touch "$tmp/say/hold"
+    begin_restore "$good" "press Enter"
+    echo restore >&7
+    wait_for 60 load_held || fail "the load was not held up: $(cat "$tmp/restore.out")"
+    docker kill -s "$signal" "$project-typed" >/dev/null
+    end_restore
+    rm "$tmp/say/hold"
+    [ "$code" != 0 ] || fail "a restore that was cut off ends well"
+    if [ "$signal" = INT ]; then
+        back=$(sed -n 's/^To go back to how it was before:  docker compose run --rm restore //p' \
+            "$tmp/restore.out")
+        [ -n "$back" ] || fail "it does not say how to go back: $(cat "$tmp/restore.out")"
+    fi
+    [ "$signal" = INT ] ||
+        back=$(find "$backups/before-restore" -name '*.gz' -printf 'before-restore/%f\n' | sort | tail -n 1)
+    if dc run --rm -T migrate >"$tmp/migrate.out" 2>&1; then fail "migrate accepts half a book"; fi
+    grep -q "restore $back" "$tmp/migrate.out" || fail "migrate: $(cat "$tmp/migrate.out")"
+    if [ "$signal" = INT ]; then must_restore "$back"; else must_restore "$good"; fi
+    contents | diff "$tmp/book" - >&2 || fail "the database is not the same after $signal"
+done
+ok "a restore that is cut off while it loads, by Ctrl-C or a crash, can be repeated or undone"
+
+# 8, the locks, and what another run is busy with
+begin_restore "$good" "press Enter"
+sql "KILL $(sql "SELECT id FROM performance_schema.processlist WHERE user = 'clcbook'")"
+echo restore >&7
+end_restore
+[ "$code" = 1 ] || fail "restore goes on without its locks: $(cat "$tmp/restore.out")"
+restore_says "connection to the database was lost"
+restore_says "The book has not been changed."
+contents | diff "$tmp/book" - >&2 || fail "the database changed"
+as_root "touch /t/backup/partial/before-restore.partial && chown $app_uid:$app_gid /t/backup/partial/*"
+dc run --rm -T restore >"$tmp/list" 2>&1 || fail "listing: $(cat "$tmp/list")"
+[ -e "$backups/partial/before-restore.partial" ] || fail "a listing deletes the work of another run"
+cp "$backups/daily/$good" "$tmp/made"
+rm -f "$tmp/say/held"
+touch "$tmp/say/hold"
+holding=$(dc run -d -T backup backup-now)
+wait_for 60 load_held || fail "the backup was not held up"
+begin_restore "$good" "Waiting for it to finish"
+as_root "head -c 3000 /t/made >'/t/backup/daily/$good'"
+rm "$tmp/say/hold"
+echo restore >&7
+end_restore
+docker rm -f "$holding" >/dev/null
+[ "$code" = 1 ] || fail "restores a file that changed while it waited: $(cat "$tmp/restore.out")"
+restore_says "damaged or cut short"
+restore_says "The book has not been changed."
+contents | diff "$tmp/book" - >&2 || fail "the database changed"
+as_root "cat /t/made >'/t/backup/daily/$good'"
+ok "a lost lock is noticed, and a backup that is running can neither be harmed nor do harm"
+
+# 9, MySQL itself cannot start
+mkdir -p "$tmp/site/ops"
+cp "$root/ops/setting.sh" "$tmp/site/ops/"
+cp "$tmp/env" "$tmp/site/.env"
+folder=$(cd "$tmp" && sh site/ops/setting.sh DB_PATH) || fail "setting.sh"
+[ "$folder" = "$tmp/db" ] || fail "setting.sh says $folder"
+# shellcheck disable=SC2016  # as a person might write it
+printf 'export DATA_PATH = "/srv/our book/" # here\r\nBACKUP_PATH=$HOME/x\nDB_PATH=\n' >>"$tmp/site/.env"
+[ "$(sh "$tmp/site/ops/setting.sh" DATA_PATH)" = "/srv/our book" ] || fail "quotes in .env"
+for name in BACKUP_PATH DB_PATH NOTHING; do
+    if sh "$tmp/site/ops/setting.sh" "$name" >"$tmp/setting" 2>/dev/null; then fail "$name passes"; fi
+    [ ! -s "$tmp/setting" ] || fail "$name prints something"
+done
+dc down --timeout 60 >/dev/null 2>&1 || fail "down"
+as_root 'head -c 100000 /dev/urandom >/t/db/ibdata1'
+dc run --rm -T restore >"$tmp/list" 2>&1 || fail "no listing without MySQL: $(cat "$tmp/list")"
+grep -q "$good" "$tmp/list" || fail "$(cat "$tmp/list")"
+if restore "$good"; then fail "restores without a database"; fi
+restore_says "The database does not start"
+restore_says "docs/restore.md"
+dc down --timeout 60 >/dev/null 2>&1 || fail "down"
+as_root 'mv /t/db /t/db-damaged && mkdir /t/db' # as the guide says
+must_restore "$good"
+up api web
+contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
+[ "$(person sign-in)" = 'Ἀθηνᾶ 😀 שָׁלוֹם' ] || fail "the passkey does not sign in"
+ok "when MySQL cannot start, the backups can still be listed, and an empty one takes its place"
+
+# 10, an older backup under a newer version, which here is this one with one more migration
 cat >"$tmp/next/0002_test_only.py" <<'END'
 """Test only: one more."""
 
@@ -320,7 +485,7 @@ up api web
 as_root 'rm /t/backup/daily/db-2026-12-30.sql.gz'
 ok "an older backup is brought up to date under a newer version, and a newer one is refused"
 
-# 7
+# 11
 as_root "find /t/backup -mindepth 1 -delete"
 night=0
 while [ "$night" -lt 20 ]; do # 20 January to 8 February
@@ -356,7 +521,7 @@ must_back_up
 as_root 'rm /t/backup/daily/db-1970-01-03.sql.gz /t/backup/monthly/db-1970-01.sql.gz'
 ok "14 nights and each month are kept, by number and not by age"
 
-# 8, what must not count as a backup
+# 12, what must not count as a backup
 clock "2026-03-21 03:00 UTC"
 must_back_up
 files "$backups/daily" >"$tmp/daily"
@@ -386,7 +551,7 @@ as_root "chown -R $app_uid:$app_gid /t/backup"
 must_back_up
 ok "an empty or unmigrated database, a stopped one, and a closed folder are failures that cost nothing"
 
-# 9
+# 13
 printf 'a picturE' >"$data/photos/1910 – façade/שלום 😀.jpg"
 backup_fails
 status_is false "is not the same as its backup copy"
@@ -413,9 +578,19 @@ backup_fails
 status_is false "holds a link"
 rm "$data/link"
 must_back_up
+as_root 'chown 0:0 /t/data/new.txt && chmod 600 /t/data/new.txt && touch -d 2001-01-01 /t/data/new.txt'
+backup_fails
+status_is false "$data/new.txt cannot be read"
+as_root "chown $app_uid:$app_gid /t/data/new.txt"
+as_root 'mv /t/data /t/away && mkdir /t/data && chmod 755 /t/data' # its drive is not mounted
+backup_fails
+status_is false "The folder $data is empty"
+status_is false "The writing is saved"
+as_root 'rmdir /t/data && mv /t/away /t/data'
+must_back_up
 ok "a file that differs from its copy is reported, and neither is touched; nothing is deleted"
 
-# 10
+# 14
 held() { [ -e "$tmp/say/held" ]; }
 begin_and_hold() {
     rm -f "$tmp/say/held"
@@ -445,7 +620,7 @@ must_back_up
 [ -e "$backups/daily/db-2026-03-23.sql.gz" ] || fail "no backup after that"
 ok "one at a time; a killed or stopped backup leaves nothing that looks real, and blocks nobody"
 
-# 11, on a real file system of 1 MB
+# 15, on a real file system of 1 MB
 sql "CREATE TABLE bulk (id INT PRIMARY KEY AUTO_INCREMENT, bytes BLOB)"
 sql "INSERT INTO bulk (bytes) VALUES $(printf '(RANDOM_BYTES(1024)),%.0s' $(seq 1 1999))(RANDOM_BYTES(1024))"
 cat >"$tmp/small.yaml" <<END
@@ -481,7 +656,7 @@ grep -q '"last_success": "2026-03-23T' "$tmp/copy/status.json" || fail "$(cat "$
 [ "$(state_of "$tmp/copy" 0)" = failed ] || fail "a full drive is not a failure"
 ok "with the drive full, yesterday's backup survives, nothing looks like a backup, and it is said"
 
-# 12, so full that not even that can be written
+# 16, so full that not even that can be written
 in_small 'cat >/backups/status.json' <<END
 {
   "finished_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
@@ -504,7 +679,7 @@ COMPOSE_FILE=$this_version
 sql "DROP TABLE bulk"
 ok "when even the status cannot be written, it turns late"
 
-# 13, the nightly service and the clock
+# 17, the nightly service and the clock
 night() {
     # shellcheck disable=SC2016
     dc run --rm -T --no-deps -e TZ="$1" backup sh -c '

@@ -165,6 +165,7 @@ today=$(date -d "@$(now)" +%Y-%m-%d)
 name=db-$today.sql.gz
 dump "$partial/$name.partial" || fail "$why"
 [ "$has_users" = yes ] || fail "The copy of the database has no account in it."
+still_holds "$BACKUP_LOCK" "$DATABASE_LOCK" || fail "$why"
 publish "$partial/$name.partial" "$BACKUPS/daily/$name" || fail "$why"
 database_file=daily/$name
 echo "The writing is saved in $BACKUP_PATH/$database_file."
@@ -194,7 +195,13 @@ note() {
 
 record=$BACKUPS/files-checked
 [ -f "$record" ] || record=/dev/null
-compare_files "$DATA" "$BACKUPS/files" "$record" || fail "$but $why"
+compare_files "$DATA" "$BACKUPS/files" "$record" || note "$why"
+# An empty folder is what a drive that is not mounted looks like. That is a failure, not a remark
+# beside "all is well": only a failure is shown on every page, and while the drive is away nothing
+# new is being backed up.
+if [ "$problems" = 0 ] && [ ! -s "$work/from" ] && [ -s "$work/to" ]; then
+    note "The folder $DATA_PATH is empty, but $(wc -l <"$work/to") files were saved from it before. Check that its drive is mounted. To bring the files back, follow docs/restore.md. If you deleted them all on purpose, rename the folder $BACKUP_PATH/files."
+fi
 : >"$work/good"
 while IFS= read -r line; do
     kind=${line%%"$tab"*}
@@ -214,15 +221,18 @@ while IFS= read -r line; do
         esac
         ;;
     check)
-        if ! same_content "$DATA/$path" "$BACKUPS/files/$path" 2>"$work/check.err"; then
-            kind=differs
-            if [ -s "$work/check.err" ]; then
-                [ -e "$DATA/$path" ] || continue
-                explain "$work/check.err" "$DATA/$path"
-                note "$why"
-                continue
-            fi
-        fi
+        code=0
+        read_sum "$DATA/$path" || code=$?
+        source=$sum
+        [ "$code" != 0 ] || read_sum "$BACKUPS/files/$path" || code=$?
+        case $code in
+        0) [ "$sum" = "$source" ] || kind=differs ;;
+        2) continue ;; # deleted meanwhile
+        *)
+            note "$why"
+            continue
+            ;;
+        esac
         ;;
     esac
     if [ "$kind" = differs ]; then
@@ -231,7 +241,7 @@ while IFS= read -r line; do
         printf '%s\n' "$path" >>"$work/good"
     fi
 done <"$work/kinds"
-odd=$(find "$DATA" -mindepth 1 \( ! -type f ! -type d -o -path "*$newline*" \) -printf x -quit)
+odd=$(find "$DATA" -mindepth 1 \( ! -type f ! -type d -o -path "*$newline*" \) -printf x -quit 2>/dev/null || true)
 [ -z "$odd" ] ||
     note "The folder $DATA_PATH holds a link, or a name with a line break in it. Neither can be backed up."
 

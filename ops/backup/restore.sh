@@ -8,6 +8,9 @@
 # docs/restore.md is the guide. The last command cannot be forgotten: the server refuses a
 # database that is not up to date, and one whose restore was not finished.
 #
+# It ends with 0 if everything is back, 1 if the restore was not done, and 4 if the writing is
+# back but some uploaded files are not.
+#
 # Whether the server is running is asked of the database. The server holds a named lock there
 # for as long as it runs, and this script takes the same lock and keeps it. So neither can start
 # while the other is at work, wherever it was started from, and a lock left by one that crashed
@@ -29,6 +32,7 @@ work=$(mktemp -d /tmp/restore.XXXXXX)
 saved=    # the copy of the database as it was, once there is one
 touched=  # whether the database has been changed
 settled=
+locked=
 partial=$BACKUPS/partial/before-restore.partial
 to_see_more="What was reported is shown above."
 
@@ -55,7 +59,8 @@ finish() {
         # In a subshell, which this ends, so that what is below still goes.
         (give_up "The restore stopped for a reason it does not know.") || true
     fi
-    rm -f "${partial:?}" 2>/dev/null || true
+    # Without the lock it may be the work of another run.
+    [ -z "$locked" ] || rm -f "${partial:?}" 2>/dev/null || true
     rm -rf "${work:?}"
     exit "$code"
 }
@@ -116,19 +121,29 @@ case $file in
     done
     ;;
 esac
-[ -f "$BACKUPS/$file" ] ||
-    give_up "There is no backup named $file in $BACKUP_PATH. To see the names, run: $RUN"
+# Sets $made, when it was made, and leaves the names of its tables in $work/wanted.tables.
+test_backup() {
+    [ -f "$BACKUPS/$file" ] ||
+        give_up "There is no backup named $file in $BACKUP_PATH. To see the names, run: $RUN"
+    inspect "$BACKUPS/$file" || give_up "This backup cannot be used. Choose another one. $why"
+    sed -n "s/^revision = [\"']\([^\"']*\)[\"'].*/\1/p" "$MIGRATIONS"/*.py >"$work/known"
+    has_line "$revision" "$work/known" ||
+        give_up "This backup was made by a newer version of the platform than the one installed here. Update the platform first (git pull, then docker compose build), then restore again."
+    cp "$work/dump.tables" "$work/wanted.tables"
+    made=$completed
+}
 echo "Testing $file ..."
-inspect "$BACKUPS/$file" || give_up "This backup cannot be used. Choose another one. $why"
-sed -n "s/^revision = [\"']\([^\"']*\)[\"'].*/\1/p" "$MIGRATIONS"/*.py >"$work/known"
-has_line "$revision" "$work/known" ||
-    give_up "This backup was made by a newer version of the platform than the one installed here. Update the platform first (git pull, then docker compose build), then restore again."
-cp "$work/dump.tables" "$work/wanted.tables"
-made=$completed
+test_backup
 
 # --- Nothing else may be using the database, from here to the end ---
 
-wait_for_database 120 || give_up "$why"
+# On a new server MySQL first makes its own files.
+if ! wait_for_database 180; then
+    case $why in
+    "The database refuses"*) give_up "$why" ;;
+    *) give_up "The database does not start. Look for these words in docs/restore.md, under \"If something looks different\". $why" ;;
+    esac
+fi
 open_session || give_up "$why"
 lock "$SERVER_LOCK" 5 ||
     give_up "${why:-The book is still running, and must be stopped first. Run: docker compose stop api}"
@@ -137,17 +152,18 @@ if ! lock "$BACKUP_LOCK" 0; then
     echo "A backup is being made. Waiting for it to finish ..."
     lock "$BACKUP_LOCK" 3600 || give_up "${why:-The backup did not finish within an hour.}"
 fi
+locked=yes
 lock "$DATABASE_LOCK" 60 ||
     give_up "${why:-An update is changing the database. Wait until it has finished.}"
+
+# Again, now that no backup can take its place or delete it.
+test_backup
 
 # A second look, for anything that does not know of the lock: every connection is this script's.
 nobody_else() {
     tries=0
     while :; do
-        kill -0 "$session" 2>/dev/null || {
-            why="The connection to the database was lost."
-            return 1
-        }
+        still_holds "$SERVER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || return 1
         ask "SELECT COUNT(*) FROM performance_schema.processlist
             WHERE user = SUBSTRING_INDEX(USER(), '@', 1)
             AND id NOT IN (CONNECTION_ID(), $session_id)" || return 1
@@ -201,35 +217,57 @@ echo
 [ "$typed" = restore ] || give_up "You did not type restore, so it was called off."
 nobody_else || give_up "$why"
 
-# --- The files first: that only adds, so if it fails the book is as it was ---
+# --- The files. That only adds, and whatever goes wrong here, the writing comes back. ---
+
+: >"$work/problems"
+note() {
+    complain "$1"
+    printf '%s\n' "$1" >>"$work/problems"
+}
 
 echo "Comparing the uploaded files with their copies, and copying back what is missing ..."
-rm -f "${DATA:?}/$COPYING"
-mkdir -p "$BACKUPS/files" 2>"$work/folder.err" || {
-    explain "$work/folder.err"
-    give_up "$why"
-}
-compare_files "$BACKUPS/files" "$DATA" /dev/null || give_up "$why"
 copied=0
-differ=0
-while IFS= read -r line; do
-    path=${line#*"$tab"}
-    kind=${line%%"$tab"*}
-    # Each is read whole: one that is damaged can still be as long as it was.
-    if [ "$kind" = check ] && ! same_content "$BACKUPS/files/$path" "$DATA/$path"; then
-        kind=differs
-    fi
-    case $kind in
-    copy)
-        copy_file "$BACKUPS/files" "$DATA" "$path" "$DATA/$COPYING" || give_up "$why"
-        copied=$((copied + 1))
-        ;;
-    differs)
-        differ=$((differ + 1))
-        complain "Not touched, but not the same as its backup copy: $DATA_PATH/$path"
-        ;;
-    esac
-done <"$work/kinds"
+full=
+if [ -d "$BACKUPS/files" ]; then
+    rm -f "${DATA:?}/$COPYING" 2>/dev/null || true
+    : >"$work/kinds"
+    compare_files "$BACKUPS/files" "$DATA" /dev/null || note "$why"
+    while IFS= read -r line; do
+        path=${line#*"$tab"}
+        kind=${line%%"$tab"*}
+        why=
+        case $kind in
+        copy)
+            if [ -n "$full" ]; then
+                note "$DATA_PATH/$path: there is no room for it."
+                continue
+            fi
+            if copy_file "$BACKUPS/files" "$DATA" "$path" "$DATA/$COPYING"; then
+                copied=$((copied + 1))
+            else
+                note "$DATA_PATH/$path: ${why:-its backup copy is gone.}"
+                case $why in "There is no room"*) full=yes ;; esac
+            fi
+            continue
+            ;;
+        check)
+            # Each is read whole: one that is damaged can still be as long as it was.
+            if read_sum "$BACKUPS/files/$path"; then
+                source=$sum
+                if ! read_sum "$DATA/$path"; then
+                    note "${why:-$DATA_PATH/$path is gone.}"
+                elif [ "$sum" != "$source" ]; then
+                    kind=differs
+                fi
+            else
+                note "${why:-The backup copy of $path is gone.}"
+            fi
+            ;;
+        esac
+        [ "$kind" != differs ] ||
+            note "$DATA_PATH/$path: it is there, but not the same as its backup copy. It was not touched. If it is damaged, copy it back from $BACKUP_PATH/files/$path."
+    done <"$work/kinds"
+fi
 echo "Files copied back: $copied."
 
 # --- The database ---
@@ -276,12 +314,22 @@ for table in login_sessions challenges setup_links; do
         ask "DELETE FROM $table" || give_up "$why"
     fi
 done
+still_holds "$SERVER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || give_up "$why"
 ask "DROP TABLE $UNFINISHED" || give_up "$why"
 
+settled=yes
+unsolved=$(wc -l <"$work/problems")
 echo
-echo "The backup is restored."
-[ "$differ" = 0 ] ||
-    echo "Files that are not the same as their backup copy, listed above: $differ. They were not touched. If one is damaged, copy it back from $BACKUP_PATH/files."
+if [ "$unsolved" = 0 ]; then
+    echo "The backup is restored."
+else
+    echo "The writing is restored. These files are not:"
+    head -n 20 "$work/problems" | sed 's/^/  - /'
+    [ "$unsolved" -le 20 ] || echo "  - and $((unsolved - 20)) more, all named further up"
+    echo "Nothing is lost: their copies are still in $BACKUP_PATH/files. Once this is put right,"
+    echo "restore the same backup again before you write anything new, or copy them by hand."
+fi
 echo
 echo "ONE STEP IS LEFT. The book stays closed until you run:"
 echo "  docker compose up -d --wait"
+[ "$unsolved" = 0 ] || exit 4

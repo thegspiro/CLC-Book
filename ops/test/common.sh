@@ -38,7 +38,7 @@ cleanup() {
     fi
     docker image rm "$project-server" "$project-web" "$project-backup" "$project-server-next" \
         "$project-backup-next" >/dev/null 2>&1 || true
-    docker volume rm "${project}_small" >/dev/null 2>&1 || true
+    docker volume rm "${project}_small" "${project}_tiny" >/dev/null 2>&1 || true
     as_root 'find /t -mindepth 1 -delete' >/dev/null 2>&1 || true
     rm -rf "$tmp"
     exit "$status"
@@ -113,7 +113,8 @@ if [ "$(id -u)" = 0 ]; then
 fi
 port=$(free_port)
 origin="http://localhost:$port"
-db_password="test-app-$$-password"
+# With signs that mean something to a shell, but not to Compose.
+db_password="test-app-$$-ab(cd9&touch;x"
 root_password="test-root-$$-password"
 cat >"$tmp/env" <<END
 PUBLIC_ORIGIN=$origin

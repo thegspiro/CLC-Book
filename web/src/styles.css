@@ -507,6 +507,10 @@ form {
 .section p,
 .section form,
 .section .passkeys,
+.section .notice {
+  max-width: 42rem;
+}
+
 .reason {
   overflow-wrap: anywhere;
 }
@@ -525,10 +529,6 @@ form {
 .command span {
   display: inline-block;
   white-space: pre;
-}
-
-.section .notice {
-  max-width: 42rem;
 }
 
 .section > section + section {

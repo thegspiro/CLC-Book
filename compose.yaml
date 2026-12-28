@@ -230,6 +230,11 @@ services:
   restore:
     <<: *backup
     entrypoint: ["restore"]
+    # Only started, not healthy: the backups can be listed when MySQL cannot start, and the script
+    # waits for it when it needs it.
+    depends_on:
+      db:
+        condition: service_started
     # Never started with the others.
     profiles: ["restore"]
     restart: "no"

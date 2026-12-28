@@ -99,7 +99,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: shellcheck -x ops/test/*.sh ops/backup/*.sh
+      - run: shellcheck -x ops/*.sh ops/test/*.sh ops/backup/*.sh
       - name: docker compose config
         run: |
           sed 's/=$/=1/' .env.example > "$RUNNER_TEMP/env"

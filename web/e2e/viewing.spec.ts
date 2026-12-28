@@ -118,6 +118,16 @@ for (const width of [390, 1280])
     expect(places).toEqual(sorted);
   });
 
+test("text in the settings keeps to a width that can be read", async ({ page, setupUrl }) => {
+  await setUp(page, setupUrl);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const path of ["/settings", "/settings/passkeys", "/settings/recovery-code"]) {
+    await page.goto(path);
+    const text = page.locator(".section > p").first();
+    await expect(text).toHaveCSS("max-width", "672px");
+  }
+});
+
 test("the chosen scheme is there before the app starts, also when signed out", async ({
   page,
   setupUrl,
