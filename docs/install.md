@@ -352,7 +352,7 @@ You should see: two passkeys in the list. Then open the book on that other devic
 
 ## 8. Check the first backup, and keep a copy elsewhere
 
-The book saves everything each night, and the first time within about ten minutes of your setting it up.
+The book saves everything each night, and the first time within about ten minutes of your making your first passkey. Before that there is nothing to save.
 
 **1. Look at it.** Go to **Settings**, **Backups**.
 

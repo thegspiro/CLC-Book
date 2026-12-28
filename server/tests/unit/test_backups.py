@@ -98,7 +98,7 @@ def test_a_success_still_to_come_is_not_believed(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "state, account_age_hours, expected",
+    "state, passkey_age_hours, expected",
     [
         ("ok", 1000, False),
         ("failed", 0, True),
@@ -108,7 +108,7 @@ def test_a_success_still_to_come_is_not_believed(tmp_path: Path) -> None:
         ("never", None, False),
     ],
 )
-def test_when_to_warn(state: Any, account_age_hours: float | None, expected: bool) -> None:
+def test_when_to_warn(state: Any, passkey_age_hours: float | None, expected: bool) -> None:
     status = BackupStatus(state=state, last_success=None, message=None)
-    since = None if account_age_hours is None else NOW - timedelta(hours=account_age_hours)
+    since = None if passkey_age_hours is None else NOW - timedelta(hours=passkey_age_hours)
     assert needs_attention(status, since, NOW) is expected

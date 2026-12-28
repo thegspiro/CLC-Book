@@ -20,7 +20,7 @@ export const messages = {
   challenge_used_or_expired: "That took too long. Try again.",
   not_verified: "Your passkey could not be checked. Try again.",
   passkey_exists: "This device already has a passkey for the book. You can use that one.",
-  invalid_label: "Give the passkey a name of 1 to 80 characters.",
+  invalid_label: "Give the passkey a name of 1 to 80 characters, with no tabs or line breaks.",
   unknown_passkey:
     "This passkey no longer works here. Try another passkey, or use your recovery code.",
   bad_recovery_code: "That code is not right, or it has been used. Check each group and try again.",

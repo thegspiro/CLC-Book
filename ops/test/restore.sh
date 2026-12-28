@@ -203,6 +203,13 @@ ok "settings are checked, the service is closed down, and an empty book is not a
 
 # 2, the first backup comes by itself when the service starts
 link=$(dc run --rm -T api clcbook setup-link --name 'Ἀθηνᾶ 😀 שָׁלוֹם' 2>/dev/null | head -n 1)
+# The account is there, but a copy of it would be a book that nobody can sign in to.
+backup_fails 3
+grep -q "no book to back up yet" "$tmp/backup.out" || fail "$(cat "$tmp/backup.out")"
+[ ! -e "$backups/status.json" ] || fail "a book without a passkey has a backup status"
+[ "$(count "$backups" '*.gz')" = 0 ] || fail "a book that nobody can sign in to was backed up"
+# A link made days ago, and used only now, starts no clock for the warning.
+sql "UPDATE users SET created_at = created_at - INTERVAL 3 DAY"
 person setup "$link" || fail "setting up"
 person backups | grep -q '"state": "never".*"needs_attention": false' || fail "the state before"
 mkdir -p "$data/photos/1910 – façade" "$data/.odd"
@@ -294,6 +301,12 @@ contents >"$tmp/before"
 if restore "$good" no; then fail "restores without being told to"; fi
 grep -q "called off" "$tmp/restore.out" || fail "$(cat "$tmp/restore.out")"
 contents | diff "$tmp/before" - >&2 || fail "called off, but the database changed"
+# A folder that can be entered but not listed hides nothing whose name is known.
+as_root "mkdir /t/backup/by-root && cp /t/backup/daily/$good /t/backup/by-root/book.sql.gz &&
+    chown -R 0:0 /t/backup/by-root && chmod 711 /t/backup/by-root && chmod 644 /t/backup/by-root/book.sql.gz"
+if restore by-root/book.sql.gz no; then fail "restores without being told to"; fi
+restore_says "called off"
+as_root 'rm -r /t/backup/by-root'
 ok "refused while the server runs, or if the file is damaged, cut, unreadable, foreign or newer; can be called off"
 
 # 5, a restore that fails half-way
@@ -583,6 +596,9 @@ sql "RENAME TABLE away TO alembic_version"
 sql "CREATE TABLE kept AS SELECT * FROM users; SET FOREIGN_KEY_CHECKS = 0; DELETE FROM users"
 not_saved "no account in it"
 sql "SET FOREIGN_KEY_CHECKS = 0; INSERT INTO users SELECT * FROM kept; DROP TABLE kept"
+sql "CREATE TABLE kept AS SELECT * FROM passkeys; DELETE FROM passkeys"
+not_saved "No account in the database has a passkey"
+sql "INSERT INTO passkeys SELECT * FROM kept; DROP TABLE kept"
 dc stop db >/dev/null 2>&1
 code=0
 dc run --rm -T --no-deps backup backup-now >"$tmp/backup.out" 2>&1 || code=$?

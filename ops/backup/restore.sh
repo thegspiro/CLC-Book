@@ -126,8 +126,9 @@ case $file in
 esac
 # Sets $made, when it was made, and leaves the names of its tables in $work/wanted.tables.
 test_backup() {
-    # In a folder that this user may not enter, no file can be seen at all.
-    if ! ls "$(dirname -- "$BACKUPS/$file")" >/dev/null 2>"$work/ls.err" &&
+    # In a folder that this user may not enter, no file can be seen at all. The file itself is
+    # asked for, because one that may be entered but not listed hides nothing.
+    if ! ls -d -- "$BACKUPS/$file" >/dev/null 2>"$work/ls.err" &&
         grep -qi 'permission denied' "$work/ls.err"; then
         explain "$work/ls.err" "$(dirname -- "$BACKUPS/$file")"
         give_up "This backup cannot be read. $why"

@@ -15,10 +15,11 @@ from sqlalchemy import func, select
 from clcbook.auth.guard import require
 from clcbook.config import Settings
 from clcbook.db import DbSession
-from clcbook.models import Role, User
+from clcbook.models import Passkey, Role, User
 
 LATE_AFTER = timedelta(hours=26)
-# With no backup at all, how long after the first account this is normal.
+# With no backup at all, how long after the first passkey this is normal. Until there is one,
+# backup.sh makes none.
 FIRST_WITHIN = timedelta(hours=24)
 # How far ahead a time may be, since clocks are never quite equal.
 _AHEAD = timedelta(minutes=5)
@@ -85,9 +86,9 @@ def read_backup_status(backup_dir: Path, now: datetime) -> BackupStatus:
     return BackupStatus(state="late" if late else "ok", last_success=last, message=None)
 
 
-def needs_attention(status: BackupStatus, first_account_at: datetime | None, now: datetime) -> bool:
+def needs_attention(status: BackupStatus, first_passkey_at: datetime | None, now: datetime) -> bool:
     if status.state == "never":
-        return first_account_at is not None and now - first_account_at > FIRST_WITHIN
+        return first_passkey_at is not None and now - first_passkey_at > FIRST_WITHIN
     return status.state != "ok"
 
 
@@ -101,7 +102,7 @@ def backup_status(
     settings: Settings = request.app.state.settings
     now = datetime.now(UTC)
     status = read_backup_status(settings.backup_dir, now)
-    first = db.scalar(select(func.min(User.created_at)))
+    first = db.scalar(select(func.min(Passkey.created_at)))
     return BackupStatusOut(
         **status.model_dump(), needs_attention=needs_attention(status, first, now)
     )
