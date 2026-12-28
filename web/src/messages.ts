@@ -27,8 +27,16 @@ export const messages = {
   last_passkey: "This is your only passkey, so it cannot be removed. Add another one first.",
   not_possible: "That cannot be done here, so nothing was changed. Try another place.",
   changed_since:
-    "This was written in since, so it cannot be undone here. Nothing was changed. Open Earlier versions to go back.",
+    "This was changed since, so nothing was done now. Look at how it is now. Earlier versions has what was there before.",
   bad_title: "Give it a title of 1 to 300 characters, with no tabs or line breaks.",
+  open_elsewhere: "This is open for writing in another place. Choose Continue here to write in it.",
+  still_writing: "Someone else is writing in this. Try again when they have paused for 15 minutes.",
+  moved_elsewhere:
+    "This is no longer open for writing in this window. Choose Continue here to go on.",
+  in_trash: "This is in the trash. Put it back to write in it.",
+  bad_text:
+    "The server could not accept something in this text, so it was not saved. Undo the last thing you added, then try again.",
+  bad_name: "Give it a name of 1 to 120 characters, with no tabs or line breaks.",
   // Made by the web server in front of it.
   slow_down: "There were too many tries. Wait a minute, then try again.",
   // Made in the browser, or by something between it and the server.

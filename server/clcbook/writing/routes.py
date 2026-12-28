@@ -1,8 +1,9 @@
-"""The outline over HTTP. Every answer is the whole outline as it now is."""
+"""The outline and the texts over HTTP. Every answer of the outline is the whole of it as it
+now is."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from fastapi import APIRouter, Path, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -14,12 +15,14 @@ from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.models import PieceKind, PieceStatus, Place, Role, User
+from clcbook.writing import texts
 from clcbook.writing.document import HEADING_NOTE_LENGTH, DocumentError
 from clcbook.writing.headings import TITLE_LENGTH
 from clcbook.writing.outline import Item, Outline
 from clcbook.writing.view import OutlineOut, outline_view, read
 
 router = APIRouter(prefix="/api/outline")
+texts_router = APIRouter(prefix="/api")
 Writer = Annotated[User, require(Role.ADMIN, Role.CONTRIBUTOR)]
 
 
@@ -215,3 +218,125 @@ def undo(body: OneStep, request: Request, db: DbSession, user: Writer) -> Outlin
 @router.delete("/trash/{piece_id}")
 def delete_for_good(piece_id: PathId, request: Request, db: DbSession, user: Writer) -> OutlineOut:
     return _changed(request, db, user, lambda o: o.delete_for_good(piece_id))
+
+
+# --- texts. All of these are plain functions, which run in a thread: checking and counting the
+# longest text takes up to a second, and must not hold up anyone else.
+
+VERSION_NAME_LENGTH = 120
+Token = Annotated[str, Field(max_length=200)]
+
+
+class OpenBody(_Request):
+    device: str
+    take: bool
+
+
+class SaveBody(_Request):
+    token: Token
+    revision: int
+    text: Any
+
+
+class LeaveBody(_Request):
+    token: Token
+
+
+class KeepBody(_Request):
+    """A text that could not be saved, or a name for the present one."""
+
+    text: Any = None
+    reason: Literal["unsent"] | None = None
+    name: str | None = None
+
+    @model_validator(mode="after")
+    def one_thing(self) -> Self:
+        if self.model_fields_set == {"name"} and self.name is not None:
+            return self
+        if self.model_fields_set == {"text", "reason"} and self.reason is not None:
+            return self
+        raise ValueError("a text and its reason, or a name")
+
+
+class NameBody(_Request):
+    name: str | None
+
+
+class RestoreBody(_Request):
+    version_id: PieceId
+    token: Token | None = None
+    take: bool = False
+    title: bool = False
+
+
+def _person(user: User) -> texts.Person:
+    return texts.Person(user.id, user.role == Role.ADMIN)
+
+
+def _version_name(name: str) -> str:
+    try:
+        return clean_label(name, VERSION_NAME_LENGTH)
+    except ValueError:
+        raise ApiError(422, "bad_name") from None
+
+
+@texts_router.get("/pieces/{piece_id}")
+def get_piece(piece_id: PathId, db: DbSession, user: Writer) -> texts.PieceTextOut:
+    return texts.read_piece(db, _person(user), piece_id, datetime.now(UTC))
+
+
+@texts_router.post("/pieces/{piece_id}/editing")
+def open_piece(piece_id: PathId, body: OpenBody, db: DbSession, user: Writer) -> texts.OpenedOut:
+    now = datetime.now(UTC)
+    return texts.open_piece(db, _person(user), piece_id, body.device, body.take, now)
+
+
+@texts_router.post("/pieces/{piece_id}/editing/leave", status_code=204)
+def leave_piece(piece_id: PathId, body: LeaveBody, db: DbSession, user: Writer) -> None:
+    texts.leave(db, _person(user), piece_id, body.token, datetime.now(UTC))
+
+
+@texts_router.put("/pieces/{piece_id}/text")
+def save_text(piece_id: PathId, body: SaveBody, db: DbSession, user: Writer) -> texts.SavedOut:
+    now = datetime.now(UTC)
+    return texts.save(db, _person(user), piece_id, body.token, body.revision, body.text, now)
+
+
+@texts_router.get("/pieces/{piece_id}/versions")
+def list_versions(piece_id: PathId, db: DbSession, user: Writer) -> list[texts.VersionOut]:
+    return texts.list_versions(db, piece_id, datetime.now(UTC))
+
+
+@texts_router.post("/pieces/{piece_id}/versions")
+def keep_version(piece_id: PathId, body: KeepBody, db: DbSession, user: Writer) -> texts.VersionOut:
+    now, person = datetime.now(UTC), _person(user)
+    if body.name is not None:
+        return texts.name_present(db, person, piece_id, _version_name(body.name), now)
+    return texts.keep_unsent(db, person, piece_id, body.text, now)
+
+
+@texts_router.post("/pieces/{piece_id}/restore")
+def restore(piece_id: PathId, body: RestoreBody, db: DbSession, user: Writer) -> texts.PieceTextOut:
+    return texts.restore(
+        db,
+        _person(user),
+        piece_id,
+        body.version_id,
+        datetime.now(UTC),
+        token=body.token,
+        take=body.take,
+        with_title=body.title,
+    )
+
+
+@texts_router.get("/versions/{version_id}")
+def get_version(version_id: PathId, db: DbSession, user: Writer) -> texts.VersionTextOut:
+    return texts.read_version(db, version_id, datetime.now(UTC))
+
+
+@texts_router.patch("/versions/{version_id}")
+def name_version(
+    version_id: PathId, body: NameBody, db: DbSession, user: Writer
+) -> texts.VersionOut:
+    name = None if body.name is None else _version_name(body.name)
+    return texts.name_version(db, version_id, name, datetime.now(UTC))

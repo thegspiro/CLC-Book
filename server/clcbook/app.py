@@ -1,6 +1,7 @@
 """The web application, and the checks that run in front of every route."""
 
 import logging
+import re
 from http import HTTPStatus
 
 from fastapi import FastAPI, Request
@@ -23,6 +24,12 @@ from clcbook.errors import ApiError
 from clcbook.writing import routes as writing
 
 MAX_BODY_BYTES = 1024 * 1024
+MAX_TEXT_BYTES = 8 * MAX_BODY_BYTES
+# The only requests that carry a whole text. ops/nginx/site.conf has the same paths.
+_CARRY_A_TEXT = {
+    "PUT": re.compile(r"/api/pieces/[0-9]+/text"),
+    "POST": re.compile(r"/api/pieces/[0-9]+/versions"),
+}
 # What a refusal is answered with, when it is not 400.
 _AUTH_STATUS = {
     "not_signed_in": 401,
@@ -58,6 +65,13 @@ SECURITY_HEADERS = {
 
 def _error(status: int, code: str, headers: dict[str, str] | None = None) -> JSONResponse:
     return JSONResponse({"error": code}, status_code=status, headers=headers)
+
+
+def _body_limit(method: str, path: str) -> int:
+    carries_a_text = _CARRY_A_TEXT.get(method)
+    if carries_a_text and carries_a_text.fullmatch(path):
+        return MAX_TEXT_BYTES
+    return MAX_BODY_BYTES
 
 
 class SecurityHeaders:
@@ -105,8 +119,9 @@ class RequestChecks:
             await _error(403, "wrong_origin")(scope, receive, send)
             return
 
+        limit = _body_limit(scope["method"], scope["path"])
         declared = headers.get("content-length", "")
-        too_large = declared.isdecimal() and int(declared) > MAX_BODY_BYTES
+        too_large = declared.isdecimal() and int(declared) > limit
         # Content-Length may be absent or false, so read the body here and count it. A route
         # that never reads its body is then covered too.
         body = bytearray()
@@ -117,7 +132,7 @@ class RequestChecks:
                 return
             body += message.get("body", b"")
             more = message.get("more_body", False)
-            too_large = len(body) > MAX_BODY_BYTES
+            too_large = len(body) > limit
         if too_large:
             await _error(413, "too_large")(scope, receive, send)
             return
@@ -202,6 +217,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(routes.router)
     app.include_router(backups.router)
     app.include_router(writing.router)
+    app.include_router(writing.texts_router)
     check_guards(app)
     return app
 
