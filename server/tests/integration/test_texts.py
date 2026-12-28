@@ -25,7 +25,7 @@ from clcbook.writing.document import EMPTY
 from tests.factories import ORIGIN
 from tests.integration.conftest import wait_for_lock_waits
 from tests.integration.test_outline import Json, Writer, book_text, everything, item, written
-from tests.unit.test_document import CASES, A, B, C, doc, h, p
+from tests.unit.test_document import CASES, A, B, C, doc, h, p, stop
 
 STATUS = {
     "not_found": 404,
@@ -926,14 +926,46 @@ def test_a_version_as_a_loose_piece(admin: Author, helper: Author, one: int) -> 
     assert (made["title"], made["kind"], made["words"]) == ("One", "page", 3)
     assert answer["outline"] == admin.outline()
     assert answer["outline"]["can_undo"]["code"] == "add"
-    assert stored(admin.db, made["id"]).text == doc(h(1, A, "Lost"), p("and found"))
-    assert admin.undo()["loose"] == before["loose"] == []
+    lost, found = (stored(admin.db, made["id"]).text or {})["content"]
+    assert (lost["content"], found) == (h(1, A, "Lost")["content"], p("and found"))
+    undone = admin.undo()
+    assert undone["loose"] == before["loose"] == []
+    assert [entry["id"] for entry in undone["trash"]] == [made["id"]]
     # From one whose piece went into another, or is in the trash.
     first = admin.chapter("First", p("f"), before=one)
     admin.ask("POST", "/reshape", {"item": item(one), "combine_with_previous": True})
     admin.call("POST", path)
     admin.ask("POST", "/trash", {"item": item(first)})
     assert len(admin.call("POST", path)["outline"]["loose"]) == 2
+
+
+@pytest.mark.parametrize("how", ["delete", "expire"])
+def test_undoing_a_loose_piece_never_loses_its_words(admin: Author, one: int, how: str) -> None:
+    """The version it was made from may be gone by then."""
+    kept = admin.unsent(one, p("an hour of words"))
+    admin.ask("POST", "/trash", {"item": item(one)})
+    made = admin.call("POST", f"/versions/{kept['id']}/as-loose-piece")["piece_id"]
+    if how == "delete":
+        admin.ask("DELETE", f"/trash/{one}")
+    else:
+        stored(admin.db, one).trashed_at = datetime.now(UTC) - timedelta(days=31)
+        admin.db.commit()
+        admin.outline()
+    outline = admin.undo()
+    assert [entry["id"] for entry in outline["trash"]] == [made]
+    assert stored(admin.db, made).text == doc(p("an hour of words"))
+    outline = admin.ask("POST", "/put-back", {"item": item(made)})
+    assert [entry["id"] for entry in outline["loose"]] == [made]
+
+
+def test_a_loose_piece_shares_no_marks_with_its_source(admin: Author) -> None:
+    source = admin.chapter("One", h(1, A), p("a", stop("1" * 12, "why")))
+    kept = admin.call("POST", f"/pieces/{source}/versions", {"name": "x"})
+    made = admin.call("POST", f"/versions/{kept['id']}/as-loose-piece")["piece_id"]
+    text_there = stored(admin.db, made).text or {}
+    assert text_there["content"][0]["attrs"]["id"] != A
+    outline = admin.move(made, piece_id=source)
+    assert outline["body"][0]["come_back"] == 2
 
 
 def test_versions_know_their_device(admin: Author, one: int) -> None:
