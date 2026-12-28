@@ -6,6 +6,7 @@ one does not.
 
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -34,9 +35,14 @@ class _Require:
     def __init__(self, roles: frozenset[Role]) -> None:
         self.roles = roles
 
-    def __call__(self, request: Request, db: DbSession) -> User:
+    def __call__(self, request: Request, response: Response, db: DbSession) -> User:
         token = request.cookies.get(COOKIE)
-        user = find_session(db, token, datetime.now(UTC)) if token else None
+        user = None
+        if token:
+            # A session lasts from its last use, and so must the cookie that carries it. A
+            # refusal raised below or by the handler is a new response, without the cookie.
+            renew = partial(set_session_cookie, response, token)
+            user = find_session(db, token, datetime.now(UTC), on_renewed=renew)
         if user is None:
             raise ApiError(401, "not_signed_in")
         if self.roles and user.role not in self.roles:
@@ -77,8 +83,12 @@ def is_public(dependant: Dependant) -> bool:
 def check_guards(app: FastAPI) -> None:
     """Raises unless every route says who may use it.
 
-    Anything but an API route (a mounted app, a WebSocket) has no way to say, and is refused.
+    Anything but an API route (a mounted app, a WebSocket) has no way to say, and is refused,
+    as are the files added with frontend(), which FastAPI keeps apart from the other routes.
     """
+    # Private to FastAPI, and the one place that covers included routers too.
+    if next(iter(app.router._iter_low_priority_routes()), None) is not None:
+        raise RuntimeError("frontend() routes cannot carry require() or public()")
     for route in iter_route_contexts(app.routes):
         if not isinstance(route.original_route, APIRoute) or not any(declarations(route.dependant)):
             raise RuntimeError(f"route {route.path} needs require() or public()")

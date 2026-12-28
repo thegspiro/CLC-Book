@@ -23,6 +23,7 @@ from clcbook.errors import ApiError
 MAX_BODY_BYTES = 1024 * 1024
 # What a refusal is answered with, when it is not 400.
 _AUTH_STATUS = {
+    "not_signed_in": 401,
     "account_disabled": 403,
     "not_found": 404,
     "last_passkey": 409,

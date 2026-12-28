@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import tomllib
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -14,11 +15,13 @@ import pytest
 from sqlalchemy import Engine, event, func, select, text
 from sqlalchemy.orm import Session
 
+from clcbook import cli
 from clcbook.auth.tokens import AuthError, use_setup_link
 from clcbook.cli import main
 from clcbook.config import Settings
+from clcbook.locks import DATABASE_LOCK
 from clcbook.models import Role, User
-from tests.integration.conftest import PASSWORD
+from tests.integration.conftest import PASSWORD, Alembic
 
 SERVER = Path(__file__).parents[2]
 
@@ -76,13 +79,13 @@ def test_setup_link_command_never_makes_a_second_admin(run_cli: Run, db: Session
 
 def test_two_runs_at_once_make_one_admin(db: Session, engine: Engine) -> None:
     with engine.connect() as holder:
-        assert holder.scalar(text("SELECT GET_LOCK('clcbook_setup_link', 0)")) == 1
+        assert holder.scalar(text(f"SELECT GET_LOCK('{DATABASE_LOCK}', 0)")) == 1
         runs = [start("setup-link", "--name", name) for name in ("One", "Two")]
         for run in runs:
             with pytest.raises(subprocess.TimeoutExpired):
                 run.wait(timeout=2)  # it waits for the lock
         assert count_admins(db) == 0
-        holder.execute(text("SELECT RELEASE_LOCK('clcbook_setup_link')"))
+        holder.execute(text(f"SELECT RELEASE_LOCK('{DATABASE_LOCK}')"))
     results = [finish(run) for run in runs]
     assert [r.returncode for r in results] == [0, 0], [r.stderr for r in results]
     assert count_admins(db) == 1
@@ -163,3 +166,54 @@ def test_failure_to_release_the_lock_after_the_link_is_printed(
     out, err = capsys.readouterr()
     assert err == ""
     assert use_setup_link(db, token_in(out), datetime.now(UTC)).display_name == "A"
+
+
+def test_the_lock_is_held_through_every_commit_of_setup(
+    db: Session, engine: Engine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held: list[bool] = []
+
+    def look(session: Session) -> None:
+        with engine.connect() as other:
+            holder = other.scalar(text(f"SELECT IS_USED_LOCK('{DATABASE_LOCK}')"))
+        held.append(holder is not None)
+
+    event.listen(Session, "after_commit", look)
+    try:
+        main(["setup-link", "--name", "A"])
+    finally:
+        event.remove(Session, "after_commit", look)
+    assert len(held) >= 2 and all(held), held
+
+
+def test_a_downgrade_waits_for_a_setup_in_progress(
+    db: Session,
+    alembic: Alembic,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    errors: list[BaseException] = []
+    waited: list[bool] = []
+
+    def downgrade() -> None:
+        try:
+            alembic.downgrade("base")
+        except BaseException as error:
+            errors.append(error)
+
+    other = threading.Thread(target=downgrade)
+    setup = cli._setup_link
+
+    def meanwhile(*arguments: Any) -> None:
+        other.start()  # no account exists yet, so it would find nothing to lose
+        other.join(timeout=2)
+        waited.append(other.is_alive())
+        setup(*arguments)
+
+    db.rollback()
+    monkeypatch.setattr(cli, "_setup_link", meanwhile)
+    main(["setup-link", "--name", "A"])
+    other.join(timeout=60)
+    assert waited == [True]
+    assert [str(error).startswith("this would delete") for error in errors] == [True]
+    assert count_admins(db) == 1

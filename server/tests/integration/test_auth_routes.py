@@ -7,8 +7,8 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
-from datetime import UTC, datetime
+from contextlib import contextmanager, suppress
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 import httpx
@@ -16,7 +16,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, func, select, text
+from sqlalchemy import Engine, TextClause, func, select, text, update
 from sqlalchemy.orm import Session
 from webauthn.helpers import base64url_to_bytes
 
@@ -203,13 +203,6 @@ def test_cookie_flags(client: TestClient, setup_token: str, soft_passkey: SoftPa
     flags = ("Secure", "HttpOnly", "SameSite=lax", "Path=/", "Max-Age=2592000")
     assert all(flag in cookie for flag in flags)
     assert "domain" not in cookie.lower()
-
-
-def test_reading_me_refreshes_the_cookie(signed_in: TestClient) -> None:
-    token = signed_in.cookies[COOKIE]
-    cookie = signed_in.get("/api/me").headers["set-cookie"]
-    assert cookie.startswith(f"{COOKIE}={token};")
-    assert "Max-Age=2592000" in cookie and "Secure" in cookie
 
 
 def test_signed_out_cookie_stops_working(signed_in: TestClient, app: FastAPI, db: Session) -> None:
@@ -739,3 +732,251 @@ def test_any_other_database_error_is_a_server_error(
     assert number in message and "/api/test/database" in message
     assert "Error" in message
     assert "SECRET" not in caplog.text
+
+
+@contextmanager
+def sessions_cannot_be_saved(root_engine: Engine) -> Iterator[None]:
+    """MySQL refuses every new session row."""
+    with root_engine.connect() as root:
+        root.execute(
+            text(
+                "CREATE TRIGGER clcbook.no_session BEFORE INSERT ON clcbook.login_sessions "
+                "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test'"
+            )
+        )
+    try:
+        yield
+    finally:
+        with root_engine.connect() as root:
+            root.execute(text("DROP TRIGGER clcbook.no_session"))
+
+
+def assert_nothing_signed_in(response: Response) -> None:
+    assert_refused(response, 500, "server_error")
+    assert "set-cookie" not in response.headers
+
+
+def test_a_recovery_code_survives_a_session_that_cannot_be_saved(
+    signed_in: TestClient, other_client: TestClient, db: Session, root_engine: Engine
+) -> None:
+    code = signed_in.post("/api/recovery-code").json()["code"]
+    with sessions_cannot_be_saved(root_engine):
+        assert_nothing_signed_in(other_client.post("/api/auth/recover", json={"code": code}))
+    assert count(db, RecoveryCode) == 1
+    assert signed_in.get("/api/me").status_code == 200  # not signed out either
+    assert other_client.post("/api/auth/recover", json={"code": code}).status_code == 200
+
+
+def test_a_setup_link_survives_a_session_that_cannot_be_saved(
+    signed_in: TestClient,
+    other_client: TestClient,
+    db: Session,
+    admin: User,
+    settings: Settings,
+    root_engine: Engine,
+) -> None:
+    signed_in.post("/api/recovery-code")
+    token = new_link(db, admin)
+    device = SoftPasskey(settings.rp_id, ORIGIN)
+    body = setup_body(other_client, token, device)
+    with sessions_cannot_be_saved(root_engine):
+        assert_nothing_signed_in(other_client.post("/api/setup/verify", json=body))
+    assert (count(db, Passkey), count(db, RecoveryCode)) == (1, 1)
+    assert signed_in.get("/api/me").status_code == 200
+    device = SoftPasskey(settings.rp_id, ORIGIN)
+    assert complete_setup(other_client, token, device)["passkey_count"] == 2
+
+
+def test_a_sign_in_that_cannot_save_its_session_changes_nothing(
+    signed_in: TestClient,
+    other_client: TestClient,
+    soft_passkey: SoftPasskey,
+    db: Session,
+    root_engine: Engine,
+) -> None:
+    soft_passkey.counter = 5
+    with sessions_cannot_be_saved(root_engine):
+        assert_nothing_signed_in(sign_in(other_client, soft_passkey))
+    db.rollback()
+    assert db.scalars(select(Passkey.sign_count)).one() == 0
+    assert "sign_in" not in [action for action, _ in actions(db)]
+    assert sign_in(other_client, soft_passkey).status_code == 200
+
+
+def lock_user_row(user: User) -> TextClause:
+    return text(f"SELECT id FROM users WHERE id = {int(user.id)} FOR UPDATE")
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "code"),
+    [
+        ("DELETE FROM passkeys", 400, "unknown_passkey"),
+        ("UPDATE users SET disabled_at = UTC_TIMESTAMP(6)", 403, "account_disabled"),
+    ],
+)
+def test_sign_in_checks_again_once_it_holds_the_user(
+    signed_in: TestClient,
+    other_client: TestClient,
+    soft_passkey: SoftPasskey,
+    db: Session,
+    admin: User,
+    engine: Engine,
+    root_engine: Engine,
+    change: str,
+    status: int,
+    code: str,
+) -> None:
+    lock = lock_user_row(admin)
+    db.rollback()
+    with ThreadPoolExecutor(1) as pool, engine.connect() as holder:
+        assert holder.execute(lock).all()
+        future = pool.submit(sign_in, other_client, soft_passkey)
+        wait_for_lock_waits(root_engine, 1)
+        holder.execute(text(change))  # happens after the passkey was verified
+        holder.commit()
+        assert_refused(future.result(timeout=30), status, code)
+    assert count(db, LoginSession) == 1
+
+
+@pytest.mark.parametrize("first", ["sign_in", "removal"])
+def test_a_removed_passkey_leaves_no_session_behind(
+    signed_in: TestClient,
+    other_client: TestClient,
+    db: Session,
+    admin: User,
+    settings: Settings,
+    engine: Engine,
+    root_engine: Engine,
+    first: str,
+) -> None:
+    lost = SoftPasskey(settings.rp_id, ORIGIN)
+    lost_id = add_passkey(signed_in, lost).json()["id"]
+    lock = lock_user_row(admin)
+    db.rollback()
+    with ThreadPoolExecutor(2) as pool, engine.connect() as holder:
+        assert holder.execute(lock).all()
+        jobs: dict[str, Callable[[], Response]] = {
+            "sign_in": lambda: sign_in(other_client, lost),
+            "removal": lambda: signed_in.delete(f"/api/passkeys/{lost_id}"),
+        }
+        second = "removal" if first == "sign_in" else "sign_in"
+        futures = {}
+        for waiting, name in enumerate((first, second), start=1):
+            futures[name] = pool.submit(jobs[name])
+            wait_for_lock_waits(root_engine, waiting)
+        holder.rollback()
+        ends = {name: f.result(timeout=30).status_code for name, f in futures.items()}
+    # Whichever MySQL let go first: no deadlock, and the lost device is signed out.
+    assert ends["removal"] == 204 and ends["sign_in"] in (200, 400), ends
+    assert other_client.get("/api/me").status_code == 401
+    assert signed_in.get("/api/me").status_code == 200
+
+
+@pytest.mark.parametrize("action", ["add_passkey", "remove_passkey", "new_code", "confirm_code"])
+def test_a_session_ended_while_waiting_changes_nothing(
+    signed_in: TestClient,
+    db: Session,
+    admin: User,
+    settings: Settings,
+    engine: Engine,
+    root_engine: Engine,
+    action: str,
+) -> None:
+    second_id = add_passkey(signed_in, SoftPasskey(settings.rp_id, ORIGIN)).json()["id"]
+    code = signed_in.post("/api/recovery-code").json()["code"]
+    options = signed_in.post("/api/passkeys/options").json()
+    body = {
+        "challenge_id": options["challenge_id"],
+        "credential": SoftPasskey(settings.rp_id, ORIGIN).create(options["options"]),
+        "label": "Third",
+    }
+    jobs: dict[str, Callable[[], Response]] = {
+        "add_passkey": lambda: signed_in.post("/api/passkeys/verify", json=body),
+        "remove_passkey": lambda: signed_in.delete(f"/api/passkeys/{second_id}"),
+        "new_code": lambda: signed_in.post("/api/recovery-code"),
+        "confirm_code": lambda: signed_in.post("/api/recovery-code/confirm", json={"code": code}),
+    }
+
+    def state() -> object:
+        db.rollback()
+        passkeys = db.scalars(select(Passkey.id).order_by(Passkey.id)).all()
+        stored = db.execute(select(RecoveryCode.code_hash, RecoveryCode.confirmed_at)).one()
+        return passkeys, tuple(stored)
+
+    before = state()
+    lock = lock_user_row(admin)
+    db.rollback()
+    with ThreadPoolExecutor(1) as pool, engine.connect() as holder:
+        assert holder.execute(lock).all()
+        future = pool.submit(jobs[action])
+        wait_for_lock_waits(root_engine, 1)
+        holder.execute(text("DELETE FROM login_sessions"))  # signed out elsewhere
+        holder.commit()
+        response = future.result(timeout=30)
+    assert_refused(response, 401, "not_signed_in")
+    assert "set-cookie" not in response.headers
+    assert state() == before
+
+
+def not_used_for_two_minutes(db: Session) -> datetime:
+    then = datetime.now(UTC) - timedelta(minutes=2)
+    db.rollback()
+    db.execute(update(LoginSession).values(last_seen_at=then))
+    db.commit()
+    return then
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/api/me", None),
+        ("GET", "/api/passkeys", None),
+        ("POST", "/api/passkeys/options", None),
+        ("POST", "/api/recovery-code", None),
+    ],
+)
+def test_the_cookie_is_renewed_whenever_the_session_is(
+    signed_in: TestClient, db: Session, method: str, path: str, body: object
+) -> None:
+    token = signed_in.cookies[COOKIE]
+    assert "set-cookie" not in signed_in.request(method, path, json=body).headers
+    then = not_used_for_two_minutes(db)
+    cookie = signed_in.request(method, path, json=body).headers["set-cookie"]
+    assert cookie.startswith(f"{COOKIE}={token};")
+    assert "Max-Age=2592000" in cookie and "Secure" in cookie
+    db.rollback()
+    assert db.scalars(select(LoginSession.last_seen_at)).one() > then
+
+
+def test_an_answer_without_content_renews_the_cookie_too(
+    signed_in: TestClient, db: Session
+) -> None:
+    code = signed_in.post("/api/recovery-code").json()["code"]
+    not_used_for_two_minutes(db)
+    response = signed_in.post("/api/recovery-code/confirm", json={"code": code})
+    assert response.status_code == 204
+    assert response.headers["set-cookie"].startswith(f"{COOKIE}=")
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "status"),
+    [
+        ("DELETE", "/api/passkeys/999999", None, 404),
+        ("POST", "/api/recovery-code/confirm", {"code": "wrong"}, 400),
+        ("POST", "/api/recovery-code/confirm", {}, 422),
+    ],
+)
+def test_a_refusal_carries_no_renewed_cookie(
+    signed_in: TestClient, db: Session, method: str, path: str, body: object, status: int
+) -> None:
+    not_used_for_two_minutes(db)
+    response = signed_in.request(method, path, json=body)
+    assert response.status_code == status
+    assert "set-cookie" not in response.headers
+
+
+def test_signing_out_only_clears_the_cookie(signed_in: TestClient, db: Session) -> None:
+    not_used_for_two_minutes(db)
+    response = signed_in.post("/api/auth/sign-out")
+    [cookie] = response.headers.get_list("set-cookie")
+    assert "Max-Age=0" in cookie

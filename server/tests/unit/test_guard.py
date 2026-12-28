@@ -1,7 +1,8 @@
 """Every route says who may use it, and the outage answer. No database is needed."""
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 from fastapi import APIRouter, FastAPI
@@ -11,7 +12,14 @@ from fastapi.testclient import TestClient
 
 from clcbook.app import create_app
 from clcbook.auth import routes
-from clcbook.auth.guard import COOKIE, declarations, is_public, public, require
+from clcbook.auth.guard import (
+    COOKIE,
+    check_guards,
+    declarations,
+    is_public,
+    public,
+    require,
+)
 from clcbook.models import Role
 from tests.factories import ORIGIN, make_settings
 
@@ -224,3 +232,33 @@ def test_bodies_of_the_wrong_shape_are_refused_without_echo(
     assert response.status_code == 422
     assert response.json() == {"error": "invalid_request"}
     assert "SECRET" not in caplog.text
+
+
+def frontend_on_the_router(directory: Path) -> APIRouter:
+    router = APIRouter()
+    router.frontend("/site", directory=directory)
+    return router
+
+
+def frontend_two_routers_deep(directory: Path) -> APIRouter:
+    router = APIRouter()
+    router.include_router(frontend_on_the_router(directory), prefix="/deeper")
+    return router
+
+
+@pytest.mark.parametrize("make", [frontend_on_the_router, frontend_two_routers_deep])
+def test_frontend_routes_are_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, make: Callable[[Path], APIRouter]
+) -> None:
+    router = routes.router
+    monkeypatch.setattr(routes, "router", APIRouter())
+    routes.router.include_router(router)
+    routes.router.include_router(make(tmp_path))
+    with pytest.raises(RuntimeError, match="frontend"):
+        create_app(make_settings())
+
+
+def test_a_frontend_on_the_app_is_refused(app: FastAPI, tmp_path: Path) -> None:
+    app.frontend("/", directory=tmp_path)
+    with pytest.raises(RuntimeError, match="frontend"):
+        check_guards(app)

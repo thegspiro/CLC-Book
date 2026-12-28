@@ -1,9 +1,10 @@
 """Secrets that are handed out once and stored only as hashes: setup links and recovery codes.
 
 Every function here and in the other modules of this package that writes, commits before it
-returns (take_setup_link and end_all_sessions leave that to their caller). A request's own
-commit then has nothing left to do, and what was used up stays used up whatever the request
-does next. Times come from the caller and must carry a time zone.
+returns, except where its description says that the caller must. What has to happen together
+with signing in (use_recovery_code, finish_registration, finish_sign_in) takes `commit=False`,
+so that nothing is used up unless the new session is saved with it. Times come from the caller
+and must carry a time zone.
 """
 
 import hashlib
@@ -16,7 +17,7 @@ from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session
 
 from clcbook.auth.transactions import AuthError as AuthError  # part of this module's interface
-from clcbook.auth.transactions import changed_rows, log, refuse, sweep
+from clcbook.auth.transactions import changed_rows, lock_user, log, refuse, sweep
 from clcbook.models import LoginSession, RecoveryCode, SetupLink, User
 
 SETUP_LINK_LIFE = timedelta(hours=1)
@@ -40,12 +41,11 @@ def new_token() -> tuple[str, bytes]:
 def create_setup_link(db: Session, user: User, now: datetime, *, ip: str | None = None) -> str:
     """A new link for this user. Their earlier unused links stop working."""
     user_id = user.id
-    if user.disabled_at is not None:
-        refuse(db, "setup_link_refused", "account_disabled", user_id, ip, now)
     sweep(db, SetupLink.token_hash, SetupLink.expires_at <= now)
+    if lock_user(db, user_id) is not None:
+        refuse(db, "setup_link_refused", "account_disabled", user_id, ip, now)
     unused = (SetupLink.user_id == user_id, SetupLink.used_at.is_(None))
-    # By primary key, for the reason given in sweep(). A link being used at this moment is
-    # waited for, and then kept.
+    # By primary key, for the reason given in sweep().
     for old in sorted(db.scalars(select(SetupLink.token_hash).where(*unused)).all()):
         changed_rows(db, delete(SetupLink).where(SetupLink.token_hash == old, *unused))
     token, digest = new_token()
@@ -78,7 +78,7 @@ def find_setup_link(db: Session, token: str, now: datetime, *, ip: str | None = 
 
 
 def take_setup_link(db: Session, token: str, now: datetime, *, ip: str | None = None) -> User:
-    """Marks the link used in the caller's transaction, which must commit.
+    """Marks the link used in the caller's transaction, which must commit; hold lock_user first.
 
     The update holds the row until then, so a second attempt waits and then finds it used.
     A rollback gives the link back.
@@ -99,6 +99,7 @@ def take_setup_link(db: Session, token: str, now: datetime, *, ip: str | None = 
 
 def use_setup_link(db: Session, token: str, now: datetime, *, ip: str | None = None) -> User:
     """Uses the link up. To add a passkey with it, pass it to finish_registration instead."""
+    lock_user(db, find_setup_link(db, token, now, ip=ip).id)
     user = take_setup_link(db, token, now, ip=ip)
     log(db, "setup_link_used", user.id, ip)
     db.commit()
@@ -123,10 +124,47 @@ def end_all_sessions(db: Session, user_id: int, *, keep: str | None = None) -> N
     changed_rows(db, delete(LoginSession).where(*conditions))
 
 
-def issue_recovery_code(db: Session, user: User, now: datetime, *, ip: str | None = None) -> str:
-    """A new code, replacing any earlier one. It works at once; see needs_recovery_code."""
+def check_session(
+    db: Session,
+    action: str,
+    user_id: int,
+    token: str,
+    disabled_at: datetime | None,
+    now: datetime,
+    ip: str | None,
+) -> None:
+    """Refuses unless the session asking is still there. Call it holding the user's lock.
+
+    The request was let in before it got the lock, and may have been signed out while waiting.
+    """
+    live = db.scalar(
+        select(LoginSession.token_hash).where(
+            LoginSession.token_hash == hash_token(token),
+            LoginSession.user_id == user_id,
+            LoginSession.expires_at > now,
+        )
+    )
+    if live is None or disabled_at is not None:
+        refuse(db, action, "not_signed_in", user_id, ip, now)
+
+
+def issue_recovery_code(
+    db: Session,
+    user: User,
+    now: datetime,
+    *,
+    session_token: str | None = None,
+    ip: str | None = None,
+) -> str:
+    """A new code, replacing any earlier one. It works at once; see needs_recovery_code.
+
+    With `session_token`, only if that session is still there.
+    """
     user_id = user.id
-    if user.disabled_at is not None:
+    disabled_at = lock_user(db, user_id)
+    if session_token is not None:
+        check_session(db, "recovery_refused", user_id, session_token, disabled_at, now, ip)
+    if disabled_at is not None:
         refuse(db, "recovery_refused", "account_disabled", user_id, ip, now)
     code = "".join(secrets.choice(_ALPHABET) for _ in range(_CODE_LENGTH))
     values = {"code_hash": hash_token(code), "created_at": now, "confirmed_at": None}
@@ -139,12 +177,21 @@ def issue_recovery_code(db: Session, user: User, now: datetime, *, ip: str | Non
 
 
 def confirm_recovery_code(
-    db: Session, user: User, code: str, now: datetime, *, ip: str | None = None
+    db: Session,
+    user: User,
+    code: str,
+    now: datetime,
+    *,
+    session_token: str | None = None,
+    ip: str | None = None,
 ) -> None:
     """The user says they have saved this code. Only the current one can be confirmed."""
     user_id = user.id
     typed = _typed_code(code)
-    # Locked, so that another tab cannot replace the code between the check and the update.
+    # The user's lock keeps another tab from replacing the code between check and update.
+    disabled_at = lock_user(db, user_id)
+    if session_token is not None:
+        check_session(db, "recovery_refused", user_id, session_token, disabled_at, now, ip)
     current = db.execute(
         select(RecoveryCode.code_hash, RecoveryCode.confirmed_at)
         .where(RecoveryCode.user_id == user_id)
@@ -161,8 +208,13 @@ def confirm_recovery_code(
     db.commit()
 
 
-def use_recovery_code(db: Session, code: str, now: datetime, *, ip: str | None = None) -> User:
-    """Uses the code up and ends the user's sessions, for they may have lost a device."""
+def use_recovery_code(
+    db: Session, code: str, now: datetime, *, ip: str | None = None, commit: bool = True
+) -> User:
+    """Uses the code up and ends the user's sessions, for they may have lost a device.
+
+    With `commit=False` the caller must commit, and holds the user's lock until then.
+    """
     typed = _typed_code(code)
     if typed is None:
         refuse(db, "recovery_refused", "bad_recovery_code", None, ip, now)
@@ -174,14 +226,16 @@ def use_recovery_code(db: Session, code: str, now: datetime, *, ip: str | None =
     )
     if user is None:
         refuse(db, "recovery_refused", "bad_recovery_code", None, ip, now)
-    if user.disabled_at is not None:
-        refuse(db, "recovery_refused", "account_disabled", user.id, ip, now)
+    user_id = user.id
+    if lock_user(db, user_id) is not None:
+        refuse(db, "recovery_refused", "account_disabled", user_id, ip, now)
     # Of two attempts that both got this far, only one deletes the row.
     if changed_rows(db, delete(RecoveryCode).where(RecoveryCode.code_hash == digest)) != 1:
         refuse(db, "recovery_refused", "bad_recovery_code", None, ip, now)
-    end_all_sessions(db, user.id)
-    log(db, "recovery_code_used", user.id, ip)
-    db.commit()
+    end_all_sessions(db, user_id)
+    log(db, "recovery_code_used", user_id, ip)
+    if commit:
+        db.commit()
     return user
 
 

@@ -7,6 +7,7 @@ from sqlalchemy import Engine, inspect, text
 from sqlalchemy.orm import Session
 
 from clcbook.audit import record
+from clcbook.locks import DATABASE_LOCK
 from clcbook.models import Base
 from tests.integration.conftest import Alembic, make_user
 
@@ -178,18 +179,18 @@ def test_a_second_migration_waits_for_the_first(alembic: Alembic, engine: Engine
 
     other = threading.Thread(target=migrate)
     with engine.connect() as first:
-        assert first.scalar(text("SELECT GET_LOCK('clcbook_migrate', 0)")) == 1
+        assert first.scalar(text(f"SELECT GET_LOCK('{DATABASE_LOCK}', 0)")) == 1
         other.start()
         other.join(timeout=2)
         assert other.is_alive()
         assert tables(engine) == set()
-        first.scalar(text("SELECT RELEASE_LOCK('clcbook_migrate')"))
+        first.scalar(text(f"SELECT RELEASE_LOCK('{DATABASE_LOCK}')"))
     other.join(timeout=60)
     assert not other.is_alive()
     assert errors == []
     assert tables(engine) >= EXPECTED_TABLES
     with engine.connect() as connection:  # and it gave the lock back
-        assert connection.scalar(text("SELECT IS_FREE_LOCK('clcbook_migrate')")) == 1
+        assert connection.scalar(text(f"SELECT IS_FREE_LOCK('{DATABASE_LOCK}')")) == 1
 
 
 def test_deleting_a_user_removes_their_rows_but_keeps_the_log(db: Session) -> None:

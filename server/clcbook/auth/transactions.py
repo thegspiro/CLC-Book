@@ -1,4 +1,9 @@
-"""How this package writes: refusals, their log entries, conditional writes, and sweeps."""
+"""How this package writes: locks, refusals, their log entries, conditional writes, and sweeps.
+
+Lock order: the user's row first (lock_user), then anything else that belongs to them. Every
+change to a user's passkeys, sessions, recovery code or setup links holds that lock, so such
+changes happen one at a time and cannot deadlock each other.
+"""
 
 from datetime import datetime, timedelta
 from typing import Any, NoReturn
@@ -9,7 +14,7 @@ from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.sql.dml import Delete, Update
 
 from clcbook.audit import record
-from clcbook.models import AuditEntry
+from clcbook.models import AuditEntry, User
 
 # Every action that refuse() is given. Anyone can cause most of them, so those that name no
 # user are removed once they are this old.
@@ -31,6 +36,16 @@ class AuthError(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+def lock_user(db: Session, user_id: int) -> datetime | None:
+    """Starts a transaction that holds the user's row until it ends; returns disabled_at.
+
+    It commits first, so call it with nothing pending. What is read afterwards then includes
+    everything done by whoever held the lock before.
+    """
+    db.commit()
+    return db.scalars(select(User.disabled_at).where(User.id == user_id).with_for_update()).one()
 
 
 def refuse(

@@ -7,10 +7,11 @@ from sqlalchemy import text
 
 from clcbook.config import Settings
 from clcbook.db import make_engine
+from clcbook.locks import DATABASE_LOCK
 from clcbook.models import Base
 
-# Held for the whole run, so that a second run waits and then finds nothing left to do.
-LOCK_NAME = "clcbook_migrate"
+# The lock is held for the whole run, so that a second run waits and then finds nothing left
+# to do, and no account is made while a downgrade checks that there is none to lose.
 LOCK_WAIT_SECONDS = 300
 
 
@@ -29,10 +30,10 @@ def run() -> None:
         with engine.connect() as connection:
             locked = connection.scalar(
                 text("SELECT GET_LOCK(:name, :seconds)"),
-                {"name": LOCK_NAME, "seconds": LOCK_WAIT_SECONDS},
+                {"name": DATABASE_LOCK, "seconds": LOCK_WAIT_SECONDS},
             )
             if locked != 1:
-                raise RuntimeError("another migration is still running")
+                raise RuntimeError("another migration, or a setup-link command, is still running")
             connection.commit()  # the lock belongs to the connection, not the transaction
             context.configure(
                 connection=connection,

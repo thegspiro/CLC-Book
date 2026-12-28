@@ -20,6 +20,7 @@ from clcbook.auth.tokens import create_setup_link
 from clcbook.auth.transactions import log
 from clcbook.config import Settings
 from clcbook.db import make_engine
+from clcbook.locks import DATABASE_LOCK
 from clcbook.models import Role, User
 from clcbook.startup import (
     StartupError,
@@ -29,8 +30,6 @@ from clcbook.startup import (
     wait_for_database,
 )
 
-# Held while looking for the admin and creating one, so that two runs cannot both create.
-LOCK_NAME = "clcbook_setup_link"
 LOCK_WAIT_SECONDS = 30
 MAX_NAME = 120  # the column's
 _NO_SUCH_TABLE = 1146
@@ -77,13 +76,19 @@ def _setup_link(db: Session, name: str, settings: Settings) -> None:
 
 
 def _locked(engine: Engine, name: str, settings: Settings) -> None:
+    """Creates the link holding the lock, so that no migration runs while it does.
+
+    The lock is on its own connection, so it is held through every commit made meanwhile.
+    """
     with engine.connect() as lock:
         taken = lock.scalar(
             text("SELECT GET_LOCK(:name, :seconds)"),
-            {"name": LOCK_NAME, "seconds": LOCK_WAIT_SECONDS},
+            {"name": DATABASE_LOCK, "seconds": LOCK_WAIT_SECONDS},
         )
         if taken != 1:
-            raise CommandError("Another setup-link command is still running. Try again.")
+            raise CommandError(
+                "Another setup-link command or a migration is still running. Try again."
+            )
         try:
             with Session(engine) as db:
                 _setup_link(db, name, settings)
@@ -91,7 +96,7 @@ def _locked(engine: Engine, name: str, settings: Settings) -> None:
             # A failure here must not undo the report of what was done, or hide an error.
             # The lock goes with its connection, which ends with this command.
             with suppress(SQLAlchemyError):
-                lock.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": LOCK_NAME})
+                lock.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": DATABASE_LOCK})
 
 
 def _settings() -> Settings:

@@ -1,7 +1,9 @@
 """Setting up, signing in, passkeys, and recovery codes over HTTP."""
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from ipaddress import ip_address
 from typing import Annotated, Any
 
@@ -27,7 +29,12 @@ from clcbook.auth.passkeys import (
     finish_registration,
     finish_sign_in,
 )
-from clcbook.auth.sessions import end_session, start_session
+from clcbook.auth.sessions import (
+    end_session,
+    log_session_ended,
+    replace_session,
+    sweep_sessions,
+)
 from clcbook.auth.tokens import (
     confirm_recovery_code,
     find_setup_link,
@@ -163,6 +170,11 @@ def client_ip(request: Request) -> str | None:
     return address
 
 
+def _session_token(request: Request) -> str:
+    """The token of the session asking, on a route where the guard has checked there is one."""
+    return request.cookies[COOKIE]
+
+
 def _label(label: str) -> str:
     """Checked before anything is looked up or used up."""
     try:
@@ -195,18 +207,30 @@ def _passkey(passkey: Passkey) -> PasskeyOut:
     )
 
 
-def _new_session(request: Request, response: Response, db: Session, user: User) -> Me:
-    """Signs this browser in as the user, who has just proved who they are.
+def _signed_in(
+    request: Request,
+    response: Response,
+    db: Session,
+    now: datetime,
+    prove: Callable[[], User],
+) -> Me:
+    """Signs this browser in as the user that `prove` establishes, all in one transaction.
 
-    A session it already carried is ended, so no token survives a change of identity.
+    `prove` leaves it open, holding the user's lock, so whatever it used up is used up only if
+    the new session is saved. A session the browser already carried is ended with it, so no
+    token survives a change of identity. The cookie is set only after the commit.
     """
     ip = client_ip(request)
-    old = request.cookies.get(COOKIE)
-    if old:
-        end_session(db, old, ip=ip)
+    sweep_sessions(db, now)  # before any lock is held
+    user = prove()
     agent = request.headers.get("user-agent", "")
-    set_session_cookie(response, start_session(db, user, agent, datetime.now(UTC), ip=ip))
-    return _me(db, user)
+    token, other = replace_session(db, user, request.cookies.get(COOKIE), agent, now, ip=ip)
+    me = _me(db, user)  # read now, so that nothing can fail once the commit is made
+    db.commit()
+    if other is not None:
+        log_session_ended(db, other, ip)
+    set_session_cookie(response, token)
+    return me
 
 
 @router.post("/setup/options", dependencies=[public()])
@@ -225,20 +249,25 @@ def setup_options(body: TokenBody, request: Request, db: DbSession) -> SetupCere
 def setup_verify(body: SetupBody, request: Request, response: Response, db: DbSession) -> Me:
     label = _label(body.label)
     now, ip = datetime.now(UTC), client_ip(request)
-    user = find_setup_link(db, body.token, now, ip=ip)
-    finish_registration(
-        db,
-        user,
-        body.challenge_id,
-        body.credential,
-        label,
-        _settings(request),
-        now,
-        setup_token=body.token,
-        ip=ip,
-    )
-    # After, because finish_registration ends every session the user had.
-    return _new_session(request, response, db, user)
+
+    def prove() -> User:
+        user = find_setup_link(db, body.token, now, ip=ip)
+        # This ends every session the user had, so the new one is started after it.
+        finish_registration(
+            db,
+            user,
+            body.challenge_id,
+            body.credential,
+            label,
+            _settings(request),
+            now,
+            setup_token=body.token,
+            ip=ip,
+            commit=False,
+        )
+        return user
+
+    return _signed_in(request, response, db, now, prove)
 
 
 @router.post("/auth/options", dependencies=[public()])
@@ -248,22 +277,26 @@ def sign_in_options(request: Request, db: DbSession) -> CeremonyOut:
 
 @router.post("/auth/verify", dependencies=[public()])
 def sign_in_verify(body: SignInBody, request: Request, response: Response, db: DbSession) -> Me:
-    user = finish_sign_in(
+    now = datetime.now(UTC)
+    prove = partial(
+        finish_sign_in,
         db,
         body.challenge_id,
         body.credential,
         _settings(request),
-        datetime.now(UTC),
+        now,
         ip=client_ip(request),
+        commit=False,
     )
-    return _new_session(request, response, db, user)
+    return _signed_in(request, response, db, now, prove)
 
 
 @router.post("/auth/recover", dependencies=[public()])
 def recover(body: CodeBody, request: Request, response: Response, db: DbSession) -> Me:
-    user = use_recovery_code(db, body.code, datetime.now(UTC), ip=client_ip(request))
-    # After, because use_recovery_code ends every session the user had.
-    return _new_session(request, response, db, user)
+    now = datetime.now(UTC)
+    # This ends every session the user had, so the new one is started after it.
+    prove = partial(use_recovery_code, db, body.code, now, ip=client_ip(request), commit=False)
+    return _signed_in(request, response, db, now, prove)
 
 
 @router.post("/auth/sign-out", status_code=204, dependencies=[public()])
@@ -275,9 +308,7 @@ def sign_out(request: Request, response: Response, db: DbSession) -> None:
 
 
 @router.get("/me")
-def me(request: Request, response: Response, db: DbSession, user: SignedIn) -> Me:
-    # The session lasts from its last use, and so must the cookie that carries it.
-    set_session_cookie(response, request.cookies[COOKIE])
+def me(db: DbSession, user: SignedIn) -> Me:
     return _me(db, user)
 
 
@@ -307,6 +338,7 @@ def passkey_verify(
         _label(body.label),
         _settings(request),
         datetime.now(UTC),
+        session_token=_session_token(request),
         ip=client_ip(request),
     )
     return _passkey(passkey)
@@ -319,16 +351,26 @@ def remove_passkey(
     db: DbSession,
     user: SignedIn,
 ) -> None:
-    session = request.cookies[COOKIE]  # there is one: the guard has checked it
+    session = _session_token(request)
     delete_passkey(db, user, passkey_id, session, datetime.now(UTC), ip=client_ip(request))
 
 
 @router.post("/recovery-code")
 def new_recovery_code(request: Request, db: DbSession, user: SignedIn) -> CodeOut:
-    code = issue_recovery_code(db, user, datetime.now(UTC), ip=client_ip(request))
+    session = _session_token(request)
+    code = issue_recovery_code(
+        db, user, datetime.now(UTC), session_token=session, ip=client_ip(request)
+    )
     return CodeOut(code=code)
 
 
 @router.post("/recovery-code/confirm", status_code=204)
 def confirm(body: CodeBody, request: Request, db: DbSession, user: SignedIn) -> None:
-    confirm_recovery_code(db, user, body.code, datetime.now(UTC), ip=client_ip(request))
+    confirm_recovery_code(
+        db,
+        user,
+        body.code,
+        datetime.now(UTC),
+        session_token=_session_token(request),
+        ip=client_ip(request),
+    )

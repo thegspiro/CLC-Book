@@ -38,8 +38,8 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from clcbook.auth.tokens import end_all_sessions, take_setup_link
-from clcbook.auth.transactions import changed_rows, log, refuse, sweep
+from clcbook.auth.tokens import check_session, end_all_sessions, take_setup_link
+from clcbook.auth.transactions import changed_rows, lock_user, log, refuse, sweep
 from clcbook.config import Settings
 from clcbook.models import Challenge, Passkey, Purpose, RecoveryCode, User
 
@@ -152,14 +152,18 @@ def finish_registration(
     now: datetime,
     *,
     setup_token: str | None = None,
+    session_token: str | None = None,
     ip: str | None = None,
+    commit: bool = True,
 ) -> Passkey:
     """Saves the new passkey.
 
     With `setup_token`, the link is used up, the user's sessions are ended and their recovery
     code is deleted in the same commit that saves the passkey: none happens without the others,
     and of two attempts with one link only one succeeds. Raises ValueError for a label that will
-    not do, before anything is used up.
+    not do, before anything is used up. With `session_token`, the passkey is saved only if that
+    session is still there. With `commit=False` the caller must commit, and holds the user's
+    lock until then; the challenge stays used up either way.
     """
     label = clean_label(label)
     user_id = user.id
@@ -192,6 +196,11 @@ def finish_registration(
     ):
         no("not_verified")
 
+    disabled_at = lock_user(db, user_id)
+    if session_token is not None:
+        check_session(db, "passkey_refused", user_id, session_token, disabled_at, now, ip)
+    if disabled_at is not None:
+        no("account_disabled")
     if setup_token is not None and take_setup_link(db, setup_token, now, ip=ip).id != user_id:
         no("bad_setup_link")  # the rollback in there gives the link back
 
@@ -222,7 +231,8 @@ def finish_registration(
         end_all_sessions(db, user_id)
         log(db, "setup_link_used", user_id, ip)
     log(db, "passkey_added", user_id, ip, {"passkey_id": str(passkey.id)})
-    db.commit()
+    if commit:
+        db.commit()
     return passkey
 
 
@@ -241,10 +251,9 @@ def delete_passkey(
     whose passkey is removed does not stay signed in.
     """
     user_id = user.id
-    # A new transaction. Its first plain read, after the lock, then sees every earlier removal.
-    db.commit()
-    # Locked until the commit, so that two removals cannot each leave the other's passkey.
-    db.execute(select(User.id).where(User.id == user_id).with_for_update())
+    # Held until the commit, so that two removals cannot each leave the other's passkey.
+    disabled_at = lock_user(db, user_id)
+    check_session(db, "passkey_refused", user_id, session_token, disabled_at, now, ip)
     owned = db.scalars(select(Passkey.id).where(Passkey.user_id == user_id)).all()
     if passkey_id not in owned:
         refuse(db, "passkey_refused", "not_found", user_id, ip, now)
@@ -299,7 +308,12 @@ def finish_sign_in(
     now: datetime,
     *,
     ip: str | None = None,
+    commit: bool = True,
 ) -> User:
+    """Who signed in. With `commit=False` the caller must commit, and holds the user's lock
+    until then; the challenge stays used up either way.
+    """
+
     def no(code: str, user_id: int | None = None, reason: str | None = None) -> NoReturn:
         refuse(db, "sign_in_refused", code, user_id, ip, now, reason=reason)
 
@@ -325,9 +339,14 @@ def finish_sign_in(
         no("not_verified", user_id, "sign_count" if stale else None)
     if parsed.response.user_handle not in (None, user.handle):
         no("not_verified", user_id)
-    if user.disabled_at is not None:
-        no("account_disabled", user_id)
 
+    # Checked again under the lock: the passkey may have been removed, or the account
+    # disabled, since they were read.
+    disabled_at = lock_user(db, user_id)
+    if db.scalar(select(Passkey.id).where(Passkey.id == passkey_id)) is None:
+        no("unknown_passkey", user_id)
+    if disabled_at is not None:
+        no("account_disabled", user_id)
     # Only if the counter is still the one checked against: another sign-in may have moved it.
     saved = changed_rows(
         db,
@@ -338,5 +357,6 @@ def finish_sign_in(
     if saved != 1:
         no("not_verified", user_id, "sign_count_changed")
     log(db, "sign_in", user_id, ip, {"passkey_id": str(passkey_id)})
-    db.commit()
+    if commit:
+        db.commit()
     return user
