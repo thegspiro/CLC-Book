@@ -640,5 +640,119 @@
     },
     "words": 2,
     "sections": []
+  },
+  {
+    "name": "an en dash between a digit and a letter separates words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "1977–today since–1980"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 4,
+    "sections": []
+  },
+  {
+    "name": "an en dash beside a quotation mark separates words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "“seven”–“eight” 7–“8”"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 4,
+    "sections": []
+  },
+  {
+    "name": "an en dash beside a bracket separates words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "(1977)–1980 1977–(1980)"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 4,
+    "sections": []
+  },
+  {
+    "name": "an en dash between Arabic-Indic digits joins one word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "١٩٧٧–١٩٨٠"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "a next line character separates words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one\u0085two"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "a zero width no-break space does not separate words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one\ufefftwo"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
   }
 ]

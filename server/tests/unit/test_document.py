@@ -2,6 +2,7 @@
 
 import copy
 import json
+import random
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -610,3 +611,72 @@ def test_marks_on_breaks_and_stops_get_new_ids_too() -> None:
     target = check(doc(p(text("x", private("like", M, "other")))))
     result = check(put(target, blocks, None))
     assert result["content"][2]["content"][0]["marks"][0]["attrs"]["id"] != M
+
+
+# --- random texts
+
+
+def random_text(rng: random.Random, prefix: str, blocks: int) -> Doc:
+    """An allowed text whose heading and mark ids begin with the prefix, so never clash."""
+
+    def new_id() -> str:
+        return prefix + "".join(rng.choices("abcdefgh0123456789", k=11))
+
+    kinds = ("comeBack", "reEdit", "like")
+    shared = {kind: private(kind, new_id(), rng.choice(["", "a note"])) for kind in kinds}
+
+    def inline() -> list[Any]:
+        made: list[Any] = []
+        for _ in range(rng.randrange(5)):
+            if rng.random() < 0.15:
+                made.append(stop(new_id(), "here"))
+                continue
+            styles = [{"type": s} for s in ("bold", "italic") if rng.random() < 0.3]
+            own = [shared[kind] for kind in kinds if rng.random() < 0.2]
+            words = rng.choice(["one ", "two", "7\u20138", "a\u2013b ", " — ", "אב "])
+            one = node("hardBreak") if rng.random() < 0.15 else text(words)
+            made.append(marked(one, *styles, *own) if styles or own else one)
+        return made
+
+    result = []
+    for _ in range(blocks):
+        choice = rng.random()
+        if choice < 0.35:
+            section_marks = [section_mark("reEdit", new_id())] if rng.random() < 0.3 else []
+            heading = h(rng.choice([1, 2]), new_id(), marks=section_marks, note="planned")
+            heading["content"] = inline() or [text("Title")]
+            result.append(heading)
+        elif choice < 0.45:
+            result.append(node("sceneBreak"))
+        elif choice < 0.6:
+            result.append(node("bulletList", node("listItem", p(*inline()), p(*inline()))))
+        else:
+            result.append(p(*inline()))
+    return check(copy.deepcopy(doc(*(result or [p()]))))
+
+
+def test_random_texts_keep_every_word() -> None:
+    rng = random.Random(20261228)
+    moved = 0
+    for _ in range(400):
+        made = random_text(rng, "x", rng.randrange(1, 12))
+        kept = copy.deepcopy(made)
+        clean = check(without_private(made))
+        assert count_words(clean) == count_words(made)
+        assert marks(clean) == []
+        headings = [b["attrs"]["id"] for b in made["content"] if b["type"] == "heading"]
+        if headings:
+            heading_id = rng.choice(headings)
+            rest, blocks = take(made, heading_id)
+            check(rest)
+            end = made["content"].index(blocks[0]) + len(blocks)
+            after = made["content"][end]["attrs"]["id"] if end < len(made["content"]) else None
+            if rest != EMPTY:
+                assert put(rest, blocks, after) == made
+            other = random_text(rng, "y", rng.randrange(1, 6))
+            places = [b["attrs"]["id"] for b in other["content"] if b["type"] == "heading"]
+            joined = check(put(other, blocks, rng.choice([None, *places])))
+            assert count_words(rest) + count_words(joined) == count_words(made) + count_words(other)
+            moved += 1
+        assert made == kept
+    assert moved > 200
