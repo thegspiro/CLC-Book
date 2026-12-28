@@ -5,6 +5,7 @@ import {
   enter,
   forwardDelete,
   indent,
+  pastStop,
   toggleHeading,
   toggleList,
   toggleQuote,
@@ -34,8 +35,13 @@ export const Keys = Extension.create({
       Enter: () => enter(editor),
       Tab: run(indent(1)),
       "Shift-Tab": run(indent(-1)),
-      Backspace: run(backspace),
-      Delete: run(forwardDelete),
+      Backspace: () => run(pastStop(-1))() || run(backspace)(),
+      Delete: () => run(pastStop(1))() || run(forwardDelete)(),
+      // The same for a whole word.
+      "Mod-Backspace": run(pastStop(-1)),
+      "Alt-Backspace": run(pastStop(-1)),
+      "Mod-Delete": run(pastStop(1)),
+      "Alt-Delete": run(pastStop(1)),
     };
   },
 });

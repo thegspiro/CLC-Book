@@ -5,13 +5,15 @@
  */
 
 import { Extension } from "@tiptap/core";
-import { Fragment, Slice, type Node } from "@tiptap/pm/model";
-import { Plugin, type EditorState } from "@tiptap/pm/state";
+import { isHistoryTransaction } from "@tiptap/pm/history";
+import { Fragment, Slice, type Mark, type Node } from "@tiptap/pm/model";
+import { Plugin, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { isApple } from "../keyNames";
 import { kinds, privateKinds, type PrivateKind } from "./kinds";
 import { isWhole, kindOf, markedLines, sectionMarks, type MarkedLine } from "./marking";
 import { placeAt } from "./reading";
+import { cuts, cutWith, noteTaken, setPasted, take } from "./taken";
 
 // --- the look
 
@@ -154,18 +156,36 @@ function highlight(line: Node, start: number, id: string, all: Decoration[]): vo
 
 // --- copying and moving
 
-/** The same without these marks, or without any. */
-export function withoutMarks(slice: Slice, gone: (id: string) => boolean = () => true): Slice {
+interface Change {
+  /** Which marks go. */
+  gone?: (id: string) => boolean;
+  /** The note of a mark, or of a section, from the one it has. */
+  note?: (id: string, note: string) => string;
+}
+
+/** The same without some of its marks, or with other notes. */
+export function rewritten(slice: Slice, change: Change): Slice {
+  const { gone = () => false, note = (_: string, words: string) => words } = change;
+  const noted = <Attrs extends object>(attrs: Attrs & { id?: unknown; note?: unknown }) => ({
+    ...attrs,
+    note: note(attrs.id as string, attrs.note as string),
+  });
   const clean = (nodes: Fragment): Fragment => {
     const kept: Node[] = [];
     nodes.forEach((node) => {
-      if (node.type.name === "stop" && gone(node.attrs.id as string)) return;
+      const isStop = node.type.name === "stop";
+      if (isStop && gone(node.attrs.id as string)) return;
       let own = node.mark(
-        node.marks.filter((mark) => kindOf(mark) === null || !gone(mark.attrs.id as string)),
+        node.marks
+          .filter((mark) => kindOf(mark) === null || !gone(mark.attrs.id as string))
+          .map((mark) => (kindOf(mark) === null ? mark : mark.type.create(noted(mark.attrs)))),
       );
+      if (isStop) own = own.type.create(noted(own.attrs), null, own.marks);
       if (node.type.name === "heading") {
-        const marks = sectionMarks(node).filter(({ id }) => !gone(id));
-        own = own.type.create({ ...node.attrs, marks }, node.content, own.marks);
+        const marks = sectionMarks(node)
+          .filter(({ id }) => !gone(id))
+          .map(noted);
+        own = own.type.create({ ...noted(node.attrs), marks }, node.content, own.marks);
       }
       kept.push(own.isText ? own : own.copy(clean(own.content)));
     });
@@ -175,70 +195,151 @@ export function withoutMarks(slice: Slice, gone: (id: string) => boolean = () =>
   return new Slice(clean(slice.content), slice.openStart, slice.openEnd);
 }
 
-/** The ids of all marks in a text. */
-function idsIn(doc: Node): Set<string> {
-  const ids = new Set<string>();
-  doc.forEach((block) => {
-    for (const { marks } of markedLines(block)) for (const { id } of marks) ids.add(id);
+const everything = () => true;
+
+/** The notes of all marks in a text or a part of one, by their ids. */
+function notesIn(content: Fragment): Map<string, string> {
+  const notes = new Map<string, string>();
+  content.descendants((node) => {
+    const own = node.marks.filter((mark) => kindOf(mark) !== null).map(({ attrs }) => attrs);
+    if (node.type.name === "stop") own.push(node.attrs);
+    if (node.type.name === "heading") own.push(...sectionMarks(node));
+    for (const { id, note } of own) notes.set(id as string, note as string);
   });
-  return ids;
+  return notes;
+}
+
+/** On how much of it these marks are. */
+function marksSize(content: Fragment, ids: readonly string[]): number {
+  let size = 0;
+  const has = (one: { id?: unknown }) => ids.includes(one.id as string);
+  content.descendants((node) => {
+    size += node.nodeSize * node.marks.filter(({ attrs }) => has(attrs)).length;
+    if (node.type.name === "stop" && has(node.attrs)) size += 1;
+    if (node.type.name === "heading") size += sectionMarks(node).filter(has).length;
+  });
+  return size;
+}
+
+/** For the clipboard, which any program can read: without the notes, which are kept here. */
+function withoutNotes(slice: Slice, isCut: boolean): Slice {
+  const marks = notesIn(slice.content);
+  const notes = Object.fromEntries(marks);
+  slice.content.descendants((node) => {
+    if (node.type.name === "heading") notes[node.attrs.id as string] = node.attrs.note as string;
+  });
+  const cut = isCut ? [...marks.keys()] : [];
+  if (Object.keys(notes).length > 0) take({ notes, cut, size: marksSize(slice.content, cut) });
+  return rewritten(slice, { note: () => "" });
+}
+
+/** With the notes again. What a mark in the text says by now is what the rest of it says too. */
+function withNotes(slice: Slice, there: ReadonlyMap<string, string>): Slice {
+  return rewritten(slice, {
+    note: (id, note) => there.get(id) ?? (note === "" ? (noteTaken(id) ?? "") : note),
+  });
+}
+
+/** An undone paste was none, so the next one is the first. After an undone cut, none is. */
+function afterUndo(before: Node, now: Node): void {
+  for (const one of cuts()) {
+    const more = marksSize(now.content, one.cut) - marksSize(before.content, one.cut);
+    if (Math.abs(more) === one.size) setPasted(one, more > 0);
+  }
 }
 
 /**
  * What is moved, by cutting or dragging, keeps its marks: it is the same words in another place.
- * What is copied has none, or one mark would be to do in two places.
+ * What is copied has none, or one mark would be to do in two places. So has a second paste.
  */
 function moving() {
-  let how: "copy" | "move" = "copy";
+  let how: "copy" | "cut" | "drag" = "copy";
+  const will = (next: typeof how) => () => {
+    how = next;
+    return false;
+  };
   return {
     handleDOMEvents: {
-      copy: () => {
-        how = "copy";
-        return false;
-      },
-      cut: () => {
-        how = "move";
-        return false;
-      },
-      dragstart: () => {
-        how = "move";
-        return false;
-      },
+      copy: will("copy"),
+      cut: will("cut"),
+      dragstart: will("drag"),
       drop: (_: EditorView, event: DragEvent) => {
-        how = (isApple ? event.altKey : event.ctrlKey) ? "copy" : "move";
+        how = (isApple ? event.altKey : event.ctrlKey) ? "copy" : "drag";
         return false;
       },
     },
     transformCopied: (slice: Slice) => {
-      const isMoved = how === "move";
+      const was = how;
       how = "copy";
-      return isMoved ? slice : withoutMarks(slice);
+      const own = was === "copy" ? rewritten(slice, { gone: everything }) : slice;
+      return withoutNotes(own, was === "cut");
     },
     transformPasted: (slice: Slice, view: EditorView) => {
+      const there = notesIn(view.state.doc.content);
+      const own = withNotes(slice, there);
       // Dropped, it is still at its old place too, until the next moment.
-      if (view.dragging !== null) return how === "move" ? slice : withoutMarks(slice);
-      // Pasted a second time, it is a copy of what is there.
-      const there = idsIn(view.state.doc);
-      return withoutMarks(slice, (id) => there.has(id));
+      if (view.dragging !== null)
+        return how === "drag" ? own : rewritten(own, { gone: everything });
+      const cut = cutWith(new Set(notesIn(slice.content).keys()));
+      if (cut === undefined) return rewritten(own, { gone: (id) => there.has(id) });
+      if (cut.isPasted) return rewritten(own, { gone: everything });
+      setPasted(cut, true);
+      return own;
     },
   };
 }
 
 // --- typing
 
+const privateOn = (node: Node | null) =>
+  node === null ? [] : node.marks.filter((mark) => kindOf(mark) !== null);
+const byId = (marks: readonly Mark[], id: unknown) => marks.find((mark) => mark.attrs.id === id);
+
+/**
+ * The marks of words that are being written anew: what was selected had them, and all that is
+ * typed in its place is to have them too, until the cursor goes elsewhere.
+ */
+const anew: Plugin<readonly Mark[]> = new Plugin<readonly Mark[]>({
+  state: {
+    init: () => [],
+    apply: (tr, marks, before, state) => {
+      if (!tr.docChanged) return tr.selectionSet ? [] : marks;
+      const { $head, empty } = state.selection;
+      if (!empty || isHistoryTransaction(tr)) return [];
+      const own = privateOn($head.nodeBefore);
+      const { from, to, head } = before.selection;
+      if (from !== to) {
+        const ids = new Set<unknown>();
+        before.doc.nodesBetween(from, to, (node) => {
+          for (const { attrs } of privateOn(node)) ids.add(attrs.id);
+        });
+        return own.filter(({ attrs }) => ids.has(attrs.id));
+      }
+      if (tr.mapping.map(head) !== $head.pos) return [];
+      // All of it may have been taken back, letter by letter.
+      const isLess = state.doc.content.size < before.doc.content.size;
+      return marks.flatMap((mark) => byId(own, mark.attrs.id) ?? (isLess ? [mark] : []));
+    },
+  },
+});
+
 /** What is typed beside marked words is not marked. In a paragraph that is marked whole, it is. */
-function notBeside({ selection, storedMarks, tr }: EditorState) {
+function notBeside(state: EditorState): Transaction | null {
+  const { selection, storedMarks, tr } = state;
   if (storedMarks !== null || !selection.empty) return null;
   const { $head } = selection;
   const { parent, nodeBefore, nodeAfter } = $head;
   if (!parent.isTextblock) return null;
   const marks = $head.marks();
+  const going = anew.getState(state) ?? [];
   const kept = marks.filter((mark) => {
     const kind = kindOf(mark);
-    if (kind === null || isWhole(parent, kind)) return true;
+    if (kind === null || isWhole(parent, kind) || byId(going, mark.attrs.id)) return true;
     return [nodeBefore, nodeAfter].every((node) => node !== null && mark.isInSet(node.marks));
   });
-  return kept.length === marks.length ? null : tr.setStoredMarks(kept);
+  const more = going.filter((mark) => byId(marks, mark.attrs.id) === undefined);
+  if (kept.length === marks.length && more.length === 0) return null;
+  return tr.setStoredMarks(more.reduce<readonly Mark[]>((all, mark) => mark.addToSet(all), kept));
 }
 
 export const MarkLook = Extension.create({
@@ -250,9 +351,12 @@ export const MarkLook = Extension.create({
         apply: (tr, before, _, state) =>
           tr.docChanged || tr.selectionSet ? lookOf(state) : before,
       },
-      appendTransaction: (_, __, state) => notBeside(state),
+      appendTransaction: (done, before, state) => {
+        if (done.some(isHistoryTransaction)) afterUndo(before.doc, state.doc);
+        return notBeside(state);
+      },
       props: { decorations: (state) => plugin.getState(state), ...moving() },
     });
-    return [plugin];
+    return [anew, plugin];
   },
 });

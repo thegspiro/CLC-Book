@@ -50,6 +50,7 @@ import { SaidAloud, SaveState } from "../writing/SaveState";
 import type { SaveState as State } from "../writing/saving";
 import { SidePanel, useSettled, type About } from "../writing/SidePanel";
 import { FocusBar, TextSize, Toolbar, UndoButtons, ViewSwitch } from "../writing/Toolbar";
+import { takeFor } from "../writing/taken";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
 import type { Heading, OutlineData, PieceText, Shelf } from "../writing/types";
 import { useKeyboard } from "../writing/useKeyboard";
@@ -126,7 +127,9 @@ function WritePiece({ id }: { id: number }) {
   const [sheet, setSheet] = useState<Side | null>(null);
   const [editor, setEditor] = useState<TextEditor | null>(null);
   const [text, setText] = useState<Node | null>(null);
-  const [place, setPlace] = useState<Place>({ heading_id: null, marks: [] });
+  const [place, setPlace] = useState<Place>({
+    ...{ heading_id: null, marks: [], in_title: false },
+  });
   const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set([id]));
   const [stuck, setStuck] = useState<Stuck | null>(null);
   const isWide = useMedia("(width >= 48rem)");
@@ -459,6 +462,7 @@ function WritePiece({ id }: { id: number }) {
       toText();
     },
   };
+  takeFor(user_key);
   useMarkKeys({ editor, editable, view, setView, leaveFocus, stop });
   // Focus takes the button away that was pressed with a key, and so does leaving it.
   const wasFocus = useRef(isFocus);
@@ -467,9 +471,10 @@ function WritePiece({ id }: { id: number }) {
     wasFocus.current = isFocus;
     if (document.activeElement === null || document.activeElement === document.body) toText();
   });
-  const spokenOf = atCursor.map(({ id }) => id).join(" ");
+  const heard = place.in_title ? [...ofSection, ...atCursor] : atCursor;
+  const heardOf = heard.map(({ id }) => id).join(" ");
   // Said when the cursor comes to them, and not at each letter of a note.
-  const said = useMemo(() => spoken(atCursor), [spokenOf]);
+  const said = useMemo(() => spoken(heard), [heardOf]);
 
   // --- the screen
 
@@ -486,7 +491,7 @@ function WritePiece({ id }: { id: number }) {
   );
   const panel =
     atCursor.length > 0 ? (
-      <MarkPanel marks={atCursor} {...markActions} />
+      <MarkPanel marks={atCursor} title={about.title} {...markActions} />
     ) : (
       piece !== null && (
         <SidePanel
@@ -702,7 +707,7 @@ function WritePiece({ id }: { id: number }) {
           </div>
         )}
         <p className="sr-only" role="status">
-          {isFocus && atCursor.length === 0 ? "Focus. Press Escape to leave it." : said}
+          {isFocus && heard.length === 0 ? "Focus. Press Escape to leave it." : said}
         </p>
         <SaidAloud state={saving} />
         <Trouble {...{ id, here, error, clearError }} />

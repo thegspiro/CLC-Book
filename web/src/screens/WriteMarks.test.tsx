@@ -27,6 +27,7 @@ afterEach(() => {
 
 const mark = (type: string, id: string, note = "") => ({ type, attrs: { id, note } });
 const withMark = (text: string, ...marks: object[]) => ({ type: "text", text, marks });
+const never = () => new Promise<never>(() => undefined);
 const p = (text: string) => line(words(text));
 const hall: PieceText = {
   ...{ id: 11, kind: "chapter", place: "body", number: 1, title: "A rented hall" },
@@ -58,6 +59,26 @@ const building: PieceText = {
   ),
 };
 
+const place = (kind: string, id: string, note: string, excerpt: string) => ({
+  ...{ id, kind, note, excerpt, on: "words", heading_id: "theroof00000" },
+});
+const buildingMarks = {
+  id: 13,
+  revision: 1,
+  marks: [
+    place("comeBack", "back22222222", "Look up the cost", "It leaked."),
+    place("reEdit", "edit22222222", "", " Twice."),
+  ],
+};
+/** What the server says of the others. Of the open piece it is older than the page. */
+const allMarks = {
+  pieces: [
+    ...[1, 12, 30].map((id) => ({ id, revision: 1, marks: [] })),
+    { id: 11, revision: 4, marks: [place("like", "old111111111", "", "old")] },
+    buildingMarks,
+  ],
+};
+
 /** The sample, where that chapter has a place to come back to. */
 function book(): OutlineData {
   const outline = sample();
@@ -70,17 +91,13 @@ function book(): OutlineData {
 function open(more: Record<string, object | null | (() => object)> = {}) {
   history.replaceState(null, "", "/write/11");
   let revision = hall.revision;
-  const empty = { ...hall, revision: 1, text: block("doc", p("Nothing here.")) };
   const server = fakeServer({
     "GET /me": me,
     "GET /outline": book(),
     "POST /pieces/11/editing": { token: "t", piece: hall },
     "POST /pieces/11/editing/leave": null,
     "PUT /pieces/11/text": () => ({ revision: ++revision, words: 1, saved_at: hall.updated_at }),
-    "GET /pieces/1": empty,
-    "GET /pieces/12": empty,
-    "GET /pieces/13": building,
-    "GET /pieces/30": empty,
+    "GET /outline/marks": allMarks,
     "POST /pieces/13/editing": { token: "u", piece: building },
     "POST /pieces/13/editing/leave": null,
     ...more,
@@ -264,6 +281,66 @@ test("in Writing the keys for marks that cannot be seen there do nothing", async
   expect(await stored()).not.toBe(before);
 });
 
+test("the section of a stop is named, and a marked section is said at its title", async () => {
+  open();
+  await goTo("In spring");
+  fireEvent.click(chapters().getByRole("link", { name: /Finding a home.*In spring/ }));
+  await settle(200);
+  expect(details().getByRole("heading", { name: "Come back here" })).toBeTruthy();
+  expect(details().getByRole("heading", { name: "Finding a home" })).toBeTruthy();
+  await goTo("The first gathering");
+  fireEvent.click(details().getByRole("button", { name: "Come back" }));
+  const field = details().getByRole("textbox", { name: "Come back: what is left to do" });
+  fireEvent.change(field, { target: { value: "Ask her" } });
+  await goTo("They met");
+  expect(screen.queryByText(/^Come back: the whole section/)).toBeNull();
+  await goTo("The first gathering");
+  expect(screen.getByText("Come back: the whole section. Ask her")).toBeTruthy();
+});
+
+test("a chapter that was left is not asked for twice", async () => {
+  const server = open();
+  await goTo("Before");
+  await settle(200);
+  const { view: page } = await editor();
+  act(() => {
+    page.dispatch(page.state.tr.insertText("x"));
+  });
+  const list = within(chapters().getByRole("region", { name: "Come back to" }));
+  server.routes["GET /outline/marks"] = {
+    pieces: allMarks.pieces.map((one) => (one.id === 11 ? { ...one, revision: 5 } : one)),
+  };
+  const now = book();
+  const [, part] = now.body;
+  if (part?.kind === "part" && part.chapters[0]) part.chapters[0].revision = 1;
+  fireEvent.click(list.getByRole("link", { name: /The roof/ }));
+  await settle(3000);
+  await waitFor(() => {
+    expect(location.pathname).toBe("/write/13");
+  });
+  await settle(3000);
+  expect(server.count("PUT /pieces/11/text")).toBe(1);
+  expect(server.count("GET /outline/marks")).toBeLessThanOrEqual(2);
+});
+
+test("a link that still waits does not leave from under a new note", async () => {
+  const server = open({ "PUT /pieces/11/text": never });
+  await goTo("Before anything");
+  const { view: page } = await editor();
+  act(() => {
+    page.dispatch(page.state.tr.insertText("x"));
+  });
+  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  await settle(500);
+  fireEvent.click(button("Stop here"));
+  await settle(5000);
+  expect(server.count("PUT /pieces/11/text")).toBe(1);
+  expect(location.pathname).toBe("/write/11");
+  expect(document.activeElement).toBe(
+    details().getByRole("textbox", { name: "What is left to do" }),
+  );
+});
+
 test("a whole section is marked from its panel", async () => {
   open();
   await goTo("In spring");
@@ -296,8 +373,9 @@ test("what to come back to is listed across the book, and leads there", async ()
       "The roofLook up the costIn 3. The new building",
     ]);
   });
-  // Only the pieces that have such a place are asked for.
-  expect(server.calls.filter((call) => /^GET .pieces/.test(call))).toEqual(["GET /pieces/13"]);
+  // No other text is read for it.
+  expect(server.calls.filter((call) => /^GET .pieces/.test(call))).toEqual([]);
+  expect(server.count("GET /outline/marks")).toBe(1);
   fireEvent.click(list.getByRole("link", { name: /Finding a home/ }));
   await settle(200);
   expect(details().getByRole("heading", { name: "Come back here" })).toBeTruthy();
@@ -333,12 +411,12 @@ test("in Editing each kind is counted across the book, and opens into its places
 });
 
 test("marks that cannot be read are said, and asked for again", async () => {
-  const server = open({ "GET /pieces/13": { error: "unavailable", status: 503 } });
+  const server = open({ "GET /outline/marks": { error: "unavailable", status: 503 } });
   await text();
   await settle(200);
   const list = within(chapters().getByRole("region", { name: "Come back to" }));
   expect(list.getByText(/could not be read/)).toBeTruthy();
-  server.routes["GET /pieces/13"] = building;
+  server.routes["GET /outline/marks"] = allMarks;
   fireEvent.click(list.getByRole("button", { name: "Try again" }));
   await settle(200);
   expect(list.getByRole("link", { name: /Look up the cost/ })).toBeTruthy();

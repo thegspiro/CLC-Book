@@ -1987,8 +1987,18 @@ kbd {
   font-weight: 600;
 }
 
-:is(.view-writing, .view-focus) :is(.mark-label:not(.mark-label-comeBack), .mark-name) {
+:is(.view-writing, .view-focus) .mark-label:not(.mark-label-comeBack) {
   display: none;
+}
+
+/* Only the flag is seen, and its name is heard. */
+:is(.view-writing, .view-focus) .mark-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .view-writing .mark-label {
@@ -2116,68 +2126,70 @@ kbd {
   background: none !important;
 }
 
-/* In Editing there is room for the names, beside the page or else above the paragraph. */
-.view-editing .paper {
-  container-type: inline-size;
-  max-width: calc(32em + 12rem);
-}
-
-.view-editing .mark-label {
-  min-height: 1.75rem;
-  cursor: pointer;
-}
-
-.view-editing .mark-labels {
-  position: static;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1rem;
-}
-
-.view-editing .mark-label.mark-now {
-  background: var(--sel);
-}
-
-.view-editing .text > .mark-labels-heading:not(:first-child) + * {
-  margin-top: 0;
-}
-
-@container (width >= 40rem) {
-  .view-editing :is(.page-title, .text-host) {
-    margin-left: 9rem;
+@media screen {
+  /* In Editing there is room for the names, beside the page or else above the paragraph. */
+  .view-editing .paper {
+    container-type: inline-size;
+    max-width: calc(32em + 12rem);
   }
 
-  /* The names too. */
-  .view-editing .text > .mark-labels-heading:not(:first-child) {
-    margin-top: 1em;
-  }
-
-  .view-editing .text > .mark-labels-heading:not(:first-child) + * {
-    margin-top: 1.5em;
-  }
-
-  .view-editing .marked-now {
-    border-radius: 0.25rem;
-    box-shadow:
-      0 0 0 0.25rem var(--sel),
-      -7.75rem 0 0 0.25rem var(--sel);
+  .view-editing .mark-label {
+    min-height: 1.75rem;
+    cursor: pointer;
   }
 
   .view-editing .mark-labels {
-    z-index: 1;
-    position: absolute;
-    left: -9rem;
-    display: block;
-    width: 7.75rem;
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
   }
 
-  /* Room for as many names as it has. */
-  .view-editing .has-labels-2 {
-    min-height: calc(3.3 * var(--text-size));
+  .view-editing .mark-label.mark-now {
+    background: var(--sel);
   }
 
-  .view-editing .has-labels-3 {
-    min-height: calc(4.95 * var(--text-size));
+  .view-editing .text > .mark-labels-heading:not(:first-child) + * {
+    margin-top: 0;
+  }
+
+  @container (width >= 40rem) {
+    .view-editing :is(.page-title, .text-host) {
+      margin-left: 9rem;
+    }
+
+    /* The names too. */
+    .view-editing .text > .mark-labels-heading:not(:first-child) {
+      margin-top: 1em;
+    }
+
+    .view-editing .text > .mark-labels-heading:not(:first-child) + * {
+      margin-top: 1.5em;
+    }
+
+    .view-editing .marked-now {
+      border-radius: 0.25rem;
+      box-shadow:
+        0 0 0 0.25rem var(--sel),
+        -7.75rem 0 0 0.25rem var(--sel);
+    }
+
+    .view-editing .mark-labels {
+      z-index: 1;
+      position: absolute;
+      left: -9rem;
+      display: block;
+      width: 7.75rem;
+    }
+
+    /* Room for as many names as it has. */
+    .view-editing .has-labels-2 {
+      min-height: calc(3.3 * var(--text-size));
+    }
+
+    .view-editing .has-labels-3 {
+      min-height: calc(4.95 * var(--text-size));
+    }
   }
 }
 

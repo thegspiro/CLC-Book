@@ -28,7 +28,12 @@ export const titleOf = ({ kind, on }: MarkPlace) =>
 
 /** What a screen reader hears when the cursor comes to them. */
 export const spoken = (marks: MarkPlace[]) =>
-  marks.map((mark) => `${titleOf(mark)}. ${mark.note}`.trim()).join(" ");
+  marks
+    .map((mark) => {
+      const all = mark.on === "section" ? ": the whole section" : "";
+      return `${titleOf(mark)}${all}. ${mark.note}`.trim();
+    })
+    .join(" ");
 
 interface Actions {
   editable: boolean;
@@ -81,9 +86,19 @@ function MarkNote({
 const PRIVATE = "Reviewers and guests do not see this, and it never prints.";
 
 /** What the panel says when the cursor is at marks. Each has its own note. */
-export function MarkPanel({ marks, ...actions }: Actions & { marks: MarkPlace[] }) {
+export function MarkPanel(
+  props: Actions & {
+    marks: MarkPlace[];
+    /** Of the section they are in, or the piece. */
+    title: string;
+  },
+) {
+  const { marks, title, ...actions } = props;
   return (
     <div className="about">
+      <h3 className="about-title" dir="auto">
+        {title}
+      </h3>
       {marks.map((mark) => (
         <section key={mark.id} className="about-mark">
           {marks.length > 1 && (

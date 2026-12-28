@@ -7,11 +7,11 @@ import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import type { Mark, Node } from "@tiptap/pm/model";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
-import { inVisit } from "./commands";
 import { newId } from "./ids";
 import { isKind, type PrivateKind } from "./kinds";
 import { MARK_NOTE_LENGTH, noteOf } from "./notes";
 import { positionOf } from "./reading";
+import { inVisit } from "./visits";
 
 /** What a mark stands on: words, a place with no words selected, or a whole section. */
 type On = "words" | "place" | "section";
@@ -241,23 +241,30 @@ const send = (editor: Editor, tr: Transaction) => {
 
 /**
  * Puts the mark on these words. Any of the same kind that they touch become one with it, with all
- * their notes. One whose note has no room left there stays by itself.
+ * their notes. One whose note has no room left there stays by itself. `own` is a mark that was on
+ * something else until now.
  */
-function markWords(editor: Editor, kind: PrivateKind, from: number, to: number): boolean {
-  const { doc, tr, schema } = editor.state;
-  const type = schema.marks[kind];
-  if (type === undefined) return false;
+function markWords(
+  tr: Transaction,
+  kind: PrivateKind,
+  from: number,
+  to: number,
+  own?: SectionMark,
+): void {
+  const { doc } = tr;
+  const type = doc.type.schema.marks[kind];
+  if (type === undefined) return;
   const there = new Map<string, Mark>();
   doc.nodesBetween(from, to, (node) => {
     const mark = of(node, kind);
     if (mark !== undefined) there.set(mark.attrs.id as string, mark);
   });
-  let note = "";
-  const joined: string[] = [];
+  let note = own?.note ?? "";
+  const joined = own === undefined ? [] : [own.id];
   const apart: { from: number; to: number; mark: Mark }[] = [];
   for (const [id, mark] of there) {
-    const own = mark.attrs.note as string;
-    const both = [note, own].filter((one) => one !== "").join("\n");
+    const its = mark.attrs.note as string;
+    const both = [note, its].filter((one) => one !== "").join("\n");
     if (both.length <= MARK_NOTE_LENGTH) {
       note = both;
       joined.push(id);
@@ -270,7 +277,19 @@ function markWords(editor: Editor, kind: PrivateKind, from: number, to: number):
     for (const { pos, node } of spotsOf(doc, id)) tr.addMark(pos, pos + node.nodeSize, made);
   tr.addMark(from, to, made);
   for (const one of apart) tr.addMark(one.from, one.to, one.mark);
-  return send(editor, tr);
+}
+
+/** The marks of a section that is only a paragraph now, here. They go on its words. */
+export function keepMarks(tr: Transaction, section: Node, pos: number): void {
+  const from = pos + 1;
+  const { stop } = section.type.schema.nodes;
+  const hasWords = plain(section.children).trim() !== "";
+  for (const mark of sectionMarks(section)) {
+    if (hasWords) markWords(tr, mark.kind, from, from + section.content.size, mark);
+    // Without words there is only a place to come back to.
+    else if (mark.kind === "comeBack" && stop !== undefined)
+      tr.insert(from, stop.create({ id: mark.id, note: mark.note }));
+  }
 }
 
 /** Puts a mark on a whole section or topic, or takes it off. */
@@ -299,7 +318,9 @@ export function toggleMark(editor: Editor, kind: PrivateKind): boolean {
   }
   if (target.on === "section") return markSection(editor, target.heading.attrs.id as string, kind);
   if (target.on === "place") return stopHere(editor) !== null;
-  return markWords(editor, kind, target.from, target.to);
+  const { tr } = state;
+  markWords(tr, kind, target.from, target.to);
+  return send(editor, tr);
 }
 
 /** Come back at the cursor, with no words selected. Its id, also if there was one already. */

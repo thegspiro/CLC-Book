@@ -1,16 +1,14 @@
 /**
- * The private marks of the whole book. The open text has its own, as they are now. The outline
- * says only how many places to come back to there are, so the texts of the other pieces are read
- * for the rest, each once for as long as nobody writes in it.
+ * The private marks of the whole book. The open text has its own, as they are now. The server is
+ * asked for all others at once, and again when the outline tells of a text that is newer.
  */
 
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { privateKinds, type PrivateKind } from "./kinds";
-import { marksOf, type MarkPlace } from "./marking";
-import { schema } from "./schema";
+import type { MarkPlace } from "./marking";
 import { everyPiece, findHeading, numbered, titled } from "./tree";
-import type { OutlineData, Piece, PieceText } from "./types";
+import type { OutlineData } from "./types";
 
 export interface BookPlace extends MarkPlace {
   piece_id: number;
@@ -21,7 +19,6 @@ export interface BookPlace extends MarkPlace {
 }
 
 interface Read {
-  /** At least as new as this one of the outline. */
   revision: number;
   marks: MarkPlace[];
 }
@@ -36,25 +33,17 @@ export const forgetMarks = () => {
   known = { userKey: "", pieces: new Map() };
 };
 
-/** So that the texts do not all come at once. */
-const AT_ONCE = 3;
-
-async function readAll(pieces: Piece[], into: Map<number, Read>): Promise<boolean> {
-  const queue = [...pieces];
-  let isGood = true;
-  const work = async () => {
-    for (let piece = queue.shift(); piece !== undefined; piece = queue.shift())
-      try {
-        const { text } = await api.get<PieceText>(`/pieces/${piece.id}`);
-        into.set(piece.id, {
-          ...{ revision: piece.revision, marks: marksOf(schema.nodeFromJSON(text)) },
-        });
-      } catch {
-        isGood = false;
-      }
-  };
-  await Promise.all(Array.from({ length: AT_ONCE }, work));
-  return isGood;
+/** What the server says of them. False if it did not answer. */
+async function readAll(into: Map<number, Read>): Promise<boolean> {
+  try {
+    const { pieces } = await api.get<{ pieces: (Read & { id: number })[] }>("/outline/marks");
+    // An older answer may come later.
+    for (const { id, revision, marks } of pieces)
+      if ((into.get(id)?.revision ?? 0) <= revision) into.set(id, { revision, marks });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 interface Asked {
@@ -94,11 +83,7 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
   useEffect(() => {
     if (wanted === "") return;
     let isGone = false;
-    const asked = new Set(wanted.split(" ").map((one) => Number(one.split(":")[0])));
-    void readAll(
-      listed.filter((piece) => asked.has(piece.id)),
-      knownOf(userKey),
-    ).then((isGood) => {
+    void readAll(knownOf(userKey)).then((isGood) => {
       if (isGone) return;
       setFailed(!isGood);
       setRound((now) => now + 1);
@@ -139,7 +124,7 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
     state: isComplete ? ("done" as const) : failed ? ("failed" as const) : ("reading" as const),
     again: () => {
       setFailed(false);
-      void readAll(missing, pieces).then((isGood) => {
+      void readAll(pieces).then((isGood) => {
         setFailed(!isGood);
         setRound((now) => now + 1);
       });

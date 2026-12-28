@@ -75,6 +75,8 @@ export interface Place {
   heading_id: string | null;
   /** The private marks there, by their ids. Those of a whole section are not among them. */
   marks: string[];
+  /** Whether it is in the title of that section. */
+  in_title: boolean;
 }
 
 export function placeAt(doc: Node, selection: Selection): Place {
@@ -93,7 +95,8 @@ export function placeAt(doc: Node, selection: Selection): Place {
     const own = node.marks.filter((mark) => "note" in mark.attrs);
     return [...stop, ...own.map((mark) => mark.attrs.id as string)];
   });
-  return { heading_id, marks: [...new Set(marks)] };
+  const in_title = $head.parent.type.name === "heading";
+  return { heading_id, marks: [...new Set(marks)], in_title };
 }
 
 /** Where a section or topic begins, or null if it is not there. */

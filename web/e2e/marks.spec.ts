@@ -212,7 +212,13 @@ test("copied words leave their mark behind, and cut ones take it to another chap
     });
   expect(await html()).toContain("came to hear it");
   expect(await html()).not.toContain("data-mark");
+  // A note to have in the clipboard, which it must not be.
+  const field = details(page).getByLabel("Note to yourself");
+  await field.fill("Nobody else reads this");
+  await text(page).focus();
   await page.keyboard.press("ControlOrMeta+x");
+  expect(await html()).toContain('data-id="again2000000"');
+  expect(await html()).not.toContain("Nobody else");
   await saved(page);
   expect(await stored(page)).not.toContain("again2000000");
   await chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
@@ -222,6 +228,117 @@ test("copied words leave their mark behind, and cut ones take it to another chap
   await saved(page);
   expect(await stored(page, 4)).toContain("again2000000");
   await expect(details(page).getByRole("heading", { name: "Re-edit" })).toBeVisible();
+  await expect(field).toHaveValue("Nobody else reads this");
+  // Pasted once more, in a third chapter and after the page was loaded again, it is a copy.
+  await openPiece(page, "/write/3");
+  await text(page).click();
+  await page.keyboard.press("ControlOrMeta+v");
+  await saved(page);
+  expect((await stored(page)).match(/came to hear it/g)).toHaveLength(1);
+  expect(await stored(page)).not.toContain("again2000000");
+});
+
+test("marked words written anew, letter by letter, stay marked", async ({ page }) => {
+  await openPiece(page);
+  await button(page, "Editing").click();
+  const select = (words: string) =>
+    text(page).evaluate((dom, words) => {
+      const { editor } = dom as Dom;
+      let at = 0;
+      editor.state.doc.descendants((node, pos) => {
+        const index = (node.text ?? "").indexOf(words);
+        if (index !== -1) at = pos + index;
+      });
+      editor
+        .chain()
+        .focus()
+        .setTextSelection({ from: at, to: at + words.length })
+        .run();
+    }, words);
+  const mark = text(page).locator('[data-id="again2000000"]');
+  await select("came to hear it");
+  await page.keyboard.type("stopped by for tea");
+  await expect(mark).toHaveText("stopped by for tea");
+  await select("tea");
+  await page.keyboard.type("x");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("bread and jam");
+  await expect(mark).toHaveText("stopped by for bread and jam");
+  await expect(details(page).getByRole("heading", { name: "Re-edit" })).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.type(" again");
+  await expect(mark).toHaveText("stopped by for bread and jam");
+  await saved(page);
+  expect(await stored(page)).toContain("bread and jam");
+});
+
+test("the first Backspace where the writing stopped does not take the stop away", async ({
+  page,
+}) => {
+  await openPiece(page, "/write/4");
+  await chapters(page)
+    .getByRole("link", { name: /second winter/ })
+    .click();
+  await expect(text(page).locator(".stop-box")).toBeVisible();
+  await expect(text(page)).toBeFocused();
+  for (const key of ["Backspace", "Delete", "ControlOrMeta+Backspace"]) {
+    await page.keyboard.press(key);
+    await expect(text(page).locator(".stop-box")).toHaveText(/second winter/);
+  }
+  await page.keyboard.press("Backspace");
+  await saved(page);
+  expect(await stored(page)).toMatch(/second winter\./);
+  expect(await stored(page)).not.toContain("was harder.");
+});
+
+test("on paper nothing is left of the room for the names", async ({ page }) => {
+  await openPiece(page);
+  const boxes = () =>
+    text(page).evaluate((dom) =>
+      [...dom.children]
+        .filter((one) => /^(P|H2|H3)$/.test(one.tagName))
+        .map((one) => {
+          const style = getComputedStyle(one);
+          const { x, y, height, width } = one.getBoundingClientRect();
+          const left = x + parseFloat(style.paddingLeft);
+          return [left, y - dom.getBoundingClientRect().y, height, width - (left - x)].map(
+            Math.round,
+          );
+        }),
+    );
+  await page.emulateMedia({ media: "print" });
+  const plain = await boxes();
+  await page.emulateMedia({ media: "screen" });
+  await button(page, "Editing").click();
+  await page.emulateMedia({ media: "print" });
+  expect(await boxes()).toEqual(plain);
+});
+
+test("the server reads the marks of a text as the page does", async ({ page }) => {
+  await openPiece(page);
+  const answer = await page.request.get("/api/outline/marks");
+  const { pieces } = (await answer.json()) as { pieces: { id: number; marks: object[] }[] };
+  // The list in the page says of the open piece what it reads there, and of it from elsewhere
+  // what the server says.
+  const said = async () => {
+    const list = chapters(page).getByRole("region", { name: "Your marks" });
+    const all: string[][] = [];
+    for (const name of [/^Re-edit/, /^Come back to/, /^I like this/]) {
+      const kind = list.getByRole("button", { name });
+      if ((await kind.getAttribute("aria-expanded")) !== "true") await kind.click();
+      all.push(await list.locator(".place-marked b, .place-words:nth-child(2)").allTextContents());
+      await kind.click();
+    }
+    return all.map((one) => one.map((words) => words.trim()));
+  };
+  await button(page, "Editing").click();
+  await expect(chapters(page).locator('[aria-busy="true"]')).toHaveCount(0);
+  const here = await said();
+  await openPiece(page, "/write/4");
+  await expect(chapters(page).locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect.poll(said).toEqual(here);
+  expect(pieces.find(({ id }) => id === 3)?.marks.length).toBeGreaterThan(5);
 });
 
 test("marked words dragged to another place stay marked", async ({ page }) => {
@@ -246,9 +363,27 @@ test("a mark cannot be seen where it is not for the view, and never on paper", a
   const reEdit = words_(page, "came to hear it");
   const line_ = () => reEdit.evaluate((one) => getComputedStyle(one).textDecorationLine);
   expect(await line_()).toBe("none");
-  await expect(text(page).locator(".mark-name:visible")).toHaveCount(0);
+  const seen = () =>
+    text(page)
+      .locator(".mark-name")
+      .evaluateAll((all) => all.filter((one) => one.getBoundingClientRect().width > 1).length);
+  /** The words in the browser's own accessibility tree, which is what a screen reader gets. */
+  const tree = await page.context().newCDPSession(page);
+  const heard = async () => {
+    const { nodes } = await tree.send("Accessibility.getFullAXTree");
+    return nodes
+      .filter(({ ignored, role }) => !ignored && role?.value === "StaticText")
+      .map(({ name }) => String(name?.value))
+      .join("|");
+  };
+  expect(await seen()).toBe(0);
   await expect(text(page).locator(".mark-label:visible")).toHaveCount(3);
+  // Nobody sees the names here, but whoever hears the page is told of them.
+  expect(await heard()).toMatch(/Come back\|: the whole section/);
+  expect(await heard()).toMatch(/Come back\|: “four houses”/);
+  expect(await heard()).not.toMatch(/(Re-edit|I like this)\|[:,]/);
   await button(page, "Editing").click();
+  expect(await heard()).toMatch(/Re-edit\|, 2 places/);
   expect(await line_()).toBe("underline");
   // By its name too, for whoever hears the page.
   await expect(text(page).getByText("Re-edit", { exact: true }).first()).toBeVisible();
@@ -259,7 +394,9 @@ test("a mark cannot be seen where it is not for the view, and never on paper", a
   ).toHaveCount(0);
   await page.emulateMedia({ media: "screen" });
   await button(page, "Focus").click();
-  await expect(text(page).locator(".mark-name:visible")).toHaveCount(0);
+  expect(await seen()).toBe(0);
+  expect(await heard()).toMatch(/Come back\|: the whole section/);
+  expect(await heard()).not.toMatch(/(Re-edit|I like this)\|[:,]/);
   await expect(text(page).locator(".mark-label:visible")).toHaveCount(3);
   await expect(text(page).locator(".stop-box:visible")).toHaveCount(1);
 });

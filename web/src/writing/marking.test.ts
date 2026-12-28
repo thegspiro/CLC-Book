@@ -5,6 +5,7 @@ import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
 import { afterEach, expect, test } from "vitest";
 import { toClipboard } from "../testing";
+import { toBody, toggleHeading, toggleList } from "./commands";
 import { makeEditor } from "./makeEditor";
 import {
   canMark,
@@ -32,6 +33,7 @@ const start = (...content: object[]) => {
 };
 afterEach(() => {
   editor.destroy();
+  localStorage.clear();
 });
 
 function at(text: string, after = false): number {
@@ -54,6 +56,11 @@ const type = (text: string) => {
   for (const letter of text) editor.view.dispatch(editor.state.tr.insertText(letter));
 };
 const press = (key: string) => editor.commands.keyboardShortcut(key);
+/** As a real key, which also moves the cursor. */
+const key = (name: string, more: KeyboardEventInit = {}) =>
+  editor.view.someProp("handleKeyDown", (handle) =>
+    handle(editor.view, new KeyboardEvent("keydown", { key: name, ...more })),
+  );
 /** The marked words, joined over its places, for each kind. */
 function marked(kind: PrivateKind): string[] {
   const found = new Map<string, string>();
@@ -259,6 +266,102 @@ test("typing after marked words is not marked, and in a marked paragraph it is",
   expect(editor.getHTML()).toMatch(/<\/span>s<\/strong> two/);
 });
 
+test("marked words that are written anew stay marked until the cursor goes elsewhere", () => {
+  start(p("one clumsy sentence two"));
+  over("clumsy sentence");
+  toggleMark(editor, "reEdit");
+  const id = marksOf(editor.state.doc)[0]?.id ?? "";
+  type("better one");
+  expect(marked("reEdit")).toEqual(["better one"]);
+  // The first letters, taken back, and what is written in the panel meanwhile.
+  over("better one");
+  type("ro");
+  setNote(editor, id, "Kinder");
+  press("Backspace");
+  editor.view.dispatch(editor.state.tr.delete(at("r"), at("r", true) + 1));
+  type("line");
+  expect(marksOf(editor.state.doc)).toMatchObject([{ id, note: "Kinder", excerpt: "line" }]);
+  // Only its last word.
+  over("line");
+  type("a long line");
+  over("long line");
+  type("short one");
+  expect(marked("reEdit")).toEqual(["a short one"]);
+  select(at("two"));
+  select(at("short one", true));
+  type("!");
+  expect(marked("reEdit")).toEqual(["a short one"]);
+  over("short one");
+  type("end");
+  press("Enter");
+  type("next");
+  expect(marked("reEdit")).toEqual(["a end"]);
+});
+
+test("a mark that is taken off while its words are written anew stays off", () => {
+  start(p("one two three"));
+  over("two");
+  toggleMark(editor, "like");
+  type("2");
+  removeMark(editor, marksOf(editor.state.doc)[0]?.id ?? "");
+  type("nd");
+  expect(marked("like")).toEqual([]);
+  expect(editor.state.doc.textContent).toBe("one 2nd three");
+});
+
+test("Backspace after a stop, and Delete before one, go past it first", () => {
+  start(p("one two"));
+  select(at("two"));
+  const id = stopHere(editor) ?? "";
+  setNote(editor, id, "Go on");
+  key("Backspace");
+  expect(stops()).toMatchObject([{ id, note: "Go on" }]);
+  expect(editor.state.selection.head).toBe(at("one", true) + 1);
+  key("Delete");
+  expect(stops()).toHaveLength(1);
+  expect(editor.state.selection.head).toBe(at("two"));
+  key("Backspace", { ctrlKey: true });
+  expect(stops()).toHaveLength(1);
+});
+
+test("a marked section that becomes text keeps its marks, on its words", () => {
+  start(heading(1, "Alpha", "alpha"), p("one"), heading(1, "Beta", "beta"), {
+    ...heading(1, "x", "empty"),
+    content: [],
+  });
+  over("lph");
+  toggleMark(editor, "reEdit");
+  setNote(editor, marksOf(editor.state.doc)[0]?.id ?? "", "the word");
+  markSection(editor, "alpha0000000", "reEdit");
+  markSection(editor, "alpha0000000", "comeBack");
+  const [reEdit, comeBack] = marksOf(editor.state.doc);
+  setNote(editor, reEdit?.id ?? "", "all of it");
+  setNote(editor, comeBack?.id ?? "", "Ask");
+  const before = editor.getJSON();
+  select(2);
+  toBody(editor);
+  editor.state.doc.check();
+  expect(marksOf(editor.state.doc)).toMatchObject([
+    { id: comeBack?.id, kind: "comeBack", on: "words", note: "Ask", excerpt: "Alpha" },
+    { id: reEdit?.id, kind: "reEdit", on: "words", note: "all of it\nthe word", excerpt: "Alpha" },
+  ]);
+  editor.commands.undo();
+  expect(editor.getJSON()).toEqual(before);
+  toggleHeading(editor, 1);
+  toggleHeading(editor, 1);
+  expect(marksOf(editor.state.doc).map(({ note }) => note)).toEqual(["Ask", "all of it\nthe word"]);
+  markSection(editor, "beta00000000", "like");
+  select(at("Beta"));
+  toggleList(editor, "bulletList");
+  expect(marked("like")).toEqual(["Beta"]);
+  // With no words there is still a place to come back to.
+  markSection(editor, "empty0000000", "comeBack");
+  select(editor.state.doc.content.size - 1);
+  toBody(editor);
+  editor.state.doc.check();
+  expect(stops()).toHaveLength(1);
+});
+
 test("a marked paragraph that is divided stays one mark", () => {
   start(p("one two"));
   select(at("two"));
@@ -291,13 +394,13 @@ const full = () => {
 test("a copy has no marks, but the section keeps its note", () => {
   full();
   const html = taken("copy");
-  expect(html).not.toMatch(/data-mark|data-stop|secret/);
-  expect(html).toContain("Ask");
+  expect(html).not.toMatch(/data-mark|data-stop|secret|Ask/);
   const before = marksOf(editor.state.doc);
   expect(before).toHaveLength(3);
   select(at("last", true));
   paste(html);
   expect(marksOf(editor.state.doc)).toEqual(before);
+  expect(editor.state.doc.children.filter(({ attrs }) => attrs.note === "Ask")).toHaveLength(2);
 });
 
 test("what is cut and pasted keeps its marks and their notes, once", () => {
@@ -326,6 +429,60 @@ test("marked words cut and pasted within a line, twice", () => {
   paste(html);
   expect(marked("comeBack")).toEqual(["two"]);
   expect(editor.state.doc.textContent).toBe("twoone  threetwo");
+});
+
+test("a part of marked words, cut and pasted in the same chapter, keeps the mark once", () => {
+  start(p("one two three four"), p("last"));
+  select(at("two"), at("three", true));
+  toggleMark(editor, "reEdit");
+  const id = marksOf(editor.state.doc)[0]?.id ?? "";
+  setNote(editor, id, "secret");
+  over("two ");
+  const html = taken("cut");
+  expect(html).not.toContain("secret");
+  // What is written in the note meanwhile is for all of it.
+  setNote(editor, id, "secret 2");
+  select(at("last", true));
+  paste(html);
+  expect(marked("reEdit")).toEqual(["threetwo "]);
+  expect(marksOf(editor.state.doc)).toMatchObject([{ id, note: "secret 2" }]);
+  paste(html);
+  expect(marked("reEdit")).toEqual(["threetwo "]);
+  // A paste that is undone was none, and neither was a cut.
+  editor.commands.undo();
+  editor.commands.undo();
+  paste(html);
+  expect(marked("reEdit")).toEqual(["threetwo "]);
+});
+
+test("a cut that is undone leaves nothing to paste with marks", () => {
+  start(p("one two"), p("last"));
+  over("two");
+  toggleMark(editor, "reEdit");
+  const html = taken("cut");
+  editor.commands.undo();
+  select(at("last", true));
+  paste(html);
+  expect(marked("reEdit")).toEqual(["two"]);
+  expect(editor.state.doc.lastChild?.textContent).toBe("lasttwo");
+});
+
+test("cut here and pasted into two other chapters, only the first gets the mark", () => {
+  start(heading(1, "Alpha", "alpha", { note: "Ask" }), p("one two"));
+  over("two");
+  toggleMark(editor, "reEdit");
+  setNote(editor, marksOf(editor.state.doc)[0]?.id ?? "", "secret");
+  editor.commands.selectAll();
+  const html = taken("cut");
+  expect(html).not.toMatch(/secret|Ask/);
+  for (const times of [1, 0]) {
+    editor.destroy();
+    start(p("other"));
+    select(at("other", true));
+    paste(html);
+    expect(marksOf(editor.state.doc)).toMatchObject(times === 1 ? [{ note: "secret" }] : []);
+    expect(JSON.stringify(editor.getJSON())).toContain("Ask");
+  }
 });
 
 test("a copy after a cut has none again", () => {
