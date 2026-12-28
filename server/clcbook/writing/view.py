@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.models import Piece, PieceKind, PieceStatus, Place
-from clcbook.writing.document import EMPTY, MarkPlace, Section, marks, sections
+from clcbook.writing.document import EMPTY, MarkPlace, On, Section, marks, sections
 from clcbook.writing.outline import (
     TRASH_LIFE,
     Code,
@@ -122,6 +122,32 @@ class OutlineOut(BaseModel):
     put_back_in: Literal[Place.LOOSE] | None = None
 
 
+class MarkOut(BaseModel):
+    """`excerpt` is the marked words, a section's title, or for a place the words beside it.
+    `heading_id` is the section or topic in which it starts."""
+
+    id: str
+    kind: str
+    note: str
+    excerpt: str
+    on: On
+    heading_id: str | None
+
+
+class PieceMarksOut(BaseModel):
+    """The marks in the order of the text of this revision."""
+
+    id: int
+    revision: int
+    marks: list[MarkOut]
+
+
+class MarksOut(BaseModel):
+    """Every chapter and page outside the trash, in the order of the outline."""
+
+    pieces: list[PieceMarksOut]
+
+
 def _come_back(found: list[MarkPlace]) -> int:
     return sum(mark.kind == "comeBack" for mark in found)
 
@@ -227,6 +253,34 @@ def outline_view(
             come_back=sum(entry.come_back for entry in body),
         ),
         put_back_in=put_back_in,
+    )
+
+
+def marks_view(db: Session) -> MarksOut:
+    """The private marks of all texts, so that the browser need not read the texts for them."""
+    pieces = list(db.scalars(select(Piece).where(Piece.place != Place.TRASH)))
+    body = chapters(pieces)
+    before, after = members(pieces, Place.FRONT), members(pieces, Place.BACK)
+    loose, aside = members(pieces, Place.LOOSE), members(pieces, Place.ASIDE)
+    return MarksOut(
+        pieces=[
+            PieceMarksOut(
+                id=piece.id,
+                revision=piece.revision,
+                marks=[
+                    MarkOut(
+                        id=mark.id,
+                        kind=mark.kind,
+                        note=mark.note,
+                        excerpt=mark.excerpt,
+                        on=mark.on,
+                        heading_id=mark.section_id,
+                    )
+                    for mark in marks(piece.text or EMPTY)
+                ],
+            )
+            for piece in [*before, *body, *after, *loose, *aside]
+        ]
     )
 
 

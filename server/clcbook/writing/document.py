@@ -22,11 +22,12 @@ import secrets
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 Doc = dict[str, Any]
 Block = dict[str, Any]
 Node = dict[str, Any]
+On = Literal["words", "place", "section"]
 
 EMPTY: Doc = {"type": "doc", "content": [{"type": "paragraph"}]}
 
@@ -74,6 +75,7 @@ class MarkPlace:
     note: str
     excerpt: str
     section_id: str | None  # the heading, section or topic, under which it starts
+    on: On  # where it starts: on words, on none of them (a stop), or on a whole section
 
 
 @dataclass
@@ -330,6 +332,7 @@ class _Found:
     kind: str
     note: str
     section_id: str | None
+    on: On
     words: str = ""  # the marked words, up to the length of an excerpt
     around: str = ""  # for a place with no words: a title, or the words beside it
     end: tuple[int, int] = (-1, -1)  # block and node where the marked words last stood
@@ -351,8 +354,8 @@ def marks(doc: Doc) -> list[MarkPlace]:
     found: dict[str, _Found] = {}
     section_id: str | None = None
 
-    def place(kind: str, attrs: Node) -> _Found:
-        return found.setdefault(attrs["id"], _Found(kind, attrs["note"], section_id))
+    def place(kind: str, attrs: Node, on: On) -> _Found:
+        return found.setdefault(attrs["id"], _Found(kind, attrs["note"], section_id, on))
 
     number = 0
     for block in doc["content"]:
@@ -363,18 +366,18 @@ def marks(doc: Doc) -> list[MarkPlace]:
                 section_id = textblock["attrs"]["id"]
                 title = plain_text(inline, " ")
                 for entry in textblock["attrs"]["marks"]:
-                    place(entry["kind"], entry).around = title[:EXCERPT_LENGTH]
+                    place(entry["kind"], entry, "section").around = title[:EXCERPT_LENGTH]
             # Kept as the paragraph is read, so that many stops do not mean reading it many times.
             opening = plain_text(inline, " ")[:EXCERPT_LENGTH]
             before = ""
             for position, node in enumerate(inline):
                 if node["type"] == "stop":
-                    stopped = place(_STOP_KIND, node["attrs"])
+                    stopped = place(_STOP_KIND, node["attrs"], "place")
                     stopped.around = stopped.around or (before if before.strip() else opening)
                 for mark in node.get("marks", []):
                     if mark["type"] not in PRIVATE_KINDS:
                         continue
-                    found_here = place(mark["type"], mark["attrs"])
+                    found_here = place(mark["type"], mark["attrs"], "words")
                     if node["type"] == "text":
                         found_here.add(node["text"], number, position)
                         continue
@@ -386,8 +389,8 @@ def marks(doc: Doc) -> list[MarkPlace]:
                         found_here.end = (number, position)
                 before = (before + plain_text([node], " "))[-EXCERPT_LENGTH:]
     return [
-        MarkPlace(mark_id, mark.kind, mark.note, mark.words or mark.around, mark.section_id)
-        for mark_id, mark in found.items()
+        MarkPlace(id_, one.kind, one.note, one.words or one.around, one.section_id, one.on)
+        for id_, one in found.items()
     ]
 
 

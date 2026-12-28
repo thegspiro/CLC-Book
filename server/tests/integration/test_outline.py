@@ -220,6 +220,7 @@ def test_who_may_read(app: FastAPI, db: Session, helper: Writer) -> None:
     one = {"item": item(1)}
     for method, path, body in [
         ("GET", "", None),
+        ("GET", "/marks", None),
         ("POST", "/pieces", {"kind": "chapter", "place": "body", "title": "x"}),
         ("POST", "/sections", {"piece_id": 1, "title": "x", "level": 1}),
         ("PATCH", "/items", one),
@@ -237,6 +238,58 @@ def test_who_may_read(app: FastAPI, db: Session, helper: Writer) -> None:
             .status_code
             == 401
         )
+
+
+def test_the_marks_of_the_book(admin: Writer, helper: Writer, two: tuple[int, int]) -> None:
+    one, other = two
+    part = admin.add("Part one", kind="part")
+    note = "Ask her"
+    marked = [
+        h(1, F, "Fourth", marks=[section_mark("like", "3" * 12, note)]),
+        p(words_of("tune", private("reEdit", "4" * 12)), stop("5" * 12, "Go on")),
+    ]
+    inside = admin.chapter("Three", *marked, part_id=part)
+    preface = admin.add("Preface", kind="page", place="front")
+    aside = admin.chapter("Aside", p("y", stop("6" * 12)), place="aside")
+    gone = admin.chapter("Gone", p("z", stop("7" * 12)))
+    admin.ask("POST", "/trash", {"item": item(gone)})
+    joined = admin.chapter("Joined", p("w", stop("8" * 12)), place="aside")
+    reshape(admin, item(joined), combine_with_previous=True)
+
+    found = admin.ask("GET", "/marks")
+    assert found == helper.ask("GET", "/marks")
+    # In the order of the book, without what is in the trash or went into another piece.
+    assert [entry["id"] for entry in found["pieces"]] == [preface, one, other, inside, aside]
+    revisions = {piece_id: piece.revision for piece_id, piece in everything(admin.db).items()}
+    assert all(entry["revision"] == revisions[entry["id"]] for entry in found["pieces"])
+    of = {entry["id"]: entry["marks"] for entry in found["pieces"]}
+
+    def mark(number: str, kind: str, on: str, excerpt: str, heading: str | None, note: str) -> Json:
+        return {
+            **{"id": number * 12, "kind": kind, "on": on, "note": note},
+            **{"excerpt": excerpt, "heading_id": heading},
+        }
+
+    assert of[preface] == of[other] == []
+    assert of[one] == [
+        mark("1", "comeBack", "section", "Second", C, ""),
+        mark("2", "comeBack", "place", "c ", C, ""),
+    ]
+    assert of[inside] == [
+        mark("3", "like", "section", "Fourth", F, note),
+        mark("4", "reEdit", "words", "tune", F, ""),
+        mark("5", "comeBack", "place", "tune", F, "Go on"),
+    ]
+    assert [entry["id"] for entry in of[aside]] == ["6" * 12, "8" * 12]
+
+
+def test_the_marks_are_read_while_the_trash_is_too_old(admin: Writer) -> None:
+    kept, old = admin.chapter("Kept", p("x")), admin.chapter("Old", p("y", stop("1" * 12)))
+    admin.ask("POST", "/trash", {"item": item(old)})
+    expire(admin, old)
+    before = everything(admin.db).keys()
+    assert [entry["id"] for entry in admin.ask("GET", "/marks")["pieces"]] == [kept]
+    assert everything(admin.db).keys() == before  # reading them deletes nothing
 
 
 def test_the_tree(admin: Writer) -> None:
@@ -1293,6 +1346,37 @@ def test_a_whole_book_is_read_fast(admin: Writer) -> None:
     start = time.perf_counter()
     admin.move(first["id"], first["sections"][0]["id"], piece_id=second["id"])
     print(f"a move between two of them: {(time.perf_counter() - start) * 1000:.0f} ms")
+
+
+def test_the_marks_of_a_whole_book_are_read_fast(admin: Writer) -> None:
+    rng = random.Random(3)
+    now = datetime.now(UTC)
+    for number in range(25):
+        written_text = long_text(rng, 12, 8000)
+        admin.db.add(
+            Piece(
+                kind=PieceKind.CHAPTER,
+                place=Place.BODY,
+                position=number,
+                title=str(number),
+                text=written_text,
+                words=count_words(written_text),
+                updated_at=now,
+            )
+        )
+    admin.db.commit()
+    for path in ("/marks", ""):
+        taken = []
+        for _ in range(7):
+            start = time.perf_counter()
+            found = admin.ask("GET", path)
+            taken.append(time.perf_counter() - start)
+        size = len(json.dumps(found)) // 1024
+        middle, best = sorted(taken)[3] * 1000, min(taken) * 1000
+        print(f"GET /outline{path}, 25 x 8,000 words: {middle:.0f} ms, best {best:.0f}, {size} KB")
+        assert min(taken) < 0.5
+        if path:
+            assert sum(len(entry["marks"]) for entry in found["pieces"]) == 25 * 12 * 4
 
 
 def test_a_very_long_chapter(admin: Writer) -> None:

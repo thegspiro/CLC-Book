@@ -350,7 +350,9 @@ def test_one_mark_over_several_paragraphs_is_one_place() -> None:
             p(text("gap", mark), " and ", text("after", mark)),
         )
     )
-    assert marks(made) == [MarkPlace(M, "reEdit", "again", "first bold second gap after", A)]
+    assert marks(made) == [
+        MarkPlace(M, "reEdit", "again", "first bold second gap after", A, "words")
+    ]
 
 
 def test_mark_places() -> None:
@@ -363,7 +365,7 @@ def test_mark_places() -> None:
         )
     )
     first, second, third, fourth = marks(made)
-    assert first == MarkPlace("1" * 12, "comeBack", "date", "Before the stop ", None)
+    assert first == MarkPlace("1" * 12, "comeBack", "date", "Before the stop ", None, "place")
     assert second.excerpt == "only after"
     assert (third.kind, third.note, third.section_id) == ("like", "keep", A)
     assert third.excerpt == ("A very long title " * 10)[:80]
@@ -555,10 +557,10 @@ def test_a_mark_on_only_a_break_or_a_stop_is_a_place() -> None:
         )
     )
     assert marks(made) == [
-        MarkPlace("1" * 12, "like", "", "one", A),
-        MarkPlace("s" * 12, "comeBack", "date", "three ", A),
-        MarkPlace("2" * 12, "reEdit", "", "three ", A),
-        MarkPlace("3" * 12, "like", "", "  four", A),
+        MarkPlace("1" * 12, "like", "", "one", A, "words"),
+        MarkPlace("s" * 12, "comeBack", "date", "three ", A, "place"),
+        MarkPlace("2" * 12, "reEdit", "", "three ", A, "words"),
+        MarkPlace("3" * 12, "like", "", "  four", A, "words"),
     ]
 
 
@@ -576,7 +578,7 @@ def test_excerpt_across_a_marked_break_or_stop() -> None:
             )
         )
     )
-    assert marks(made)[0] == MarkPlace(M, "like", "", "something new", None)
+    assert marks(made)[0] == MarkPlace(M, "like", "", "something new", None, "words")
 
 
 def test_without_private_keeps_only_the_looks_of_a_break() -> None:

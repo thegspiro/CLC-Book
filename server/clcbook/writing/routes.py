@@ -19,7 +19,7 @@ from clcbook.writing import texts
 from clcbook.writing.document import HEADING_NOTE_LENGTH, DocumentError
 from clcbook.writing.headings import TITLE_LENGTH
 from clcbook.writing.outline import Item, Outline
-from clcbook.writing.view import OutlineOut, outline_view, read
+from clcbook.writing.view import MarksOut, OutlineOut, marks_view, outline_view, read
 
 router = APIRouter(prefix="/api/outline")
 texts_router = APIRouter(prefix="/api")
@@ -149,6 +149,12 @@ def get_outline(request: Request, db: DbSession, user: Writer) -> OutlineOut:
     if pieces is None:  # opening the outline to change it empties the trash of what is too old
         return _changed(request, db, user, lambda outline: None)
     return outline_view(db, pieces, user.id, user.role == Role.ADMIN)
+
+
+@router.get("/marks")
+def get_marks(db: DbSession, user: Writer) -> MarksOut:
+    """The one answer here that is not the outline. Reviewers and guests never see a mark."""
+    return marks_view(db)
 
 
 @router.post("/pieces")
