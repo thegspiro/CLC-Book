@@ -207,10 +207,14 @@ export function Outline() {
   };
 
   /** The server joins the saved notes of these two. This does the same with what is not saved. */
-  const joinNotes = (row: Row, into: Row) => {
+  const joinNotes = (before: OutlineData, row: Row, into: Row) => {
     const [gone, stays] = [noteOf(row.item), noteOf(into.item)];
     if (!notes.has(gone) && !notes.has(stays)) return;
-    const both = [notes.get(stays) ?? into.note, notes.get(gone) ?? row.note];
+    // As they were just before, since one may have been saved after this was asked for.
+    const were = rowsOf(before, shelves);
+    const both = [into, row].map(
+      (one) => notes.get(noteOf(one.item)) ?? (were.find(({ key }) => key === one.key) ?? one).note,
+    );
     notes.set(stays, both.filter(Boolean).join("\n"));
     notes.delete(gone);
     setOpenNotes((open) => new Set([...open, stays].filter((id) => id !== gone)));
@@ -233,7 +237,7 @@ export function Outline() {
     if (soon !== null) goTo(soon, part, held);
     const outcome = await change(made, (outcome) => {
       const key = landed(outcome.before, outcome.after, row.item);
-      if (key === null && into !== null) joinNotes(row, into);
+      if (key === null && into !== null) joinNotes(outcome.before, row, into);
       follow(outcome, noteOf(row.item), key);
     });
     if (outcome === null) {
@@ -346,10 +350,22 @@ export function Outline() {
     // The dialog gives the focus back to the button that opened it, which is in the trash.
     const held: Held = { element: null };
     setWanted({ places: inTrash(piece), orTop: false, held, late: false });
-    void change(changes.deleteForGood(piece.id, piece.title)).then((outcome) => {
+    void change(changes.deleteForGood(piece.id, piece.title), () => {
+      const headings = piece.sections.flatMap((one) => [one, ...one.topics]);
+      for (const id of [`${piece.id}`, ...headings.map((one) => one.id)]) {
+        notes.delete(id);
+        drafts.titles.delete(id);
+      }
+    }).then((outcome) => {
       setSaid(outcome === null ? "" : `${titled(piece.title)} is deleted for good`);
       goLater(held, inTrash(piece));
     });
+  };
+
+  const lookAgain = async () => {
+    const held = holding();
+    // The button goes once it is known, so on to what this was about.
+    if (await reload()) goLater(held, now === null ? [] : [{ key: now, part: "title" }]);
   };
 
   // --- adding
@@ -848,7 +864,7 @@ export function Outline() {
       </p>
       {error === null && news === null && offered.float}
       <Float error={question?.kind === "add" && question.failed ? null : error} news={news}>
-        {uncertain && <Button onClick={() => void reload()}>Look again</Button>}
+        {uncertain && <Button onClick={() => void lookAgain()}>Look again</Button>}
         <Button
           onClick={() => {
             clearError();

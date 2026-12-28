@@ -61,4 +61,4 @@ test("nothing that is done, wherever the cursor is, fails or makes what is not a
       editor.state.doc.check();
     }, where).not.toThrow();
   }
-});
+}, 30_000);

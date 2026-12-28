@@ -31,7 +31,8 @@ interface Shared {
    * before the answer is shown.
    */
   change: (change: Change, onMade?: (outcome: Outcome) => void) => Promise<Outcome | null>;
-  reload: () => Promise<void>;
+  /** Whether it could be read. */
+  reload: () => Promise<boolean>;
   clearError: () => void;
   drafts: Unsaved;
 }
@@ -40,6 +41,13 @@ interface Job {
   change: Change;
   onMade: ((outcome: Outcome) => void) | undefined;
   done: (outcome: Outcome | null) => void;
+}
+
+interface Doubt {
+  job: Job;
+  before: OutlineData;
+  /** What was said about it. */
+  words: string;
 }
 
 interface Failure {
@@ -75,7 +83,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
   const latest = useRef<OutlineData | null>(null);
   const queue = useRef<readonly Job[]>([]);
   // The last change, if nobody could tell whether it was made, and the outline before it.
-  const doubt = useRef<{ change: Change; before: OutlineData } | null>(null);
+  const doubt = useRef<Doubt | null>(null);
   const [uncertain, setUncertain] = useState(false);
   // Everything that is asked goes through here, one after another, so that no answer is older
   // than what is on the screen.
@@ -101,7 +109,17 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
       about: "a change",
     }));
   };
-  const setDoubt = (now: { change: Change; before: OutlineData } | null) => {
+  /** Says this in place of what was not certain, and leaves what else there is to read. */
+  const settle = (doubtful: string, certain: string) => {
+    setFailure((now) => {
+      const said = now?.about === "a change" ? now.words : "";
+      const words = said.includes(doubtful)
+        ? said.replace(doubtful, () => certain)
+        : `${said} ${certain}`;
+      return words.trim() === "" ? null : { words: words.trim(), about: "a change" };
+    });
+  };
+  const setDoubt = (now: Doubt | null) => {
     doubt.current = now;
     setUncertain(now !== null);
   };
@@ -143,21 +161,24 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
     const open = doubt.current;
     if (open !== null) {
       // First of all, what became of the one before. If this is the same again, it may be done.
-      const again = open.change.key === change.key;
+      const again = open.job.change.key === change.key;
       const code = await read();
       if (code !== null) {
-        const words = change.failed(again ? "may not have been" : "was not");
-        drop(queue.current, `${words} ${outlineMessage(code)}`, code);
+        const failed = change.failed(again ? "may not have been" : "was not");
+        const words = `${failed} ${outlineMessage(code)}`;
+        if (again) setDoubt({ ...open, words });
+        drop(queue.current, words, code);
         job.done(null);
         return;
       }
       setDoubt(null);
-      const made = open.change.made(open.before, latest.current);
+      const made = open.job.change.made(open.before, latest.current);
+      if (made && !again) open.job.onMade?.({ before: open.before, after: latest.current });
       if (made && again) {
         finish(job, { before: open.before, after: latest.current });
         return;
       }
-      if (!made && !again) say(open.change.failed("was not"));
+      if (!made && !again) say(open.job.change.failed("was not"));
     }
     const before = latest.current;
     try {
@@ -180,12 +201,12 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
       }
       if (problem === "not_signed_in") code = problem;
       const unknown = lost && problem !== null;
-      if (unknown) setDoubt({ change, before });
       const words =
         code === "not_signed_in"
           ? change.failed(unknown ? "may not have been" : "was not")
           : (change.why?.(code, latest.current) ??
             `${change.failed(unknown ? "may not have been" : "was not")} ${outlineMessage(code)}`);
+      if (unknown) setDoubt({ job, before, words });
       drop(isDown(cause) ? queue.current : [job], words, code);
       job.done(null);
     }
@@ -229,10 +250,13 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
             now?.about === "a change" ? now : { words: outlineMessage(code), about: "reading" },
           );
         else if (open !== null && latest.current !== null) {
+          const outcome = { before: open.before, after: latest.current };
+          const made = open.job.change.made(outcome.before, outcome.after);
           setDoubt(null);
-          setFailure(null);
-          if (!open.change.made(open.before, latest.current)) say(open.change.failed("was not"));
+          if (made) open.job.onMade?.(outcome);
+          settle(open.words, made ? "" : open.job.change.failed("was not"));
         } else setFailure((now) => (now?.about === "reading" ? null : now));
+        return code === null;
       }),
     clearError,
   };

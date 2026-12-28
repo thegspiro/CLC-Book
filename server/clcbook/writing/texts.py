@@ -16,6 +16,9 @@ among the earlier versions, whoever has the piece open.
 
 Each function that writes holds the row of its piece from before it decides until the end of the
 transaction: see pieces.py.
+
+A piece that went into another (see outline.py) can be neither opened nor saved. Only unsent
+words are still taken for it, and are listed with the piece that it is in.
 """
 
 import secrets
@@ -33,15 +36,24 @@ from clcbook.errors import ApiError
 from clcbook.models import Piece, PieceKind, PieceStatus, PieceVersion, Place, User, VersionReason
 from clcbook.writing.compare import missing
 from clcbook.writing.document import DocumentError
+from clcbook.writing.headings import levels
 from clcbook.writing.outline import (
     chapters,
     holder_of,
     is_expired,
     is_hidden,
+    lost_headings,
     not_found,
     not_possible,
 )
-from clcbook.writing.pieces import Checked, change_text, checked, end_editing, keep_version
+from clcbook.writing.pieces import (
+    Checked,
+    change_text,
+    checked,
+    end_editing,
+    keep_version,
+    lock_outline,
+)
 
 # Not heard of for this long, an editor does not count as open: a device that was switched off
 # must not stand in the way.
@@ -143,19 +155,77 @@ def _find(db: Session, piece_id: int, now: datetime, *, with_text: bool = False)
     return piece
 
 
-def _hold(db: Session, piece_id: int, now: datetime, *, in_trash: bool = False) -> Piece:
+def _hold(
+    db: Session, piece_id: int, now: datetime, *, in_trash: bool = False, whole: bool = False
+) -> Piece:
     """Starts a transaction that holds this piece, as whoever had it before left it.
 
     It commits first, so call it with nothing pending: what is read after it is then new too.
+    With `whole` it holds the whole outline.
     """
-    db.commit()
-    row = select(Piece).where(Piece.id == piece_id).with_for_update()
-    piece = db.scalars(row.execution_options(populate_existing=True)).one_or_none()
+    if whole:
+        lock_outline(db)
+    else:
+        db.commit()
+    piece = _locked(db, piece_id)
     if piece is None or not _is_there(piece, now):
         not_found()
     if piece.place == Place.TRASH and not in_trash:
         raise ApiError(409, "in_trash")
     return piece
+
+
+def _locked(db: Session, piece_id: int) -> Piece | None:
+    row = select(Piece).where(Piece.id == piece_id).with_for_update()
+    return db.scalars(row.execution_options(populate_existing=True)).one_or_none()
+
+
+def _hold_for_unsent(db: Session, piece_id: int, now: datetime) -> Piece:
+    """The same, for words that are only kept beside the piece. So it may be in the trash, or have
+    gone into another piece, if that one is there. Holding the one row is enough: no change to
+    the outline can begin or end meanwhile."""
+    db.commit()
+    piece = _locked(db, piece_id)
+    if piece is None:
+        not_found()
+    if is_hidden(piece):
+        _find(db, _Hidden(db).holder(piece_id), now)
+    elif not _is_there(piece, now):
+        not_found()
+    return piece
+
+
+def _hold_to_write(
+    db: Session, piece_id: int, new: dict[str, Any], now: datetime
+) -> tuple[Piece, dict[int, dict[str, Any]]]:
+    """Holds a piece whose text may be replaced by this one, and with it the hidden pieces that
+    are under a heading which would go. For those, what their came_from is to be then."""
+    piece = _hold(db, piece_id, now)
+    if not _losing(db, piece, new):
+        return piece, {}
+    piece = _hold(db, piece_id, now, whole=True)
+    return piece, _losing(db, piece, new)
+
+
+def _losing(db: Session, piece: Piece, new: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    assert piece.text is not None
+    # Most texts lose no heading, and then the pieces need not be asked for.
+    if {found for found, _ in levels(piece.text)} <= {found for found, _ in levels(new)}:
+        return {}
+    return lost_headings(_Hidden(db).origins, piece.id, piece.text, new)
+
+
+def _write(
+    db: Session,
+    piece: Piece,
+    new: Checked,
+    person: Person,
+    losing: dict[int, dict[str, Any]],
+    now: datetime,
+) -> None:
+    change_text(piece, new, person.id, now)
+    for hidden_id, came_from in losing.items():
+        db.get_one(Piece, hidden_id).came_from = came_from
 
 
 def _checked(text: object) -> Checked:
@@ -286,7 +356,7 @@ def save(
     now: datetime,
 ) -> SavedOut:
     new = _checked(text)
-    piece = _hold(db, piece_id, now)
+    piece, losing = _hold_to_write(db, piece_id, new.text, now)
     if piece.editor_hash is None:
         is_theirs = token.startswith(f"{person.id}.")
     else:
@@ -306,7 +376,7 @@ def save(
     piece.editor_seen_at = now
     if not same:
         _keep_replaced(db, piece, new.text, now)
-        change_text(piece, new, person.id, now)
+        _write(db, piece, new, person, losing, now)
         piece.editor_saved = True
     return SavedOut(revision=piece.revision, words=piece.words, saved_at=piece.updated_at)
 
@@ -399,11 +469,11 @@ class _Hidden:
     def __init__(self, db: Session) -> None:
         columns = (Piece.id, Piece.title, Piece.came_from)
         rows = db.execute(select(*columns).where(Piece.place == Place.TRASH)).all()
-        self._origins = {row.id: row.came_from for row in rows}
+        self.origins = {row.id: row.came_from for row in rows}
         self.titles = {row.id: row.title for row in rows if "joined" in (row.came_from or {})}
 
     def holder(self, piece_id: int) -> int:
-        return holder_of(self._origins, piece_id)
+        return holder_of(self.origins, piece_id)
 
     def within(self, piece_id: int) -> list[int]:
         return [hidden_id for hidden_id in self.titles if self.holder(hidden_id) == piece_id]
@@ -490,9 +560,9 @@ def keep_unsent(
     db: Session, person: Person, piece_id: int, text: object, device: str | None, now: datetime
 ) -> VersionOut:
     """Keeps words that could not be saved. The piece itself stays as it is, so it does not
-    matter who has it open, or whether it is in the trash."""
+    matter who has it open, whether it is in the trash, or whether it went into another."""
     new = _checked(text)
-    piece = _hold(db, piece_id, now, in_trash=True)
+    piece = _hold_for_unsent(db, piece_id, now)
     theirs = select(PieceVersion.id).where(
         PieceVersion.piece_id == piece_id,
         PieceVersion.reason == VersionReason.UNSENT,
@@ -537,7 +607,7 @@ def restore(
         not_found()
     # It was checked before it was kept.
     old, title = Checked(version.text, version.words), version.title
-    piece = _hold(db, piece_id, now)
+    piece, losing = _hold_to_write(db, piece_id, old.text, now)
     is_own = _holds(piece, person, token)
     if not is_own:
         _make_way(piece, person, take, now)
@@ -546,7 +616,7 @@ def restore(
         keep_version(db, piece, VersionReason.RESTORE, person.id, now)
         piece.title = new_title
         if old.text != piece.text:
-            change_text(piece, old, person.id, now)
+            _write(db, piece, old, person, losing, now)
     if is_own:
         piece.editor_seen_at = now
     else:

@@ -232,6 +232,28 @@ test("looking again settles what was not certain", async () => {
   expect(result.current.error).toMatch(/^“Four” was not added\./);
 });
 
+test("looking again leaves what else went wrong", async () => {
+  for (const [found, first] of [
+    [start(), "“Four” was not added. "],
+    [added(), ""],
+  ] as const) {
+    const { result, routes, unmount } = await open();
+    routes["POST /outline/pieces"] = lost;
+    routes["GET /outline"] = lost;
+    await act(async () => {
+      const both = [newChapter("Four"), rename({ piece_id: 2 }, "A better name")];
+      await Promise.all(both.map((one) => result.current.change(one)));
+    });
+    expect(result.current.error).toMatch(
+      /“Four” may not .*The new title “A better name” was not saved\.$/,
+    );
+    routes["GET /outline"] = found;
+    await act(() => result.current.reload());
+    expect(result.current.error).toBe(`${first}The new title “A better name” was not saved.`);
+    unmount();
+  }
+});
+
 test("new words that were dropped are named, also after signing in again", async () => {
   const { result, answer, routes, unmount } = await open();
   act(() => {

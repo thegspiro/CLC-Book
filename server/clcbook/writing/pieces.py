@@ -9,7 +9,8 @@ There are at most a few hundred, and any of them may get a new position.
 
 Everything in texts.py changes one piece and locks only that row, so it waits for an outline
 change, or an outline change for it, and neither can wait in a circle. Whoever locks more than
-one piece must come through lock_outline(). Should MySQL still find a deadlock, it ends one of
+one piece must come through lock_outline(), as a save does in the rare case that it takes out a
+heading that a hidden piece is under. Should MySQL still find a deadlock, it ends one of
 the two, which is rolled back whole and answered with 503 busy.
 """
 
@@ -61,11 +62,11 @@ def fingerprint(value: Any) -> str:
 
 
 def end_editing(piece: Piece) -> None:
-    """Whoever has it open can no longer save with the token they hold."""
+    """Whoever has it open can no longer save with the token they hold. When they were last heard
+    of stays: it tells that a window may still have words of this piece."""
     piece.editor_hash = None
     piece.editor_id = None
     piece.editor_device = None
-    piece.editor_seen_at = None
     piece.editor_saved = False
 
 

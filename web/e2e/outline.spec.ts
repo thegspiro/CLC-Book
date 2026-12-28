@@ -340,6 +340,65 @@ test("an unsaved note follows its section to become a chapter, and set aside", a
   await expect(page.getByRole("button", { name: "Note for Finding a home" })).toBeVisible();
 });
 
+for (const { what, above, topic, joined } of [
+  { what: "neither is saved", above: "typed", topic: "typed" },
+  { what: "the one above is not saved", above: "typed", topic: "saved" },
+  { what: "the one above is untouched", above: "untouched", topic: "saved" },
+].map((one) => ({ ...one, joined: one.above === "typed" ? "Above\nBelow" : "Below" })))
+  test(`combining with the note above open keeps both notes: ${what}`, async ({ page }) => {
+    await smallBook(page);
+    const noteOf = (title: string) => page.getByLabel(`Planning note for ${title}`);
+    await choose(page, "The first winter", "Note");
+    await noteOf("The first winter").fill("Below");
+    if (topic === "saved") {
+      await page.getByRole("button", { name: "Save note" }).click();
+      await expect(noteOf("The first winter")).toHaveCount(0);
+    }
+    await choose(page, "The borrowed piano", "Note");
+    const note = noteOf("The borrowed piano");
+    if (above === "typed") await note.fill("Above");
+    await choose(page, "The first winter", "Combine with the one before");
+    await expect(rowOf(page, "The first winter")).toHaveCount(0);
+    await expect(note).toHaveValue(joined);
+    await note.press("Control+End");
+    await note.pressSequentially("!");
+    await expect(note).toHaveValue(`${joined}!`);
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(note).toHaveCount(0);
+    await page.reload();
+    await choose(page, "The borrowed piano", "Note");
+    await expect(note).toHaveValue(`${joined}!`);
+  });
+
+test("the buttons at the top take one line at 390, and hide no focus at 320", async ({ page }) => {
+  await smallBook(page);
+  const combine = async () => {
+    await choose(page, "The first winter", "Combine with the one before");
+    await expect(page.getByRole("button", { name: "Undo combine" })).toBeVisible();
+  };
+  const putBack = async () => {
+    await choose(page, "Preface", "Delete");
+    await page.getByRole("button", { name: /^Trash/ }).click();
+    await page.getByRole("button", { name: "Put back" }).click();
+    await expect(page.getByRole("button", { name: "Undo put back" })).toBeVisible();
+  };
+  for (const step of [combine, putBack]) {
+    await page.setViewportSize({ width: 1280, height: 1200 });
+    await step();
+    for (const width of [390, 375, 360, 320]) {
+      await page.setViewportSize({ width, height: 600 });
+      await more(page, "Missions").focus();
+      for (let row = 0; row < 12; row++) {
+        await page.keyboard.press("Shift+Tab");
+        const bar = await page.locator(".outline-head .actions").boundingBox();
+        const top = await page.evaluate(() => document.activeElement?.getBoundingClientRect().top);
+        expect(top, `${width}`).toBeGreaterThanOrEqual((bar?.y ?? 0) + (bar?.height ?? 0));
+        if (width === 390) expect(bar?.height).toBeLessThan(60);
+      }
+    }
+  }
+});
+
 test("splitting, combining, and turning one kind into another", async ({ page }) => {
   await smallBook(page);
   await choose(page, "Finding a home", "Make it a topic");
