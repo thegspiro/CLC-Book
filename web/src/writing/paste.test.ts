@@ -1,0 +1,94 @@
+import { expect, test } from "vitest";
+import { cleanHtml } from "./paste";
+
+// As Word puts it on the clipboard: styles, comments, and lists that are not lists.
+const word = `<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><title>Draft</title>
+<style><!-- p.MsoNormal {margin:0cm; font-family:"Calibri"} --></style>
+<xml><w:WordDocument></w:WordDocument></xml></head><body lang=EN-US style='tab-interval:36.0pt'><!--StartFragment-->
+<h1 style='mso-list:none'><b><span style='font-size:16pt'>The first
+gathering</span></b><o:p></o:p></h1>
+<p class=MsoNormal style='margin:0'>They met on a <b style='mso-bidi-font-weight:normal'>wet</b> <i>Sunday</i>,
+and <span style='font-weight:bold;color:red'>nobody</span> <u>left</u>.<o:p></o:p></p>
+<p class=MsoNormal><o:p>&nbsp;</o:p></p>
+<h2>Songs</h2>
+<p class=MsoListParagraphCxSpFirst style='text-indent:-18pt;mso-list:l0 level1 lfo1'><![if !supportLists]><span style='font-family:Symbol;mso-list:Ignore'>·<span style='font:7pt "Times New Roman"'>&nbsp;&nbsp; </span></span><![endif]>A piano<o:p></o:p></p>
+<p class=MsoListParagraphCxSpMiddle style='text-indent:-18pt;mso-list:l0 level2 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>o<span>&nbsp; </span></span><![endif]>Out of tune</p>
+<p class=MsoListParagraphCxSpLast style='text-indent:-18pt;mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>·<span>&nbsp; </span></span><![endif]>Chairs</p>
+<p class=MsoListParagraph style='mso-list:l1 level1 lfo2'><![if !supportLists]><span style='mso-list:Ignore'>1.<span>&nbsp; </span></span><![endif]>Sweep</p>
+<p class=MsoQuote>We were cold.</p>
+<table class=MsoTableGrid><tr><td><p class=MsoNormal>Year</p></td><td><p class=MsoNormal>People</p></td></tr></table>
+<p class=MsoNormal><img width=10 src="file:///C:/x.png">After <a href="https://example.org">the link</a></p>
+<!--EndFragment--></body></html>`;
+
+test("Word: words, bold, italic, headings, lists, and quotes, and nothing else", () => {
+  expect(cleanHtml(word)).toBe(
+    [
+      '<h2 data-level="1">The first gathering</h2>',
+      "<p>They met on a <strong>wet</strong> <em>Sunday</em>, and <strong>nobody</strong> left.</p>",
+      '<h3 data-level="2">Songs</h3>',
+      "<ul><li><p>A piano</p><ul><li><p>Out of tune</p></li></ul></li><li><p>Chairs</p></li></ul>",
+      "<ol><li><p>Sweep</p></li></ol>",
+      "<blockquote><p>We were cold.</p></blockquote>",
+      "<p>Year</p><p>People</p>",
+      "<p>After the link</p>",
+    ].join(""),
+  );
+});
+
+test.each([
+  ["words within a line stay within it", "<span>one <b>two</b></span>", "one <strong>two</strong>"],
+  [
+    "Google Docs wraps everything in a b that is not bold",
+    '<b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr"><span style="font-weight:700">Bold</span><span style="font-weight:400;font-style:italic"> not</span></p></b>',
+    "<p><strong>Bold</strong> <em>not</em></p>",
+  ],
+  [
+    "the highest heading is a section, and all below it are topics",
+    "<h3>One</h3><h5>Two</h5><h3>Three</h3>",
+    '<h2 data-level="1">One</h2><h3 data-level="2">Two</h3><h2 data-level="1">Three</h2>',
+  ],
+  [
+    "cells and lines of any kind are paragraphs",
+    "<table><caption>Who</caption><tr><th>A</th><td>B<div>C</div></td></tr></table><div>D<p>E</p>F</div>",
+    "<p>Who</p><p>A</p><p>B</p><p>C</p><p>D</p><p>E</p><p>F</p>",
+  ],
+  [
+    "a list right in a list, as old pages have it",
+    "<ul><li>One</li><ul><li>Two</li></ul></ul>",
+    "<ul><li><p>One</p><ul><li><p>Two</p></li></ul></li></ul>",
+  ],
+  [
+    "a heading, a quote, and a table in a list item are its paragraphs",
+    "<ol><li><h2>One</h2><blockquote>Two</blockquote><table><tr><td>Three</td></tr></table></li></ol>",
+    "<ol><li><p>One</p><p>Two</p><p>Three</p></li></ol>",
+  ],
+  [
+    "a list item that begins with a list, or has no words",
+    "<ul><li><ul><li>Deep</li></ul></li><li></li></ul>",
+    "<ul><li><p></p><ul><li><p>Deep</p></li></ul></li></ul>",
+  ],
+  [
+    "a list in a quote stands by itself",
+    "<blockquote>One<ul><li>Two</li></ul>Three</blockquote>",
+    "<blockquote><p>One</p></blockquote><ul><li><p>Two</p></li></ul><blockquote><p>Three</p></blockquote>",
+  ],
+  [
+    "lines in pre and br",
+    "<pre>one\ntwo  three</pre><p>a<br>b<br></p>",
+    "<p>one<br>two  three</p><p>a<br>b</p>",
+  ],
+  [
+    "no scripts, styles, pictures, forms, or things that are hidden",
+    '<style>p{}</style><script>x()</script><p>Seen<svg><text>no</text></svg><img src="https://example.org/x" alt="no"></p><p style="display:none">no</p><template>no</template>',
+    "<p>Seen</p>",
+  ],
+  [
+    "Hebrew, Greek, and what looks like HTML",
+    "<p>בְּרֵאשִׁית Ἐν &lt;b style=&quot;x&quot;&gt; a style='b'</p>",
+    "<p>בְּרֵאשִׁית Ἐν &lt;b style=\"x\"&gt; a style='b'</p>",
+  ],
+  ["a rule is a scene break", "<p>a</p><hr><p>b</p>", "<p>a</p><hr><p>b</p>"],
+  ["nothing", " <p> </p> ", ""],
+])("%s", (_, given, expected) => {
+  expect(cleanHtml(given)).toBe(expected);
+});

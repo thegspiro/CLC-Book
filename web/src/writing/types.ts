@@ -89,3 +89,28 @@ export type Target =
   | { place: Shelf; before?: number }
   | { part_id: number; before?: number }
   | { piece_id: number; before?: string };
+
+/** A text as it is stored: see server/clcbook/writing/document.py. */
+export type Doc = object;
+
+/** A piece as it is opened. */
+export interface PieceText {
+  id: number;
+  kind: "chapter" | "page";
+  place: Shelf | "trash";
+  number: number | null;
+  title: string;
+  status: Status;
+  note: string;
+  text: Doc;
+  words: number;
+  revision: number;
+  updated_at: string;
+  /** Who has it open elsewhere, or null if it can be opened here. */
+  editing: null | {
+    device: string | null;
+    name: string | null;
+    mine: boolean;
+    idle_seconds: number;
+  };
+}

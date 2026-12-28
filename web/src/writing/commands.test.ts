@@ -1,0 +1,52 @@
+import type { Editor } from "@tiptap/core";
+import { NodeSelection, Selection, TextSelection, type Command } from "@tiptap/pm/state";
+import { expect, test } from "vitest";
+import * as all from "./commands";
+import { makeEditor } from "./makeEditor";
+import { everyKind } from "./sampleText";
+
+const by = (command: Command) => (editor: Editor) =>
+  command(editor.state, editor.view.dispatch, editor.view);
+const things: Record<string, (editor: Editor) => boolean> = {
+  section: (editor) => all.toggleHeading(editor, 1),
+  topic: (editor) => all.toggleHeading(editor, 2),
+  quote: all.toggleQuote,
+  bullets: (editor) => all.toggleList(editor, "bulletList"),
+  numbers: (editor) => all.toggleList(editor, "orderedList"),
+  scene: all.addSceneBreak,
+  back: by(all.backspace),
+  delete: by(all.forwardDelete),
+  in: by(all.indent(1)),
+  out: by(all.indent(-1)),
+  enter: (editor) => all.enter(editor) || editor.commands.enter(),
+  break: (editor) => editor.commands.insertContent({ type: "hardBreak" }),
+  bold: (editor) => editor.commands.toggleMark("bold"),
+  undo: (editor) => editor.commands.undo(),
+  redo: (editor) => editor.commands.redo(),
+  all: (editor) => editor.commands.selectAll(),
+  cut: (editor) => editor.commands.deleteSelection(),
+};
+
+test("nothing that is done, wherever the cursor is, fails or makes what is not allowed", () => {
+  let state = 5;
+  const below = (n: number) => (state = (state * 48_271) % 2_147_483_647) % n;
+  const editor = makeEditor({ element: document.createElement("div"), text: everyKind });
+  const names = Object.keys(things);
+  for (let step = 0; step < 6_000; step++) {
+    if (step % 150 === 0) editor.commands.setContent(everyKind);
+    const { doc, tr } = editor.state;
+    const $from = doc.resolve(below(doc.content.size + 1));
+    const $to = below(3) > 0 ? $from : doc.resolve(below(doc.content.size + 1));
+    const node = $from.nodeAfter;
+    let selection: Selection = TextSelection.between($from, $to);
+    if (below(9) === 0 && node?.isText === false && NodeSelection.isSelectable(node))
+      selection = NodeSelection.create(doc, $from.pos);
+    editor.view.dispatch(tr.setSelection(selection));
+    const name = names[below(names.length)] ?? "";
+    const where = `${name} at ${selection.from} to ${selection.to} in ${doc.toString()}`;
+    expect(() => {
+      things[name]?.(editor);
+      editor.state.doc.check();
+    }, where).not.toThrow();
+  }
+});

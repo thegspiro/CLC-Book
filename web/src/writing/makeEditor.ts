@@ -1,0 +1,38 @@
+import { Editor } from "@tiptap/core";
+import { cleanHtml, isOwn } from "./paste";
+import { extensions, schema } from "./schema";
+
+interface Options {
+  /** The editor puts the text into this. */
+  element: HTMLElement;
+  /** As the server has it. One that is not allowed throws, and is never put right in silence. */
+  text: object;
+  editable?: boolean;
+  attributes?: Record<string, string>;
+  /** Room to keep between the cursor and the edges of the window, for what covers them. */
+  margin?: { top: number; bottom: number };
+}
+
+export function makeEditor(options: Options): Editor {
+  const { element, text, editable = true, attributes = {}, margin } = options;
+  const doc = schema.nodeFromJSON(text);
+  doc.check();
+  const edges = { left: 0, right: 0, top: margin?.top ?? 0, bottom: margin?.bottom ?? 0 };
+  return new Editor({
+    element,
+    content: doc.toJSON() as object,
+    extensions,
+    editable,
+    enableContentCheck: true,
+    // The site's policy blocks styles that a page makes for itself. They are in styles.css.
+    injectCSS: false,
+    enableInputRules: false,
+    enablePasteRules: false,
+    editorProps: {
+      attributes: { role: "textbox", "aria-multiline": "true", ...attributes },
+      transformPastedHTML: (html) => (isOwn(html) ? html : cleanHtml(html)),
+      scrollMargin: edges,
+      scrollThreshold: edges,
+    },
+  });
+}

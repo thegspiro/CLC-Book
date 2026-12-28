@@ -1,0 +1,291 @@
+/**
+ * What another program or page puts on the clipboard, with only what a text here can have: the
+ * words, bold, italic, headings, lists, quotes, line breaks, and scene breaks.
+ */
+
+interface Look {
+  bold: boolean;
+  italic: boolean;
+}
+/** Some words that look the same, or a line break. */
+type Part = (Look & { text: string }) | "br";
+type Kind = "ul" | "ol";
+type Block =
+  | { type: "p"; html: string }
+  | { type: "h"; html: string; level: number }
+  | { type: "quote"; lines: string[] }
+  | { type: "hr" }
+  | { type: "list"; kind: Kind; items: Block[][] };
+
+const SKIPPED = new Set(
+  "head title style script noscript template svg math img picture video audio canvas iframe object embed map button input select textarea datalist xml meta link".split(
+    " ",
+  ),
+);
+const BLOCKS = new Set(
+  "address article aside blockquote body caption center dd details dialog div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li main menu nav ol p pre section summary table tbody td tfoot th thead tr ul".split(
+    " ",
+  ),
+);
+
+const escaped = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+const lineOf = (parts: Part[]) =>
+  parts
+    .map((part) => {
+      if (part === "br") return "<br>";
+      const words = part.italic ? `<em>${escaped(part.text)}</em>` : escaped(part.text);
+      return part.bold ? `<strong>${words}</strong>` : words;
+    })
+    .join("");
+
+/** One property of an element's own style, as it was written. */
+function styled(element: Element, name: string): string {
+  const style = element.getAttribute("style") ?? "";
+  const found = new RegExp(`(?:^|;)\\s*${name}\\s*:([^;]*)`, "i").exec(style);
+  return found?.[1]?.trim().toLowerCase() ?? "";
+}
+
+function lookOf(element: Element, around: Look): Look {
+  const tag = element.localName;
+  const weight = styled(element, "font-weight");
+  const slant = styled(element, "font-style");
+  let { bold, italic } = around;
+  if (tag === "b" || tag === "strong") bold = true;
+  if (tag === "i" || tag === "em") italic = true;
+  if (weight !== "") bold = /^bold/.test(weight) || Number(weight) >= 600;
+  if (slant !== "") italic = /^(italic|oblique)/.test(slant);
+  return { bold, italic };
+}
+
+/** Which list a paragraph from Word belongs to, and how deep in it. Word has no other sign. */
+function wordItem(element: Element): { depth: number; kind: Kind } | null {
+  const level = /\blevel(\d)/.exec(styled(element, "mso-list"));
+  if (level === null) return null;
+  const marker = [...element.querySelectorAll("[style]")].find(isMarker)?.textContent ?? "";
+  const isNumber = /^\s*\(?([0-9]+|[a-z]{1,5})[.)]/i.test(marker);
+  return { depth: Number(level[1]), kind: isNumber ? "ol" : "ul" };
+}
+const isMarker = (element: Element) => styled(element, "mso-list") === "ignore";
+
+class Reader {
+  readonly blocks: Block[] = [];
+  private line: Part[] = [];
+  /** Whether a space stands after the last words, and whether one stood before the first. */
+  private space = false;
+  private began = false;
+  /** Whether anything but words within one line was found. */
+  hasBlocks = false;
+  private pre = false;
+  private heading: number | null = null;
+  private quote = false;
+
+  read(node: Node, look: Look): void {
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) this.text(child.nodeValue ?? "", look);
+      else if (child.nodeType === Node.ELEMENT_NODE) this.element(child as Element, look);
+    }
+  }
+
+  private element(element: Element, around: Look): void {
+    const tag = element.localName;
+    if (SKIPPED.has(tag) || isMarker(element)) return;
+    if (styled(element, "display") === "none" || element.hasAttribute("hidden")) return;
+    const look = lookOf(element, around);
+    if (tag === "br") {
+      if (!element.classList.contains("Apple-interchange-newline")) this.break();
+      return;
+    }
+    if (!BLOCKS.has(tag)) {
+      this.read(element, look);
+      return;
+    }
+    this.end();
+    this.hasBlocks = true;
+    const level = /^h([1-6])$/.exec(tag);
+    if (tag === "hr") this.blocks.push({ type: "hr" });
+    else if (tag === "ul" || tag === "ol" || tag === "menu") this.list(element, look);
+    else if (level !== null)
+      this.within({ heading: Number(level[1]) }, () => {
+        this.read(element, look);
+      });
+    else if (tag === "blockquote" || /^Mso(Intense)?Quote/.test(element.className))
+      this.within({ quote: true }, () => {
+        this.read(element, look);
+      });
+    else if (tag === "pre")
+      this.within({ pre: true }, () => {
+        this.read(element, look);
+      });
+    else {
+      const item = wordItem(element);
+      if (item === null) this.read(element, look);
+      else this.wordItem(element, look, item);
+    }
+    this.end();
+  }
+
+  private within(change: { heading?: number; quote?: boolean; pre?: boolean }, work: () => void) {
+    const { heading, quote, pre } = this;
+    if (change.heading !== undefined) this.heading = change.heading;
+    if (change.quote !== undefined) this.quote = change.quote;
+    if (change.pre !== undefined) this.pre = change.pre;
+    work();
+    this.end();
+    Object.assign(this, { heading, quote, pre });
+  }
+
+  private text(text: string, look: Look): void {
+    if (this.pre) {
+      text.split(/\r\n?|\n/).forEach((line, index) => {
+        if (index > 0) this.break();
+        this.words(line, look);
+      });
+      return;
+    }
+    // As a browser shows it: spaces and line ends are one space, and none at the start or end.
+    const joined = text.replaceAll(/[ \t\r\n\f]+/g, " ");
+    if (joined.startsWith(" ")) this.space = true;
+    const words = joined.replace(/^ | $/g, "");
+    if (words === "") return;
+    if (this.line.length === 0) this.began = this.space;
+    else if (this.space) this.addSpace(look);
+    this.words(words, look);
+    this.space = joined.endsWith(" ");
+  }
+
+  /** As bold or italic as what is on both sides of it. */
+  private addSpace(look: Look): void {
+    const last = this.line.at(-1);
+    if (last === undefined || last === "br") return;
+    const [bold, italic] = [last.bold && look.bold, last.italic && look.italic];
+    this.words(" ", { bold, italic });
+  }
+
+  private words(text: string, look: Look): void {
+    if (text === "") return;
+    const { italic } = look;
+    const bold = look.bold && this.heading === null; // a heading is bold already
+    const last = this.line.at(-1);
+    if (last !== undefined && last !== "br" && last.bold === bold && last.italic === italic)
+      last.text += text;
+    else this.line.push({ text, bold, italic });
+  }
+
+  private break(): void {
+    this.space = false;
+    if (this.line.length > 0) this.line.push("br");
+  }
+
+  /** The words so far are one paragraph. */
+  end(): void {
+    const parts = this.line;
+    this.line = [];
+    this.space = false;
+    while (parts.at(-1) === "br") parts.pop();
+    if (!parts.some((part) => part !== "br" && /[^\s\u00a0]/.test(part.text))) return;
+    const html = lineOf(parts);
+    const last = this.blocks.at(-1);
+    if (this.heading !== null) this.blocks.push({ type: "h", html, level: this.heading });
+    else if (!this.quote) this.blocks.push({ type: "p", html });
+    else if (last?.type === "quote") last.lines.push(html);
+    else this.blocks.push({ type: "quote", lines: [html] });
+  }
+
+  /** The words of an element that is not a block, with no block around them. */
+  inline(): string {
+    const around = (space: boolean) => (space && this.line.length > 0 ? " " : "");
+    return around(this.began) + lineOf(this.line) + around(this.space);
+  }
+
+  private list(element: Element, look: Look): void {
+    const items: Block[][] = [];
+    for (const child of element.children) {
+      const inner = new Reader();
+      inner.pre = this.pre;
+      if (child.localName === "li") {
+        inner.read(child, look);
+        inner.end();
+        if (inner.blocks.length > 0) items.push(inItem(inner.blocks));
+        continue;
+      }
+      // Old pages have a list right in a list. It belongs to the item before it.
+      inner.element(child, look);
+      inner.end();
+      const last = items.at(-1);
+      if (last === undefined) items.push(inItem(inner.blocks));
+      else last.push(...inItem(inner.blocks, false));
+    }
+    const kind = element.localName === "ol" ? "ol" : "ul";
+    if (items.length > 0) this.blocks.push({ type: "list", kind, items });
+  }
+
+  private wordItem(element: Element, look: Look, { depth, kind }: { depth: number; kind: Kind }) {
+    const inner = new Reader();
+    inner.read(element, look);
+    inner.end();
+    let blocks = this.blocks;
+    for (let level = 1; ; level++) {
+      let last = blocks.at(-1);
+      if (last?.type !== "list" || (level === depth && last.kind !== kind)) {
+        last = { type: "list", kind, items: [] };
+        blocks.push(last);
+      }
+      const item = last.items.at(-1);
+      if (level === depth || item === undefined) {
+        last.items.push(inItem(inner.blocks));
+        return;
+      }
+      blocks = item;
+    }
+  }
+}
+
+/** What a list item can hold: a paragraph first, then paragraphs and lists. */
+function inItem(blocks: Block[], first = true): Block[] {
+  const result = blocks.flatMap((block): Block[] => {
+    if (block.type === "h") return [{ type: "p", html: block.html }];
+    if (block.type === "quote") return block.lines.map((html) => ({ type: "p", html }));
+    return block.type === "hr" ? [] : [block];
+  });
+  if (first && result[0]?.type !== "p") result.unshift({ type: "p", html: "" });
+  return result;
+}
+
+function written(blocks: Block[], highest: number): string {
+  return blocks
+    .map((block) => {
+      switch (block.type) {
+        case "p":
+          return `<p>${block.html}</p>`;
+        case "h":
+          return block.level === highest
+            ? `<h2 data-level="1">${block.html}</h2>`
+            : `<h3 data-level="2">${block.html}</h3>`;
+        case "quote":
+          return `<blockquote>${block.lines.map((line) => `<p>${line}</p>`).join("")}</blockquote>`;
+        case "hr":
+          return "<hr>";
+        case "list": {
+          const items = block.items.map((item) => `<li>${written(item, highest)}</li>`);
+          return `<${block.kind}>${items.join("")}</${block.kind}>`;
+        }
+      }
+    })
+    .join("");
+}
+
+export function cleanHtml(html: string): string {
+  const page = new DOMParser().parseFromString(html, "text/html");
+  const reader = new Reader();
+  const plain: Look = { bold: false, italic: false };
+  reader.read(page.body, plain);
+  if (!reader.hasBlocks) return reader.inline();
+  reader.end();
+  const levels = reader.blocks.flatMap((block) => (block.type === "h" ? [block.level] : []));
+  return written(reader.blocks, Math.min(...levels));
+}
+
+/** Whether it was copied here, and so can be taken as it is, with the ids and notes in it. */
+export const isOwn = (html: string) => / data-pm-slice="/.test(html) && !/ style="/.test(html);

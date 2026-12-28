@@ -1,0 +1,101 @@
+/** What a text says about itself: its words, its sections, and what stands where the cursor is. */
+
+import type { Node } from "@tiptap/pm/model";
+import type { Selection } from "@tiptap/pm/state";
+import { nested } from "./tree";
+import type { Heading, Status } from "./types";
+import { wordsIn } from "./words";
+
+/** The words of a paragraph or heading, without its marks and stops. */
+const plainText = (block: Node, lineBreak: string) =>
+  block.textBetween(0, block.content.size, "", (leaf) =>
+    leaf.type.name === "hardBreak" ? lineBreak : "",
+  );
+
+interface Counted {
+  words: number;
+  comeBack: string[];
+}
+// A block that was not changed stays the same object, so each is counted once.
+const counts = new WeakMap<Node, Counted>();
+
+function countedIn(block: Node): Counted {
+  const known = counts.get(block);
+  if (known !== undefined) return known;
+  const result: Counted = { words: 0, comeBack: [] };
+  const look = (node: Node) => {
+    if (node.isTextblock) result.words += wordsIn(plainText(node, "\n"));
+    if (node.type.name === "stop") result.comeBack.push(node.attrs.id as string);
+    if (node.type.name === "heading")
+      for (const { kind, id } of node.attrs.marks as { kind: string; id: string }[])
+        if (kind === "comeBack") result.comeBack.push(id);
+    for (const mark of node.marks)
+      if (mark.type.name === "comeBack") result.comeBack.push(mark.attrs.id as string);
+  };
+  look(block);
+  block.descendants(look);
+  counts.set(block, result);
+  return result;
+}
+
+export function countWords(doc: Node): number {
+  let words = 0;
+  doc.forEach((block) => (words += countedIn(block).words));
+  return words;
+}
+
+/** The sections with their topics, as the outline has them. */
+export function headingsOf(doc: Node): Heading[] {
+  const all: Heading[] = [];
+  const seen = new Set<string>();
+  doc.forEach((block) => {
+    if (block.type.name === "heading") {
+      const { id, level, status, note } = block.attrs;
+      all.push({
+        ...{ id: id as string, level: level as 1 | 2, status: status as Status },
+        ...{ title: plainText(block, " "), note: note as string, topics: [] },
+        ...{ words: 0, come_back: 0 },
+      });
+    }
+    const { words, comeBack } = countedIn(block);
+    const last = all.at(-1);
+    if (last !== undefined) last.words += words;
+    // A mark counts where it starts.
+    for (const id of comeBack) {
+      if (!seen.has(id) && last !== undefined) last.come_back += 1;
+      seen.add(id);
+    }
+  });
+  return nested(all);
+}
+
+/** Where in the text the person is. */
+export interface Place {
+  /** The section or topic, or null before the first. */
+  heading_id: string | null;
+  /** The private mark there, by its id. */
+  mark: string | null;
+}
+
+export function placeAt(doc: Node, selection: Selection): Place {
+  const { $head } = selection;
+  let heading_id: string | null = null;
+  for (let index = Math.min($head.index(0), doc.childCount - 1); index >= 0; index--) {
+    const block = doc.child(index);
+    if (block.type.name !== "heading") continue;
+    heading_id = block.attrs.id as string;
+    break;
+  }
+  const own = $head.marks().find((mark) => "note" in mark.attrs);
+  const stop = [$head.nodeBefore, $head.nodeAfter].find((node) => node?.type.name === "stop");
+  return { heading_id, mark: ((own ?? stop)?.attrs.id as string | undefined) ?? null };
+}
+
+/** Where a section or topic begins, or null if it is not there. */
+export function positionOf(doc: Node, heading_id: string): number | null {
+  let found: number | null = null;
+  doc.forEach((block, pos) => {
+    if (block.type.name === "heading" && block.attrs.id === heading_id) found = pos;
+  });
+  return found;
+}

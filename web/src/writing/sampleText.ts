@@ -1,0 +1,62 @@
+/** Texts for the tests, as they are stored. */
+
+export const words = (text: string, ...marks: string[]) => ({
+  type: "text",
+  text,
+  ...(marks.length > 0 ? { marks: marks.map((type) => ({ type })) } : {}),
+});
+export const line = (...content: object[]) => ({ type: "paragraph", content });
+export const block = (type: string, ...content: object[]) => ({ type, content });
+export const heading = (level: 1 | 2, title: string, id: string, more: object = {}) => ({
+  type: "heading",
+  attrs: { level, id: id.padEnd(12, "0"), status: "drafting", note: "", marks: [], ...more },
+  content: [words(title)],
+});
+
+/** Every kind of text there is. */
+export const everyKind = block(
+  "doc",
+  heading(1, "The first gathering", "gathering", {
+    ...{ status: "ready", note: "Ask who tuned the piano" },
+  }),
+  line(
+    words("On a wet Sunday in October, eleven people carried folding chairs into a hall they had "),
+    words("rented for the morning. Someone had borrowed a "),
+    words("piano", "italic"),
+    words(
+      ", and her brother spent the first hour tuning it. “Nobody,” he said, “has touched this ",
+    ),
+    words("since 1977–1980", "bold"),
+    words(".”"),
+  ),
+  line(words("Nobody expected it to last the winter. By spring there was a list of families.")),
+  block(
+    "blockquote",
+    line(words("We brought our own chairs, and we took them home again.")),
+    line(words("Every week.", "italic")),
+  ),
+  heading(2, "What they carried", "carried"),
+  block(
+    "bulletList",
+    block("listItem", line(words("Eleven folding chairs"))),
+    block(
+      "listItem",
+      line(words("A piano, which needed")),
+      block(
+        "orderedList",
+        block("listItem", line(words("four people to lift"))),
+        block("listItem", line(words("one to say where"))),
+      ),
+    ),
+    block("listItem", line(words("Tea"))),
+  ),
+  { type: "sceneBreak" },
+  line(
+    words("The second winter was harder. The roof let in the rain,"),
+    { type: "hardBreak" },
+    words("and then the snow."),
+  ),
+  heading(1, "Finding a home", "home", { status: "drafting" }),
+  line(words("בְּרֵאשִׁית בָּרָא אֱלֹהִים")),
+  line(words("Ἐν ἀρχῇ ἦν ὁ λόγος. In spring they moved.")),
+);
