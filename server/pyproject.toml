@@ -28,6 +28,9 @@ dev = [
     "testcontainers==4.16.0",
 ]
 
+[project.scripts]
+clcbook = "clcbook.cli:main"
+
 [tool.uv.build-backend]
 module-root = ""
 

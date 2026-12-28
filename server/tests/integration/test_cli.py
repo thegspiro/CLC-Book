@@ -1,0 +1,134 @@
+"""`clcbook setup-link`, run as its own process, as an operator runs it."""
+
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine, func, select, text
+from sqlalchemy.orm import Session
+
+from clcbook.auth.tokens import use_setup_link
+from clcbook.config import Settings
+from clcbook.models import Role, User
+from tests.integration.conftest import PASSWORD
+
+SERVER = Path(__file__).parents[2]
+
+
+def start(*arguments: str) -> subprocess.Popen[str]:
+    return subprocess.Popen(
+        [sys.executable, "-m", "clcbook.cli", *arguments],
+        cwd=SERVER,
+        env=os.environ.copy(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
+def finish(process: subprocess.Popen[str]) -> subprocess.CompletedProcess[str]:
+    out, err = process.communicate(timeout=60)
+    return subprocess.CompletedProcess(process.args, process.returncode, out, err)
+
+
+Run = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+@pytest.fixture
+def run_cli(settings: Settings) -> Run:
+    return lambda *arguments: finish(start(*arguments))
+
+
+def count_admins(db: Session) -> int:
+    db.rollback()
+    return db.scalar(select(func.count()).select_from(User).where(User.role == Role.ADMIN)) or 0
+
+
+def token_in(output: str) -> str:
+    link, note = output.splitlines()
+    match = re.fullmatch(r"https://book\.example\.org/setup#([A-Za-z0-9_-]{43})", link)
+    assert match, link
+    assert "once" in note and "one hour" in note
+    return match[1]
+
+
+def test_setup_link_command_never_makes_a_second_admin(run_cli: Run, db: Session) -> None:
+    first = run_cli("setup-link", "--name", "  Test Admin ")
+    second = run_cli("setup-link", "--name", "Other")
+    assert (first.returncode, second.returncode) == (0, 0), first.stderr + second.stderr
+    assert count_admins(db) == 1
+    assert db.scalars(select(User.display_name)).one() == "Test Admin"
+    assert first.stderr == ""
+    assert "ignored" in second.stderr
+    now = datetime.now(UTC)
+    for output in (first.stdout, second.stdout):
+        assert use_setup_link(db, token_in(output), now).display_name == "Test Admin"
+
+
+def test_two_runs_at_once_make_one_admin(db: Session, engine: Engine) -> None:
+    with engine.connect() as holder:
+        assert holder.scalar(text("SELECT GET_LOCK('clcbook_setup_link', 0)")) == 1
+        runs = [start("setup-link", "--name", name) for name in ("One", "Two")]
+        for run in runs:
+            with pytest.raises(subprocess.TimeoutExpired):
+                run.wait(timeout=2)  # it waits for the lock
+        assert count_admins(db) == 0
+        holder.execute(text("SELECT RELEASE_LOCK('clcbook_setup_link')"))
+    results = [finish(run) for run in runs]
+    assert [r.returncode for r in results] == [0, 0], [r.stderr for r in results]
+    assert count_admins(db) == 1
+
+
+@pytest.mark.parametrize("name", ["", "  ", "x" * 121, "a\nb"])
+def test_bad_name(run_cli: Run, db: Session, name: str) -> None:
+    result = run_cli("setup-link", "--name", name)
+    assert_one_line_failure(result, "name")
+    assert count_admins(db) == 0
+
+
+def assert_one_line_failure(result: subprocess.CompletedProcess[str], word: str) -> None:
+    assert result.returncode == 1, result.stderr
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1 and word in result.stderr, result.stderr
+    assert "Traceback" not in result.stderr and PASSWORD not in result.stderr
+
+
+def test_without_migrations(run_cli: Run) -> None:
+    assert_one_line_failure(run_cli("setup-link", "--name", "A"), "migrations")
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "word"),
+    [
+        ("DB_PORT", "1", "database"),
+        ("DB_HOST", "no-such-host.invalid", "database"),
+        ("DB_PASSWORD", "wrong-password", "database"),
+        ("PUBLIC_ORIGIN", "", "PUBLIC_ORIGIN"),
+    ],
+)
+def test_bad_environment(
+    run_cli: Run, monkeypatch: pytest.MonkeyPatch, variable: str, value: str, word: str
+) -> None:
+    monkeypatch.setenv(variable, value)
+    result = run_cli("setup-link", "--name", "A")
+    assert_one_line_failure(result, word)
+    assert "wrong-password" not in result.stderr
+
+
+def test_disabled_admin_gets_no_link(run_cli: Run, db: Session) -> None:
+    assert run_cli("setup-link", "--name", "A").returncode == 0
+    db.execute(text("UPDATE users SET disabled_at = UTC_TIMESTAMP(6)"))
+    db.commit()
+    assert_one_line_failure(run_cli("setup-link", "--name", "B"), "disabled")
+    assert count_admins(db) == 1
+
+
+def test_command_is_installed_under_its_name() -> None:
+    project = tomllib.loads((SERVER / "pyproject.toml").read_text())["project"]
+    assert project["scripts"] == {"clcbook": "clcbook.cli:main"}

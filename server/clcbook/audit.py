@@ -23,8 +23,9 @@ def record(
     2. Verify.
     3. On refusal, record and commit, then raise.
 
-    Do not roll back first: that also undoes anything the request consumed. The commit in
-    step 3 keeps every pending change, so change nothing else before verifying. Writing the
-    entry through a second session instead could wait on this one's locks.
+    The commit in step 3 keeps every pending change. Roll back before recording only to drop
+    changes that must not survive a refusal, and only once what has to stay consumed is
+    committed: a rollback undoes an uncommitted consumption too. Writing the entry through a
+    second session instead could wait on this one's locks.
     """
     db.add(AuditEntry(at=datetime.now(UTC), action=action, user_id=user_id, ip=ip, detail=detail))
