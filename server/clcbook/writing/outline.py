@@ -35,6 +35,7 @@ and every older one that touched a piece which a removed one had changed, since 
 a state that can no longer be reached by undoing.
 """
 
+import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -74,6 +75,7 @@ from clcbook.writing.hidden import (
     holder_of,
     hung_on,
     is_hidden,
+    mended,
     settled,
     spots,
 )
@@ -85,6 +87,8 @@ from clcbook.writing.pieces import (
     keep_version,
     lock_outline,
 )
+
+_log = logging.getLogger("clcbook")
 
 TRASH_LIFE = timedelta(days=30)
 KEEP_STEPS = 100
@@ -262,6 +266,7 @@ class Outline:
         self.put_back_in: Literal[Place.LOOSE] | None = None
         self.pieces = {piece.id: piece for piece in lock_outline(db)}
         self._old_texts: dict[int, Doc] = {}
+        self._mend()
         self._empty_trash()
         self._before = {key: _columns(piece) for key, piece in self.pieces.items()}
         self._orders = self._current_orders()
@@ -399,13 +404,32 @@ class Outline:
 
     def _settle(self) -> None:
         """The end of every change: each hidden piece is somewhere that is there."""
-        now = {
+        settling = settled(self._origins(), self._old_texts, self._visible_texts())
+        for key, came_from in settling.items():
+            self.pieces[key].came_from = came_from
+
+    def _visible_texts(self) -> dict[int, Doc]:
+        """Of every piece that others may hang on. Those in the trash come last."""
+        found = {
             key: piece.text
             for key, piece in self.pieces.items()
             if piece.text is not None and not is_hidden(piece)
         }
-        for key, came_from in settled(self._origins(), self._old_texts, now).items():
-            self.pieces[key].came_from = came_from
+        in_trash = {key: self.pieces[key].place == Place.TRASH for key in found}
+        return dict(sorted(found.items(), key=lambda entry: (in_trash[entry[0]], entry[0])))
+
+    def _mend(self) -> None:
+        """For rows that were wrong before this change. It is no part of the step."""
+        for key, came_from in mended(self._origins(), self._visible_texts()).items():
+            piece = self.pieces[key]
+            piece.came_from = came_from
+            if came_from is None:
+                piece.place, piece.part_id, piece.trashed_at = Place.LOOSE, None, None
+                piece.position = len(self.pieces)  # the end
+                if piece.text is None:  # a part cannot be loose
+                    piece.kind, piece.text = PieceKind.CHAPTER, EMPTY
+            where = "a loose piece" if came_from is None else f"in piece {came_from['joined']}"
+            _log.warning("hidden piece %s hung on nothing that can be seen; now %s", key, where)
 
     def _remove(self, piece: Piece, action: str, by: int | None) -> None:
         """Deletes for good, with what went into it, and with the steps that would need it."""

@@ -13,8 +13,9 @@ from typing import Any
 import pytest
 from sqlalchemy import select, text
 
-from clcbook.models import Piece, PieceVersion, VersionReason
-from clcbook.writing.document import new_id
+from clcbook.models import Piece, PieceVersion, Place, VersionReason
+from clcbook.writing.document import EMPTY, new_id
+from clcbook.writing.hidden import settled
 from clcbook.writing.texts import list_versions
 from tests.integration.test_outline import (
     PLACES,
@@ -28,7 +29,7 @@ from tests.integration.test_outline import (
     timeless,
 )
 from tests.integration.test_texts import Author, admin, app  # noqa: F401
-from tests.unit.test_document import h, p
+from tests.unit.test_document import A, B, h, p
 
 Spot = tuple[int, str | None]
 
@@ -259,6 +260,62 @@ def holder(piece: Piece) -> int:
 
 def says(piece: Piece) -> Any:
     return piece.came_from if hidden(piece) else (piece.title, piece.text)
+
+
+# --- rows that were wrong before
+
+
+@pytest.mark.parametrize(
+    ("came_from", "now"),
+    [
+        ({"joined": 2, "heading": None}, {"joined": 1, "heading": A}),  # on a hidden one
+        ({"joined": 999, "heading": B}, {"joined": 1, "heading": B}),
+        ({"joined": 999, "heading": "z" * 12}, None),
+        ({"joined": 3, "heading": None}, None),
+        ({"joined": 4, "heading": None}, None),  # a part
+        ({"joined": "1"}, None),
+    ],
+)
+@pytest.mark.parametrize("by", ["change", "trash"])
+def test_a_row_that_was_wrong_before_stops_nothing(
+    admin: Author,  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+    came_from: Json,
+    now: Json | None,
+    by: str,
+) -> None:
+    one = admin.chapter("One", p("x"), h(1, B, "B"), h(1, A, "A"), p("b"))
+    two, three = admin.chapter("Two", p("y")), admin.chapter("Three", p("z"))
+    part, old = admin.add("Part", kind="part"), admin.chapter("Old", p("old"))
+    assert (one, two, three, part) == (1, 2, 3, 4)
+    kept = admin.unsent(three, p("an hour of words"))
+    admin.ask("POST", "/trash", {"item": {"piece_id": old}})
+    pieces = everything(admin.db)
+    for piece_id, origin in ((two, {"joined": one, "heading": A}), (three, came_from)):
+        pieces[piece_id].place, pieces[piece_id].came_from = Place.TRASH, origin
+    if by == "trash":
+        pieces[old].trashed_at = datetime.now(UTC) - timedelta(days=31)
+    admin.db.commit()
+    if by == "change":
+        admin.ask("PATCH", "/items", {"item": {"piece_id": one}, "title": "New"})
+    else:
+        assert admin.outline()["trash"] == []
+    assert "hidden piece 3 hung on nothing" in caplog.text
+    check_all(admin.db)
+    piece = everything(admin.db)[three]
+    assert (piece.came_from, piece.place) == (now, "trash" if now else "loose")
+    assert kept["id"] in [v["id"] for v in admin.versions(now["joined"] if now else three)]
+    if by == "change":  # which is undone alone
+        admin.undo()
+        assert everything(admin.db)[three].came_from == now
+
+
+def test_a_change_that_would_break_the_rule_is_not_made() -> None:
+    with pytest.raises(LookupError):
+        settled({2: {"joined": 1, "heading": None}}, {}, {3: EMPTY})
+
+
+# --- at random
 
 
 @pytest.mark.parametrize("seed", [301, 310])

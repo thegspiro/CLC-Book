@@ -10,7 +10,8 @@ in the outline or in the trash, and never one that is hidden too. It is there un
 that is in the text, or under null, which is the text before the first heading. Its versions are
 listed there, and it goes for good only together with that piece.
 
-Two things keep the rule, and every change of a text or of the outline goes through them:
+Two things keep the rule, and every change of a text or of the outline goes through them. A third
+is for rows that broke it before, as after a change by hand:
 
     carried()  when headings go from one piece to another, by a change or by undoing one: what
                hangs on them goes along
@@ -18,6 +19,8 @@ Two things keep the rule, and every change of a text or of the outline goes thro
                one before it that stayed takes its place, or null. If the piece itself is not
                there, the change is not made at all: that is a mistake here, and nothing that
                anyone wrote may get lost by it.
+    mended()   before every change of the outline: what hangs on nothing that can be seen gets
+               another place, so that one bad row does not stop all work.
 """
 
 from collections.abc import Mapping
@@ -46,7 +49,7 @@ def hung_on(spot: Spot) -> dict[str, Any]:
 def spots(origins: Origins) -> dict[int, Spot]:
     """Where each hidden piece is."""
     return {
-        key: (origin["joined"], origin["heading"])
+        key: (origin["joined"], origin.get("heading"))
         for key, origin in origins.items()
         if origin is not None and "joined" in origin
     }
@@ -56,6 +59,34 @@ def holder_of(origins: Origins, piece_id: int) -> int:
     """The piece that has the words of this one now: itself, unless it is hidden."""
     joined: int = (origins.get(piece_id) or {}).get("joined", piece_id)
     return joined
+
+
+def mended(origins: Origins, now: Mapping[int, Doc]) -> dict[int, dict[str, Any] | None]:
+    """A new came_from for each hidden piece that does not hang on one of `now`: on the one at the
+    end of its chain, or else on the first that has its heading, or None, so that it is to be a
+    piece of its own again. `now` has the text of every piece that can be seen."""
+    hidden = spots(origins)
+    result: dict[int, dict[str, Any] | None] = {}
+    for key, (piece_id, heading_id) in hidden.items():
+        if piece_id in now:
+            continue
+        chain, passed = [heading_id], {key}
+        while piece_id in hidden and piece_id not in passed:
+            passed.add(piece_id)
+            piece_id, above = hidden[piece_id]
+            chain.append(above)
+        if piece_id in now:
+            there = {found for found, _ in headings.levels(now[piece_id])}
+            result[key] = hung_on((piece_id, next((x for x in chain if x in there), None)))
+            continue
+        having = (
+            other
+            for other, text in now.items()
+            if heading_id in {found for found, _ in headings.levels(text)}
+        )
+        other = next(having, None)
+        result[key] = None if other is None else hung_on((other, heading_id))
+    return result
 
 
 def carried(origins: Origins, went: Mapping[Spot, Spot]) -> dict[int, dict[str, Any]]:
