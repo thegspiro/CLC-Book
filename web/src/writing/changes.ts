@@ -1,20 +1,64 @@
 /** The changes to the outline: what is sent, what it shows meanwhile, and what is said if it fails. */
 
 import { api } from "../api";
-import { changed, changesKind, moved, titled, trashed } from "./tree";
+import {
+  changed,
+  changesKind,
+  findHeading,
+  findPiece,
+  firstNew,
+  keyOf,
+  landed,
+  moved,
+  rowsOf,
+  shelves,
+  titled,
+  trashed,
+} from "./tree";
 import type { Item, OutlineData, Status, StepCode, Target } from "./types";
 
+type Was = "was not" | "may not have been";
+
 export interface Change {
+  /** The same for two changes that ask for the same. */
+  key: string;
   send: () => Promise<OutlineData>;
   /** What it will make of the outline, if that can be told before the server answers. */
   apply?: (outline: OutlineData) => OutlineData;
-  /** "“Preface” was not moved." */
-  failed: string;
+  /** If it cannot be told: the row that waits, and what is said there. */
+  waits?: { row: string; words: string };
+  /** "“Preface” was not moved." With the new words, if there are any, to type them again. */
+  failed: (was: Was) => string;
+  /** Whether it has been made after all, when its answer was lost. */
+  made: (before: OutlineData, now: OutlineData) => boolean;
   /** For a code that means something special here. It gets the outline as it now is. */
   why?: (code: string, now: OutlineData | null) => string | undefined;
 }
 
 const quoted = (title: string) => `“${titled(title)}”`;
+
+/** What is sent, and the key that tells it from others. */
+function request(method: "post" | "patch", path: string, body: object) {
+  return {
+    key: `${method} ${path} ${JSON.stringify(body)}`,
+    send: () => api[method]<OutlineData>(`/outline${path}`, body),
+  };
+}
+
+/** Whether the newest step is a new one of this kind. Steps are numbered upward. */
+const isNewStep = (before: OutlineData, now: OutlineData, code: StepCode) =>
+  now.can_undo?.code === code && now.can_undo.id > (before.can_undo?.id ?? 0);
+
+/** Whether the first new row has this title. */
+function hasNew(before: OutlineData, now: OutlineData, title: string): boolean {
+  const key = firstNew(before, now);
+  return rowsOf(now, shelves).some((row) => row.key === key && row.title === title);
+}
+
+const partOf = (outline: OutlineData, item: Item) =>
+  item.heading_id === undefined
+    ? findPiece(outline, item.piece_id)?.entry
+    : findHeading(outline, item);
 
 export interface NewPiece {
   kind: "part" | "chapter" | "page";
@@ -22,10 +66,13 @@ export interface NewPiece {
   part_id?: number;
 }
 
-export const addPiece = (piece: NewPiece, title: string): Change => ({
-  send: () => api.post("/outline/pieces", { ...piece, title }),
-  failed: `${quoted(title)} was not added.`,
+const add = (path: string, body: object, title: string): Change => ({
+  ...request("post", path, { ...body, title }),
+  failed: (was) => `${quoted(title)} ${was} added.`,
+  made: (before, now) => isNewStep(before, now, "add") && hasNew(before, now, title),
 });
+
+export const addPiece = (piece: NewPiece, title: string) => add("/pieces", piece, title);
 
 export interface NewSection {
   piece_id: number;
@@ -33,79 +80,113 @@ export interface NewSection {
   before?: string;
 }
 
-export const addSection = (section: NewSection, title: string): Change => ({
-  send: () => api.post("/outline/sections", { ...section, title }),
-  failed: `${quoted(title)} was not added.`,
-});
+export const addSection = (section: NewSection, title: string) => add("/sections", section, title);
 
-/** The message has the new words, so that they can be typed again. */
 export const rename = (item: Item, title: string): Change => ({
-  send: () => api.patch("/outline/items", { item, title }),
+  ...request("patch", "/items", { item, title }),
   apply: (outline) => changed(outline, item, { title }),
-  failed: `The new title ${quoted(title)} was not saved.`,
+  failed: (was) => `The new title ${quoted(title)} ${was} saved.`,
+  made: (_, now) => partOf(now, item)?.title === title,
 });
 
 export const setStatus = (item: Item, title: string, status: Status): Change => ({
-  send: () => api.patch("/outline/items", { item, status }),
+  ...request("patch", "/items", { item, status }),
   apply: (outline) => changed(outline, item, { status }),
-  failed: `The status of ${quoted(title)} was not changed.`,
+  failed: (was) => `The status of ${quoted(title)} ${was} changed.`,
+  made: (_, now) => partOf(now, item)?.status === status,
 });
 
 export const setNote = (item: Item, title: string, note: string): Change => ({
-  send: () => api.patch("/outline/items", { item, note }),
-  failed: `The note for ${quoted(title)} was not saved.`,
+  ...request("patch", "/items", { item, note }),
+  failed: (was) => `The note for ${quoted(title)} ${was} saved.`,
+  made: (_, now) => partOf(now, item)?.note === note,
 });
 
 export function move(item: Item, to: Target, title: string): Change {
-  const change: Change = {
-    send: () => api.post("/outline/move", { item, to }),
-    failed: `${quoted(title)} was not moved.`,
+  const sent = {
+    ...request("post", "/move", { item, to }),
+    failed: (was: Was) => `${quoted(title)} ${was} moved.`,
   };
   // What becomes another kind of thing gets its place when the server has named it. Until then
   // it stays, since a row that is nowhere looks like a loss.
-  if (!changesKind(item, to)) change.apply = (outline) => moved(outline, item, to) ?? outline;
-  return change;
+  if (changesKind(item, to))
+    return {
+      ...sent,
+      waits: { row: keyOf(item), words: "Moving" },
+      made: (before, now) => isNewStep(before, now, "move") && partOf(now, item) === undefined,
+    };
+  return {
+    ...sent,
+    apply: (outline) => moved(outline, item, to) ?? outline,
+    // Moving it there again would change nothing.
+    made: (before, now) => {
+      const key = landed(before, now, item);
+      if (key === null) return false;
+      const [piece, heading] = key.split(".");
+      const there = {
+        piece_id: Number(piece),
+        ...(heading === undefined ? {} : { heading_id: heading }),
+      };
+      return moved(now, there, to) === now;
+    },
+  };
 }
 
 export type Shape = { into: "topic" | "section" | "chapter" } | { combine_with_previous: true };
 
 export const reshape = (item: Item, title: string, shape: Shape): Change => ({
-  send: () => api.post("/outline/reshape", { item, ...shape }),
-  failed:
+  ...request("post", "/reshape", { item, ...shape }),
+  waits: { row: keyOf(item), words: "Changing" },
+  failed: (was) =>
     "into" in shape
-      ? `${quoted(title)} was not made a ${shape.into}.`
-      : `${quoted(title)} was not combined with the one before.`,
+      ? `${quoted(title)} ${was} made a ${shape.into}.`
+      : `${quoted(title)} ${was} combined with the one before.`,
+  made: (before, now) => isNewStep(before, now, "into" in shape ? "reshape" : "combine"),
 });
 
 export const split = (piece_id: number, heading: string, title: string): Change => ({
-  send: () => api.post("/outline/reshape", { item: { piece_id }, split_before: heading }),
-  failed: `Nothing was split at ${quoted(title)}.`,
+  ...request("post", "/reshape", { item: { piece_id }, split_before: heading }),
+  waits: { row: keyOf({ piece_id, heading_id: heading }), words: "Splitting" },
+  failed: (was) => `The text ${was} split at ${quoted(title)}.`,
+  made: (before, now) => isNewStep(before, now, "split"),
 });
 
 export const trash = (item: Item, title: string): Change => ({
-  send: () => api.post("/outline/trash", { item }),
+  ...request("post", "/trash", { item }),
   apply: (outline) => trashed(outline, item, new Date()),
-  failed: `${quoted(title)} was not deleted.`,
+  failed: (was) => `${quoted(title)} ${was} deleted.`,
+  made: (before, now) => isNewStep(before, now, "trash") && partOf(now, item) === undefined,
 });
 
+/** The key of a row in the trash. */
+export const trashKey = (piece_id: number) => `trash:${piece_id}`;
+const isInTrash = (outline: OutlineData, id: number) => outline.trash.some((one) => one.id === id);
+
 export const putBack = (piece_id: number, title: string): Change => ({
-  send: () => api.post("/outline/put-back", { item: { piece_id } }),
-  failed: `${quoted(title)} was not put back.`,
+  ...request("post", "/put-back", { item: { piece_id } }),
+  waits: { row: trashKey(piece_id), words: "Putting back" },
+  failed: (was) => `${quoted(title)} ${was} put back.`,
+  made: (before, now) => isNewStep(before, now, "put_back") && !isInTrash(now, piece_id),
 });
 
 export const deleteForGood = (piece_id: number, title: string): Change => ({
+  key: `delete ${piece_id}`,
   send: () => api.delete<OutlineData>(`/outline/trash/${piece_id}`),
-  failed: `${quoted(title)} was not deleted for good.`,
+  waits: { row: trashKey(piece_id), words: "Deleting" },
+  failed: (was) => `${quoted(title)} ${was} deleted for good.`,
+  made: (_, now) => !isInTrash(now, piece_id) && findPiece(now, piece_id) === null,
 });
 
 /** Only this step, so that the server never undoes another one in its place. */
 export const undo = (step: { id: number }): Change => ({
-  send: () => api.post("/outline/undo", { step_id: step.id }),
-  failed: "That was not undone.",
+  ...request("post", "/undo", { step_id: step.id }),
+  failed: (was) => `The last change ${was} undone.`,
+  // An older one is the newest again.
+  made: (_, now) => (now.can_undo?.id ?? 0) < step.id,
   why: (code, now) => {
     if (code !== "changed_since") return undefined;
     return now?.can_undo?.id === step.id
-      ? "That cannot be undone, because the chapter has been written in since. Its earlier versions keep the old text."
+      ? "That cannot be undone, because the chapter has been written in since, and neither can any step before it. Its earlier versions keep the old text."
       : "Nothing was undone, because the outline was changed in another window. This is how it is now.";
   },
 });

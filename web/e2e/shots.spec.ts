@@ -289,10 +289,29 @@ for (const scheme of ["light", "dark", "contrast"])
       await page.getByRole("menuitem", { name: "Move up" }).click();
       await page.getByRole("alert").waitFor();
       await shot("note-and-problem", false);
+      await page.route(/\/api\/outline$/, (route) => route.abort());
+      await more("Finding a home").click();
+      await page.getByRole("menuitem", { name: "Move up" }).click();
+      await page.getByRole("button", { name: "Look again" }).waitFor();
+      await shot("not-certain", false);
+      await page.unroute(/\/api\/outline$/);
       await page.unroute("**/api/outline/move");
+      await page.getByRole("button", { name: "Look again" }).click();
+      await expect(page.getByRole("alert")).toContainText("was not moved");
+      const late = /\/api\/outline\/./;
+      await page.route(late, async (route) => {
+        await page.waitForTimeout(1500);
+        await route.continue();
+      });
+      await more("Finding a home").click();
+      await page.getByRole("menuitem", { name: "Make it a chapter" }).click();
+      await page.getByText("Changing…", { exact: true }).waitFor();
+      await shot("waiting", false);
+      await expect(page.getByText("Changing…", { exact: true })).toHaveCount(0);
+      await page.unroute(late);
       if (width === 1280) {
-        await page.getByRole("button", { name: "Close" }).click();
-        await page.getByRole("button", { name: "Cancel" }).click();
+        await page.reload();
+        await more("Preface").waitFor();
         await page.setViewportSize({ width, height: 1300 });
         const [handle, onto] = [
           await page.locator('[data-key="7"] .handle').boundingBox(),
@@ -318,6 +337,8 @@ for (const scheme of ["light", "dark", "contrast"])
       await page.goto("/");
       await more("Story 25").waitFor();
       await shot("long");
+      await more("Story 14").focus();
+      await shot("long-in-the-middle", false);
       await page.getByRole("button", { name: "Move to another place: Story 14" }).click();
       await shot("long-move", false);
       await page.keyboard.press("Escape");

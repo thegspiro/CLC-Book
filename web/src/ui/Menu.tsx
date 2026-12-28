@@ -19,6 +19,8 @@ interface Props {
   className?: string;
   /** Kept on the button as data-part, to find it by. */
   part?: string;
+  /** It keeps its place and the focus, but does not open. */
+  off?: boolean;
   /** Asked for only when it opens. A line is drawn between the groups. */
   items: () => MenuItem[][];
   children: ReactNode;
@@ -26,7 +28,7 @@ interface Props {
 
 /** A button with a list of things to do. */
 export function Menu(props: Props) {
-  const { label, className = "button button-plain", part, items, children } = props;
+  const { label, className = "button button-plain", part, off = false, items, children } = props;
   // Which choice has the focus first, or closed.
   const [open, setOpen] = useState<"first" | "last" | null>(null);
   const wrapper = useRef<HTMLSpanElement>(null);
@@ -44,15 +46,17 @@ export function Menu(props: Props) {
         className={className}
         data-part={part}
         aria-label={label}
+        aria-disabled={off || undefined}
         aria-haspopup="menu"
         aria-expanded={open !== null}
         aria-controls={open === null ? undefined : id}
         onClick={() => {
-          setOpen(open === null ? "first" : null);
+          if (!off) setOpen(open === null ? "first" : null);
         }}
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();
+          if (off) return;
           setOpen(event.key === "ArrowDown" ? "first" : "last");
         }}
       >

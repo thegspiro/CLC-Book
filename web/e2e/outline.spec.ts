@@ -249,6 +249,90 @@ test("two changes in quick succession both land, and a failed one goes back", as
   await expect(more(page, "Breaking ground")).toBeFocused();
 });
 
+/** Every answer to a change comes this much later. */
+const slowly = (page: Page, ms: number) =>
+  page.route(/\/api\/outline\/./, async (route) => {
+    const response = await route.fetch();
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    await route.fulfill({ response });
+  });
+const typed = " the good words did fall down and more";
+
+test("typing during a slow move goes on in the title, and nothing else happens", async ({
+  page,
+}) => {
+  await smallBook(page);
+  const before = await order(page);
+  await slowly(page, 700);
+  for (const what of ["Move up", "Move down", "Make it a topic"]) {
+    await choose(page, "Finding a home", what);
+    await page.getByRole("button", { name: "Breaking ground", exact: true }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(typed, { delay: 40 });
+    await expect(page.getByLabel("Title of Breaking ground")).toHaveValue(
+      `Breaking ground${typed}`,
+    );
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  }
+  expect(await order(page)).toHaveLength(before.length);
+  await expect(page.getByRole("region", { name: "Trash" }).getByText("0 pieces")).toBeVisible();
+});
+
+test("typing during a slow note and a slow add presses nothing", async ({ page }) => {
+  await smallBook(page);
+  await slowly(page, 700);
+  await choose(page, "Preface", "Note");
+  await page.getByLabel("Planning note for Preface").fill("Ask");
+  await page.getByRole("button", { name: "Save note" }).click();
+  await page.getByRole("button", { name: "Breaking ground", exact: true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(typed, { delay: 40 });
+  await expect(page.getByLabel("Title of Breaking ground")).toHaveValue(`Breaking ground${typed}`);
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel(/^Planning note/)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Add chapter" }).click();
+  await page.getByLabel("Title").fill("Later");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(typed, { delay: 40 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  expect((await kept(page)).filter((title) => title.includes("Later"))).toEqual(["  Later"]);
+});
+
+test("an answer that is cut off after the change was made does not make it twice", async ({
+  page,
+}) => {
+  await smallBook(page);
+  await page.route("**/api/outline/pieces", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Add chapter" }).click();
+  await page.getByLabel("Title").fill("Later");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect((await order(page)).filter((title) => title.includes("Later"))).toEqual(["  Later"]);
+});
+
+test("an unsaved note follows its section to become a chapter, and set aside", async ({ page }) => {
+  await smallBook(page);
+  await choose(page, "Finding a home", "Note");
+  const note = page.getByLabel("Planning note for Finding a home");
+  await note.fill("Ask about the lease");
+  await choose(page, "Finding a home", "Make it a chapter");
+  await expect.poll(() => order(page)).toContain("  Finding a home");
+  await expect(note).toHaveValue("Ask about the lease");
+  await choose(page, "Finding a home", "Set aside");
+  await expect.poll(async () => (await order(page)).at(-1)).toBe("Finding a home");
+  await expect(note).toHaveValue("Ask about the lease");
+  await page.getByRole("button", { name: "Save note" }).click();
+  await expect(page.getByRole("button", { name: "Note for Finding a home" })).toBeVisible();
+});
+
 test("splitting, combining, and turning one kind into another", async ({ page }) => {
   await smallBook(page);
   await choose(page, "Finding a home", "Make it a topic");
@@ -339,6 +423,21 @@ test("a long book stays quick, folds, and scrolls while something is dragged", a
   await page.mouse.up();
   await expect(page.locator("[aria-live=polite]")).toHaveText(/^Moved Story 2/);
 
+  // Undo is in reach wherever the page is, and covers no row that has the focus.
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.getByRole("button", { name: "More for Story 20", exact: true }).focus();
+    const undo = page.getByRole("button", { name: "Undo move" });
+    await expect(undo).toBeInViewport();
+    const bar = await page.locator(".outline-head .actions").boundingBox();
+    expect(bar?.height).toBeLessThan(60);
+    await page.keyboard.press("Shift+Tab");
+    for (let row = 0; row < 30; row++) await page.keyboard.press("Shift+Tab");
+    const top = await page.evaluate(() => document.activeElement?.getBoundingClientRect().top);
+    expect(top).toBeGreaterThanOrEqual((bar?.y ?? 0) + (bar?.height ?? 0));
+  }
+  await page.setViewportSize({ width: 1280, height: 1200 });
+
   await page.getByRole("button", { name: "Fold all" }).click();
   await expect(page.locator("[data-key]")).toHaveCount(25);
   await page.reload();
@@ -374,14 +473,17 @@ for (const width of [390, 820, 1280])
         .locator("main button:visible, main select:visible")
         .evaluateAll((all) =>
           all
-            .filter((one) => one.getBoundingClientRect().height < 44)
+            .filter((one) => {
+              const { width, height } = one.getBoundingClientRect();
+              return width < 44 || height < 44;
+            })
             .map((one) => one.textContent),
         );
       expect(small).toEqual([]);
       await more(page, "Finding a home").click();
       await check("a menu");
       await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: "Add something else" }).click();
+      await page.getByRole("button", { name: /^Add (something|other)/ }).click();
       await check("the other menu");
       await page.keyboard.press("Escape");
       await rowOf(page, "Finding a home")

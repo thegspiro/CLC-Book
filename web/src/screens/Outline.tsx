@@ -20,7 +20,7 @@ import { AddForm, type Adding } from "../writing/AddForm";
 import * as changes from "../writing/changes";
 import { useFolded } from "../writing/folded";
 import { MoveTo } from "../writing/MoveTo";
-import { useOutline } from "../writing/outline";
+import { useOutline, type Outcome } from "../writing/outline";
 import { PieceTable, type RowActions, type RowLook } from "../writing/PieceTable";
 import { canMoveTo, may, places, possible, type MoveAs } from "../writing/places";
 import {
@@ -34,6 +34,7 @@ import {
   moveWords,
   numbered,
   rowsOf,
+  shelves,
   titled,
   type Row,
 } from "../writing/tree";
@@ -43,10 +44,31 @@ import { counted, daysLeft, nameOfRow } from "../writing/words";
 import { Advice } from "./Advice";
 
 /** What of a row has the focus. */
-type RowPart = "title" | "menu" | "move" | "fold";
+type RowPart = "title" | "menu" | "move" | "row";
+
+/** What had the focus when something was asked for, or was given it because of that. */
+interface Held {
+  element: Element | null;
+}
+
+interface Wanted {
+  /** Where to look, from the first choice to the last. */
+  places: { key: string; part: RowPart }[];
+  /** Whether to go to the top if none of them is there. */
+  orTop: boolean;
+  held: Held;
+  /** Because of an answer, so only if the person has not gone on in the meantime. */
+  late: boolean;
+}
 
 type Question =
-  | { kind: "add"; adding: Adding; change: (title: string, holder?: number) => changes.Change }
+  | {
+      kind: "add";
+      id: number;
+      adding: Adding;
+      change: (title: string, holder?: number) => changes.Change;
+      failed?: boolean;
+    }
   | { kind: "move"; row: Row; as: MoveAs }
   | { kind: "delete for good"; piece: Trashed };
 
@@ -54,7 +76,27 @@ const itemOf = (key: string): Item => {
   const [piece, heading] = key.split(".");
   return { piece_id: Number(piece), ...(heading === undefined ? {} : { heading_id: heading }) };
 };
-const noteOf = ({ item }: Row) => item.heading_id ?? `${item.piece_id}`;
+const noteOf = (item: Item) => item.heading_id ?? `${item.piece_id}`;
+
+const holding = (): Held => ({ element: document.activeElement });
+
+/**
+ * Whether the focus is where it was, or nowhere, because what had it has left the page. In a
+ * field someone may be typing, so nothing takes it away from there.
+ */
+function isStillThere({ element }: Held): boolean {
+  const active = document.activeElement;
+  if (active === null || active === document.body)
+    return element === null || element === document.body || !element.isConnected;
+  return active === element && !active.matches("input, textarea, select");
+}
+
+/** What of the row can have the focus, or null if the row is not there. */
+function find({ key, part }: Wanted["places"][number]): HTMLElement | null {
+  const row = document.querySelector<HTMLElement>(`[data-key="${key}"], [data-trash="${key}"]`);
+  if (row === null || part === "row") return row;
+  return row.querySelector<HTMLElement>(`[data-part="${part}"]`) ?? row.querySelector("button");
+}
 
 /** The heading that the next section would be, where a new topic of this one goes. */
 function endOfSection(outline: OutlineData, item: Item): { before?: string } {
@@ -67,7 +109,9 @@ function endOfSection(outline: OutlineData, item: Item): { before?: string } {
 }
 
 export function Outline() {
-  const { outline, error, busy, change, reload, clearError, notes } = useOutline();
+  const shared = useOutline();
+  const { outline, error, uncertain, busy, waiting, change, reload, clearError, drafts } = shared;
+  const { notes } = drafts;
   const { role, user_key } = useMe();
   const [folded, setFolded] = useFolded(user_key);
   const [openNotes, setOpenNotes] = useState<ReadonlySet<string>>(() => new Set(notes.keys()));
@@ -76,8 +120,11 @@ export function Outline() {
   const [news, setNews] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const [now, setNow] = useState<string | null>(null);
-  const [wanted, setWanted] = useState<{ key: string; part: RowPart } | null>(null);
+  const [wanted, setWanted] = useState<Wanted | null>(null);
   const reached = useRef(wanted);
+  const questions = useRef(0);
+  const openQuestion = useRef(question);
+  const noteAskedFor = useRef<string | null>(null);
   const canDrag = useMedia("(pointer: fine)");
   const arranges = may(role, "arrange the book");
 
@@ -98,37 +145,78 @@ export function Outline() {
   // --- the focus, which goes with what was changed
 
   useLayoutEffect(() => {
+    openQuestion.current = question;
+  });
+
+  useLayoutEffect(() => {
     if (wanted === null || reached.current === wanted) return;
-    const row = document.querySelector(`[data-key="${wanted.key}"]`);
-    const part =
-      row?.querySelector<HTMLElement>(`[data-part="${wanted.part}"]`) ??
-      row?.querySelector<HTMLElement>("button");
-    if (!row || !part) return;
+    const { places: choices, orTop, held, late } = wanted;
+    if (late && !isStillThere(held)) {
+      reached.current = wanted;
+      return;
+    }
+    const found = choices.map(find).find((one) => one !== null);
+    const part = found ?? (orTop ? document.querySelector("h1") : null);
+    if (part === null) return;
     reached.current = wanted;
+    held.element = part;
+    if (document.activeElement === part) return;
     part.focus({ preventScroll: true });
-    row.scrollIntoView({ block: "nearest" });
+    (part.closest("[data-key]") ?? part).scrollIntoView({ block: "nearest" });
   });
 
   /** Opens the chapter it is in, if that is folded, and gives it the focus. */
-  const goTo = (key: string, part: RowPart) => {
+  const goTo = (key: string, part: RowPart, held: Held = holding()) => {
+    unfold(key);
+    setWanted({ places: [{ key, part }], orTop: false, held, late: false });
+  };
+  const unfold = (key: string) => {
     const { piece_id, heading_id } = itemOf(key);
     if (heading_id !== undefined && folded.has(piece_id))
       setFolded(new Set([...folded].filter((id) => id !== piece_id)));
-    setWanted({ key, part });
   };
-  /** Whether nobody has gone on to something else since a change to this row was asked for. */
-  const isHere = (row: Row | null) => {
-    const active = document.activeElement;
-    if (active === null || active === document.body) return true;
-    return row !== null && active.closest(`[data-key="${row.key}"]`) !== null;
+  /**
+   * The same because of an answer. All that runs after an `await` moves the focus by this alone,
+   * or the keys that someone is pressing by then would become commands.
+   */
+  const goLater = (held: Held, choices: Wanted["places"], orTop = true) => {
+    const [first] = choices;
+    if (first !== undefined && isStillThere(held)) unfold(first.key);
+    // Looked at again once the answer is on the screen: what had the focus may go with it.
+    setWanted({ places: choices, orTop, held, late: true });
   };
-  const toHeading = () => {
-    document.querySelector("h1")?.focus();
+  /** This row, or those around it if it is gone: the ones below first. */
+  const orNeighbor = (row: Row, part: RowPart): Wanted["places"] => {
+    const at = rows.indexOf(row);
+    const around = [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0)).toReversed()];
+    return [{ key: row.key, part }, ...around.map(({ key }) => ({ key, part: "title" as const }))];
   };
 
-  const begin = () => {
-    setSaid("");
+  const begin = (words = "") => {
+    setSaid(words);
     setNews(null);
+  };
+
+  /** What is not saved goes along when its section or piece gets another id. */
+  const follow = (outcome: Outcome, old: string | null, key: string | null) => {
+    if (old !== null && key !== null) drafts.join(old, noteOf(itemOf(key)));
+    const { after } = outcome;
+    const present = new Set([
+      ...rowsOf(after, shelves).map((row) => noteOf(row.item)),
+      ...after.trash.map((piece) => `${piece.id}`),
+    ]);
+    drafts.rehome(present);
+    setOpenNotes((open) => new Set([...open].map((id) => drafts.home(id, present))));
+  };
+
+  /** The server joins the saved notes of these two. This does the same with what is not saved. */
+  const joinNotes = (row: Row, into: Row) => {
+    const [gone, stays] = [noteOf(row.item), noteOf(into.item)];
+    if (!notes.has(gone) && !notes.has(stays)) return;
+    const both = [notes.get(stays) ?? into.note, notes.get(gone) ?? row.note];
+    notes.set(stays, both.filter(Boolean).join("\n"));
+    notes.delete(gone);
+    setOpenNotes((open) => new Set([...open, stays].filter((id) => id !== gone)));
   };
 
   /** Makes a change to a row, stays with it, and says what became of it. */
@@ -137,23 +225,30 @@ export function Outline() {
     made: changes.Change,
     part: RowPart,
     words: (before: OutlineData, after: OutlineData, key: string | null) => string,
+    // The row that has its writing now, if it is no row any more.
+    into: Row | null = null,
   ) => {
-    if (outline === null) return false;
-    begin();
+    if (outline === null) return;
+    begin(made.waits && `${made.waits.words} ${nameOfRow(row)}`);
+    const held = holding();
     const shown = made.apply?.(outline) ?? outline;
-    const soon = shown === outline ? row.key : landed(outline, shown, row.item);
-    if (shown !== outline && soon !== null) goTo(soon, part);
-    const outcome = await change(made);
+    const soon = shown === outline ? null : landed(outline, shown, row.item);
+    if (soon !== null) goTo(soon, part, held);
+    const outcome = await change(made, (outcome) => {
+      const key = landed(outcome.before, outcome.after, row.item);
+      if (key === null && into !== null) joinNotes(row, into);
+      follow(outcome, noteOf(row.item), key);
+    });
     if (outcome === null) {
-      if (isHere(row)) goTo(row.key, part);
-      return false;
+      setSaid("");
+      goLater(held, orNeighbor(row, part));
+      return;
     }
     const { before, after } = outcome;
     const key = landed(before, after, row.item);
     setNow(key);
-    if (key !== null && isHere(row)) goTo(key, part);
+    goLater(held, key !== null ? [{ key, part }] : into === null ? [] : [{ key: into.key, part }]);
     setSaid(words(before, after, key));
-    return true;
   };
 
   const move = (row: Row, to: Target, part: RowPart) =>
@@ -168,75 +263,103 @@ export function Outline() {
     const end = row.type === "part" ? at : list.findIndex((other) => other.key === row.last);
     const next = list[end + 1] ?? list[at - 1];
     begin();
-    if (next === undefined) toHeading();
-    else goTo(next.key, "title");
-    void change(changes.trash(row.item, row.title)).then((outcome) => {
-      if (outcome === null) goTo(row.key, "menu");
+    const held = holding();
+    if (next === undefined) setWanted({ places: [], orTop: true, held, late: false });
+    else goTo(next.key, "title", held);
+    void change(changes.trash(row.item, row.title), (outcome) => {
+      const { trash: was } = outcome.before;
+      const made = outcome.after.trash.find((one) => !was.some((other) => other.id === one.id));
+      follow(outcome, noteOf(row.item), made === undefined ? null : `${made.id}`);
+    }).then((outcome) => {
+      if (outcome === null) goLater(held, orNeighbor(row, "menu"));
       else setSaid(`${nameOfRow(row)} is in the trash`);
     });
   };
 
   const reshape = (row: Row, shape: changes.Shape, words: (after: string) => string) => {
-    const above = rows[rows.indexOf(row) - 1];
-    void alter(row, changes.reshape(row.item, row.title, shape), "menu", (_, after, key) => {
-      // A topic that was combined has become part of the text above.
-      if (key === null && above !== undefined) goTo(above.key, "title");
-      return `${nameOfRow(row)} ${words(key === null ? "" : holderName(after, itemOf(key)))}`;
-    });
+    // A topic that is combined becomes part of the text above it.
+    const above = "into" in shape || row.type !== "topic" ? null : rows[rows.indexOf(row) - 1];
+    void alter(
+      row,
+      changes.reshape(row.item, row.title, shape),
+      "menu",
+      (_, after, key) =>
+        `${nameOfRow(row)} ${words(key === null ? "" : holderName(after, itemOf(key)))}`,
+      above,
+    );
   };
 
   const splitAt = (row: Row) => {
     const heading = row.item.heading_id;
     if (heading === undefined) return;
-    begin();
-    void change(changes.split(row.item.piece_id, heading, row.title)).then((outcome) => {
-      if (outcome === null) return;
-      const key = firstNew(outcome.before, outcome.after);
-      setNow(key);
-      if (key !== null) goTo(key, "title");
-      setSaid(`${nameOfRow(row)} now stands by itself`);
-    });
+    const made = changes.split(row.item.piece_id, heading, row.title);
+    void alter(row, made, "title", () => `${nameOfRow(row)} now stands by itself`);
   };
 
   const undo = (step: { id: number }) => {
-    begin();
-    void change(changes.undo(step)).then((outcome) => {
-      if (outcome !== null) setSaid("Undone");
-      if (isHere(null)) toHeading();
+    begin("Undoing");
+    const held = holding();
+    void change(changes.undo(step), (outcome) => {
+      follow(outcome, null, null);
+    }).then((outcome) => {
+      setSaid(outcome === null ? "" : "Undone");
+      goLater(held, []);
     });
   };
 
   const putBack = (piece: Trashed) => {
-    begin();
-    void change(changes.putBack(piece.id, piece.title)).then((outcome) => {
-      if (outcome === null) return;
-      const { before, after } = outcome;
-      const key = firstNew(before, after) ?? `${piece.id}`;
+    begin(`Putting back ${titled(piece.title)}`);
+    const held = holding();
+    const rowNow = ({ before, after }: Outcome) => firstNew(before, after) ?? `${piece.id}`;
+    void change(changes.putBack(piece.id, piece.title), (outcome) => {
+      follow(outcome, `${piece.id}`, rowNow(outcome));
+    }).then((outcome) => {
+      if (outcome === null) {
+        setSaid("");
+        goLater(held, inTrash(piece));
+        return;
+      }
+      const { after } = outcome;
+      const key = rowNow(outcome);
       const name = titled(piece.title);
       setNow(key);
-      goTo(key, "title");
-      if (after.put_back_in === "loose")
+      goLater(held, [{ key, part: "title" }]);
+      if (after.put_back_in === "loose") {
+        setSaid("");
         setNews(`“${name}” is now in Loose pieces, because the place it was in is gone.`);
-      else setSaid(`Put ${name} back in ${holderName(after, itemOf(key))}`);
+      } else setSaid(`Put ${name} back in ${holderName(after, itemOf(key))}`);
     });
   };
 
+  /** This piece in the trash, the one after it, the one before it, or the name of the list. */
+  const inTrash = (piece: Trashed): Wanted["places"] => {
+    const all = outline?.trash ?? [];
+    const at = all.findIndex((one) => one.id === piece.id);
+    return [
+      ...[piece, all[at + 1], all[at - 1]].flatMap((one) =>
+        one === undefined ? [] : [{ key: changes.trashKey(one.id), part: "title" as const }],
+      ),
+      { key: "trash", part: "title" },
+    ];
+  };
+
   const deleteForGood = (piece: Trashed) => {
-    begin();
+    begin(`Deleting ${titled(piece.title)}`);
     setQuestion(null);
+    // The dialog gives the focus back to the button that opened it, which is in the trash.
+    const held: Held = { element: null };
+    setWanted({ places: inTrash(piece), orTop: false, held, late: false });
     void change(changes.deleteForGood(piece.id, piece.title)).then((outcome) => {
-      if (outcome === null) return;
-      setSaid(`${titled(piece.title)} is deleted for good`);
-      const next = document.querySelector<HTMLElement>("#trash-list button, #trash-title button");
-      if (isHere(null)) next?.focus();
+      setSaid(outcome === null ? "" : `${titled(piece.title)} is deleted for good`);
+      goLater(held, inTrash(piece));
     });
   };
 
   // --- adding
 
   const ask = (adding: Adding, made: (title: string, holder?: number) => changes.Change) => {
-    clearError();
-    setQuestion({ kind: "add", adding, change: made });
+    questions.current += 1;
+    setQuestion({ kind: "add", id: questions.current, adding, change: made });
   };
   const later = "You can change it and move it at any time.";
   const addPiece = (what: string, piece: changes.NewPiece, hint = later) => {
@@ -298,14 +421,26 @@ export function Outline() {
       ],
     ];
   };
-  const add = async (made: changes.Change) => {
-    begin();
-    const outcome = await change(made);
-    if (outcome === null) return false;
+  const add = async (id: number, made: changes.Change, typedOn: () => boolean) => {
+    begin("Adding");
+    const outcome = await change(made, (outcome) => {
+      follow(outcome, null, null);
+    });
+    // It may have been closed since, and another one opened.
+    const open = openQuestion.current;
+    const isOpen = open?.kind === "add" && open.id === id;
+    if (outcome === null) {
+      setSaid("");
+      if (isOpen) setQuestion({ ...open, failed: true });
+      return false;
+    }
     const key = firstNew(outcome.before, outcome.after);
-    setQuestion(null);
+    if (isOpen) {
+      setQuestion(null);
+      // Someone who goes on typing gets the row, where no key does anything.
+      if (key !== null) goTo(key, typedOn() ? "row" : "title");
+    }
     setNow(key);
-    if (key !== null) goTo(key, "title");
     setSaid("Added");
     return true;
   };
@@ -407,12 +542,20 @@ export function Outline() {
     rename: (row, title) => {
       begin();
       setNow(row.key);
-      void change(changes.rename(row.item, title));
+      const held = holding();
+      // Ended with a key, so it goes from the field back to the title.
+      if (held.element instanceof HTMLInputElement) goTo(row.key, "title", held);
+      void change(changes.rename(row.item, title)).then((outcome) => {
+        if (outcome === null) goLater(held, orNeighbor(row, "title"));
+      });
     },
     setStatus: (row, status) => {
       begin();
       setNow(row.key);
-      void change(changes.setStatus(row.item, row.title, status));
+      const held = holding();
+      void change(changes.setStatus(row.item, row.title, status)).then((outcome) => {
+        if (outcome === null) goLater(held, orNeighbor(row, "title"));
+      });
     },
     moveTo: (row) => {
       setQuestion({ kind: "move", row, as: "itself" });
@@ -424,23 +567,45 @@ export function Outline() {
       setFolded(next);
     },
     openNote: (row) => {
-      setOpenNotes(new Set([...openNotes, noteOf(row)]));
+      noteAskedFor.current = noteOf(row.item);
+      setOpenNotes(new Set([...openNotes, noteOf(row.item)]));
     },
     closeNote: async (row, text) => {
-      if (text !== null && text !== row.note) {
-        begin();
-        const outcome = await change(changes.setNote(row.item, row.title, text));
-        if (outcome === null) return;
-        setNow(row.key);
-        setSaid("Note saved");
+      const id = noteOf(row.item);
+      const held = holding();
+      const close = () => {
+        notes.delete(id);
+        setOpenNotes((open) => new Set([...open].filter((one) => one !== id)));
+      };
+      if (text === null || text === row.note) {
+        close();
+        goTo(row.key, "menu");
+        return;
       }
-      notes.delete(noteOf(row));
-      setOpenNotes((open) => new Set([...open].filter((id) => id !== noteOf(row))));
-      goTo(row.key, "menu");
+      begin("Saving the note");
+      const outcome = await change(changes.setNote(row.item, row.title, text));
+      if (outcome === null) {
+        setSaid("");
+        goLater(held, orNeighbor(row, "menu"));
+        return;
+      }
+      setNow(row.key);
+      setSaid("Note saved");
+      // Whoever has gone back to it, or has written more, is not finished with it.
+      const isTyping = document.activeElement?.id === `note-${row.key}`;
+      if (isTyping || (notes.get(id) ?? text) !== text) return;
+      close();
+      goLater(held, orNeighbor(row, "menu"));
     },
-    draft: (row) => notes.get(noteOf(row)),
-    keepDraft: (row, text) => {
-      notes.set(noteOf(row), text);
+    draft: (row, of) => drafts[of].get(noteOf(row.item)),
+    keepDraft: (row, of, text) => {
+      if (text === null) drafts[of].delete(noteOf(row.item));
+      else drafts[of].set(noteOf(row.item), text);
+    },
+    isAskedFor: (row) => {
+      if (noteAskedFor.current !== noteOf(row.item)) return false;
+      noteAskedFor.current = null;
+      return true;
     },
   };
   const latest = useRef(actions);
@@ -469,24 +634,34 @@ export function Outline() {
     keepDraft: (...given) => {
       latest.current.keepDraft(...given);
     },
+    isAskedFor: (...given) => latest.current.isAskedFor(...given),
   }));
 
   // The browser asks before the page is closed over a note that is not saved.
   useEffect(() => {
     const ask = (event: BeforeUnloadEvent) => {
-      if (notes.size > 0) event.preventDefault();
+      if (notes.size + drafts.titles.size > 0) event.preventDefault();
     };
     window.addEventListener("beforeunload", ask);
     return () => {
       window.removeEventListener("beforeunload", ask);
     };
-  }, [notes]);
+  }, [notes, drafts]);
 
   const { dragged, landing, handlers } = useDragging(outline, rows, (row, to) => {
     move(row, to, "title");
   });
   const line = landing !== null && "key" in landing ? landing : null;
   const shelfInto = landing !== null && "shelf" in landing ? landing.shelf : null;
+
+  // What waits, with all that belongs to it.
+  const waitingRows = new Map<string, string>();
+  for (const [key, words] of waiting) {
+    const at = rows.findIndex((row) => row.key === key);
+    const end = rows.findIndex((row) => row.key === rows[at]?.last);
+    for (const row of at === -1 ? [] : rows.slice(at, end + 1))
+      waitingRows.set(row.key, row.key === key ? words : (waitingRows.get(row.key) ?? ""));
+  }
 
   const look = (row: Row): RowLook => {
     const moveTo = outline !== null && canMoveTo(outline, row, role);
@@ -498,7 +673,8 @@ export function Outline() {
       dragged: dragged === row.key,
       into: line?.into === row.key,
       line: line?.key === row.key ? `line-${line.edge} line-depth-${line.depth}` : null,
-      noteOpen: openNotes.has(noteOf(row)),
+      noteOpen: openNotes.has(noteOf(row.item)),
+      waiting: waitingRows.get(row.key) ?? null,
     };
   };
 
@@ -534,7 +710,12 @@ export function Outline() {
   const { can_undo: step, totals } = outline;
   const foldable = [...main, ...loose, ...aside].filter((row) => row.sections > 0);
   const anyOpen = foldable.some((row) => !row.folded);
-  const addOther = <Menu items={others}>Add something else</Menu>;
+  const addOther = (
+    <Menu items={others}>
+      Add&nbsp;<span className="wide-only">something else</span>
+      <span className="phone-only">other</span>
+    </Menu>
+  );
   const undoButton = step !== null && (
     <Button
       busy={busy}
@@ -651,6 +832,7 @@ export function Outline() {
               {trashOpen && outline.trash.length > 0 && (
                 <TrashList
                   pieces={outline.trash}
+                  waiting={waiting}
                   mayChange={arranges}
                   putBack={putBack}
                   askToDelete={(piece) => {
@@ -666,7 +848,8 @@ export function Outline() {
       <p className="sr-only" aria-live="polite">
         {said}
       </p>
-      <Float error={question?.kind === "add" ? null : error} news={news}>
+      <Float error={question?.kind === "add" && question.failed ? null : error} news={news}>
+        {uncertain && <Button onClick={() => void reload()}>Look again</Button>}
         <Button
           onClick={() => {
             clearError();
@@ -678,11 +861,14 @@ export function Outline() {
       </Float>
       {question?.kind === "add" && (
         <AddForm
+          key={question.id}
           adding={question.adding}
           error={error}
-          onAdd={(title, holder) => add(question.change(title, holder))}
+          onAdd={(title, holder, typedOn) =>
+            add(question.id, question.change(title, holder), typedOn)
+          }
           onClose={() => {
-            clearError();
+            if (question.failed && !uncertain) clearError();
             setQuestion(null);
           }}
         />
@@ -730,7 +916,7 @@ function Below(props: {
       data-shelf={shelf}
     >
       <div className="below-head">
-        <h2 id={id}>
+        <h2 id={id} data-trash={onOpen && shelf}>
           {onOpen === undefined ? (
             name
           ) : (
@@ -750,33 +936,38 @@ function Below(props: {
 
 function TrashList(props: {
   pieces: Trashed[];
+  waiting: ReadonlyMap<string, string>;
   mayChange: boolean;
   putBack: (piece: Trashed) => void;
   askToDelete: (piece: Trashed) => void;
 }) {
-  const { pieces, mayChange, putBack, askToDelete } = props;
+  const { pieces, waiting, mayChange, putBack, askToDelete } = props;
   return (
     <ul id="trash-list" className="trash-list">
       {pieces.map((piece) => {
         const name = titled(piece.title);
         const from = piece.came_from.title;
+        const key = changes.trashKey(piece.id);
+        const words = waiting.get(key);
+        const off = words !== undefined || undefined;
         return (
-          <li key={piece.id}>
+          <li key={piece.id} data-trash={key}>
             <div>
-              <b>{name}</b>
+              <b dir="auto">{name}</b>
               <span className="quiet">
                 {piece.kind === "part" ? "Part" : counted(piece.words, "word")}
                 {from !== null && `, from ${titled(from)}`}
               </span>
             </div>
-            <span>{daysLeft(piece.removed_at)}</span>
+            <span>{off ? `${words}…` : daysLeft(piece.removed_at)}</span>
             {mayChange && (
               <span className="trash-actions">
                 <button
                   type="button"
                   className="link-button"
+                  aria-disabled={off}
                   onClick={() => {
-                    putBack(piece);
+                    if (!off) putBack(piece);
                   }}
                 >
                   Put back <span className="sr-only">{name}</span>
@@ -784,8 +975,9 @@ function TrashList(props: {
                 <button
                   type="button"
                   className="link-button"
+                  aria-disabled={off}
                   onClick={() => {
-                    askToDelete(piece);
+                    if (!off) askToDelete(piece);
                   }}
                 >
                   Delete for good <span className="sr-only">{name}</span>

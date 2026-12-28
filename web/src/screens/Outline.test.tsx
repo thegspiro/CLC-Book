@@ -2,15 +2,15 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, test } from "vitest";
 import { App } from "../App";
 import { emptyOutline, fakeServer, me, setDeviceFinger } from "../testing";
-import { unsavedNotes } from "../writing/outline";
-import { outline, piece, sample, trashedPiece } from "../writing/sample";
+import { unsaved } from "../writing/unsaved";
+import { outline, piece, sample, section, topic, trashedPiece } from "../writing/sample";
 import { changed, moved, trashed } from "../writing/tree";
-import type { Item, OutlineData, Target } from "../writing/types";
+import type { Heading, Item, OutlineData, Target } from "../writing/types";
 
 const site = { public_origin: "https://book.example.org" };
 
 afterEach(() => {
-  unsavedNotes.clear();
+  unsaved.clear();
 });
 
 /** The outline screen, before a server that does what it is told. */
@@ -104,7 +104,7 @@ test("a chapter is added at the end of the last part; without a title it is not 
 test("a section can be added to any chapter, from the button or the row", async () => {
   const server = await open();
   server.routes["POST /outline/sections"] = sample();
-  click("Add something else");
+  fireEvent.click(screen.getByRole("button", { name: /^Add.something else/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Section" }));
   let dialog = within(screen.getByRole("dialog"));
   fireEvent.change(dialog.getByLabelText("In"), { target: { value: "12" } });
@@ -401,4 +401,242 @@ test("an outline that cannot be read is explained, and can be tried again", asyn
   server.routes["GET /outline"] = sample();
   click("Try again");
   expect(await screen.findByRole("button", { name: "Preface" })).toBeTruthy();
+});
+
+/** Holds back the answers of a route until they are let go, one by one. */
+function hold(server: Awaited<ReturnType<typeof open>>, route: string, answer?: object) {
+  const real = server.routes[route];
+  const waiting: (() => void)[] = [];
+  server.routes[route] = async (body) => {
+    await new Promise<void>((resolve) => waiting.push(resolve));
+    if (answer !== undefined) return answer;
+    return typeof real === "function" ? ((await real(body)) as unknown) : (real ?? null);
+  };
+  return async () => {
+    await waitFor(() => {
+      expect(waiting.length).toBeGreaterThan(0);
+    });
+    await act(async () => {
+      waiting.shift()?.();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+  };
+}
+const startRename = (title: string) => {
+  button(title).focus();
+  click(title);
+  return screen.getByLabelText<HTMLInputElement>(`Title of ${title}`);
+};
+const outlineWith = (heading: string | null, key: number): OutlineData => ({
+  ...sample(),
+  body: sample().body.map((entry) =>
+    entry.kind === "part"
+      ? {
+          ...entry,
+          chapters: entry.chapters.map((one) => ({
+            ...one,
+            sections: one.sections.filter((section) => section.id !== heading),
+          })),
+        }
+      : entry,
+  ),
+  loose: [...sample().loose, piece(key, "Finding a home")],
+});
+
+test("a late answer never takes the focus from someone who went on", async () => {
+  const server = await open();
+  const letGo = hold(server, "POST /outline/move");
+  choose("Finding a home", "Move up");
+  const input = startRename("Finding a home");
+  fireEvent.change(input, { target: { value: "A home at" } });
+  await letGo();
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("A home at");
+  fireEvent.keyDown(input, { key: "Escape" });
+  // Nor when it fails.
+  const fail = hold(server, "POST /outline/trash", { error: "busy", status: 503 });
+  choose("Preface", "Delete");
+  const other = startRename("Breaking ground");
+  await fail();
+  expect(document.activeElement).toBe(other);
+});
+
+test("a title being typed stays when a failed move takes its row back to another chapter", async () => {
+  const server = await open();
+  const fail = hold(server, "POST /outline/move", { error: "not_possible", status: 409 });
+  fireEvent.click(rowOf("Finding a home").getByRole("button", { name: /^Move to/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "In 2. Breaking ground" }));
+  click("Move");
+  fireEvent.change(startRename("Finding a home"), { target: { value: "A home at last" } });
+  await fail();
+  const input = screen.getByLabelText<HTMLInputElement>("Title of Finding a home");
+  expect(input.value).toBe("A home at last");
+  expect(document.activeElement).toBe(input);
+});
+
+test("a saved note stays open for what was typed after it was sent", async () => {
+  const server = await open();
+  const letGo = hold(server, "PATCH /outline/items");
+  choose("Preface", "Note");
+  const area = screen.getByLabelText<HTMLTextAreaElement>("Planning note for Preface");
+  fireEvent.change(area, { target: { value: "One" } });
+  click("Save note");
+  area.focus();
+  fireEvent.change(area, { target: { value: "One and two" } });
+  await letGo();
+  expect(document.activeElement).toBe(area);
+  expect(area.value).toBe("One and two");
+});
+
+test("an unsaved note goes along when its section becomes a piece, and back with undo", async () => {
+  const server = await open();
+  choose("Finding a home", "Note");
+  const area = () => screen.getByLabelText<HTMLTextAreaElement>("Planning note for Finding a home");
+  fireEvent.change(area(), { target: { value: "Ask" } });
+  const after = { ...outlineWith("findingahome", 77), can_undo: { id: 8, code: "split" as const } };
+  server.routes["POST /outline/reshape"] = after;
+  const letGo = hold(server, "POST /outline/reshape");
+  choose("Finding a home", "Split here");
+  area().focus();
+  fireEvent.change(area(), { target: { value: "Ask about it" } });
+  area().setSelectionRange(3, 3);
+  await letGo();
+  expect(document.querySelector('[data-key="77"]')).not.toBeNull();
+  expect(area().value).toBe("Ask about it");
+  expect(document.activeElement).toBe(area());
+  expect(area().selectionStart).toBe(3);
+  server.routes["POST /outline/undo"] = sample();
+  click("Undo split");
+  await settle();
+  expect(area().value).toBe("Ask about it");
+});
+
+test("an unsaved note of a topic that is combined joins the note above it, and hides none", async () => {
+  const withTopics = (...topics: Heading[]) =>
+    outline({ body: [piece(11, "A rented hall", [section("The first gathering", 0, topics)])] });
+  const above = { ...topic("The borrowed piano"), note: "Saved above" };
+  const server = await open(withTopics(above, topic("The first winter")));
+  choose("The first winter", "Note");
+  fireEvent.change(screen.getByLabelText("Planning note for The first winter"), {
+    target: { value: "Ask" },
+  });
+  server.routes["POST /outline/reshape"] = withTopics(above);
+  choose("The first winter", "Combine with the one before");
+  await settle();
+  const area = screen.getByLabelText<HTMLTextAreaElement>("Planning note for The borrowed piano");
+  expect(area.value).toBe("Saved above\nAsk");
+});
+
+test("while it waits for the server, a row says so and its controls are off", async () => {
+  const server = await open();
+  server.routes["POST /outline/reshape"] = outlineWith("findingahome", 77);
+  const letGo = hold(server, "POST /outline/reshape");
+  more("Finding a home").focus();
+  choose("Finding a home", "Make it a chapter");
+  expect(rowOf("Finding a home").getByText("Changing…")).toBeTruthy();
+  expect(said()).toBe("Changing Finding a home");
+  expect(more("Finding a home").getAttribute("aria-disabled")).toBe("true");
+  click("More for Finding a home");
+  expect(screen.queryByRole("menu")).toBeNull();
+  click("Finding a home");
+  expect(screen.queryByLabelText("Title of Finding a home")).toBeNull();
+  expect(rowOf("Finding a home").getByRole<HTMLSelectElement>("combobox").disabled).toBe(true);
+  await letGo();
+  expect(screen.queryByText("Changing…")).toBeNull();
+  expect(document.activeElement).toBe(more("Finding a home"));
+});
+const more = (title: string) => button(`More for ${title}`);
+
+test("after deleting for good the focus goes to the next piece in the trash", async () => {
+  const two = [trashedPiece(50, "The old sign"), trashedPiece(51, "The gate")];
+  const server = await open({ ...sample(), trash: two });
+  server.routes["DELETE /outline/trash/50"] = { ...sample(), trash: two.slice(1) };
+  server.routes["DELETE /outline/trash/51"] = sample();
+  fireEvent.click(button(/^Trash/));
+  for (const [name, next] of [
+    ["The old sign", "Put back The gate"],
+    ["The gate", /^Trash/],
+  ] as const) {
+    button(`Delete for good ${name}`).focus();
+    click(`Delete for good ${name}`);
+    click("Delete for good");
+    await settle();
+    expect(document.activeElement).toBe(button(next));
+  }
+});
+
+test("an answer to a closed Add dialog leaves the one opened since alone", async () => {
+  const server = await open();
+  server.routes["POST /outline/pieces"] = sample();
+  const letGo = hold(server, "POST /outline/pieces");
+  const inDialog = () => within(screen.getByRole("dialog"));
+  const start = (title: string) => {
+    click("Add chapter");
+    fireEvent.change(inDialog().getByLabelText("Title"), { target: { value: title } });
+  };
+  start("First");
+  fireEvent.click(inDialog().getByRole("button", { name: "Add chapter" }));
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+  start("Second");
+  await letGo();
+  expect(inDialog().getByLabelText<HTMLInputElement>("Title").value).toBe("Second");
+});
+
+test("typing on while a chapter is being added does not press anything", async () => {
+  const server = await open();
+  server.routes["POST /outline/pieces"] = {
+    ...sample(),
+    front: [...sample().front, piece(99, "New one")],
+  };
+  const letGo = hold(server, "POST /outline/pieces");
+  click("Add chapter");
+  const input = screen.getByLabelText("Title");
+  fireEvent.change(input, { target: { value: "New one" } });
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add chapter" }));
+  fireEvent.keyDown(input, { key: "a" });
+  await letGo();
+  expect(document.activeElement).toBe(document.querySelector('[data-key="99"]'));
+});
+
+test("a row that was deleted elsewhere hands the focus to its neighbor", async () => {
+  const server = await open();
+  const gone = { error: "not_found", status: 404 };
+  server.routes["PATCH /outline/items"] = gone;
+  server.routes["GET /outline"] = { ...sample(), front: [] };
+  const input = startRename("Preface");
+  fireEvent.change(input, { target: { value: "Foreword" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await settle();
+  expect(document.activeElement).toBe(button("Part one: Beginnings"));
+  expect(screen.getByRole("alert").textContent).toContain("“Foreword” was not saved");
+});
+
+test("going through the statuses with the arrows sends only where it ends", async () => {
+  const server = await open();
+  const status = rowOf("Breaking ground").getByRole<HTMLSelectElement>("combobox");
+  status.focus();
+  for (const value of ["drafting", "ready", "done"]) {
+    fireEvent.keyDown(status, { key: "ArrowDown" });
+    fireEvent.change(status, { target: { value } });
+    expect(status.value).toBe(value);
+  }
+  await settle();
+  expect(server.count("PATCH /outline/items")).toBe(0);
+  button("Preface").focus();
+  await settle();
+  expect(server.count("PATCH /outline/items")).toBe(1);
+  expect(server.bodies["PATCH /outline/items"]).toMatchObject({ status: "done" });
+  // Or after a moment, without leaving.
+  status.focus();
+  fireEvent.keyDown(status, { key: "ArrowUp" });
+  fireEvent.change(status, { target: { value: "ready" } });
+  await waitFor(() => {
+    expect(server.count("PATCH /outline/items")).toBe(2);
+  });
+});
+
+test("a title in another script finds its own direction", async () => {
+  await open(outline({ body: [piece(1, "שלום", [], { kind: "chapter", number: 1 })] }));
+  expect(document.querySelector(".row-title")?.getAttribute("dir")).toBe("auto");
+  expect(startRename("שלום").getAttribute("dir")).toBe("auto");
 });

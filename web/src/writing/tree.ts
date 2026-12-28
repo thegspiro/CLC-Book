@@ -100,6 +100,12 @@ export function findPiece(outline: OutlineData, id: number): Found | null {
   return everyPiece(outline).find((found) => found.entry.id === id) ?? null;
 }
 
+export function findHeading(outline: OutlineData, item: Item): Heading | undefined {
+  const piece = findPiece(outline, item.piece_id)?.entry;
+  if (piece === undefined || isPart(piece)) return undefined;
+  return flat(piece).find((heading) => heading.id === item.heading_id);
+}
+
 /** One list of the outline. Parts and chapters without one share a list. */
 export function listOf(outline: OutlineData, shelf: Shelf, partId: number | null): Entry[] {
   if (partId === null) return outline[shelf];

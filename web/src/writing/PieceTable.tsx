@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { messages } from "../messages";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -18,10 +18,15 @@ export interface RowActions {
   openNote: (row: Row) => void;
   /** Gone from the screen when it is saved, or when `text` is null. */
   closeNote: (row: Row, text: string | null) => Promise<void>;
-  /** What was typed in the note and not saved yet. */
-  draft: (row: Row) => string | undefined;
-  keepDraft: (row: Row, text: string) => void;
+  /** What was typed and not saved yet. */
+  draft: (row: Row, of: Draft) => string | undefined;
+  /** Null when it is saved, or not wanted. */
+  keepDraft: (row: Row, of: Draft, text: string | null) => void;
+  /** Whether the note of this row was asked for just now, and so gets the focus. Once. */
+  isAskedFor: (row: Row) => boolean;
 }
+
+type Draft = "notes" | "titles";
 
 export interface RowLook {
   /** Whether its title, status, and note can be changed, and whether it can go elsewhere. */
@@ -35,6 +40,34 @@ export interface RowLook {
   into: boolean;
   line: string | null;
   noteOpen: boolean;
+  /** What is being done to it, or to what it belongs to (""), until the server has answered. */
+  waiting: string | null;
+}
+
+/** Where in a field someone was typing whose row has just left the page. */
+let typing: { of: Draft; text: string; start: number | null; end: number | null } | null = null;
+
+/** Goes on in the same place if the row comes back elsewhere in the same moment. */
+function useKeptTyping(of: Draft) {
+  const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (element === null) return;
+    if (typing?.of === of && typing.text === element.value) {
+      element.focus({ preventScroll: true });
+      element.setSelectionRange(typing.start, typing.end);
+      typing = null;
+    }
+    return () => {
+      if (document.activeElement !== element) return;
+      const { value: text, selectionStart: start, selectionEnd: end } = element;
+      typing = { of, text, start, end };
+      queueMicrotask(() => {
+        typing = null;
+      });
+    };
+  }, [of]);
+  return field;
 }
 
 export function PieceTable(props: {
@@ -88,8 +121,9 @@ const same = (a: RowProps, b: RowProps) =>
   );
 
 const PieceRow = memo(function PieceRow(props: RowProps) {
-  const { row, actions, edit, moveTo, handle, now, dragged, into, line, noteOpen } = props;
-  const [renaming, setRenaming] = useState(false);
+  const { row, actions, edit, moveTo, handle, now, dragged, into, line, noteOpen, waiting } = props;
+  const [renaming, setRenaming] = useState(() => actions.draft(row, "titles") !== undefined);
+  const off = waiting !== null;
   const refocus = useRef(false);
   const titleButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -103,30 +137,34 @@ const PieceRow = memo(function PieceRow(props: RowProps) {
     now && "row-now",
     dragged && "row-dragged",
     into && "row-into",
+    off && "row-waiting",
     line,
   ];
   // The number is said before it, with the kind.
   const title = (
     <>
       {row.number !== null && <span aria-hidden="true">{row.number}. </span>}
-      <span className="row-title">{name}</span>
+      <span className="row-title" dir="auto">
+        {name}
+      </span>
     </>
   );
   const startRename = () => {
-    setRenaming(true);
+    if (!off) setRenaming(true);
   };
   return (
     <>
-      <tr role="row" data-key={row.key} className={looks.filter(Boolean).join(" ")}>
+      <tr role="row" tabIndex={-1} data-key={row.key} className={looks.filter(Boolean).join(" ")}>
         <th role="rowheader" scope="row" className="cell-piece">
           {handle && (
-            <span className="handle" draggable="true" title="Drag to move" aria-hidden="true">
+            <span className="handle" draggable={!off} title="Drag to move" aria-hidden="true">
               <Icon name="handle" />
             </span>
           )}
           {renaming ? (
             <Rename
               row={row}
+              actions={actions}
               done={(title, byKey) => {
                 setRenaming(false);
                 refocus.current = byKey;
@@ -145,6 +183,7 @@ const PieceRow = memo(function PieceRow(props: RowProps) {
                   type="button"
                   className="title-button"
                   data-part="title"
+                  aria-disabled={off || undefined}
                   aria-describedby="rename-hint"
                   onClick={startRename}
                 >
@@ -186,13 +225,16 @@ const PieceRow = memo(function PieceRow(props: RowProps) {
                   Note
                 </button>
               )}
+              {waiting !== null && waiting !== "" && (
+                <span className="row-waiting-words">{waiting}…</span>
+              )}
             </span>
           )}
         </th>
         <td role="cell" className="cell-status">
           {(row.type === "piece" || row.type === "section") &&
             (edit ? (
-              <StatusChoice row={row} name={name} set={actions.setStatus} />
+              <StatusChoice row={row} name={name} off={off} set={actions.setStatus} />
             ) : (
               <span>{statuses[row.status]}</span>
             ))}
@@ -217,8 +259,9 @@ const PieceRow = memo(function PieceRow(props: RowProps) {
               type="button"
               className="link-button"
               data-part="move"
+              aria-disabled={off || undefined}
               onClick={() => {
-                actions.moveTo(row);
+                if (!off) actions.moveTo(row);
               }}
             >
               Move to <span className="sr-only">another place: {name}</span>
@@ -229,6 +272,7 @@ const PieceRow = memo(function PieceRow(props: RowProps) {
               label={`More for ${name}`}
               className="more"
               part="menu"
+              off={off}
               items={() => actions.menu(row, startRename)}
             >
               <Icon name="more" />
@@ -236,21 +280,68 @@ const PieceRow = memo(function PieceRow(props: RowProps) {
           )}
         </td>
       </tr>
-      {noteOpen && <Note row={row} actions={actions} />}
+      {noteOpen && <Note row={row} off={off} actions={actions} />}
     </>
   );
 }, same);
 
-function StatusChoice(props: { row: Row; name: string; set: (row: Row, status: Status) => void }) {
-  const { row, name, set } = props;
+/** After the last key, this long until the choice counts as made. */
+const SETTLED_MS = 700;
+
+function StatusChoice(props: {
+  row: Row;
+  name: string;
+  off: boolean;
+  set: (row: Row, status: Status) => void;
+}) {
+  const { row, name, off, set } = props;
+  // On some devices the arrow keys choose at once, passing the ones between.
+  const [passing, setPassing] = useState<Status | null>(null);
+  const byKey = useRef(false);
+  const settle = () => {
+    if (passing === null) return;
+    setPassing(null);
+    if (passing !== row.status) set(row, passing);
+  };
+  const latest = useRef(settle);
+  useLayoutEffect(() => {
+    latest.current = settle;
+  });
+  useEffect(() => {
+    if (passing === null) return;
+    const timer = setTimeout(() => {
+      latest.current();
+    }, SETTLED_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [passing]);
+  useEffect(
+    () => () => {
+      latest.current(); // the row has gone, but not what was chosen for it
+    },
+    [],
+  );
+  const shown = passing ?? row.status;
   return (
     <span className="status">
       <select
-        className={`status-${row.status}`}
+        className={`status-${shown}`}
         aria-label={`Status of ${name}`}
-        value={row.status}
+        disabled={off}
+        value={shown}
+        onPointerDown={() => {
+          byKey.current = false;
+        }}
+        onKeyDown={(event) => {
+          byKey.current = true;
+          if (event.key === "Enter") settle();
+        }}
+        onBlur={settle}
         onChange={(event) => {
-          set(row, event.target.value as Status);
+          const status = event.target.value as Status;
+          if (byKey.current) setPassing(status);
+          else set(row, status);
         }}
       >
         {Object.entries(statuses).map(([status, words]) => (
@@ -268,11 +359,23 @@ function StatusChoice(props: { row: Row; name: string; set: (row: Row, status: S
  * `done` gets null when nothing is to be saved, and whether a key ended it, after which the
  * focus belongs on the title. After a press elsewhere it is already where it should be.
  */
-function Rename(props: { row: Row; done: (title: string | null, byKey: boolean) => void }) {
-  const { row, done } = props;
-  const [title, setTitle] = useState(row.title);
+function Rename(props: {
+  row: Row;
+  actions: RowActions;
+  done: (title: string | null, byKey: boolean) => void;
+}) {
+  const { row, actions, done } = props;
+  const [draft] = useState(() => actions.draft(row, "titles"));
+  const [title, setTitle] = useState(draft ?? row.title);
+  const field = useKeptTyping("titles");
   const [error, setError] = useState(false);
   const ended = useRef(false);
+  // When it is asked for, with all of it selected, so that typing replaces it.
+  useLayoutEffect(() => {
+    if (draft !== undefined) return;
+    field.current?.focus();
+    field.current?.select();
+  }, [draft, field]);
   const end = (save: boolean, byKey: boolean) => {
     if (ended.current) return;
     const words = tidy(title);
@@ -281,19 +384,14 @@ function Rename(props: { row: Row; done: (title: string | null, byKey: boolean) 
       return;
     }
     ended.current = true;
+    actions.keepDraft(row, "titles", null);
     done(save && words !== "" && words !== row.title ? words : null, byKey);
   };
   return (
     <span className="rename">
       <input
-        ref={(input) => {
-          // Only when it appears, with all of it selected, so that typing replaces it.
-          if (input !== null && input.dataset.seen === undefined) {
-            input.dataset.seen = "";
-            input.focus();
-            input.select();
-          }
-        }}
+        ref={field}
+        dir="auto"
         aria-label={`Title of ${nameOfRow(row)}`}
         aria-invalid={error || undefined}
         autoComplete="off"
@@ -301,6 +399,7 @@ function Rename(props: { row: Row; done: (title: string | null, byKey: boolean) 
         value={title}
         onChange={(event) => {
           setTitle(event.target.value);
+          actions.keepDraft(row, "titles", event.target.value);
           setError(false);
         }}
         onKeyDown={(event) => {
@@ -325,8 +424,12 @@ function Rename(props: { row: Row; done: (title: string | null, byKey: boolean) 
   );
 }
 
-function Note({ row, actions }: { row: Row; actions: RowActions }) {
-  const [text, setText] = useState(() => actions.draft(row) ?? row.note);
+function Note({ row, off, actions }: { row: Row; off: boolean; actions: RowActions }) {
+  const [text, setText] = useState(() => actions.draft(row, "notes") ?? row.note);
+  const field = useKeptTyping("notes");
+  useLayoutEffect(() => {
+    if (actions.isAskedFor(row)) field.current?.focus();
+  }, [actions, field, row]);
   const [busy, setBusy] = useState(false);
   const close = async (save: boolean) => {
     setBusy(true);
@@ -345,27 +448,22 @@ function Note({ row, actions }: { row: Row; actions: RowActions }) {
           aria-describedby={`${id}-help`}
           rows={3}
           maxLength={5000}
-          ref={(area) => {
-            // Only when it appears because someone asked for it.
-            if (area !== null && area.dataset.seen === undefined) {
-              area.dataset.seen = "";
-              if (actions.draft(row) === undefined) area.focus();
-            }
-          }}
+          ref={field}
+          dir="auto"
           value={text}
           onChange={(event) => {
             setText(event.target.value);
-            actions.keepDraft(row, event.target.value);
+            actions.keepDraft(row, "notes", event.target.value);
           }}
         />
         <p id={`${id}-help`} className="quiet">
           Only for planning. It is never printed.
         </p>
         <div className="actions">
-          <Button busy={busy} onClick={() => void close(true)}>
+          <Button busy={busy || off} onClick={() => void close(true)}>
             Save note
           </Button>
-          <Button busy={busy} onClick={() => void close(false)}>
+          <Button busy={busy || off} onClick={() => void close(false)}>
             Cancel
           </Button>
         </div>

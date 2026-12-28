@@ -660,6 +660,20 @@ form {
   min-height: 2.75rem;
 }
 
+/* Undo stays in reach however long the book is, and what gets the focus is not under it. */
+.outline-head {
+  position: sticky;
+  z-index: 6;
+  top: 0;
+  margin: -0.5rem 0;
+  padding: 0.5rem 0;
+  background: var(--page);
+}
+
+html:has(.outline-head) {
+  scroll-padding-top: 5rem;
+}
+
 .outline-head .actions,
 .first-chapter .actions {
   gap: 0.5rem;
@@ -861,7 +875,7 @@ form {
 
 /* Both the words and what they do: the whole of a title can wrap like text. */
 .title-button {
-  display: inline;
+  min-width: 2.75rem;
   padding: 0.75rem 0;
   background: none;
   border: 0;
@@ -895,8 +909,9 @@ button.title-button:hover {
 }
 
 .row-tool {
+  justify-content: center;
   gap: 0.125rem;
-  margin-left: 0.25rem;
+  min-width: 2.75rem;
   padding: 0 0.25rem;
   font-size: 0.9375rem;
   font-weight: 400;
@@ -942,7 +957,6 @@ button.title-button:hover {
 .more {
   justify-content: center;
   width: 2.75rem;
-  margin-left: auto;
 }
 
 .more .icon {
@@ -1029,6 +1043,26 @@ button.title-button:hover {
 
 .phone-only {
   display: none;
+}
+
+/* Waiting for the server. The words beside the title say so. */
+.row-waiting-words {
+  margin-left: 0.5rem;
+  font-weight: 400;
+  font-style: italic;
+  white-space: nowrap;
+}
+
+.outline button[aria-disabled]:not(.button) {
+  text-decoration: none;
+  color: var(--mut);
+  cursor: progress;
+}
+
+.status select:disabled {
+  opacity: 1;
+  color: var(--mut);
+  cursor: progress;
 }
 
 .pieces .row-note {
@@ -1274,6 +1308,14 @@ button.title-button:hover {
   --indent: 2.5rem;
 }
 
+/* On a phone on its side there is no room to spare. */
+@media (height < 26rem) {
+  .outline-head,
+  .outline-head .actions {
+    position: static;
+  }
+}
+
 /* What went wrong, over the bottom of the window, so that nothing moves */
 
 .float {
@@ -1441,6 +1483,29 @@ dialog::backdrop {
 
   .phone-only {
     display: inline;
+  }
+
+  .wide-only {
+    display: none;
+  }
+
+  /* The heading goes, and one line with the buttons stays. */
+  .outline-head {
+    display: contents;
+  }
+
+  .outline-head .actions {
+    position: sticky;
+    z-index: 6;
+    top: 0;
+    gap: 0.375rem;
+    margin: -0.375rem -1rem;
+    padding: 0.375rem 1rem;
+    background: var(--page);
+  }
+
+  .outline .outline-head .button {
+    padding-inline: 0.75rem;
   }
 
   .pieces .cell-move {

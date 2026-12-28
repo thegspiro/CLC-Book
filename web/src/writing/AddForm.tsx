@@ -1,4 +1,4 @@
-import { useId, useState, type SubmitEvent } from "react";
+import { useId, useRef, useState, type SubmitEvent } from "react";
 import { messages } from "../messages";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -18,8 +18,8 @@ export function AddForm(props: {
   adding: Adding;
   /** Why it was not added, if it was not. */
   error: string | null;
-  /** Whether it was added. */
-  onAdd: (title: string, holder: number | undefined) => Promise<boolean>;
+  /** Whether it was added. `typedOn` tells whether any key was pressed since. */
+  onAdd: (title: string, holder: number | undefined, typedOn: () => boolean) => Promise<boolean>;
   onClose: () => void;
 }) {
   const { adding, error, onAdd, onClose } = props;
@@ -30,6 +30,7 @@ export function AddForm(props: {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const typed = useRef(false);
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
@@ -45,7 +46,8 @@ export function AddForm(props: {
       return;
     }
     setBusy(true);
-    const added = await onAdd(words, holder);
+    typed.current = false;
+    const added = await onAdd(words, holder, () => typed.current);
     setBusy(false);
     setFailed(!added);
   };
@@ -58,6 +60,11 @@ export function AddForm(props: {
           error={refused ?? (failed ? error : null)}
           value={title}
           autoComplete="off"
+          dir="auto"
+          readOnly={busy}
+          onKeyDown={() => {
+            typed.current = true;
+          }}
           data-focus
           onChange={(words) => {
             setTitle(words);
