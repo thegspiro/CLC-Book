@@ -1,0 +1,208 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test as base, type Page } from "@playwright/test";
+import { preview } from "vite";
+import { run, sql, until } from "./run";
+
+const web = fileURLToPath(new URL("..", import.meta.url));
+const server = fileURLToPath(new URL("../../server", import.meta.url));
+const python = process.env.E2E_PYTHON ?? "";
+
+interface Stack {
+  origin: string;
+  /** Empties the database and returns a setup link for a new Test Admin. */
+  newAdmin(): Promise<string>;
+  /** Another link for the same person, as after losing every device. */
+  setupLink(): Promise<string>;
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer().on("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      probe.close(() => {
+        if (address !== null && typeof address === "object") resolve(address.port);
+        else reject(new Error("no port"));
+      });
+    });
+  });
+}
+
+async function stop(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const ended = new Promise((resolve) => child.once("exit", resolve));
+  child.kill();
+  await ended;
+}
+
+interface Fixtures {
+  setupUrl: string;
+  /** Goes on as if at another device, with none of the passkeys of the one before. */
+  newDevice: () => Promise<void>;
+  watch: undefined;
+}
+
+/** Each worker has its own database, server, and site, so that no test meets another's account. */
+export const test = base.extend<Fixtures, { stack: Stack }>({
+  stack: [
+    async ({}, use, worker) => {
+      const database = `clcbook_${worker.workerIndex}`;
+      const [apiPort, webPort] = [await freePort(), await freePort()];
+      const origin = `http://localhost:${webPort}`;
+      const data = await mkdtemp(join(tmpdir(), "clcbook-e2e-"));
+      const env = {
+        ...process.env,
+        PUBLIC_ORIGIN: origin,
+        DB_HOST: "127.0.0.1",
+        DB_PORT: process.env.MYSQL_PORT,
+        DB_NAME: database,
+        DB_USER: "root",
+        DB_PASSWORD: process.env.MYSQL_SECRET,
+        DATA_DIR: data,
+        BACKUP_DIR: data,
+      };
+      const setupLink = async () => {
+        const args = ["-m", "clcbook.cli", "setup-link", "--name", "Test Admin"];
+        const printed = await run(python, args, { cwd: server, env });
+        const link = printed.split("\n").find((line) => line.startsWith(origin));
+        if (link === undefined) throw new Error(`no link in: ${printed}`);
+        return link;
+      };
+
+      await sql(`CREATE DATABASE ${database}`);
+      await run(python, ["-m", "alembic", "upgrade", "head"], { cwd: server, env });
+      const factory = ["--factory", "clcbook.app:from_environment"];
+      const api = spawn(
+        python,
+        ["-m", "uvicorn", ...factory, "--port", String(apiPort), "--log-level", "warning"],
+        { cwd: server, env, stdio: "inherit" },
+      );
+      try {
+        const target = `http://127.0.0.1:${apiPort}`;
+        await until("The server", 30, async () => {
+          if (!(await fetch(`${target}/api/health`)).ok) throw new Error("not healthy");
+        });
+        const site = await preview({
+          root: web,
+          logLevel: "error",
+          preview: {
+            host: "localhost",
+            port: webPort,
+            strictPort: true,
+            proxy: { "/api": { target } },
+          },
+        });
+        try {
+          await use({
+            origin,
+            setupLink,
+            async newAdmin() {
+              const tables = [
+                ...["audit_log", "challenges", "login_sessions", "setup_links"],
+                ...["recovery_codes", "passkeys", "users"],
+              ];
+              await sql(`USE ${database}; ${tables.map((t) => `DELETE FROM ${t};`).join(" ")}`);
+              return setupLink();
+            },
+          });
+        } finally {
+          await site.close();
+        }
+      } finally {
+        await stop(api);
+        await sql(`DROP DATABASE ${database}`);
+        await rm(data, { recursive: true });
+      }
+    },
+    { scope: "worker", timeout: 60_000 },
+  ],
+  baseURL: async ({ stack }, use) => {
+    await use(stack.origin);
+  },
+  setupUrl: async ({ stack }, use) => {
+    await use(await stack.newAdmin());
+  },
+  // A device with a fingerprint reader that always says yes.
+  newDevice: [
+    async ({ page }, use) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("WebAuthn.enable");
+      let current: string | undefined;
+      const newDevice = async () => {
+        // Chrome allows one built-in reader at a time.
+        if (current !== undefined)
+          await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: current });
+        const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+          options: {
+            protocol: "ctap2",
+            transport: "internal",
+            hasResidentKey: true,
+            hasUserVerification: true,
+            isUserVerified: true,
+            automaticPresenceSimulation: true,
+          },
+        });
+        current = authenticatorId;
+      };
+      await newDevice();
+      await use(newDevice);
+    },
+    { auto: true },
+  ],
+  // Fails on any page error, which includes everything the Content-Security-Policy blocks.
+  watch: [
+    async ({ page }, use) => {
+      const problems: string[] = [];
+      page.on("pageerror", (error) => problems.push(String(error)));
+      page.on("console", (message) => {
+        // A refusal by the server, such as 401 when signed out, is logged by the browser.
+        if (message.type() === "error" && !message.text().startsWith("Failed to load resource"))
+          problems.push(message.text());
+      });
+      await use(undefined);
+      expect(problems).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+export { expect };
+
+const code = (page: Page) => page.locator(".code");
+
+/** From a setup link to the home page. Returns the recovery code. */
+export async function setUp(page: Page, setupUrl: string): Promise<string> {
+  await page.goto(setupUrl);
+  await page.getByRole("button", { name: "Create passkey" }).click();
+  await expect(code(page)).toHaveText(/^[0-9A-Z]{5}(-[0-9A-Z]{5}){3}-[0-9A-Z]{6}$/);
+  const shown = (await code(page).textContent()) ?? "";
+  await page.getByLabel("I have saved or printed this code").check();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByText("Test Admin")).toBeVisible();
+  return shown;
+}
+
+export async function setUpAndSignOut(page: Page, setupUrl: string): Promise<string> {
+  const shown = await setUp(page, setupUrl);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  return shown;
+}
+
+/** How many pixels the content is wider than the page, without the room kept for a scrollbar. */
+export function overflow(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const html = document.documentElement;
+    return html.scrollWidth - Math.round(html.getBoundingClientRect().width);
+  });
+}
+
+export async function axeViolations(page: Page): Promise<string[]> {
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+}

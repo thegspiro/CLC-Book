@@ -1,0 +1,83 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
+import { expect, test } from "vitest";
+import { App, Start } from "./App";
+import { fakeServer, me } from "./testing";
+
+const site = { public_origin: "https://book.example.org" };
+const show = () => render(<App origin={site.public_origin} site={site} />);
+const signedOut = { error: "not_signed_in", status: 401 };
+
+test("another address names the right one", () => {
+  const { calls } = fakeServer({});
+  render(<App origin="http://192.0.2.10" site={{ public_origin: "https://book.example.org" }} />);
+  const link = screen.getByRole("link", { name: "https://book.example.org" });
+  expect(link.getAttribute("href")).toBe("https://book.example.org");
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  expect(calls).toEqual([]);
+});
+
+test("signed out shows the sign-in screen at any page, and keeps the address", async () => {
+  history.replaceState(null, "", "/settings/passkeys");
+  fakeServer({ "GET /me": signedOut });
+  show();
+  expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+  expect(location.pathname).toBe("/settings/passkeys");
+});
+
+test("asks who is signed in once, even in StrictMode", async () => {
+  const { count } = fakeServer({ "GET /me": me });
+  render(
+    <StrictMode>
+      <App origin={site.public_origin} site={site} />
+    </StrictMode>,
+  );
+  await screen.findByText("Test Admin");
+  expect(count("GET /me")).toBe(1);
+});
+
+test("a server that cannot be reached is explained, and can be tried again", async () => {
+  const server = fakeServer({ "GET /site": { error: "unavailable", status: 503 } });
+  render(<Start origin={site.public_origin} />);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.getByRole("heading").textContent).toBe("The book cannot be reached");
+  server.routes["GET /site"] = site;
+  server.routes["GET /me"] = { error: "busy", status: 503 };
+  fireEvent.click(retry);
+  await screen.findByText(/busy/);
+  server.routes["GET /me"] = me;
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Test Admin")).toBeTruthy();
+});
+
+test("a new screen takes the focus and names the window", async () => {
+  fakeServer({ "GET /me": me });
+  show();
+  fireEvent.click(await screen.findByRole("link", { name: "Settings" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Viewing" }));
+  expect(document.title).toBe("Viewing, CLC Book");
+});
+
+test("a page that is not there leads home", async () => {
+  history.replaceState(null, "", "/nowhere");
+  fakeServer({ "GET /me": me });
+  show();
+  fireEvent.click(await screen.findByRole("link", { name: "Go to the home page" }));
+  expect(location.pathname).toBe("/");
+});
+
+test("signing out goes home, and a failure to sign out is said", async () => {
+  history.replaceState(null, "", "/settings");
+  const server = fakeServer({
+    "GET /me": me,
+    "POST /auth/sign-out": { error: "unavailable", status: 503 },
+  });
+  show();
+  const button = await screen.findByRole("button", { name: "Sign out" });
+  fireEvent.click(button);
+  expect((await screen.findByRole("alert")).textContent).toContain("You are still signed in");
+  server.routes["POST /auth/sign-out"] = null;
+  fireEvent.click(button);
+  expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+  expect(location.pathname).toBe("/");
+});

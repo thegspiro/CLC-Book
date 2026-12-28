@@ -1,0 +1,46 @@
+import { expect, test } from "vitest";
+import { messages, messageFor } from "./messages";
+
+// Every code in the API reference, and those the app makes itself.
+const codes = [
+  "wrong_origin",
+  "too_large",
+  "not_found",
+  "method_not_allowed",
+  "server_error",
+  "unavailable",
+  "busy",
+  "bad_request",
+  "invalid_request",
+  "not_signed_in",
+  "not_allowed",
+  "bad_setup_link",
+  "account_disabled",
+  "challenge_used_or_expired",
+  "not_verified",
+  "passkey_exists",
+  "invalid_label",
+  "unknown_passkey",
+  "bad_recovery_code",
+  "last_passkey",
+  "too_many_requests",
+  "offline",
+  "passkey_unsupported",
+  "passkey_wrong_address",
+  "passkey_failed",
+];
+
+test.each(codes)("%s has a message of its own", (code) => {
+  expect(Object.hasOwn(messages, code)).toBe(true);
+  expect(messageFor(code)).toMatch(/^[A-Z].*\.$/);
+});
+
+test("messages are plain", () => {
+  for (const message of Object.values(messages)) expect(message).not.toMatch(/[!\u2013\u2014_]/);
+  for (const code of ["busy", "unavailable"]) expect(messageFor(code)).toContain("Try again");
+});
+
+test("an unknown code still says what to do", () => {
+  for (const code of ["something_new", "constructor"])
+    expect(messageFor(code)).toBe(messages.server_error);
+});

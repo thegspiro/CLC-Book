@@ -1,0 +1,180 @@
+import { useRef, useState } from "react";
+import { useAction } from "../action";
+import { api } from "../api";
+import { messageFor } from "../messages";
+import { useSession } from "../session";
+import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import { Layout } from "../ui/Layout";
+import { Notice } from "../ui/Notice";
+import { Title } from "../ui/Title";
+import { useOnce } from "../useOnce";
+
+/**
+ * Makes a new code when it opens, and lets the person go on once they say it is saved.
+ * `wanted` means they asked for it in Settings, and their earlier code works until this one is
+ * made, so they may still go back.
+ */
+export function RecoveryCode({ wanted }: { wanted: boolean }) {
+  const { load, update } = useSession();
+  // Only ever in memory: the server keeps no copy that could be shown again.
+  const [code, setCode] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [askToTick, setAskToTick] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  const making = useAction();
+  const confirming = useAction();
+  const replaced = confirming.error === "bad_recovery_code";
+
+  const make = () =>
+    making.run(async () => {
+      setCode(null);
+      setCode((await api.post<{ code: string }>("/recovery-code")).code);
+      setSaved(false);
+    });
+  useOnce(make);
+
+  const goOn = () => {
+    if (code === null) return;
+    if (!saved) {
+      setAskToTick(true);
+      box.current?.focus();
+      return;
+    }
+    void confirming.run(async () => {
+      await api.post("/recovery-code/confirm", { code });
+      update({ needs_recovery_code: false });
+    });
+  };
+
+  if (making.error !== null || replaced)
+    return (
+      <Layout account sheet>
+        <Title>Print your recovery code</Title>
+        <Notice tone="error">
+          <p>
+            {making.error !== null
+              ? messageFor(making.error)
+              : "That code no longer works, because a newer one was made in another tab or window. Make a new code here, and throw the other one away."}
+          </p>
+        </Notice>
+        <div className="actions">
+          <Button
+            kind="main"
+            busy={making.busy}
+            onClick={() => {
+              confirming.clear();
+              void make();
+            }}
+          >
+            {replaced ? "Make a new code" : "Try again"}
+          </Button>
+          {/* Asks the server, for the new code may have been made after all. */}
+          {wanted && !replaced && <Button onClick={() => void load()}>Back to settings</Button>}
+        </div>
+      </Layout>
+    );
+
+  return (
+    <>
+      <Layout account sheet>
+        <Title>Print your recovery code</Title>
+        <p>
+          If you ever lose your device, this code lets you sign in. Print it and keep it somewhere
+          safe, such as with your important papers.
+        </p>
+        <div className="code-box">
+          {code === null ? (
+            <p className="code-waiting" aria-hidden="true">
+              <Groups code="00000-00000-00000-00000-000000" />
+            </p>
+          ) : (
+            <p className="code">
+              <Groups code={code} />
+            </p>
+          )}
+        </div>
+        <div className="code-tools">
+          <Button
+            onClick={() => {
+              if (code !== null) window.print();
+            }}
+          >
+            Print
+          </Button>
+          <Copy code={code} />
+        </div>
+        <p>Any recovery code you printed before this one no longer works. Throw it away.</p>
+        <label className="tick">
+          <input
+            ref={box}
+            type="checkbox"
+            checked={saved}
+            aria-describedby="tick-help"
+            aria-invalid={askToTick || undefined}
+            onChange={(event) => {
+              setSaved(event.target.checked);
+              setAskToTick(false);
+            }}
+          />
+          I have saved or printed this code
+        </label>
+        <p id="tick-help" className="field-error tick-help">
+          {askToTick && <span role="alert">First save the code, then tick the box.</span>}
+        </p>
+        <div className="actions">
+          <Button kind="main" busy={confirming.busy} onClick={goOn}>
+            Continue
+          </Button>
+        </div>
+        {confirming.error !== null && (
+          <Notice tone="error">
+            <p>{messageFor(confirming.error)}</p>
+          </Notice>
+        )}
+      </Layout>
+      {code !== null && (
+        <div className="print-sheet">
+          <p className="print-code">{code}</p>
+          <p>{window.location.origin}</p>
+          <p>
+            To sign in without your device, open this address, choose “Use my recovery code”, and
+            type the code above. It works once, and you will then get a new one to print.
+          </p>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Breaks between lines only after a dash. The text stays exactly the code. */
+function Groups({ code }: { code: string }) {
+  return code.split(/(?<=-)/).map((group, index) => <span key={index}>{group}</span>);
+}
+
+function Copy({ code }: { code: string | null }) {
+  const [result, setResult] = useState<"copied" | "failed" | null>(null);
+  const copy = async () => {
+    if (code === null) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setResult("copied");
+    } catch {
+      setResult("failed");
+    }
+  };
+  return (
+    <>
+      <Button onClick={() => void copy()}>Copy</Button>
+      <span className="copy-result" role="status">
+        {result === "copied" && (
+          <>
+            <Icon name="check" />
+            <span>Copied.</span>
+          </>
+        )}
+        {result === "failed" && "It could not be copied. Print it instead."}
+      </span>
+    </>
+  );
+}

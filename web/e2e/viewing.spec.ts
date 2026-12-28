@@ -1,0 +1,121 @@
+import type { Page } from "@playwright/test";
+import { axeViolations, expect, overflow, setUp, setUpAndSignOut, test } from "./fixtures";
+
+const schemes = ["Light", "Dark", "High contrast"] as const;
+
+async function openAt(page: Page, path: string, width: number): Promise<void> {
+  await page.setViewportSize({ width, height: 800 });
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+}
+
+for (const width of [390, 820, 1280])
+  test(`no sideways scrolling at ${width}`, async ({ page, setupUrl }) => {
+    await setUp(page, setupUrl);
+    for (const scheme of schemes) {
+      await page.goto("/settings");
+      await page.getByRole("radio", { name: scheme }).check();
+      for (const path of ["/", "/settings", "/settings/passkeys", "/settings/recovery-code"]) {
+        await openAt(page, path, width);
+        expect(await overflow(page)).toBe(0);
+        expect(await axeViolations(page)).toEqual([]);
+      }
+    }
+  });
+
+for (const width of [390, 820, 1280])
+  test(`no sideways scrolling before signing in at ${width}`, async ({ page, setupUrl }) => {
+    const check = async () => {
+      expect(await overflow(page)).toBe(0);
+      expect(await axeViolations(page)).toEqual([]);
+    };
+    await openAt(page, setupUrl, width);
+    await page.getByRole("button", { name: "Create passkey" }).waitFor();
+    await check();
+    await page.getByRole("button", { name: "Create passkey" }).click();
+    await expect(page.locator(".code")).toHaveText(/-/);
+    await check();
+    await page.getByLabel("I have saved or printed this code").check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await check();
+    await page.getByRole("link", { name: "Use my recovery code" }).click();
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await check();
+  });
+
+test("everything to press is at least 44 pixels high on a phone", async ({ page, setupUrl }) => {
+  await setUp(page, setupUrl);
+  for (const path of ["/", "/settings", "/settings/passkeys", "/settings/recovery-code"]) {
+    await openAt(page, path, 390);
+    const small = await page
+      .locator("a:visible, button:visible, label:has(input:visible), input:not([type]):visible")
+      .evaluateAll((all) =>
+        all
+          .filter((e) => e.getBoundingClientRect().height < 44)
+          .map((e) => `${e.textContent} ${e.getBoundingClientRect().height}`),
+      );
+    expect(small).toEqual([]);
+  }
+});
+
+test("the chosen scheme is there before the app starts, also when signed out", async ({
+  page,
+  setupUrl,
+}) => {
+  await setUp(page, setupUrl);
+  await page.goto("/settings");
+  await page.getByRole("radio", { name: "Dark" }).check();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  // With the app itself held back, only the script in the page can have done it.
+  await page.route("**/*.js", (route) => route.abort());
+  const response = await page.goto("/", { waitUntil: "domcontentloaded" });
+  expect(response?.headers()["content-security-policy"]).toContain("script-src 'self' 'sha256-");
+  await expect(page.locator("html")).toHaveAttribute("data-scheme", "dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(32, 34, 38)");
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#202226");
+});
+
+test("follows the device between light and dark", async ({ page, setupUrl }) => {
+  await setUp(page, setupUrl);
+  await page.goto("/settings");
+  await page.getByRole("checkbox", { name: /my device/ }).check();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.getByRole("radio", { name: "Light" })).toBeChecked();
+});
+
+test("nothing moves while pages load", async ({ page, setupUrl }) => {
+  await setUpAndSignOut(page, setupUrl);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Test Admin")).toBeVisible();
+  await page.route("**/api/passkeys", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.continue();
+  });
+  for (const path of ["/", "/settings", "/settings/passkeys"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    if (path.endsWith("passkeys")) await expect(page.getByText("only passkey")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const shift = await page.evaluate(
+      () =>
+        new Promise<number>((resolve) => {
+          let sum = 0;
+          new PerformanceObserver((list) => {
+            for (const entry of list.getEntries())
+              sum += (entry as PerformanceEntry & { value: number }).value;
+          }).observe({ type: "layout-shift", buffered: true });
+          setTimeout(() => {
+            resolve(sum);
+          }, 200);
+        }),
+    );
+    expect(shift, path).toBeLessThan(0.001);
+  }
+});
