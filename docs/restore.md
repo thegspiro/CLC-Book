@@ -78,7 +78,7 @@ You need two things from the old one:
 - the **backup folder**, which holds the folders `daily`, `monthly` and `files`
 - the **settings file**, which is named `.env`
 
-**1. Install Docker and get the platform**, as on the day you first set it up, but stop before you start it. Do not start it, and do not make a new setup link. Then go to the platform's folder, as in step 1 of Part 1.
+**1. Install Docker and get the platform**, as in steps 1 and 2 of [the install guide](install.md), but stop there. Do not start it, and do not make a new setup link. Then go to the platform's folder, as in step 1 of Part 1.
 
 **2. Put the settings file back.** Copy your old `.env` into this folder. Open it and check the three folders named in it, `DB_PATH`, `DATA_PATH` and `BACKUP_PATH`. If this server uses other places, change them. Leave `PUBLIC_ORIGIN` exactly as it was, or your passkeys will not work.
 
@@ -121,7 +121,7 @@ You should see: many lines, and at the end `Built` three times, for `clcbook-ser
 
 **7. Now do steps 3 to 7 of [Part 1](#part-1-on-the-same-server).** On a new server the database is empty, so instead of saving a copy it says that there is nothing to save first. The first command also starts the database, which can take a minute or two.
 
-**8. Point your address at the new server.** If you use a Cloudflare tunnel, set it up here as on the old one. Then turn the old server off for good, so that there are never two books.
+**8. Point your address at the new server.** If you use a Cloudflare tunnel, set it up here as on the old one. Then turn the old server off for good, so that there are never two books. On Unraid, also let the book start by itself, as in the last part of [step 5 of the install guide](install.md#5-start-it).
 
 ## If something looks different
 
@@ -132,9 +132,11 @@ You should see: many lines, and at the end `Built` three times, for `clcbook-ser
 **`This backup was made by a newer version`.** The platform here is older than the backup. Update it, then do the restore again:
 
 ```sh
-git pull
+git switch main && git pull
 docker compose build
 ```
+
+GitHub asks who you are, as in [step 2 of the install guide](install.md#2-get-the-program).
 
 **`There are no backups in ...`** The backup folder is empty, or its drive is not connected. Check `BACKUP_PATH` in `.env`, and look into that folder: it should hold a folder named `daily`.
 

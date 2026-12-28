@@ -1,0 +1,495 @@
+# Installing the book
+
+This guide takes you from nothing to a book you can sign in to, on your own server. You need no knowledge of programming. You type some commands on the server: copy each one exactly, paste it, press Enter, and compare what you see with what is written below it. If something looks different, stop there and read [If something looks different](#if-something-looks-different).
+
+Words in capitals, such as `SERVER-IP`, stand for something of your own. Put your own in their place.
+
+**What you need**
+
+- A server that is always on: your Unraid server, another Linux machine, or a virtual machine at AWS. It needs an ordinary 64-bit Intel or AMD processor. Others have not been tried.
+- About 10 GB of free room for the program, and more for your pictures.
+- Memory: see [How much memory it takes](#how-much-memory-it-takes).
+- Your domain at Cloudflare, and a Cloudflare tunnel.
+- The GitHub account that can see the book's private repository.
+- A printer, or another safe way to keep one line of text.
+
+**The way through**
+
+1. Prepare the server. Do only one of these: [Unraid](#1a-unraid), [another Linux machine](#1b-another-linux-machine), or [AWS](#1c-a-virtual-machine-at-aws).
+2. [Get the program](#2-get-the-program)
+3. [Write the settings](#3-write-the-settings)
+4. [Make the three folders](#4-make-the-three-folders)
+5. [Start it](#5-start-it)
+6. [Connect the Cloudflare tunnel](#6-connect-the-cloudflare-tunnel)
+7. [Sign in for the first time](#7-sign-in-for-the-first-time)
+8. [Check the first backup, and keep a copy elsewhere](#8-check-the-first-backup-and-keep-a-copy-elsewhere)
+
+Afterwards: [updating](#updating), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
+
+**If this server takes the place of an old one that had the book on it,** do steps 1 and 2 here, then follow [Part 2 of the restore guide](restore.md#part-2-on-a-new-server) instead of the rest.
+
+## 1a. Unraid
+
+You need Unraid 7.0 or later.
+
+**1. Install the Compose Manager Plus plugin.** It adds the command `docker compose`, which Unraid does not have by itself. In Unraid's web page open the **Apps** tab (Community Applications), search for `Compose Manager Plus`, and install it. ([The plugin's own page](https://github.com/mstrhakr/compose_plugin).) If you already have the older "Docker Compose Manager", read [how to move to the new one](https://github.com/mstrhakr/compose_plugin#migrating-from-the-original-docker-compose-manager) first. Your other stacks are kept.
+
+**2. Look at where the share `appdata` is stored.** On the **Shares** tab, click `appdata`. **Primary storage** should be a pool, most often named `cache`, and **Secondary storage** should be `None`. Note the pool's name.
+
+The database has to be on a pool, and is named by the pool's own path, `/mnt/cache/...`, not `/mnt/user/...`. Paths that begin with `/mnt/user` pass through an extra layer that joins your drives together ([Unraid's page on shares](https://docs.unraid.net/unraid-os/using-unraid-to/manage-storage/shares/)). That is fine for pictures and backups, but slower for a database, and it lets files move from one drive to another. If Secondary storage is not `None`, the database could be moved to the array while it is in use. In Unraid's file lists you will find the same folder under both names. Always use the one that is written here, and never copy files from one name to the other.
+
+- If your pool has another name, write that in place of `cache` everywhere below.
+- If you have no pool, use one drive of the array, such as `/mnt/disk1/appdata/...`. That works, but slowly. Then make sure that the share for the backups, in the next part, is on another drive: under **Included disk(s)**, choose one.
+
+**3. Make a share for the backups.** On the **Shares** tab, click **Add Share**. Name it `clc-book-backups`. Set **Primary storage** to `Array`, so that the backups are not on the same drive as the database. Click **Add Share**.
+
+**4. Open a terminal.** Click the symbol `>_` at the top right of Unraid's page. ([Unraid's page about it](https://docs.unraid.net/unraid-os/system-administration/advanced-tools/command-line-interface).) Then check the plugin:
+
+```sh
+docker compose version
+```
+
+You should see: `Docker Compose version` and a number.
+
+**5. Make a place for the book, and go there.**
+
+```sh
+mkdir -p /mnt/cache/appdata/clc-book && cd /mnt/cache/appdata/clc-book
+```
+
+You should see: `clc-book` at the start of the line. Now go on with [step 2](#2-get-the-program).
+
+## 1b. Another Linux machine
+
+**1. Install Docker.** Follow Docker's own page for your system, such as [Ubuntu](https://docs.docker.com/engine/install/ubuntu/) or [Debian](https://docs.docker.com/engine/install/debian/), and take the way that uses the `apt` repository. It brings `docker compose` with it. Then let yourself use Docker without `sudo`:
+
+```sh
+sudo usermod -aG docker "$USER"
+```
+
+You should see: nothing, or a question for your password. Log out, log in again, and check:
+
+```sh
+docker compose version && docker ps
+```
+
+You should see: `Docker Compose version` and a number, and below it a line that begins with `CONTAINER ID`. (Whoever may use Docker can do anything on this machine. So let only yourself do so.)
+
+**2. Make a place for the book, and go there.**
+
+```sh
+sudo mkdir -p /srv/clc-book && sudo chown "$(id -u):$(id -g)" /srv/clc-book && cd /srv/clc-book
+```
+
+You should see: nothing, or the folder's name at the start of the line. Now go on with [step 2](#2-get-the-program).
+
+**If this machine can be reached from the internet directly,** as a rented server can, know that Docker opens its ports past the firewall `ufw` ([Docker's page on this](https://docs.docker.com/engine/install/ubuntu/)). In step 3 there is a setting that keeps the book's port closed to the outside. Use it.
+
+## 1c. A virtual machine at AWS
+
+This is an ordinary virtual machine (EC2) that runs the same program in the same way.
+
+**1. Make the machine.** Choose Ubuntu, for 64-bit x86. For its size, look at [how much memory it takes](#how-much-memory-it-takes).
+
+**2. Close it to the outside.** In its security group, make no inbound rule for port 1972, and none for 80 or 443. The tunnel goes out from the machine, so nothing has to come in. The outbound rule that AWS makes, which allows everything, can stay. To reach the terminal, use one of these:
+
+- [Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html), which needs no inbound rule at all. It signs you in as a user of its own. So first type `sudo su - ubuntu`, each time, and go on as the user `ubuntu`.
+- SSH, with one inbound rule for port 22 that allows only your own address.
+
+**3. Add two EBS volumes,** one for the book and one for the backups. Give each a file system and attach it as [Amazon's page](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-using-volumes.html) says, the first at `/srv/clc-book` and the second at `/mnt/backup`. Where that page has you write a line in `/etc/fstab`, write `defaults,nofail,x-systemd.before=docker.service` in place of `defaults,nofail`. It makes Docker wait for the drives when the machine starts. Then check:
+
+```sh
+df -h /srv/clc-book /mnt/backup
+```
+
+You should see: two lines with two different names under `Filesystem`, each with the size you chose.
+
+**4. Do both steps of [1b](#1b-another-linux-machine),** then go on with [step 2](#2-get-the-program).
+
+## 2. Get the program
+
+The repository is private, so GitHub asks who you are. You make a key that can only read this one repository and that soon stops working. You type it once, and it is stored nowhere on the server.
+
+**1. Make the key.** On GitHub, open your **Settings**, then **Developer settings**, then under **Personal access tokens** choose **Fine-grained tokens**, and click **Generate new token**. ([GitHub's page about it](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).)
+
+- Token name: `book server`
+- Expiration: the shortest that is offered, such as 7 days
+- Resource owner: `thegspiro`
+- Repository access: only selected repositories, and then `CLC-Book`
+- Permissions: for the repository, **Contents**, read-only. Nothing else.
+
+Click **Generate token**, and leave that page open. It shows the key only once.
+
+**2. Fetch the program.**
+
+```sh
+git clone https://github.com/thegspiro/CLC-Book.git program
+```
+
+It asks for `Username`: type `thegspiro`. It asks for `Password`: paste the key, and press Enter. Nothing shows while you paste. That is normal.
+
+You should see: `Cloning into 'program'...`, and at the end `done.`
+
+**3. Go into the new folder.** Every command from here on is typed in this folder.
+
+```sh
+cd program && ls compose.yaml
+```
+
+You should see: `compose.yaml`.
+
+When you come back another day, first go to this folder again. On Unraid that is `cd /mnt/cache/appdata/clc-book/program`, elsewhere `cd /srv/clc-book/program`.
+
+## 3. Write the settings
+
+**1. Make the settings file,** readable by you alone:
+
+```sh
+cp .env.example .env && chmod 600 .env
+```
+
+You should see: nothing.
+
+**2. Make two passwords.** Run this twice, and copy the two lines somewhere for the next few minutes:
+
+```sh
+openssl rand -hex 24
+```
+
+You should see: 48 letters and digits each time. (If you would rather make up your own, use only letters, digits, and the signs `-`, `_` and `.`, because others have a meaning in this file. You never have to type these passwords again.)
+
+**3. Open the file.**
+
+```sh
+nano .env
+```
+
+Move with the arrow keys. Write each value directly after its `=`, with no space. Leave the lines that begin with `#` as they are. This is what goes where, from top to bottom:
+
+| Setting | What to write |
+| --- | --- |
+| `PUBLIC_ORIGIN` | `https://clcbook.gabrieljspiro.com` exactly so: small letters, and no `/` at the end. Passkeys only work at this address. |
+| `WEB_PORT` | Leave `1972`. If the tunnel's program, cloudflared, is installed on this same machine and not in a container, as at AWS, write `127.0.0.1:1972`. Then nothing outside the machine can reach the port. |
+| `DB_NAME` | `clcbook` |
+| `DB_USER` | `clcbook` |
+| `DB_PASSWORD` | the first of your two passwords |
+| `DB_ROOT_PASSWORD` | the second one |
+| `DB_PATH` | Unraid: `/mnt/cache/appdata/clc-book/database`<br>Elsewhere: `/srv/clc-book/database` |
+| `DATA_PATH` | Unraid: `/mnt/cache/appdata/clc-book/uploads`<br>Elsewhere: `/srv/clc-book/uploads` |
+| `BACKUP_PATH` | Unraid: `/mnt/user/clc-book-backups/book`<br>Elsewhere: a folder on a second drive, such as `/mnt/backup/clc-book` |
+| `APP_UID` | Unraid: `99`<br>Elsewhere: the number that `id -u` prints |
+| `APP_GID` | Unraid: `100`<br>Elsewhere: the number that `id -g` prints |
+| `TZ` | your time zone, by its name in [this list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), such as `America/New_York` |
+| `BACKUP_HOUR` | `3`, for three in the morning, or another hour from 0 to 23 |
+
+99 and 100 are the user `nobody` and the group `users`, to whom files on Unraid usually belong. The number for `APP_UID` must not be 0. If `id -u` prints 0, you are signed in as the user `root`: then write `10001` for both.
+
+To save, press Ctrl+O and then Enter. To leave, press Ctrl+X.
+
+**4. Check it.**
+
+```sh
+docker compose config --quiet && echo good
+```
+
+You should see: `good`. Otherwise the message names the setting that is missing.
+
+The two database passwords count from the first start. Changing them in this file later does not change them in the database.
+
+## 4. Make the three folders
+
+The book never makes these folders for itself. If a drive is missing one day, the book then refuses to start, instead of starting again as an empty book. That only works if each folder is **inside** a folder of the drive, as those above are, and is not the drive's own top folder: the top folder is there, and empty, even when the drive is not.
+
+**1. Make them.** These commands read the names from your settings:
+
+```sh
+D=$(sh ops/setting.sh DB_PATH) && sudo mkdir -p "$D"
+D=$(sh ops/setting.sh DATA_PATH) && sudo mkdir -p "$D"
+D=$(sh ops/setting.sh BACKUP_PATH) && sudo mkdir -p "$D"
+```
+
+You should see: nothing, or a question for your password.
+
+**2. Give the last two to the user that the book runs as,** and close them to everyone else. On Unraid that is `99:100`. Elsewhere, type your own two numbers from `APP_UID` and `APP_GID` in its place.
+
+```sh
+D=$(sh ops/setting.sh DATA_PATH) && sudo chown -R 99:100 "$D" && sudo chmod 750 "$D"
+D=$(sh ops/setting.sh BACKUP_PATH) && sudo chown -R 99:100 "$D" && sudo chmod 750 "$D"
+```
+
+You should see: nothing.
+
+Leave the owner of the database folder alone. MySQL gives it to its own user when it first starts. On Unraid, never use the tool **New Permissions** on the share `appdata`: it would take the database away from MySQL.
+
+## 5. Start it
+
+**1. Build it and start it.** The first time takes several minutes.
+
+```sh
+docker compose up -d --build --wait
+```
+
+You should see: many lines, and at the end a list like this, in some order:
+
+```text
+ ✔ Container clcbook-db-1       Healthy
+ ✔ Container clcbook-migrate-1  Exited
+ ✔ Container clcbook-api-1      Healthy
+ ✔ Container clcbook-web-1      Healthy
+ ✔ Container clcbook-backup-1   Healthy
+```
+
+`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done.
+
+**2. Ask the site itself.**
+
+```sh
+curl http://127.0.0.1:1972/api/health
+```
+
+You should see: `{"status":"ok"}`.
+
+**3. On Unraid only: let it start by itself after a restart.** When Unraid shuts down it stops every container, and Docker does not start those again. The plugin does, once it knows the book:
+
+- Open the **Docker** tab, and there **Compose**. Click **Add New Stack**.
+- Stack Name: `clcbook`, exactly so. With another name the plugin would start a second copy.
+- Compose Source: choose **External folder**, and write `/mnt/cache/appdata/clc-book/program`.
+- Leave everything else as it is, and click **Create**. If an editor opens, close it without changing anything.
+- In the list of stacks, turn on **Autostart** in the row `clcbook`.
+
+You should see: the stack `clcbook` as running. The next time you restart the server, look whether the book is there again by itself after a few minutes. Use this page to look at the book, to stop it or to start it. Do not use it to update: that is done [as described below](#updating).
+
+On other machines there is nothing to do. The book starts with Docker.
+
+## 6. Connect the Cloudflare tunnel
+
+**1. Find the address that the tunnel should go to.**
+
+- **cloudflared runs in a container,** as it usually does on Unraid: `http://SERVER-IP:1972`. SERVER-IP is the address of your server in your home network, such as `192.168.1.20`. Do not write `localhost`: inside a container that means the container itself. The server should always keep this address, so set it as a fixed one in your router or in Unraid.
+- **cloudflared is installed on the same machine, without a container:** `http://127.0.0.1:1972`.
+
+On Unraid, a container that has an address of its own in your network (its network is then named `br0` or similar) cannot reach the server itself, unless **Host access to custom networks** is enabled under Settings, Docker. The simpler way is to give the cloudflared container the network `bridge`.
+
+**2. Add the book to your tunnel.** In [Cloudflare's dashboard](https://dash.cloudflare.com/) go to **Networking**, then **Tunnels**, and select your tunnel. Under **Routes** choose **Add route**, then **Published application**. ([Cloudflare's page about it](https://developers.cloudflare.com/tunnel/setup/), which also says how to make a new tunnel, as you need at AWS.)
+
+- Subdomain `clcbook`, domain `gabrieljspiro.com`, and no path.
+- Service URL: the address from above. It begins with `http`, not `https`. Between Cloudflare and your visitors it is still `https`.
+
+If your tunnel is set up with a file on the server instead, [this page](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/) says what to add to it.
+
+**3. Keep Cloudflare from changing the book's pages.** Two of its features rewrite pages on their way. The book does not allow foreign scripts, so the first of them can leave you with an empty page. Turn both off for this address only: in the dashboard, open your domain and go to **Rules**, **Overview**. Select **Create rule**, **Configuration Rule**. ([Cloudflare's page](https://developers.cloudflare.com/rules/configuration-rules/create-dashboard/).)
+
+- Match requests whose **Hostname** equals `clcbook.gabrieljspiro.com`.
+- Add the setting **Rocket Loader**, off.
+- Add the setting **Email Obfuscation**, off. This one is on from the day you sign up.
+- Select **Deploy**.
+
+Older guides also name Auto Minify. Cloudflare [gave that up in 2024](https://developers.cloudflare.com/fundamentals/api/reference/deprecations/), so there is nothing to turn off. If you use Cloudflare's Web Analytics, it tries to add a script too. The book blocks it, which does no harm.
+
+**4. Leave Cloudflare Access off for this address.** It is a second sign-in, in front of the book's own. The book does not need it. If you do put it there, choose a long session: once that session has ended, the open page cannot save or load anything until you reload it.
+
+**5. Look at it.** Open `https://clcbook.gabrieljspiro.com`.
+
+You should see: a page with the title **Sign in**. You cannot sign in yet.
+
+**Never open port 1972 in your router,** and at AWS not in the security group. The tunnel does not need it. The book limits how often one visitor may try to sign in, and it knows visitors by the address that Cloudflare names. Whoever reaches the port directly can name any address they like, a new one each time, and so escape the limit.
+
+## 7. Sign in for the first time
+
+**The first setup link makes the owner of the book.** It is for you alone. It works once, and for one hour. Do not send it to anyone.
+
+**1. Make the link.** Put your own name between the quotes. The book will call you by it.
+
+```sh
+docker compose exec api clcbook setup-link --name "YOUR NAME"
+```
+
+You should see: an address that begins with `https://clcbook.gabrieljspiro.com/setup#`, and `This link works once, and for one hour.`
+
+**2. Open that address** on the computer or tablet that you write on. You should see: **Welcome**, with your name. Press **Create passkey**, and confirm with your fingerprint, your face, or your screen lock. A passkey takes the place of a password.
+
+**3. Print your recovery code.** It is shown only now. If you ever lose all your devices, it is what lets you in. Print it, put it with your important papers, tick **I have saved or printed this code**, and press **Continue**.
+
+You should see: the book's first page, with your name at the top.
+
+**4. Make a second passkey on another device,** so that losing one does not matter. Go to **Settings**, **Passkeys**. Under **Add another**, give it the name of the other device, such as `Phone`, and press **Add a passkey**. Your browser can show a code that you scan with the phone or tablet.
+
+You should see: two passkeys in the list. Then open the book on that other device, and sign in there once.
+
+## 8. Check the first backup, and keep a copy elsewhere
+
+The book saves everything each night, and the first time within about ten minutes of your setting it up.
+
+**1. Look at it.** Go to **Settings**, **Backups**.
+
+You should see: **Your backups are working.** and the time of the last one. If it says **No backup has been made yet**, wait a few minutes and check again, or make one now:
+
+```sh
+docker compose run --rm backup backup-now
+```
+
+You should see: `The backup is complete.`
+
+Look here again tomorrow. If a backup ever fails, every page of the book will say so.
+
+**2. Copy two things to another place,** such as a drive that you keep in another house. A backup in the same server does not help against fire or theft.
+
+- the whole **backup folder**, `BACKUP_PATH` in your settings
+- the settings file **`.env`**, from the folder `program`
+
+Those two are the whole book. With them, [the restore guide](restore.md) brings it back on any server. So keep that drive safe, as the `.env` has your passwords in it. Its name begins with a dot, and some programs do not show such files.
+
+Suppose the other drive is at `/mnt/other-drive`. Then these commands copy both:
+
+```sh
+D=$(sh ops/setting.sh BACKUP_PATH) && sudo mkdir -p /mnt/other-drive/clc-book && sudo cp -a "$D/." /mnt/other-drive/clc-book/
+sudo cp .env /mnt/other-drive/clc-book/settings.env
+```
+
+You should see: nothing. Do this again now and then, and always after changing `.env`. If you ever need `settings.env`, copy it back under the name `.env`.
+
+That is all. The rest of this page is for later.
+
+## Updating
+
+Do this when a new version is ready, in the folder `program`.
+
+**1. Make a backup, and set it aside under the name of the version you have now.**
+
+```sh
+docker compose run --rm backup backup-now
+```
+
+You should see: `The backup is complete.` If not, do not update. Settle that first.
+
+```sh
+D=$(sh ops/setting.sh BACKUP_PATH) && mkdir -p "$D/before-update"
+cp "$D/daily/$(ls "$D/daily" | tail -n 1)" "$D/before-update/$(git rev-parse --short HEAD).sql.gz"
+ls -t "$D/before-update"
+```
+
+You should see: a name such as `3f9c2ab.sql.gz`, at the top if there are several. `3f9c2ab` is the version you have now. **Write it down.**
+
+**2. Fetch the new version.** GitHub asks for your name and key as in [step 2](#2-get-the-program). If the key has run out, make a new one in the same way.
+
+```sh
+git switch main && git pull
+```
+
+You should see: a list of changed files, or `Already up to date.`
+
+**3. Build it and start it.** Never leave out `--build`: without it the old version goes on running.
+
+```sh
+docker compose up -d --build --wait
+```
+
+You should see: the same list as [at the first start](#5-start-it). The book is away for a minute or so. Then reload the page in your browser.
+
+**4. Now and then, clear away what old versions left behind.** This removes only parts that nothing uses, and not your book:
+
+```sh
+docker image prune -f && docker builder prune -f
+```
+
+You should see: `Total reclaimed space`, or `Total`, and a number.
+
+If a new version has new settings, step 3 names the one that is missing. Look it up in `.env.example`, add it to `.env`, and do step 3 again.
+
+## Going back to the previous version
+
+If a new version does not work for you, you can go back to the one before. `3f9c2ab` stands for the version you wrote down. It is also the name of the file in the folder `before-update`.
+
+**1. Go back to the old program.**
+
+```sh
+git checkout 3f9c2ab
+docker compose up -d --build --wait
+```
+
+The first command prints a long note about a `detached HEAD`. That is right: it means that you are looking at an older version.
+
+Then you should see one of two things:
+
+- **The list from the first start, with `Healthy`.** Then the new version had not changed how the database is built. You are done, and nothing you wrote is lost.
+- **An error with `service "migrate" didn't complete successfully`.** Look at the reason:
+
+```sh
+docker compose logs --tail 5 migrate
+```
+
+The last line is the one that counts. If it says `The database was last changed by another version of the server`, the database has the form of the newer version, which the older one cannot read. Go on with step 2.
+
+**2. Put the database back as it was before the update.** What you wrote after the update will then not be in the book. A copy of it is saved first, and the restore prints its name. You can restore that copy in the same way once you have updated again. If you wrote much, copy those texts out of the book before you begin, or wait for a repaired version instead.
+
+```sh
+docker compose stop api
+docker compose run --rm restore before-update/3f9c2ab.sql.gz
+```
+
+Type `restore` when it asks.
+
+You should see: `The backup is restored.` and `ONE STEP IS LEFT.` That step is:
+
+```sh
+docker compose up -d --wait
+```
+
+You should see: the list from the first start. Sign in again.
+
+A backup that was made **after** the update cannot be restored here. The restore refuses it with `This backup was made by a newer version`, and changes nothing. It can be used again once you have updated.
+
+To go forward again later, follow [Updating](#updating) from the beginning.
+
+## If the address must change
+
+Passkeys belong to one address. At another one, none of them works. That cannot be helped, so change the address only if you must. Your writing is not touched by it.
+
+1. In the tunnel, add the new address as in [step 6](#6-connect-the-cloudflare-tunnel), with its own rule.
+2. In `.env`, write the new address after `PUBLIC_ORIGIN=`. Then run `docker compose up -d --wait`.
+3. Make a setup link with the command from [step 7](#7-sign-in-for-the-first-time). It says `An admin already exists`, which is right. Open the link. Give the passkey a name that tells it from the old one, such as `Laptop, new address`, and print the new recovery code.
+4. In **Settings**, **Passkeys**, remove the old ones and add your other devices again.
+5. Remove the old address from the tunnel, and copy the new `.env` to your other place.
+
+## If something looks different
+
+**`docker compose` ends with an error that names `migrate`.** The reason is one line here:
+
+```sh
+docker compose logs --tail 20 migrate
+```
+
+It says what is wrong and what to do. If you have to ask somebody for help, `docker compose run --rm -e CLCBOOK_DEBUG=1 migrate` prints much more. **Do not post that output in public:** it can hold parts of your book. Send it only to someone you trust.
+
+**`bind source path does not exist`, and the name of a folder.** That folder is not there. On the first day, do [step 4](#4-make-the-three-folders) again. Later it means that a drive is missing. Connect the drive. Do not make the folder.
+
+**`cannot be written by user`.** The folder belongs to somebody else. The message holds the command that repairs it.
+
+**`required variable ... is missing a value`.** The setting it names is empty in `.env`, or not there.
+
+**`port is already allocated` or `address already in use`.** Another program has the port. Choose another number for `WEB_PORT`, and put it in the tunnel too.
+
+**`dependency failed to start`, with the name `db`.** MySQL does not start. `docker compose logs --tail 30 db` says why. If the words `x86-64-v2` are in it, this machine's processor is too old for it.
+
+**The page says "This is not the book's address".** You opened the book by the server's number or another name. Use the address it shows.
+
+**Cloudflare shows an error page, or the page stays empty.** Try `curl http://127.0.0.1:1972/api/health` on the server. If that answers `{"status":"ok"}`, the book is well, and the trouble is in [step 6](#6-connect-the-cloudflare-tunnel): the address in the tunnel, or a feature that rewrites pages.
+
+**`git pull` or `git clone` says `Authentication failed`, or `not found`.** The key has run out, or it was not made for this repository. Make a new one.
+
+**The book does not come back after the server restarts.** Run `docker compose up -d --wait` in the folder `program`. On Unraid, check that Autostart is on for the stack.
+
+**You cannot sign in, or something is missing from the book.** See [the restore guide](restore.md).
+
+## Good to know
+
+- **Making a new recovery code signs out all your other devices.** So does using a setup link. Removing a passkey signs you out in every other browser. That is on purpose: whoever has a lost device is out as well. Your passkeys on the other devices still work, so you can sign in again.
+- **Using a setup link always makes a new recovery code,** and the printed one from before stops working.
+- **Attempts to sign in that were refused are kept for 90 days,** with the address they came from. Then they are deleted.
+- You stay signed in for 30 days after you last used the book.
+
+### How much memory it takes
+
+We measured it on a test machine with an almost empty book. Running and at rest, the whole book took about 570 MB, of which the database took 475 MB. While a new version was being built beside the running book, the whole machine, with its own system and the test programs, stayed just under 2 GB.
+
+So a machine with 1 GB is too small. One with 2 GB would be tight, above all during an update. With 4 GB there is room to spare. On Unraid, that is what it adds to everything else you run. Many pictures need room on the drive, not more memory.
