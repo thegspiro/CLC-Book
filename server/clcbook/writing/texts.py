@@ -50,12 +50,11 @@ OPEN_FOR = timedelta(minutes=2)
 OPEN_FOR_OTHERS = timedelta(minutes=15)
 
 VERSION_EVERY = timedelta(minutes=10)
-# Sooner than that, a text is kept before a save takes something out of it, if so many
-# characters of it are in no version: a few lines when a sentence or more goes, and about five
-# minutes of typing when it is less, so that corrections do not fill the list.
-CUT = 50
-UNKEPT = 200
-UNKEPT_AT_ANY_CUT = 1_000
+# Sooner than that, a text is kept before a save takes something out of it, if much of it is in no
+# version: (characters that go, characters that are in none). The less goes, the more it takes, so
+# that corrections do not fill the list. Someone who replaces a sentence every 20 seconds makes
+# about one version in two minutes.
+KEEP_BEFORE_A_CUT = ((200, 200), (50, 500), (1, 1_000))
 # How many versions of a person's own unsent words are looked through for the same.
 SAME_UNSENT_AMONG = 20
 KEEP_ALL_FOR = timedelta(days=30)
@@ -329,7 +328,8 @@ def _would_lose(present: dict[str, Any], new: dict[str, Any], kept: PieceVersion
     cut = missing(present, new)
     if cut == 0:  # it was only written on
         return False
-    return missing(present, kept.text) >= (UNKEPT if cut >= CUT else UNKEPT_AT_ANY_CUT)
+    unkept = missing(present, kept.text)
+    return any(cut >= goes and unkept >= many for goes, many in KEEP_BEFORE_A_CUT)
 
 
 def _keep_replaced(db: Session, piece: Piece, new: dict[str, Any], now: datetime) -> None:

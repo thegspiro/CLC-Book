@@ -1,5 +1,6 @@
 """How much of one text is missing from another."""
 
+import random
 import time
 
 import pytest
@@ -39,6 +40,49 @@ def test_a_text_without_spaces() -> None:
     assert missing(full, doc(p(edited))) < 5
 
 
+def a_text(seed: int, characters: int, *, chinese: bool = False, vocabulary: int = 230) -> str:
+    """Made-up writing on one subject: a few words are used often, and most of them rarely."""
+    rng, fixed = random.Random(seed), random.Random(1)
+    letters = "etaoinshrdlucm"
+    pool = [
+        chr(0x4E00 + fixed.randrange(5000))
+        if chinese
+        else "".join(fixed.choices(letters, k=min(2 + rank // 12, fixed.randint(3, 8))))
+        for rank in range(vocabulary)
+    ]
+    weights = [1 / (rank + 3) for rank in range(vocabulary)]
+    found = ""
+    while len(found) < characters:
+        words = rng.choices(pool, weights, k=rng.randint(6, 18))
+        found += ("" if chinese else " ").join(words) + ("\u3002" if chinese else ". ")
+    return found
+
+
+@pytest.mark.parametrize("chinese", [False, True])
+def test_new_writing_on_the_same_subject_is_missing(chinese: bool) -> None:
+    """The words of an earlier text must not stand in for those of another one."""
+    earlier = doc(p(a_text(2, 28_000, chinese=chinese, vocabulary=2_000)))
+    for size in (500, 2_500, 6_000):
+        new = doc(p(a_text(3, size, chinese=chinese, vocabulary=2_000)))
+        assert missing(new, earlier) > size * 0.6
+    small = doc(p(a_text(4, 15_000, chinese=chinese)))
+    assert missing(small, doc(p(a_text(5, 28_000, chinese=chinese)))) > 3_000
+
+
+def test_one_word() -> None:
+    assert missing(doc(p("word")), doc(p("other"))) == 5
+    assert missing(doc(p("word")), doc(p("some other word here"))) == 0
+    assert missing(doc(p("\u4e00")), doc(p("x"))) == 1
+    assert missing(doc(p("\U0001f600")), doc(p())) == 2
+
+
+def test_a_few_corrections_are_few_characters() -> None:
+    for chinese in (False, True):
+        old = a_text(6, 3_000, chinese=chinese)
+        new = old[:500] + "x" + old[501:1500] + old[1502:2500] + "y" + old[2500:]
+        assert missing(doc(p(old)), doc(p(new))) < 50
+
+
 def test_a_note_on_words_that_are_divided_counts_once() -> None:
     mark = private("comeBack", note="note")
     whole = doc(p(marked(text("one two"), mark)))
@@ -52,6 +96,7 @@ def test_a_note_on_words_that_are_divided_counts_once() -> None:
         doc(*[p("some words of a line")] * 100_000),
         doc(p("word " * 1_400_000)),
         doc(p("x" * 7_000_000)),
+        doc(p("".join(chr(0x4E00 + n * n % 19_997) for n in range(2_500_000)))),
         doc(*[p(f"{number}") for number in range(150_000)]),
     ],
 )

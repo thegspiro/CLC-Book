@@ -4,6 +4,7 @@ import hashlib
 import inspect
 import json
 import logging
+import random
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,7 @@ from clcbook.writing.document import EMPTY
 from tests.factories import ORIGIN
 from tests.integration.conftest import wait_for_lock_waits
 from tests.integration.test_outline import Json, Writer, book_text, everything, item, written
+from tests.unit.test_compare import a_text
 from tests.unit.test_document import CASES, A, B, C, doc, h, p, stop
 
 STATUS = {
@@ -786,6 +788,7 @@ def kept_texts(author: Author, piece_id: int) -> list[Any]:
         (HOUR, [[p()]]),
         (HOUR, [[p("other " * 1000)]]),  # as many other words, pasted over it
         ([p("word " * 99)], [[p()]]),
+        ([p("word " * 45)], [[p()]]),
         ([p(CHINESE)], [[p()]]),
         ([p(CHINESE)], [[p(CHINESE[::-1])]]),
         ([p("word " * 1000)], [[p("word " * left)] for left in range(960, 0, -40)] + [[p()]]),
@@ -804,6 +807,30 @@ def test_what_arrived_at_once_is_in_a_version_before_it_goes(
     for revision, blocks in enumerate(after, start=3):
         admin.save(one, token, revision, *blocks)
     assert kept_texts(admin, one) == [doc(*large), doc(*book_text())]
+
+
+@pytest.mark.parametrize("chinese", [False, True])
+@pytest.mark.parametrize(
+    ("vocabulary", "size", "bit"),
+    [(2_000, 6_000, 45), (2_000, 2_500, 45), (2_000, 6_000, 6_000), (230, 15_000, 15_000)],
+)
+def test_an_earlier_text_does_not_stand_in_for_a_new_one(
+    admin: Author, one: int, vocabulary: int, size: int, bit: int, chinese: bool
+) -> None:
+    """A chapter is cleared, which keeps it, and begun again on the same subject."""
+    earlier, new = (
+        a_text(seed, length, chinese=chinese, vocabulary=vocabulary)
+        for seed, length in ((2, 28_000 if vocabulary > 230 else 90_000), (3, size))
+    )
+    token = admin.open(one)
+    admin.save(one, token, 1, p(earlier))
+    admin.save(one, token, 2, p())
+    admin.save(one, token, 3, p(new))
+    for revision, end in enumerate(range(len(new) - bit, len(new) - 5 * bit, -bit), start=4):
+        admin.save(one, token, revision, p(new[:end]) if end > 0 else p())
+        if end <= 0:
+            break
+    assert doc(p(new)) in kept_texts(admin, one)
 
 
 def test_what_is_pasted_over_what_was_pasted_is_kept_too(admin: Author, one: int) -> None:
@@ -826,6 +853,22 @@ def test_writing_with_small_corrections_does_not_fill_the_list(
             words = words[:30] + words[33:]
         revision = admin.save(one, token, revision, p("before"), p(words), p("after"))["revision"]
     assert len(admin.versions(one)) <= 2
+
+
+def test_replacing_sentences_makes_a_version_only_now_and_then(admin: Author, one: int) -> None:
+    """Ten minutes of it, a sentence every 20 seconds."""
+    rng = random.Random(7)
+    lines = [a_text(seed, 600, vocabulary=2_000) for seed in range(20)]
+    token = admin.open(one)
+    admin.save(one, token, 1, *map(p, lines))
+    for revision in range(2, 32):
+        line = rng.randrange(len(lines))
+        sentences = lines[line].split(". ")
+        sentences[rng.randrange(len(sentences))] = a_text(revision + 50, 40, vocabulary=2_000)[:-2]
+        lines[line] = ". ".join(sentences)
+        admin.save(one, token, revision, *map(p, lines))
+    # Two are the first of the token, and the large text before its first change.
+    assert len(admin.versions(one)) <= 2 + 6
 
 
 def test_unsent_words_do_not_put_off_the_next_version(admin: Author, one: int) -> None:

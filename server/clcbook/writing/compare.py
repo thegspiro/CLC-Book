@@ -1,8 +1,8 @@
 """How much of one text is missing from another, to tell what would be lost with it.
 
 What is only in another place, or looks otherwise, is not missing. So the texts are compared as
-bags: first of whole paragraphs, then of the words in those that differ. The answer is rough, and
-quick for the longest texts, whatever is in them.
+bags: first of whole paragraphs, then of pairs of neighboring words in those that differ. The
+answer is rough, and quick for the longest texts, whatever is in them.
 """
 
 import re
@@ -10,10 +10,16 @@ from collections import Counter
 
 from clcbook.writing.document import Block, Doc, plain_text, private_marks, textblocks
 
-_BETWEEN = re.compile(r"[\s.,;:!?\"'()\[\]\u2010-\u2027\u3000-\u3002\uff01-\uff1f]+")
-# Longer than nearly all words, so it is from a script that puts no spaces between them. That is
-# compared by pairs of characters, or one change in it would make all of it new.
+# What is written without spaces: Chinese, Japanese, Thai, Lao, Burmese, and Khmer.
+_UNSPACED = (
+    r"\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    r"\U00020000-\U0003ffff"
+)
+_BETWEEN = r"\s.,;:!?\"'()\[\]\u2010-\u2027\u3000-\u3002\uff01-\uff1f"
+_RUNS = re.compile(rf"([{_UNSPACED}]+)|[^{_BETWEEN}{_UNSPACED}]+")
+# Longer than nearly all words, so it is taken as written without spaces too.
 _LONG = 30
+_TOGETHER = 4  # characters
 
 
 def missing(old: Doc, new: Doc) -> int:
@@ -23,13 +29,19 @@ def missing(old: Doc, new: Doc) -> int:
     first, second = _trim(
         "\n".join((lines - others).elements()), "\n".join((others - lines).elements())
     )
-    words, pairs = _count(first)
-    if not words and not pairs:
+    pieces = _pieces(first)
+    if not pieces:
         return 0
-    other_words, other_pairs = _count(second)
-    gone = words - other_words
-    return (
-        sum((len(word) + 1) * count for word, count in gone.items()) + (pairs - other_pairs).total()
+    other_pieces = _pieces(second)
+    gone = pieces - other_pieces
+    # The first word has none before it, so it is looked for by itself.
+    alone = next(iter(pieces))
+    if alone in gone and any(piece.endswith(alone) for piece in other_pieces):
+        del gone[alone]
+    # The word that a piece adds comes after its space. Without a space, it adds one character.
+    return sum(
+        (len(piece) - piece.index(" ") if " " in piece else 1) * count
+        for piece, count in gone.items()
     )
 
 
@@ -73,13 +85,21 @@ def _lines(blocks: list[Block]) -> Counter[str]:
     return found
 
 
-def _count(text: str) -> tuple[Counter[str], Counter[str]]:
-    """Its words, and the pairs of characters in what is too long for a word."""
-    words: Counter[str] = Counter()
-    pairs: Counter[str] = Counter()
-    for word in _BETWEEN.split(text):
-        if len(word) > _LONG:
-            pairs.update(word[index : index + 2] for index in range(len(word)))
-        elif word:
-            words[word] += 1
-    return words, pairs
+def _pieces(text: str) -> Counter[str]:
+    """Each word with the one before it, and each character of what has no spaces with the three
+    before it.
+
+    Not each by itself: any long text has most of the common words of another one on the same
+    subject, and would seem to hold what is only in that.
+    """
+    found: Counter[str] = Counter()
+    last = ""
+    for run in _RUNS.finditer(text):
+        word = run[0]
+        if run[1] or len(word) > _LONG:
+            found.update(word[max(0, end - _TOGETHER) : end] for end in range(1, len(word) + 1))
+            last = word[-1]
+        else:
+            found[f"{last} {word}"] += 1
+            last = word
+    return found
