@@ -325,7 +325,8 @@ test("with no connection a link leaves too, says what waits, and finds the words
 test("where nothing can be kept, that is said, and leaving asks", async () => {
   browser.drafts = () => {
     const fail = () => Promise.reject(new Error("none"));
-    return { put: fail, putNow: () => undefined, remove: fail, replace: fail, of: fail };
+    const of = () => Promise.resolve({ drafts: [], isAll: false });
+    return { put: fail, putNow: () => false, remove: fail, replace: fail, of };
   };
   const server = open("/write/11", { "PUT /pieces/11/text": unavailable });
   await goTo("Before");
@@ -595,6 +596,7 @@ test("a piece that is gone for good leaves its words to copy or to make a loose 
   added.loose.push(piece(31, "A rented hall"));
   const server = open("/write/11", {
     "PUT /pieces/11/text": { error: "not_found", status: 404 },
+    "POST /pieces/11/versions": { error: "not_found", status: 404 },
     "POST /outline/pieces": added,
     "POST /pieces/31/editing": {
       token: "w",
@@ -631,12 +633,45 @@ test("a refused text is said plainly, and stays to be put right", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 }, 15_000);
 
+test("changed elsewhere, and the words are not accepted either: that is said, and they can be copied", async () => {
+  open("/write/11", {
+    "PUT /pieces/11/text": { error: "changed_since", status: 409 },
+    "POST /pieces/11/versions": { error: "bad_text", status: 422 },
+  });
+  await goTo("Before");
+  await type("Long ");
+  const alert = await screen.findByText(/could not accept something/, {}, wait);
+  expect(alert.textContent).not.toMatch(/deleted/);
+  expect(button("Copy the words")).toBeTruthy();
+  expect(button("Show the text as it is now")).toBeTruthy();
+  expect(kept.all.size).toBe(1);
+}, 15_000);
+
+test("with many unsent texts three are named, and the rest are counted", async () => {
+  for (let id = 101; id <= 106; id++)
+    kept.all.set(`d${id}`, {
+      ...{ id: `d${id}`, user: "a", piece: id, title: `Piece ${id}`, token: "old", base: 4 },
+      ...{ text: { type: "doc" }, sent: null, at: 5, count: 1 },
+    });
+  const routes: Record<string, object> = {};
+  for (let id = 101; id <= 106; id++) routes[`PUT /pieces/${id}/text`] = unavailable;
+  open("/outline", routes);
+  const said = await screen.findByText(/have not been sent yet/, {}, wait);
+  await settle(200);
+  expect(said.textContent).toMatch(/in “Piece 101”, “Piece 102”, “Piece 103”, and 3 more have/);
+}, 15_000);
+
 test("words of an earlier window are back when the piece is opened, and it says from when", async () => {
   const at = new Date();
   at.setHours(9, 5, 0);
   kept.all.set("x", {
     ...{ id: "x", user: "a", piece: 11, title: "A rented hall", token: "old", base: 4 },
-    ...{ text: { type: "doc", content: [p("Typed on the train.")] }, sent: null, at: at.getTime() },
+    ...{
+      text: { type: "doc", content: [p("Typed on the train.")] },
+      sent: null,
+      at: at.getTime(),
+      count: 1,
+    },
   });
   const server = open("/write/11", {
     // The server is not ready for it at first, but opens the piece.

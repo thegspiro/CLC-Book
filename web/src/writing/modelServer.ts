@@ -12,6 +12,8 @@ interface Row {
   text: Doc;
   revision: number;
   place: "body" | "trash";
+  /** The piece that it went into. It is then there for unsent words only. */
+  into: number | null;
   updatedBy: number;
   token: string | null;
   editor: number | null;
@@ -33,14 +35,15 @@ export class ModelServer {
 
   add(id: number, text: Doc): void {
     this.rows.set(id, {
-      ...{ id, text, revision: 1, place: "body", updatedBy: 1 },
+      ...{ id, text, revision: 1, place: "body", into: null, updatedBy: 1 },
       ...{ token: null, editor: null, device: null, seen: 0 },
     });
   }
 
-  private find(id: number, inTrash = false): Row {
+  private find(id: number, inTrash = false, unsent = false): Row {
     const row = this.rows.get(id);
-    if (row === undefined) throw no(404, "not_found");
+    if (row === undefined || (row.into !== null && !unsent)) throw no(404, "not_found");
+    if (row.into !== null) this.find(row.into, true, true);
     if (row.place === "trash" && !inTrash) throw no(409, "in_trash");
     return row;
   }
@@ -92,17 +95,40 @@ export class ModelServer {
 
   setAside(user: number, id: number, text: Doc): Version {
     if (this.isBad(text)) throw no(422, "bad_text");
-    this.find(id, true);
+    const { into } = this.find(id, true, true);
     const there = this.versions.find(
       (one) => one.piece === id && one.by === user && same(one.text, text),
     );
     if (there !== undefined) return there.version;
     const version: Version = {
       ...{ id: ++this.made, created_at: "", by: `Person ${user}`, words: 0, reason: "unsent" },
-      ...{ name: null, device: null, from_title: null },
+      ...{ name: null, device: null, from_title: into === null ? null : `Piece ${id}` },
     };
+    if (into !== null) version.into = this.holder(id);
     this.versions.push({ piece: id, by: user, text: structuredClone(text), version });
     return version;
+  }
+
+  holder(id: number): number {
+    const into = this.rows.get(id)?.into ?? null;
+    return into === null ? id : this.holder(into);
+  }
+
+  /** Its text is at the end of the other one from now on. */
+  combine(user: number, id: number, into: number, join: (first: Doc, second: Doc) => Doc): void {
+    const row = this.find(id);
+    this.outlineChanges(user, into, (text) => join(text, row.text));
+    Object.assign(row, { into, token: null, editor: null });
+  }
+
+  /** Returns what is gone with it. */
+  deleteForGood(id: number): Doc[] {
+    const ids = [...this.rows.keys()].filter((one) => this.holder(one) === id);
+    const gone = this.versions.filter(({ piece }) => ids.includes(piece));
+    const texts = [...gone, ...ids.flatMap((one) => this.rows.get(one) ?? [])];
+    for (const one of ids) this.rows.delete(one);
+    for (const one of gone) this.versions.splice(this.versions.indexOf(one), 1);
+    return texts.map(({ text }) => text);
   }
 
   /** As a move in the outline does it: another text, and nobody has it open any more. */

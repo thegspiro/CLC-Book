@@ -1,17 +1,18 @@
 /** What became of words that could not be sent, on the outline and on the writing page. */
 
 import { useState, type ReactNode } from "react";
-import { messageFor } from "../messages";
+import { useLocation } from "react-router";
 import { useMe } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
 import { Float } from "../ui/Float";
 import { Notice } from "../ui/Notice";
 import * as changes from "./changes";
-import { copyWords } from "./copyWords";
+import { copyWords, plainWords } from "./copyWords";
 import type { Offer } from "./desks";
 import { useOutline } from "./outline";
 import { may } from "./places";
-import { firstNew, titled } from "./tree";
+import { findPiece, firstNew, titled } from "./tree";
 import { useDesks, useNews } from "./useDesks";
 
 /** "2:05 PM", or with the day if that was another one. */
@@ -25,40 +26,98 @@ export function whenOf(at: number, now = Date.now()): string {
 
 const quoted = (title: string) => `“${titled(title)}”`;
 
-/** Quietly, above the text or the outline: what is still on its way, or waits for another window. */
+/** The first three, and how many more there are. */
+function namesOf(titles: string[]): string {
+  const names = [...new Set(titles)].map(quoted);
+  const more = names.length - 3;
+  if (more > 0) return `${names.slice(0, 3).join(", ")}, and ${more} more`;
+  return names.join(", ");
+}
+
+/**
+ * Quietly, above the text or the outline: what is still on its way, or waits for another window,
+ * and that there may be more.
+ */
 export function WaitingWords() {
-  const { waiting } = useNews();
-  if (waiting.length === 0) return null;
-  const names = [...new Set(waiting.map(({ title }) => quoted(title)))].join(", ");
+  const { waiting, isUnread } = useNews();
+  const names = namesOf(waiting.map(({ title }) => title));
   const held = waiting.every((one) => one.held);
+  const kept = waiting.every((one) => one.kept);
   return (
-    <Notice tone="info">
-      <p>
-        {`Words you wrote on this device in ${names} have not been sent yet. `}
-        {held
-          ? "They wait because it is open in another place. Close it there, or open it here and choose Continue here."
-          : "They are kept here, and are sent as soon as the server can be reached."}
-      </p>
-    </Notice>
+    <>
+      {waiting.length > 0 && (
+        <Notice tone="info">
+          <p>
+            {`Words you wrote on this device in ${names} have not been sent yet. `}
+            {held
+              ? "They wait because it is open in another place. Close it there, or open it here and choose Continue here."
+              : kept
+                ? "They are kept here, and are sent as soon as the server can be reached."
+                : "This browser could not keep them, so keep this window open until they are sent."}
+          </p>
+        </Notice>
+      )}
+      {isUnread && (
+        <Notice tone="info">
+          <p>
+            Unsent words from an earlier visit could not be looked for, because this browser does
+            not give its storage. If there are any, they come up here as soon as it does.
+          </p>
+        </Notice>
+      )}
+    </>
   );
 }
 
-const refusedText = new Set(["bad_text", "too_large"]);
+const refusedText = new Map([
+  ["bad_text", "The server could not accept something in it."],
+  ["too_large", "It is too much to send at once."],
+]);
 
-function wordsFor({ why, title, version, at }: Offer): string {
+/** `into` is the title of the piece that it went into, if that is known. */
+export function wordsFor({ why, title, version, at, kept }: Offer, into: string | null): string {
   const what = `What you wrote in ${quoted(title)} until ${whenOf(at)}`;
-  const kept = "It is kept with the earlier versions.";
   if (version !== null) {
-    if (why === "in_trash")
-      return `${what} could not be saved in it, because it was deleted in another place. ${kept}`;
-    if (why === "moved_elsewhere")
-      return `${what} was not saved in it, because it was opened in another place. ${kept}`;
-    return `${what} could not be saved in it, because the text was changed in another place. ${kept}`;
+    const not: Record<string, string> = {
+      in_trash: "could not be saved in it, because it was deleted in another place",
+      moved_elsewhere: "was not saved in it, because it was opened in another place",
+      found_late: "was found only after you had opened it again, so it is not in the text",
+      not_found:
+        into === null
+          ? "could not be saved in it, because it is part of another chapter now"
+          : `could not be saved in it, because it was combined with ${quoted(into)} in another place`,
+    };
+    const changed = "could not be saved in it, because the text was changed in another place";
+    return `${what} ${not[why] ?? changed}. It is kept with the earlier versions.`;
   }
-  const here = "The words are kept only on this device.";
+  const here = kept
+    ? "The words are kept only on this device."
+    : "This browser could not keep the words, so they are only in this window. Keep it open until you have put them somewhere else.";
   if (why === "not_found") return `${what} was not saved, because it is no longer there. ${here}`;
-  if (refusedText.has(why)) return `${what} is not saved. ${messageFor(why)} ${here}`;
-  return `${what} was not accepted by the server. ${here} Reload the page to try again.`;
+  const refused = refusedText.get(why);
+  if (refused !== undefined) return `${what} is not saved. ${refused} ${here}`;
+  const again = kept ? " Reload the page to try again." : "";
+  return `${what} was not accepted by the server. ${here}${again}`;
+}
+
+/** Asks before words are thrown away that nobody else has. */
+function DiscardQuestion(props: { offer: Offer; onDiscard: () => void; onClose: () => void }) {
+  const { offer, onDiscard, onClose } = props;
+  const words = plainWords(offer.text).split(/\s+/).filter(Boolean);
+  const count = words.length === 1 ? "is 1 word" : `are ${words.length} words`;
+  return (
+    <Dialog title="Discard these words?" onClose={onClose}>
+      <p>
+        {`They begin with “${words.slice(0, 10).join(" ")}${words.length > 10 ? "…" : ""}”, and ${count} in all. They are nowhere else, so they cannot be brought back.`}
+      </p>
+      <div className="actions">
+        <Button onClick={onDiscard}>Discard them</Button>
+        <Button kind="main" data-focus="" onClick={onClose}>
+          Keep them
+        </Button>
+      </div>
+    </Dialog>
+  );
 }
 
 /** What can be done with such words: copy them, or make them a piece of their own. */
@@ -74,27 +133,35 @@ export function OfferButtons(props: {
   const [copied, setCopied] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [asks, setAsks] = useState(false);
+  const { pathname } = useLocation();
   const { version, why, piece, text } = offer;
   const title = offer.title.trim() === "" ? "Unsent words" : offer.title;
 
   const make = async () => {
     setBusy(true);
-    const added =
-      version === null
-        ? changes.addPiece({ kind: "page", place: "loose" }, title)
-        : changes.looseFrom(version.id, title);
-    const outcome = await change(added);
-    const id = outcome === null ? NaN : Number(firstNew(outcome.before, outcome.after));
+    setFailed(false);
+    // One that was made before, and that the words did not reach, is used now.
+    const id = offer.loose ?? (await makePiece());
     try {
-      if (Number.isInteger(id)) {
+      if (id !== null) {
         if (version === null) await desks.putInto(offer, id);
-        desks.withdraw(offer);
+        else desks.withdraw(offer);
         onMade(id);
       }
     } catch {
       setFailed(true); // it stays offered
     }
     setBusy(false);
+  };
+  const makePiece = async (): Promise<number | null> => {
+    const added =
+      version === null
+        ? changes.addPiece({ kind: "page", place: "loose" }, title)
+        : changes.looseFrom(version.id, title);
+    const outcome = await change(added);
+    const id = outcome === null ? NaN : Number(firstNew(outcome.before, outcome.after) ?? NaN);
+    return Number.isInteger(id) ? id : null;
   };
   return (
     <>
@@ -111,7 +178,21 @@ export function OfferButtons(props: {
             Make a loose piece
           </Button>
         )}
-        {refusedText.has(why) && <ButtonLink to={`/write/${piece}`}>Open it</ButtonLink>}
+        {refusedText.has(why) && pathname !== `/write/${piece}` && (
+          <ButtonLink to={`/write/${piece}`}>Open it</ButtonLink>
+        )}
+        {version?.into !== undefined && pathname !== `/write/${version.into}` && (
+          <ButtonLink to={`/write/${version.into}`}>Open where it is now</ButtonLink>
+        )}
+        {version === null && (
+          <Button
+            onClick={() => {
+              setAsks(true);
+            }}
+          >
+            Discard
+          </Button>
+        )}
         {children}
       </div>
       <p role="status">
@@ -123,6 +204,17 @@ export function OfferButtons(props: {
               ? "Copied. You can paste them anywhere."
               : "The browser did not allow copying."}
       </p>
+      {asks && (
+        <DiscardQuestion
+          offer={offer}
+          onDiscard={() => {
+            desks.discard(offer);
+          }}
+          onClose={() => {
+            setAsks(false);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -136,6 +228,7 @@ export function useOffered(): { float: ReactNode; onMade: (id: number) => void }
 function useFloat(made: number | null, setMade: (id: number | null) => void): ReactNode {
   const desks = useDesks();
   const { offers } = useNews();
+  const { outline } = useOutline();
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const offer = offers.filter(({ key }) => !hidden.has(key)).at(-1);
   if (made !== null)
@@ -154,8 +247,10 @@ function useFloat(made: number | null, setMade: (id: number | null) => void): Re
       </Float>
     );
   if (offer === undefined) return null;
+  const { into } = offer.version ?? {};
+  const now = into === undefined || outline === null ? null : findPiece(outline, into);
   return (
-    <Float key={offer.key} error={wordsFor(offer)} news={null}>
+    <Float key={offer.key} error={wordsFor(offer, now?.entry.title ?? null)} news={null}>
       <OfferButtons offer={offer} onMade={setMade}>
         <Button
           onClick={() => {

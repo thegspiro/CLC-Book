@@ -7,24 +7,40 @@ import { passkeysWork } from "../passkeys";
 import { useMe, useSession, type Me } from "../session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
+import { Title } from "../ui/Title";
 import { useSignIn } from "../useSignIn";
+import { useDesks } from "../writing/useDesks";
 
-/** Takes in whoever signs in over an open page. If it is someone else, the page is left. */
-export function useComeBack(): (me: Me) => void {
-  const { signedIn } = useSession();
+/**
+ * Takes in whoever signs in over an open page. If it is someone else, the page is left, but not
+ * before everything of the first person is kept, or before that is said.
+ */
+export function useComeBack(keep: () => Promise<boolean>): (me: Me) => void {
+  const { signedIn, visited } = useSession();
   const { user_key } = useMe();
   const navigate = useNavigate();
   return (me) => {
-    if (me.user_key !== user_key) void navigate("/", { replace: true });
-    signedIn(me, "passkey");
+    if (me.user_key === user_key) {
+      signedIn(me, "passkey");
+      return;
+    }
+    void keep().then((isKept) => {
+      if (!isKept) {
+        visited(me);
+        return;
+      }
+      void navigate("/", { replace: true });
+      signedIn(me, "passkey");
+    });
   };
 }
 
 /** Over a page whose session has ended, and which stays as it is behind this. */
 export function SignInAgain() {
   const { state, askToSignIn } = useSession();
-  const comeBack = useComeBack();
+  const comeBack = useComeBack(useDesks().keep);
   const { busy, error, signIn } = useSignIn(comeBack);
   const [shown, setShown] = useState(false);
   const expired = state.status === "in" ? state.expired : undefined;
@@ -91,5 +107,43 @@ export function SignInAgain() {
         )}
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * In place of the page, when someone else has signed in while its owner's last words are in this
+ * window and nowhere else. It shows nothing of them.
+ */
+export function WordsOfSomeoneElse({ visitor }: { visitor: Me }) {
+  const { signedIn } = useSession();
+  const { display_name } = useMe();
+  const comeBack = useComeBack(useDesks().keep);
+  const { busy, error, signIn } = useSignIn(comeBack);
+  const navigate = useNavigate();
+  return (
+    <Layout sheet>
+      <Title>{`${display_name} has words here that are not saved`}</Title>
+      <p>
+        {`You are signed in as ${visitor.display_name}. This browser could not keep the last words that ${display_name} wrote, so they are only in this window, for as long as it is open. They are saved when ${display_name} signs in here again.`}
+      </p>
+      {error !== null && (
+        <Notice tone="error">
+          <p>{messageFor(error)}</p>
+        </Notice>
+      )}
+      <div className="actions">
+        <Button kind="main" busy={busy} onClick={signIn}>
+          {`Sign in as ${display_name}`}
+        </Button>
+        <Button
+          onClick={() => {
+            void navigate("/", { replace: true });
+            signedIn(visitor, "passkey");
+          }}
+        >
+          {`Go on as ${visitor.display_name}`}
+        </Button>
+      </div>
+    </Layout>
   );
 }

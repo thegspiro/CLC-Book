@@ -125,4 +125,6 @@ export interface Version {
   name: string | null;
   device: string | null;
   from_title: string | null;
+  /** In the browser only, of words that were just kept: the piece that has theirs in it now. */
+  into?: number;
 }

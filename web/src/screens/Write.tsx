@@ -15,6 +15,7 @@ import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { NotSaved, onlyInWindow } from "../ui/NotSaved";
 import { Float } from "../ui/Float";
 import { Icon } from "../ui/Icon";
 import { Layout } from "../ui/Layout";
@@ -33,13 +34,14 @@ import { usePanels, type Side } from "../writing/panels";
 import { may } from "../writing/places";
 import { countWords, headingsOf, positionOf, type Place } from "../writing/reading";
 import { SaidAloud, SaveState } from "../writing/SaveState";
+import type { SaveState as State } from "../writing/saving";
 import { SidePanel, useSettled, type About } from "../writing/SidePanel";
 import { TextSize, Toolbar, UndoButtons } from "../writing/Toolbar";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
 import type { Heading, OutlineData, PieceText, Shelf } from "../writing/types";
 import { useKeyboard } from "../writing/useKeyboard";
-import { OfferButtons, useOffered, WaitingWords, whenOf } from "../writing/UnsentWords";
-import { useNews } from "../writing/useDesks";
+import { OfferButtons, useOffered, WaitingWords, whenOf, wordsFor } from "../writing/UnsentWords";
+import { useDesks, useNews } from "../writing/useDesks";
 import { useOpenPiece } from "../writing/useOpenPiece";
 import { NotFound } from "./NotFound";
 
@@ -89,6 +91,7 @@ function WritePiece({ id }: { id: number }) {
   const { outline, error, change, clearError, drafts } = useOutline();
   const { state: session } = useSession();
   const here = useOpenPiece(id);
+  const desks = useDesks();
   const { opened, saving, busy, openAgain, flush, keep } = here;
   const navigate = useNavigate();
   const { hash } = useLocation();
@@ -98,7 +101,7 @@ function WritePiece({ id }: { id: number }) {
   const [text, setText] = useState<Node | null>(null);
   const [place, setPlace] = useState<Place>({ heading_id: null, mark: null });
   const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set([id]));
-  const [stuck, setStuck] = useState<{ go: () => void; signsOut: boolean } | null>(null);
+  const [stuck, setStuck] = useState<Stuck | null>(null);
   const isWide = useMedia("(width >= 48rem)");
   const fits: Record<Side, boolean> = { chapters: isWide, details: useMedia("(width >= 68rem)") };
   const hasFinger = useMedia("(any-pointer: coarse)");
@@ -216,7 +219,7 @@ function WritePiece({ id }: { id: number }) {
     const safe = await isSafe();
     if (leaving.current !== mine) return;
     if (safe) go();
-    else setStuck({ go, signsOut });
+    else setStuck({ go, signsOut, isAtRisk: desks.isAtRisk() });
   };
   /** Once it is saved, or in a moment if the words are kept here, from where they are sent later. */
   const leave = (go: () => void) =>
@@ -226,7 +229,8 @@ function WritePiece({ id }: { id: number }) {
       false,
     );
   /** After it, nothing more can be sent. */
-  const signOut = (go: () => void) => goWhen(() => inTime(flush(), SIGN_OUT_MS), go, true);
+  const signOut = (go: () => void) =>
+    goWhen(async () => (await inTime(flush(), SIGN_OUT_MS)) && !desks.isAtRisk(), go, true);
   const onLink = (event: MouseEvent) => {
     const link = event.target instanceof Element ? event.target.closest("a") : null;
     if (link === null || link.target !== "" || link.origin !== location.origin) return;
@@ -530,45 +534,40 @@ function WritePiece({ id }: { id: number }) {
           </Dialog>
         )}
         <SaidAloud state={saving} />
-        <Trouble {...{ here, error, clearError }} />
+        <Trouble {...{ id, here, error, clearError }} />
         {stuck !== null && (
-          <Dialog
-            title="Your last words are not saved"
+          <NotSaved
+            words={stuckWords(saving, stuck)}
+            go={stuck.signsOut ? "Sign out" : "Go on"}
+            onGo={stuck.go}
             onClose={() => {
               setStuck(null);
             }}
-          >
-            <p>
-              {!saving.kept
-                ? stuck.signsOut
-                  ? "This browser cannot keep them, so they are lost if you sign out now. Copy them first, or wait until they are saved."
-                  : "This browser cannot keep them. If you go on, keep this window open until they are sent."
-                : "They are kept on this device, and are sent the next time you sign in here."}
-            </p>
-            <div className="actions">
-              <Button
-                onClick={() => {
-                  setStuck(null);
-                  stuck.go();
-                }}
-              >
-                {stuck.signsOut ? "Sign out" : "Go on"}
-              </Button>
-              <Button
-                kind="main"
-                data-focus=""
-                onClick={() => {
-                  setStuck(null);
-                }}
-              >
-                Stay here
-              </Button>
-            </div>
-          </Dialog>
+          />
         )}
       </Layout>
     </div>
   );
+}
+
+interface Stuck {
+  go: () => void;
+  signsOut: boolean;
+  /** Whether only this window has them. */
+  isAtRisk: boolean;
+}
+
+function stuckWords({ is }: State, { signsOut, isAtRisk }: Stuck): string {
+  const refused = "The server did not accept them";
+  if (is === "refused")
+    return isAtRisk
+      ? `${refused}, and this browser cannot keep them, so they are only in this window. Copy them first. If you go on, keep this window open.`
+      : `${refused}. They are kept on this device, and are here again when you come back.`;
+  if (!isAtRisk)
+    return "They are kept on this device, and are sent the next time you sign in here.";
+  return signsOut
+    ? onlyInWindow
+    : "This browser cannot keep them. If you go on, keep this window open until they are sent.";
 }
 
 function headingAt(live: Heading[] | null, id: string | null): Heading | null {
@@ -678,13 +677,14 @@ function takenBy(holder: PieceText["editing"]): string {
 
 /** What went wrong, over the page, with what can be done. At most one thing at a time. */
 function Trouble(props: {
+  id: number;
   here: ReturnType<typeof useOpenPiece>;
   error: string | null;
   clearError: () => void;
 }) {
-  const { here, error, clearError } = props;
+  const { id, here, error, clearError } = props;
   const { saving, busy, back, holder, openAgain, forgetBack, retry } = here;
-  const { is, code, kept, version, locked } = saving;
+  const { is, code, kept, version, locked, ended } = saving;
   const { offers } = useNews();
   const offered = useOffered();
   const { state, askToSignIn } = useSession();
@@ -711,23 +711,23 @@ function Trouble(props: {
       </Float>
     );
   }
-  if (
-    locked &&
-    version === null &&
-    is !== "signed_out" &&
-    code !== "not_found" &&
-    code !== "not_allowed"
-  )
+  if (locked && !ended && version === null && is !== "signed_out") {
+    const what =
+      is === "changed"
+        ? "was changed in another place"
+        : code === "in_trash"
+          ? "was deleted in another place"
+          : "is no longer there";
+    const safe = kept ? "It is kept on this device" : "It is only in this window, so keep it open";
     return (
       <Float
-        error={`This was ${
-          is === "changed" ? "changed" : "deleted"
-        } in another place, so what you type here can no longer be saved in it. It is kept on this device, and goes to the earlier versions as soon as the server can be reached.`}
+        error={`This ${what}, so what you type here can no longer be saved in it. ${safe}, and it goes to the earlier versions as soon as the server can be reached.`}
         news={null}
       >
         {null}
       </Float>
     );
+  }
   if (isPutOff)
     return (
       <Float
@@ -752,11 +752,22 @@ function Trouble(props: {
         error={`${
           code === "bad_text" || code === "too_large"
             ? messageFor(code)
-            : "The server did not accept this text, so it is not saved. Reload the page and try again."
+            : `The server did not accept this text, so it is not saved.${kept ? " Reload the page and try again." : ""}`
         } ${kept ? "Your words are kept on this device." : "Copy them first: they are only in this window."}`}
         news={null}
       >
         {!kept && <CopyAll here={here} />}
+      </Float>
+    );
+  const own = offers.find((one) => one.version === null && one.piece === id);
+  if (is === "refused" && ended && code !== null && !gone.has(code) && own !== undefined)
+    return (
+      <Float error={wordsFor(own, null)} news={null}>
+        <OfferButtons offer={own} onMade={offered.onMade}>
+          <Button busy={busy} onClick={() => void openAgain(false)}>
+            Show the text as it is now
+          </Button>
+        </OfferButtons>
       </Float>
     );
   if (offered.float !== null) return offered.float;

@@ -14,7 +14,7 @@ import { PasskeySettings } from "./screens/PasskeySettings";
 import { RecoverySettings, Settings, ViewingSettings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
 import { SignIn } from "./screens/SignIn";
-import { SignInAgain } from "./screens/SignInAgain";
+import { SignInAgain, WordsOfSomeoneElse } from "./screens/SignInAgain";
 import { WrongAddress } from "./screens/WrongAddress";
 import { codeOf, SessionProvider, useSession } from "./session";
 import { Layout } from "./ui/Layout";
@@ -105,6 +105,16 @@ function Pages() {
       // Nobody goes on without a recovery code they have saved.
       if (state.me.needs_recovery_code || state.wantsNewCode)
         return <RecoveryCode wanted={!state.me.needs_recovery_code} />;
+      if (state.visitor !== undefined)
+        return (
+          <BackupsProvider key={state.me.user_key}>
+            <OutlineProvider>
+              <DesksProvider>
+                <WordsOfSomeoneElse visitor={state.visitor} />
+              </DesksProvider>
+            </OutlineProvider>
+          </BackupsProvider>
+        );
       return (
         // Nothing of one person is left for the next, who may sign in over an open page.
         <BackupsProvider key={state.me.user_key}>

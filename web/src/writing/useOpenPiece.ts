@@ -18,7 +18,8 @@ export type Opened =
   | { is: "problem"; code: string };
 
 const saved: SaveState = {
-  ...{ is: "saved", code: null, kept: true, locked: false, version: null },
+  ...{ is: "saved", code: null, kept: true, locked: false, ended: false },
+  version: null,
 };
 
 /** Opens a piece to write in, for as long as the screen shows it. */
