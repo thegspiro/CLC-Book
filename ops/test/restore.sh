@@ -274,6 +274,18 @@ refused other.sql.gz "not a copy of the book"
 sed "s/^INSERT INTO \`alembic_version\` VALUES ('0001')/INSERT INTO \`alembic_version\` VALUES ('9999')/" \
     "$tmp/dump.sql" | damaged newer.sql.gz
 refused newer.sql.gz "made by a newer version"
+# As when root copies one with plain cp. It must not pass for a damaged file.
+as_root "mkdir /t/backup/by-root && cp /t/backup/daily/$good /t/backup/by-root/book.sql.gz &&
+    chown 0:0 /t/backup/by-root/book.sql.gz && chmod 640 /t/backup/by-root/book.sql.gz"
+for mode in 755 700; do
+    as_root "chmod $mode /t/backup/by-root"
+    refused by-root/book.sql.gz "This backup cannot be read"
+    restore_says "sudo chown -R $app_uid:$app_gid \"$backups/by-root\""
+    if grep -q -e damaged -e "Choose another" "$tmp/restore.out"; then
+        fail "an unreadable backup is called damaged: $(cat "$tmp/restore.out")"
+    fi
+done
+as_root 'rm -r /t/backup/by-root'
 refused ../data/x.sql.gz "has to be in"
 refused nothing.sql.gz "There is no backup named"
 [ "$(count "$backups/before-restore" '*')" = 0 ] || fail "something was saved for nothing"
@@ -282,7 +294,7 @@ contents >"$tmp/before"
 if restore "$good" no; then fail "restores without being told to"; fi
 grep -q "called off" "$tmp/restore.out" || fail "$(cat "$tmp/restore.out")"
 contents | diff "$tmp/before" - >&2 || fail "called off, but the database changed"
-ok "refused while the server runs, or if the file is damaged, cut, foreign or newer; can be called off"
+ok "refused while the server runs, or if the file is damaged, cut, unreadable, foreign or newer; can be called off"
 
 # 5, a restore that fails half-way
 sql "UPDATE users SET display_name = 'Newer Name'"

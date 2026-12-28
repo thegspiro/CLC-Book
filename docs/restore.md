@@ -69,7 +69,7 @@ You should see: lines that end in `Healthy` or `Started`, and one for `migrate` 
 
 **7. Open the book in your browser and sign in.** Everyone was signed out, so you have to sign in again. Look at a few of your last pages.
 
-Passkeys and the recovery code are now those from the day of the backup. If you made a new recovery code after that day, the printed code from before is the one that works. If you cannot sign in at all, see [If you cannot sign in](#if-you-cannot-sign-in).
+Passkeys and the recovery code are now those from the day of the backup. If you made a new recovery code after that day, the printed code from before is the one that works. A passkey that you removed after that day, for a lost device perhaps, is back too: remove it again in **Settings**, **Passkeys**. If you cannot sign in at all, see [If you cannot sign in](#if-you-cannot-sign-in).
 
 ## Part 2: on a new server
 
@@ -84,15 +84,7 @@ You need two things from the old one:
 
 If the old `.env` is lost, make a new one from `.env.example`. The passwords in it may be new ones, but `PUBLIC_ORIGIN` must be the book's old address.
 
-**3. Make the folders.** These commands read their names from `.env`:
-
-```sh
-D=$(sh ops/setting.sh DB_PATH) && sudo mkdir -p "$D"
-D=$(sh ops/setting.sh DATA_PATH) && sudo mkdir -p "$D"
-D=$(sh ops/setting.sh BACKUP_PATH) && sudo mkdir -p "$D"
-```
-
-You should see: nothing, or a question for your password.
+**3. Make the folders,** as in [step 4 of the install guide](install.md#4-make-the-three-folders), but only its first part. It checks that each drive is there before it makes a folder on it.
 
 **4. Copy the old backup folder to its new place.** Put the place where your copy is now in place of `/path/to/old-backups`. Keep the `/.` at the end of it:
 
@@ -128,6 +120,8 @@ You should see: many lines, and at the end `Built` three times, for `clcbook-ser
 **`The book is still running, and must be stopped first.`** Do step 2 of Part 1 again, then go on where you were.
 
 **`This backup cannot be used.`** That one file is damaged. Nothing was changed. Choose another one from the list.
+
+**`This backup cannot be read.`** The file is there, and may be quite well, but the platform is not allowed to open it, or its drive does not answer. Nothing was changed. If the message holds a command that begins with `sudo chown`, copy it, run it, and do the restore again. This happens when somebody copied the file by hand as another user.
 
 **`This backup was made by a newer version`.** The platform here is older than the backup. Update it, then do the restore again:
 
@@ -186,7 +180,7 @@ You should see: a few lines that end in `Removed`, and nothing after them.
 
 ## If you cannot sign in
 
-Make a new setup link. It lets you add a passkey to the account that is already there, and it removes nothing.
+Make a new setup link. It lets you add a passkey to the account that is already there. Your writing and your other passkeys stay as they are. Using it signs you out in every other browser, and gives you a new recovery code in place of the old one.
 
 ```sh
 docker compose exec api clcbook setup-link --name "Me"

@@ -126,9 +126,21 @@ case $file in
 esac
 # Sets $made, when it was made, and leaves the names of its tables in $work/wanted.tables.
 test_backup() {
+    # In a folder that this user may not enter, no file can be seen at all.
+    if ! ls "$(dirname -- "$BACKUPS/$file")" >/dev/null 2>"$work/ls.err" &&
+        grep -qi 'permission denied' "$work/ls.err"; then
+        explain "$work/ls.err" "$(dirname -- "$BACKUPS/$file")"
+        give_up "This backup cannot be read. $why"
+    fi
     [ -f "$BACKUPS/$file" ] ||
         give_up "There is no backup named $file in $BACKUP_PATH. To see the names, run: $RUN"
-    inspect "$BACKUPS/$file" || give_up "This backup cannot be used. Choose another one. $why"
+    if ! inspect "$BACKUPS/$file"; then
+        # Its reasons begin with "The file" if the fault is in the backup itself.
+        case $why in
+        "The file"*) give_up "This backup cannot be used. Choose another one. $why" ;;
+        *) give_up "This backup cannot be read. $why" ;;
+        esac
+    fi
     sed -n "s/^revision = [\"']\([^\"']*\)[\"'].*/\1/p" "$MIGRATIONS"/*.py >"$work/known"
     has_line "$revision" "$work/known" ||
         give_up "This backup was made by a newer version of the platform than the one installed here. Update the platform first (git pull, then docker compose build), then restore again."

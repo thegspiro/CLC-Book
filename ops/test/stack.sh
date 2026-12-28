@@ -20,12 +20,14 @@ header() {
 # Every response carries each of these, once.
 check_headers() {
     for name in content-security-policy x-content-type-options referrer-policy x-robots-tag \
-        permissions-policy cache-control; do
+        permissions-policy cache-control strict-transport-security; do
         count=$(grep -ci "^$name:" "$tmp/$1.head" || true)
         [ "$count" = 1 ] || fail "$1: $count $name headers"
     done
     [ "$(header "$1" x-content-type-options)" = nosniff ] || fail "$1: nosniff"
     [ "$(header "$1" x-robots-tag)" = "noindex, nofollow" ] || fail "$1: X-Robots-Tag"
+    [ "$(header "$1" strict-transport-security)" = "max-age=31536000" ] ||
+        fail "$1: Strict-Transport-Security"
     case $(header "$1" content-security-policy) in
     "default-src 'none'; "*"frame-ancestors 'none'"*) ;;
     *) fail "$1: Content-Security-Policy" ;;

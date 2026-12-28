@@ -7,7 +7,7 @@ Words in capitals, such as `SERVER-IP`, stand for something of your own. Put you
 **What you need**
 
 - A server that is always on: your Unraid server, another Linux machine, or a virtual machine at AWS. It needs an ordinary 64-bit Intel or AMD processor. Others have not been tried.
-- About 10 GB of free room for the program, and more for your pictures.
+- About 10 GB of free room for the program, and more for your pictures. On Unraid the program goes into Docker's own storage, which has a fixed size. [Step 1a](#1a-unraid) says how to look at it.
 - Memory: see [How much memory it takes](#how-much-memory-it-takes).
 - Your domain at Cloudflare, and a Cloudflare tunnel.
 - The GitHub account that can see the book's private repository.
@@ -51,13 +51,27 @@ docker compose version
 
 You should see: `Docker Compose version` and a number.
 
-**5. Make a place for the book, and go there.**
+**5. Look at how much room Docker has.** Unraid most often keeps everything of Docker's in one file of a fixed size, the vDisk. It is 20 GB unless somebody changed it, and all your containers share it. If it fills up, the others can stop working too.
 
 ```sh
-mkdir -p /mnt/cache/appdata/clc-book && cd /mnt/cache/appdata/clc-book
+df -h /var/lib/docker
 ```
 
-You should see: `clc-book` at the start of the line. Now go on with [step 2](#2-get-the-program).
+You should see: one line. The number under `Avail` should be `10G` or more. If it is less, enlarge the vDisk before you go on:
+
+- Go to **Settings**, **Docker**. Set **Enable Docker** to **No**, and click **Apply**. This stops all your containers for the moment.
+- Now the page shows **Docker vDisk size (GB)**. Write a larger number, such as 10 more than it has. It can be made larger, but never smaller again. The file lies on one of your drives, so that drive must have the room.
+- Set **Enable Docker** to **Yes**, and click **Apply**. Then run the command again.
+
+If **Docker data-root** on that page is `directory`, there is no vDisk. Then `Avail` is the room on the drive itself, and that is where to make some.
+
+**6. Make a place for the book, and go there.** The first word checks that the pool is really there. Without a pool, the same folder would be made in the server's memory. Everything would seem to work, and at the next restart the book would be gone.
+
+```sh
+mountpoint /mnt/cache && mkdir -p /mnt/cache/appdata/clc-book && cd /mnt/cache/appdata/clc-book
+```
+
+You should see: `/mnt/cache is a mountpoint`, and `clc-book` at the start of the next line. If it says `is not a mountpoint` or `No such file or directory`, nothing was made. Then the array is not started, or the pool has another name: look at the **Main** tab. Now go on with [step 2](#2-get-the-program).
 
 ## 1b. Another Linux machine
 
@@ -83,7 +97,7 @@ sudo mkdir -p /srv/clc-book && sudo chown "$(id -u):$(id -g)" /srv/clc-book && c
 
 You should see: nothing, or the folder's name at the start of the line. Now go on with [step 2](#2-get-the-program).
 
-**If this machine can be reached from the internet directly,** as a rented server can, know that Docker opens its ports past the firewall `ufw` ([Docker's page on this](https://docs.docker.com/engine/install/ubuntu/)). In step 3 there is a setting that keeps the book's port closed to the outside. Use it.
+**If this machine can be reached from the internet directly,** as a rented server can, know that Docker opens its ports past the firewall `ufw` ([Docker's page on this](https://docs.docker.com/engine/install/ubuntu/)). In step 3 there is a setting that keeps the book's port closed to the outside, `127.0.0.1:1972`. Use it. It needs cloudflared installed on the machine itself, as [Cloudflare's page](https://developers.cloudflare.com/tunnel/setup/) describes for Linux, and not in a container: from inside an ordinary container, that port cannot be reached.
 
 ## 1c. A virtual machine at AWS
 
@@ -99,10 +113,12 @@ This is an ordinary virtual machine (EC2) that runs the same program in the same
 **3. Add two EBS volumes,** one for the book and one for the backups. Give each a file system and attach it as [Amazon's page](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-using-volumes.html) says, the first at `/srv/clc-book` and the second at `/mnt/backup`. Where that page has you write a line in `/etc/fstab`, write `defaults,nofail,x-systemd.before=docker.service` in place of `defaults,nofail`. It makes Docker wait for the drives when the machine starts. Then check:
 
 ```sh
-df -h /srv/clc-book /mnt/backup
+mountpoint /srv/clc-book && mountpoint /mnt/backup && df -h /srv/clc-book /mnt/backup
 ```
 
-You should see: two lines with two different names under `Filesystem`, each with the size you chose.
+You should see: `is a mountpoint` twice, and then two lines with two different names under `Filesystem`, each with the size you chose. If it says `is not a mountpoint`, that drive is not attached. Settle that before you go on.
+
+Now restart the machine once, with `sudo reboot`. Sign in again after a minute or two, and run the same command again. You should see the same. A mistake in `/etc/fstab` shows only after a restart, and it is better to find it now than when the book is in there.
 
 **4. Do both steps of [1b](#1b-another-linux-machine),** then go on with [step 2](#2-get-the-program).
 
@@ -169,7 +185,7 @@ Move with the arrow keys. Write each value directly after its `=`, with no space
 | Setting | What to write |
 | --- | --- |
 | `PUBLIC_ORIGIN` | `https://clcbook.gabrieljspiro.com` exactly so: small letters, and no `/` at the end. Passkeys only work at this address. |
-| `WEB_PORT` | Leave `1972`. If the tunnel's program, cloudflared, is installed on this same machine and not in a container, as at AWS, write `127.0.0.1:1972`. Then nothing outside the machine can reach the port. |
+| `WEB_PORT` | `1972`, or better one of the narrower forms [below this table](#the-narrower-port). |
 | `DB_NAME` | `clcbook` |
 | `DB_USER` | `clcbook` |
 | `DB_PASSWORD` | the first of your two passwords |
@@ -181,6 +197,8 @@ Move with the arrow keys. Write each value directly after its `=`, with no space
 | `APP_GID` | Unraid: `100`<br>Elsewhere: the number that `id -g` prints |
 | `TZ` | your time zone, by its name in [this list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), such as `America/New_York` |
 | `BACKUP_HOUR` | `3`, for three in the morning, or another hour from 0 to 23 |
+
+<a id="the-narrower-port"></a>**The port.** With `1972` alone, the book answers on every network that the server is part of. It is better to open only what the tunnel's program, cloudflared, needs. If cloudflared is installed on this machine without a container, as at AWS or on a rented server, or runs in a container whose network is `host`, write `127.0.0.1:1972`. Then nothing outside the machine can reach the port. If it runs in another container, as it usually does on Unraid, write the server's own address in front, such as `192.168.1.20:1972`. Do that only if the server always keeps this address: with an address that it no longer has, the book does not start. If you are not sure, leave `1972`.
 
 99 and 100 are the user `nobody` and the group `users`, to whom files on Unraid usually belong. The number for `APP_UID` must not be 0. If `id -u` prints 0, you are signed in as the user `root`: then write `10001` for both.
 
@@ -194,21 +212,35 @@ docker compose config --quiet && echo good
 
 You should see: `good`. Otherwise the message names the setting that is missing.
 
-The two database passwords count from the first start. Changing them in this file later does not change them in the database.
+The two database passwords count from the first start. So do `DB_NAME` and `DB_USER`. Changing any of the four in this file later does not change them in the database, and the book then cannot open it. If you notice a mistake on the first day, before there is any writing, see [starting the setup over](#starting-the-setup-over).
 
 ## 4. Make the three folders
 
 The book never makes these folders for itself. If a drive is missing one day, the book then refuses to start, instead of starting again as an empty book. That only works if each folder is **inside** a folder of the drive, as those above are, and is not the drive's own top folder: the top folder is there, and empty, even when the drive is not.
 
-**1. Make them.** These commands read the names from your settings:
+**1. Make them.** These commands read the names from your settings. Each first checks that the drive is there, and makes nothing if it is not.
+
+On Unraid:
 
 ```sh
-D=$(sh ops/setting.sh DB_PATH) && sudo mkdir -p "$D"
-D=$(sh ops/setting.sh DATA_PATH) && sudo mkdir -p "$D"
-D=$(sh ops/setting.sh BACKUP_PATH) && sudo mkdir -p "$D"
+mountpoint /mnt/cache && D=$(sh ops/setting.sh DB_PATH) && mkdir -p "$D" && df -h "$D"
+mountpoint /mnt/cache && D=$(sh ops/setting.sh DATA_PATH) && mkdir -p "$D" && df -h "$D"
+mountpoint /mnt/user && ls -d /mnt/user/clc-book-backups && D=$(sh ops/setting.sh BACKUP_PATH) && mkdir -p "$D" && df -h "$D"
 ```
 
-You should see: nothing, or a question for your password.
+You should see: `is a mountpoint` three times, and once the name of the share, `/mnt/user/clc-book-backups`. (A share is a folder inside `/mnt/user`, so it is not a mountpoint itself.) After each there is a line about the drive. Its last word, under `Mounted on`, should begin with `/mnt/cache` for the first two, and be `/mnt/user` for the third.
+
+On another machine, with your second drive's own top folder in place of `/mnt/backup`:
+
+```sh
+D=$(sh ops/setting.sh DB_PATH) && sudo mkdir -p "$D" && df -h "$D"
+D=$(sh ops/setting.sh DATA_PATH) && sudo mkdir -p "$D" && df -h "$D"
+mountpoint /mnt/backup && D=$(sh ops/setting.sh BACKUP_PATH) && sudo mkdir -p "$D" && df -h "$D"
+```
+
+You should see: `/mnt/backup is a mountpoint`, and three times a line about the drive that the folder is on. The last one should end in `/mnt/backup`.
+
+If you see `is not a mountpoint` or `No such file or directory`, that drive or share is not there. Connect it, and do this step again. If a line ends in only `/` where a drive's name should be, the folder is not on that drive: compare the name in `.env` with the one here, letter by letter. On Unraid, `/` is the server's memory, and what is there is lost at the next restart.
 
 **2. Give the last two to the user that the book runs as,** and close them to everyone else. On Unraid that is `99:100`. Elsewhere, type your own two numbers from `APP_UID` and `APP_GID` in its place.
 
@@ -247,7 +279,7 @@ You should see: many lines, and at the end a list like this, in some order:
 curl http://127.0.0.1:1972/api/health
 ```
 
-You should see: `{"status":"ok"}`.
+You should see: `{"status":"ok"}`. (If you wrote the server's address in front of the port, use that address here too, in place of `127.0.0.1`.)
 
 **3. On Unraid only: let it start by itself after a restart.** When Unraid shuts down it stops every container, and Docker does not start those again. The plugin does, once it knows the book:
 
@@ -266,7 +298,9 @@ On other machines there is nothing to do. The book starts with Docker.
 **1. Find the address that the tunnel should go to.**
 
 - **cloudflared runs in a container,** as it usually does on Unraid: `http://SERVER-IP:1972`. SERVER-IP is the address of your server in your home network, such as `192.168.1.20`. Do not write `localhost`: inside a container that means the container itself. The server should always keep this address, so set it as a fixed one in your router or in Unraid.
-- **cloudflared is installed on the same machine, without a container:** `http://127.0.0.1:1972`.
+- **cloudflared is installed on the same machine without a container,** or its container has the network `host`: `http://127.0.0.1:1972`. On a rented server and at AWS, do it this way.
+
+If `WEB_PORT` in your settings begins with `127.0.0.1`, only the second way works.
 
 On Unraid, a container that has an address of its own in your network (its network is then named `br0` or similar) cannot reach the server itself, unless **Host access to custom networks** is enabled under Settings, Docker. The simpler way is to give the cloudflared container the network `bridge`.
 
@@ -277,7 +311,7 @@ On Unraid, a container that has an address of its own in your network (its netwo
 
 If your tunnel is set up with a file on the server instead, [this page](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/) says what to add to it.
 
-**3. Keep Cloudflare from changing the book's pages.** Two of its features rewrite pages on their way. The book does not allow foreign scripts, so the first of them can leave you with an empty page. Turn both off for this address only: in the dashboard, open your domain and go to **Rules**, **Overview**. Select **Create rule**, **Configuration Rule**. ([Cloudflare's page](https://developers.cloudflare.com/rules/configuration-rules/create-dashboard/).)
+**3. Keep Cloudflare from changing the book's pages.** Two of its features can change a page on its way: Rocket Loader, if it is turned on, and Email Obfuscation, where it finds an e-mail address. Both add scripts, which the book does not allow, and the first can leave you with an empty page. Turn both off for this address only: in the dashboard, open your domain and go to **Rules**, **Overview**. Select **Create rule**, **Configuration Rule**. ([Cloudflare's page](https://developers.cloudflare.com/rules/configuration-rules/create-dashboard/).)
 
 - Match requests whose **Hostname** equals `clcbook.gabrieljspiro.com`.
 - Add the setting **Rocket Loader**, off.
@@ -339,20 +373,30 @@ Look here again tomorrow. If a backup ever fails, every page of the book will sa
 
 Those two are the whole book. With them, [the restore guide](restore.md) brings it back on any server. So keep that drive safe, as the `.env` has your passwords in it. Its name begins with a dot, and some programs do not show such files.
 
-Suppose the other drive is at `/mnt/other-drive`. Then these commands copy both:
+**How to reach the other drive.** On Unraid, install the plugin **Unassigned Devices** from the **Apps** tab ([its page](https://forums.unraid.net/topic/92462-unassigned-devices/)). For a drive in the format exFAT, install **Unassigned Devices Plus** too. Plug the drive in. On the **Main** tab, under **Unassigned Devices**, click **Mount** beside it. It is then at `/mnt/disks/` and its name. The same plugin can connect a shared folder of another computer in your network, which is then at `/mnt/remotes/` and its name. On another Linux machine, the drive is where you mounted it.
+
+Write that place after `TO=`, in place of `/mnt/disks/NAME`. Then copy both:
 
 ```sh
-D=$(sh ops/setting.sh BACKUP_PATH) && sudo mkdir -p /mnt/other-drive/clc-book && sudo cp -a "$D/." /mnt/other-drive/clc-book/
-sudo cp .env /mnt/other-drive/clc-book/settings.env
+TO=/mnt/disks/NAME
+mountpoint "$TO" && D=$(sh ops/setting.sh BACKUP_PATH) && sudo mkdir -p "$TO/clc-book" &&
+sudo cp -r --preserve=timestamps "$D/." "$TO/clc-book/" &&
+sudo cp .env "$TO/clc-book/settings.env" && sync && echo copied
 ```
 
-You should see: nothing. Do this again now and then, and always after changing `.env`. If you ever need `settings.env`, copy it back under the name `.env`.
+You should see: `is a mountpoint`, and at the end `copied`. If it says `is not a mountpoint`, the drive is not connected there, and nothing was copied. Before you unplug the drive, click **Unmount** beside it, or elsewhere use `sudo umount` and its place.
+
+This works on a drive from a Windows computer too. The copy does not keep the files' owners, which such a drive cannot hold. The restore guide sets them again.
+
+Do this again now and then, and always after changing `.env`. If you ever need `settings.env`, copy it back under the name `.env`.
 
 That is all. The rest of this page is for later.
 
 ## Updating
 
 Do this when a new version is ready, in the folder `program`.
+
+**Begin only with a book that works.** Open it in your browser first. If it does not open because you were [going back](#going-back-to-the-previous-version) and stopped halfway, do not start here. Use [the way out](#the-way-out).
 
 **1. Make a backup, and set it aside under the name of the version you have now.**
 
@@ -364,11 +408,20 @@ You should see: `The backup is complete.` If not, do not update. Settle that fir
 
 ```sh
 D=$(sh ops/setting.sh BACKUP_PATH) && mkdir -p "$D/before-update"
-cp "$D/daily/$(ls "$D/daily" | tail -n 1)" "$D/before-update/$(git rev-parse --short HEAD).sql.gz"
-ls -t "$D/before-update"
+NEW="$D/before-update/$(git rev-parse --short HEAD).sql.gz"
+if [ -e "$NEW" ]; then echo "STOP. This one is there already: $NEW"
+else cp -p "$D/daily/$(ls "$D/daily" | tail -n 1)" "$NEW" && ls -l "$NEW"; fi
 ```
 
-You should see: a name such as `3f9c2ab.sql.gz`, at the top if there are several. `3f9c2ab` is the version you have now. **Write it down.**
+You should see: one line that ends in a name such as `3f9c2ab.sql.gz`. `3f9c2ab` is the version you have now. **Write it down.**
+
+If it says `STOP`, nothing was copied. You have already set a copy aside for this version, on an earlier try or before you went back to it. If the book works, give the older copy another name, and then run the four lines above again:
+
+```sh
+mv -n "$NEW" "${NEW%.sql.gz}-until-$(date +%Y%m%d-%H%M%S).sql.gz"
+```
+
+You should see: nothing. If the book does not work, leave the copy as it is: it may be the only one that fits this version.
 
 **2. Fetch the new version.** GitHub asks for your name and key as in [step 2](#2-get-the-program). If the key has run out, make a new one in the same way.
 
@@ -394,11 +447,26 @@ docker image prune -f && docker builder prune -f
 
 You should see: `Total reclaimed space`, or `Total`, and a number.
 
+If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
+
 If a new version has new settings, step 3 names the one that is missing. Look it up in `.env.example`, add it to `.env`, and do step 3 again.
 
 ## Going back to the previous version
 
 If a new version does not work for you, you can go back to the one before. `3f9c2ab` stands for the version you wrote down. It is also the name of the file in the folder `before-update`.
+
+**Decide before you begin.** Some new versions change how the database is built. The old program cannot read such a database. If yours is one of these, going back means putting the database back as it was before the update, and **what you wrote after the update will not be in the book.** You find out which it is in step 1, and from then until you have finished, the book is closed.
+
+- If you wrote little or nothing since the update, go on.
+- If you wrote much, copy those texts out of the book first, while it is still open, or wait for a repaired version instead.
+
+<a id="the-way-out"></a>**The way out.** If you have begun and would rather not go on, this brings back the newer version, with everything you wrote:
+
+```sh
+git switch main && docker compose up -d --build --wait
+```
+
+You should see: the list from [the first start](#5-start-it), with `Healthy`. You can do this at any time until you type `restore` in step 2. Once you have typed it, let it finish. If it is interrupted all the same, it says how to go on.
 
 **1. Go back to the old program.**
 
@@ -418,9 +486,9 @@ Then you should see one of two things:
 docker compose logs --tail 5 migrate
 ```
 
-The last line is the one that counts. If it says `The database was last changed by another version of the server`, the database has the form of the newer version, which the older one cannot read. Go on with step 2.
+The last line is the one that counts. If it says `The database was last changed by another version of the server`, the database has the form of the newer version, which the older one cannot read. The book is closed now. Nothing is lost. Go on with step 2, or take [the way out](#the-way-out).
 
-**2. Put the database back as it was before the update.** What you wrote after the update will then not be in the book. A copy of it is saved first, and the restore prints its name. You can restore that copy in the same way once you have updated again. If you wrote much, copy those texts out of the book before you begin, or wait for a repaired version instead.
+**2. Put the database back as it was before the update.** What you wrote after the update will then not be in the book. A copy of it is saved first, and the restore prints its name. You can restore that copy in the same way once you have updated again.
 
 ```sh
 docker compose stop api
@@ -439,7 +507,7 @@ You should see: the list from the first start. Sign in again.
 
 A backup that was made **after** the update cannot be restored here. The restore refuses it with `This backup was made by a newer version`, and changes nothing. It can be used again once you have updated.
 
-To go forward again later, follow [Updating](#updating) from the beginning.
+To go forward again later, when the book is open and works, follow [Updating](#updating) from the beginning. It will say `STOP` once, because the copy from the first time is still there, and what to do then.
 
 ## If the address must change
 
@@ -467,6 +535,10 @@ It says what is wrong and what to do. If you have to ask somebody for help, `doc
 
 **`required variable ... is missing a value`.** The setting it names is empty in `.env`, or not there.
 
+**`It refuses DB_NAME, DB_USER or DB_PASSWORD`.** The start gives up after five minutes, and the reason for `migrate` ends so. These settings in `.env` are not the ones that the database was first started with. Write the old ones there again. Only on the first day, with nothing written yet, see [starting the setup over](#starting-the-setup-over).
+
+**`cannot assign requested address`.** The address in front of the port in `WEB_PORT` is not one that this server has now. Correct it there and in the tunnel.
+
 **`port is already allocated` or `address already in use`.** Another program has the port. Choose another number for `WEB_PORT`, and put it in the tunnel too.
 
 **`dependency failed to start`, with the name `db`.** MySQL does not start. `docker compose logs --tail 30 db` says why. If the words `x86-64-v2` are in it, this machine's processor is too old for it.
@@ -481,9 +553,24 @@ It says what is wrong and what to do. If you have to ask somebody for help, `doc
 
 **You cannot sign in, or something is missing from the book.** See [the restore guide](restore.md).
 
+## Starting the setup over
+
+**This is only for a book that nobody has ever signed in to.** It gives you an empty book. If you have done [step 7](#7-sign-in-for-the-first-time), even once, this is not for you: go to [the restore guide](restore.md).
+
+It is for the first day, when a name or a password of the database was wrong at the first start. Correct `.env` first. Then:
+
+```sh
+B=$(sh ops/setting.sh BACKUP_PATH) && D=$(sh ops/setting.sh DB_PATH) && sudo ls -d "$B" "$D" &&
+if sudo find "$B" -name '*.sql.gz' | grep .; then echo "STOP. This book has backups, so it has been used. Nothing was changed."
+else docker compose down && sudo mv "$D" "$D-set-aside-$(date +%Y%m%d-%H%M%S)" && sudo mkdir "$D" && echo "ready to start"; fi
+```
+
+You should see: the names of the two folders, some lines that end in `Removed`, and `ready to start`. Then go on with [step 5](#5-start-it). If it says `STOP`, do as it says. The old database folder is not deleted. It has the date at the end of its name. Once your book has run well for a while, you may delete it.
+
 ## Good to know
 
-- **Making a new recovery code signs out all your other devices.** So does using a setup link. Removing a passkey signs you out in every other browser. That is on purpose: whoever has a lost device is out as well. Your passkeys on the other devices still work, so you can sign in again.
+- **If you lose a device, remove its passkey.** Go to **Settings**, **Passkeys**, on another device. That shuts the lost one out: its passkey no longer works, and every browser but the one you are using is signed out. Your other passkeys still work, so you can sign in there again.
+- **Making a new recovery code signs nobody out.** It only makes the old printed code useless. Using a recovery code or a setup link does sign out every other browser, but it removes no passkey.
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.
 - **Attempts to sign in that were refused are kept for 90 days,** with the address they came from. Then they are deleted.
 - You stay signed in for 30 days after you last used the book.

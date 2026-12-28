@@ -253,7 +253,13 @@ dump() {
 # else there is to know in $revision, $completed (when it was made) and $has_users.
 inspect() {
     if ! gzip -t "$1" 2>"$work/gzip.err"; then
-        why="The file is damaged or cut short: it does not unpack."
+        if grep -qi -e 'permission denied' "$work/gzip.err"; then
+            explain "$work/gzip.err" "$(dirname -- "$1")"
+        elif grep -qi -e 'input/output error' "$work/gzip.err"; then
+            why="$(host_path "$1") cannot be read from its drive, which may be failing."
+        else
+            why="The file is damaged or cut short: it does not unpack."
+        fi
         return 1
     fi
     # Line breaks in the data are written as \n, so nothing that somebody typed can be taken for
