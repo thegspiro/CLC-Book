@@ -32,7 +32,14 @@ from clcbook.auth.tokens import hash_token
 from clcbook.errors import ApiError
 from clcbook.models import Piece, PieceKind, PieceStatus, PieceVersion, Place, User, VersionReason
 from clcbook.writing.document import DocumentError
-from clcbook.writing.outline import chapters, is_expired, is_hidden, not_found
+from clcbook.writing.outline import (
+    chapters,
+    holder_of,
+    is_expired,
+    is_hidden,
+    not_found,
+    not_possible,
+)
 from clcbook.writing.pieces import Checked, change_text, checked, end_editing, keep_version
 
 # Not heard of for this long, an editor does not count as open: a device that was switched off
@@ -97,9 +104,13 @@ class VersionOut(BaseModel):
     words: int
     reason: VersionReason
     name: str | None
+    device: str | None  # where it was written, if that is known
+    from_title: str | None  # of the piece it is a version of, if that went into this one
 
 
 class VersionTextOut(VersionOut):
+    """`piece_id` is the piece in whose list it is."""
+
     piece_id: int
     title: str
     text: dict[str, Any]
@@ -317,7 +328,9 @@ def _keep_replaced(db: Session, piece: Piece, words: int, now: datetime) -> None
         return
     writing = _newest(db, piece.id, PieceVersion.reason == VersionReason.WRITING)
     # By whoever wrote it, which need not be who writes now.
-    keep_version(db, piece, VersionReason.WRITING, piece.updated_by, now)
+    # The device is known if they wrote it with the token that has the piece.
+    device = piece.editor_device if piece.editor_saved else None
+    keep_version(db, piece, VersionReason.WRITING, piece.updated_by, now, device=device)
     if writing is None or writing.date() < now.date():  # the first today
         _thin(db, piece.id, now)
 
@@ -350,27 +363,55 @@ def _thin(db: Session, piece_id: int, now: datetime) -> None:
 
 _LISTED = (
     PieceVersion.id,
+    PieceVersion.piece_id,
     PieceVersion.created_at,
     User.display_name.label("by"),
     PieceVersion.words,
     PieceVersion.reason,
     PieceVersion.name,
+    PieceVersion.device,
 )
 
 
+class _Hidden:
+    """The pieces that went into others. Their versions are those of the piece they are in."""
+
+    def __init__(self, db: Session) -> None:
+        columns = (Piece.id, Piece.title, Piece.came_from)
+        rows = db.execute(select(*columns).where(Piece.place == Place.TRASH)).all()
+        self._origins = {row.id: row.came_from for row in rows}
+        self.titles = {row.id: row.title for row in rows if "joined" in (row.came_from or {})}
+
+    def holder(self, piece_id: int) -> int:
+        return holder_of(self._origins, piece_id)
+
+    def within(self, piece_id: int) -> list[int]:
+        return [hidden_id for hidden_id in self.titles if self.holder(hidden_id) == piece_id]
+
+
+def _version_rows(db: Session, hidden: _Hidden, *which: Any) -> list[VersionOut]:
+    """Newest first, without their texts."""
+    rows = select(*_LISTED).outerjoin(User, User.id == PieceVersion.created_by).where(*which)
+    newest_first = rows.order_by(PieceVersion.created_at.desc(), PieceVersion.id.desc())
+    return [
+        VersionOut.model_validate(
+            row._asdict() | {"from_title": hidden.titles.get(row.piece_id)},
+        )
+        for row in db.execute(newest_first)
+    ]
+
+
 def _listed(db: Session, version_id: int) -> VersionOut:
-    row = select(*_LISTED).outerjoin(User, User.id == PieceVersion.created_by)
-    found = db.execute(row.where(PieceVersion.id == version_id)).one()
-    return VersionOut.model_validate(found._asdict())
+    (found,) = _version_rows(db, _Hidden(db), PieceVersion.id == version_id)
+    return found
 
 
 def list_versions(db: Session, piece_id: int, now: datetime) -> list[VersionOut]:
-    """Newest first, without their texts."""
+    """Those of this piece, and of the pieces that went into it and are there still."""
     _find(db, piece_id, now)
-    rows = select(*_LISTED).outerjoin(User, User.id == PieceVersion.created_by)
-    rows = rows.where(PieceVersion.piece_id == piece_id)
-    newest_first = rows.order_by(PieceVersion.created_at.desc(), PieceVersion.id.desc())
-    return [VersionOut.model_validate(row._asdict()) for row in db.execute(newest_first)]
+    hidden = _Hidden(db)
+    among = [piece_id, *hidden.within(piece_id)]
+    return _version_rows(db, hidden, PieceVersion.piece_id.in_(among))
 
 
 def _find_version(db: Session, version_id: int, *, with_text: bool = False) -> PieceVersion:
@@ -384,17 +425,22 @@ def _find_version(db: Session, version_id: int, *, with_text: bool = False) -> P
 
 def read_version(db: Session, version_id: int, now: datetime) -> VersionTextOut:
     version = _find_version(db, version_id, with_text=True)
-    _find(db, version.piece_id, now)
+    holder_id = _Hidden(db).holder(version.piece_id)
+    _find(db, holder_id, now)
     return VersionTextOut(
         **_listed(db, version_id).model_dump(),
-        piece_id=version.piece_id,
+        piece_id=holder_id,
         title=version.title,
         text=version.text,
     )
 
 
 def name_version(db: Session, version_id: int, name: str | None, now: datetime) -> VersionOut:
-    _hold(db, _find_version(db, version_id).piece_id, now)
+    held = None
+    # The piece it belongs to may change until that is held, and not after.
+    while held != (holder := _Hidden(db).holder(_find_version(db, version_id).piece_id)):
+        _hold(db, holder, now)
+        held = holder
     version = _find_version(db, version_id)  # again: it may have been thinned meanwhile
     version.name = name
     db.flush()
@@ -402,16 +448,17 @@ def name_version(db: Session, version_id: int, name: str | None, now: datetime) 
 
 
 def name_present(
-    db: Session, person: Person, piece_id: int, name: str, now: datetime
+    db: Session, person: Person, piece_id: int, name: str, device: str | None, now: datetime
 ) -> VersionOut:
     piece = _hold(db, piece_id, now)
-    version = keep_version(db, piece, VersionReason.NAMED, person.id, now, name=name)
+    device = _clean_device(device or "")
+    version = keep_version(db, piece, VersionReason.NAMED, person.id, now, name=name, device=device)
     db.flush()
     return _listed(db, version.id)
 
 
 def keep_unsent(
-    db: Session, person: Person, piece_id: int, text: object, now: datetime
+    db: Session, person: Person, piece_id: int, text: object, device: str | None, now: datetime
 ) -> VersionOut:
     """Keeps words that could not be saved. The piece itself stays as it is, so it does not
     matter who has it open, or whether it is in the trash."""
@@ -426,7 +473,10 @@ def keep_unsent(
     last_id = db.scalar(newest)
     if last_id is not None and _find_version(db, last_id, with_text=True).text == new.text:
         return _listed(db, last_id)  # sent again, because the answer was lost
-    version = keep_version(db, piece, VersionReason.UNSENT, person.id, now, other=new)
+    device = _clean_device(device or "")
+    version = keep_version(
+        db, piece, VersionReason.UNSENT, person.id, now, other=new, device=device
+    )
     db.flush()
     return _listed(db, version.id)
 
@@ -449,6 +499,10 @@ def restore(
     """
     version = _find_version(db, version_id, with_text=True)
     if version.piece_id != piece_id:
+        if _Hidden(db).holder(version.piece_id) == piece_id:
+            _hold(db, piece_id, now)
+            # It is only a section of this one, and would replace all of it.
+            not_possible()
         not_found()
     # It was checked before it was kept.
     old, title = Checked(version.text, version.words), version.title

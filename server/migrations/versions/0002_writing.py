@@ -104,6 +104,7 @@ def _columns(table: str) -> list[sa.schema.SchemaItem]:
                     nullable=False,
                 ),
                 sa.Column("name", sa.String(120), nullable=True),
+                sa.Column("device", sa.String(80), nullable=True),
                 sa.PrimaryKeyConstraint("id", name="pk_piece_versions"),
                 _foreign_key(table, "piece_id", "pieces", "CASCADE"),
                 _user_key(table, "created_by"),

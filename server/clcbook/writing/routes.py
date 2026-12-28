@@ -24,6 +24,7 @@ from clcbook.writing.view import OutlineOut, outline_view, read
 router = APIRouter(prefix="/api/outline")
 texts_router = APIRouter(prefix="/api")
 Writer = Annotated[User, require(Role.ADMIN, Role.CONTRIBUTOR)]
+Admin = Annotated[User, require(Role.ADMIN)]
 
 
 def _storable(note: str) -> str:
@@ -248,12 +249,14 @@ class KeepBody(_Request):
     text: Any = None
     reason: Literal["unsent"] | None = None
     name: str | None = None
+    device: str | None = None
 
     @model_validator(mode="after")
     def one_thing(self) -> Self:
-        if self.model_fields_set == {"name"} and self.name is not None:
+        given = self.model_fields_set - {"device"}
+        if given == {"name"} and self.name is not None:
             return self
-        if self.model_fields_set == {"text", "reason"} and self.reason is not None:
+        if given == {"text", "reason"} and self.reason is not None:
             return self
         raise ValueError("a text and its reason, or a name")
 
@@ -311,8 +314,9 @@ def list_versions(piece_id: PathId, db: DbSession, user: Writer) -> list[texts.V
 def keep_version(piece_id: PathId, body: KeepBody, db: DbSession, user: Writer) -> texts.VersionOut:
     now, person = datetime.now(UTC), _person(user)
     if body.name is not None:
-        return texts.name_present(db, person, piece_id, _version_name(body.name), now)
-    return texts.keep_unsent(db, person, piece_id, body.text, now)
+        name = _version_name(body.name)
+        return texts.name_present(db, person, piece_id, name, body.device, now)
+    return texts.keep_unsent(db, person, piece_id, body.text, body.device, now)
 
 
 @texts_router.post("/pieces/{piece_id}/restore")
@@ -340,3 +344,17 @@ def name_version(
 ) -> texts.VersionOut:
     name = None if body.name is None else _version_name(body.name)
     return texts.name_version(db, version_id, name, datetime.now(UTC))
+
+
+class LoosePieceOut(BaseModel):
+    piece_id: int
+    outline: OutlineOut
+
+
+@texts_router.post("/versions/{version_id}/as-loose-piece")
+def version_as_loose_piece(
+    version_id: PathId, request: Request, db: DbSession, user: Admin
+) -> LoosePieceOut:
+    made: list[int] = []
+    outline = _changed(request, db, user, lambda o: made.append(o.add_from_version(version_id)))
+    return LoosePieceOut(piece_id=made[0], outline=outline)

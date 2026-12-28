@@ -7,30 +7,41 @@ stores the way back.
 The way back, in outline_steps.undo:
 
     pieces  {id: {before, after}}: the columns that changed, but for the position
-    order   [[place, part_id, [ids]]]: how each list that changed was ordered
+    moved   [id]: pieces that got a new place in a list
+    order   [[place, part_id, [ids]]]: how each list that changed was ordered, but for the trash
     texts   {id: {version, after}}: the version that holds the earlier text, and a fingerprint
             of the text this step made. No version if only a status or note in it changed:
             no words did, so none is kept, and by_ids is the way back
     made    {id: {title, status, note, text}}: pieces this step made, the text as a fingerprint
+    head    the id of the heading that became the title of the piece this step made
+    where   {id: [place, part_id, joined]}: where it left every piece named above
     by_ids  another way to undo a move, a new name, status, or note, or an added section, for
             when the texts have been written in since
 
-If every text is as the step left it, undoing gives back exactly the one before. The fingerprint
-tells that, and not the revision, because undoing a later step brings back the same text under a
-higher revision. If a text has changed, by_ids is used, or the answer is changed_since.
-Nothing is overwritten that the step did not itself write.
+Before it changes anything, undoing checks that every piece is where the step left it and says
+what the step made it say, and that what it would go back into is there. If every text is as
+the step left it, undoing gives back exactly the one before. The fingerprint tells that, and not
+the revision, because undoing a later step brings back the same text under a higher revision. If
+a text has changed, by_ids is used, or the answer is changed_since. Nothing is overwritten that
+the step did not itself write.
 
 A piece that goes into another is not deleted, since its earlier versions hang on it and older
-steps name it. It is hidden: in the trash, with came_from {"joined": id}, no trashed_at, and no
-part in the outline. It goes for good only together with the piece it went into.
+steps name it. It is hidden: in the trash, with came_from {"joined": id, "heading": id}, no
+trashed_at, and no part in the outline. When the section it became moves on, `joined` follows.
+It may name a piece that is itself hidden; holder_of() finds the one that can be seen. Its
+versions are listed there. It goes for good only together with the piece it is joined to.
+
+Deleting for good, or after 30 days, takes steps out of the history: those that name the piece,
+and every older one that touched a piece which a removed one had changed, since it was made for
+a state that can no longer be reached by undoing.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, NoReturn
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from clcbook.audit import record
@@ -106,6 +117,14 @@ def is_hidden(piece: Piece) -> bool:
     return "joined" in (piece.came_from or {})
 
 
+def holder_of(origins: Mapping[int, dict[str, Any] | None], piece_id: int) -> int:
+    """The piece that has the words of this one now: itself, unless it is hidden. `origins` is
+    the came_from of every piece in the trash, or of more."""
+    while "joined" in (origin := origins.get(piece_id) or {}):
+        piece_id = origin["joined"]
+    return piece_id
+
+
 def is_expired(piece: Piece, now: datetime) -> bool:
     return piece.trashed_at is not None and piece.trashed_at <= now - TRASH_LIFE
 
@@ -159,6 +178,24 @@ def _columns(piece: Piece) -> dict[str, Any]:
     return values
 
 
+def _where(piece: Piece) -> list[Any]:
+    return [piece.place, piece.part_id, (piece.came_from or {}).get("joined")]
+
+
+def _changed_by(undo: Undo) -> set[int]:
+    """The pieces that a step changed, moved, or made."""
+    return {int(key) for key in undo["where"]}
+
+
+def _named_by(undo: Undo) -> set[int]:
+    """Those, and the parts and pieces they were in, before and after."""
+    around = [name for _, *names in undo["where"].values() for name in names]
+    for change in undo["pieces"].values():
+        before = change["before"]
+        around += [before.get("part_id"), (before.get("came_from") or {}).get("joined")]
+    return _changed_by(undo) | {piece_id for piece_id in around if piece_id is not None}
+
+
 def _state(piece: Piece) -> dict[str, Any]:
     """What a piece says, to see later whether anyone has changed it."""
     return {
@@ -193,11 +230,16 @@ def _cut(doc: Doc, heading_id: str) -> tuple[Doc, list[Block], str | None]:
     return rest, blocks, ids[after] if after < len(ids) else None
 
 
-def _insert(doc: Doc, blocks: list[Block], before: str | None) -> tuple[Doc, str]:
-    """put(), and the id that the first heading of the blocks has now."""
+def _insert(doc: Doc, blocks: list[Block], before: str | None) -> tuple[Doc, dict[str, str]]:
+    """put(), and the id that each heading of the blocks has now. The first is the first."""
     there = {heading_id for heading_id, _ in headings.levels(doc)}
     result = put(doc, blocks, before)
-    return result, next(found for found, _ in headings.levels(result) if found not in there)
+    now = [found for found, _ in headings.levels(result) if found not in there]
+    return result, dict(zip(_heading_ids(blocks), now, strict=True))
+
+
+def _heading_ids(blocks: list[Block]) -> list[str]:
+    return [block["attrs"]["id"] for block in blocks if block["type"] == "heading"]
 
 
 class Outline:
@@ -215,6 +257,8 @@ class Outline:
         self._before = {key: _columns(piece) for key, piece in self.pieces.items()}
         self._orders = self._current_orders()
         self._versions: dict[int, PieceVersion | None] = {}  # of the texts it has changed
+        self._moved: set[int] = set()
+        self._head: str | None = None
         self._by_ids: dict[str, Any] | None = None
 
     # --- finding, and refusing
@@ -284,6 +328,7 @@ class Outline:
                 not_possible()
             index = row.index(other)
         piece.place, piece.part_id = place, part_id
+        self._moved.add(piece.id)
         row.insert(index, piece)
         for position, other in enumerate(row):
             other.position = position
@@ -327,37 +372,53 @@ class Outline:
         self.pieces[piece.id] = piece
         return piece
 
-    def _hide(self, piece: Piece, into: Piece) -> None:
-        """For a piece whose words are now in another one. Its earlier versions stay with it, but
-        unsent words, which are in no text, go along to where they can be found."""
-        unsent = (
-            PieceVersion.piece_id == piece.id,
-            PieceVersion.reason == VersionReason.UNSENT,
-        )
-        self.db.execute(update(PieceVersion).where(*unsent).values(piece_id=into.id))
+    def _hide(self, piece: Piece, into: Piece, heading_id: str | None) -> None:
+        """For a piece whose words are now in another one, under this heading. Its versions stay
+        with it."""
         piece.place, piece.part_id, piece.position = Place.TRASH, None, 0
         piece.trashed_at = None
-        piece.came_from = {"joined": into.id}
+        piece.came_from = {"joined": into.id, "heading": heading_id}
         end_editing(piece)
+
+    def _follow(self, source: Piece, ids: Mapping[str, str | None], target: Piece) -> None:
+        """These headings went from one piece to another, with these ids there, or None for one
+        that became its title. The hidden pieces that they had been go along."""
+        origins = {key: piece.came_from for key, piece in self.pieces.items()}
+        for key, origin in origins.items():
+            if (
+                origin is not None
+                and "joined" in origin
+                and origin["heading"] in ids
+                and holder_of(origins, key) == source.id
+            ):
+                now = {"joined": target.id, "heading": ids[origin["heading"]]}
+                self.pieces[key].came_from = now
 
     def _remove(self, piece: Piece, action: str, by: int | None) -> None:
         """Deletes for good, with what went into it, and with the steps that would need it."""
-        for other in list(self.pieces.values()):
-            if (other.came_from or {}).get("joined") == piece.id:
-                self._remove(other, action, by)
-        detail = {"piece_id": str(piece.id), "title_length": str(len(piece.title))}
-        record(self.db, action, by, self.ip if by else None, detail)
-        for step in self.db.scalars(select(OutlineStep)):
-            undo = step.undo
-            named = {key for name in ("pieces", "texts", "made") for key in undo.get(name, {})}
-            parts = {
-                values.get("part_id")
-                for change in undo.get("pieces", {}).values()
-                for values in change.values()
-            }
-            if str(piece.id) in named or piece.id in parts:
+        origins = {key: other.came_from for key, other in self.pieces.items()}
+        gone = {key for key in origins if holder_of(origins, key) == piece.id}
+        for key in sorted(gone):
+            other = self.pieces[key]
+            detail = {"piece_id": str(key), "title_length": str(len(other.title))}
+            record(self.db, action, by, self.ip if by else None, detail)
+        self._forget(gone)
+        for key in gone:
+            self._drop(self.pieces[key])
+
+    def _forget(self, gone: set[int]) -> None:
+        """Takes out the steps that name these pieces, and the older ones that hang on those."""
+        chain = set(gone)
+        for step in reversed(self._live_steps()):
+            if _named_by(step.undo) & chain:
+                chain |= _changed_by(step.undo)
                 self.db.delete(step)
-        self._drop(piece)
+        self.db.flush()
+
+    def _live_steps(self) -> list[OutlineStep]:
+        """Oldest first."""
+        live = select(OutlineStep).where(OutlineStep.undone_at.is_(None))
+        return sorted(self.db.scalars(live), key=lambda step: step.id)
 
     def _drop(self, piece: Piece) -> None:
         del self.pieces[piece.id]
@@ -377,14 +438,17 @@ class Outline:
     ) -> Piece:
         """A section or topic becomes a piece of its own."""
         rest, blocks, _ = _cut(text_of(piece), heading_id)
-        made = self._stand_alone(blocks, PieceKind.PAGE)
+        made = self._stand_alone(piece, blocks, PieceKind.PAGE)
         self._place(made, place, part_id, before)
         self.write(piece, rest)
         return made
 
-    def _stand_alone(self, blocks: list[Block], kind: PieceKind) -> Piece:
+    def _stand_alone(self, source: Piece, blocks: list[Block], kind: PieceKind) -> Piece:
         whole = headings.from_heading(blocks)
-        return self._make(kind, whole, whole.text)
+        made = self._make(kind, whole, whole.text)
+        self._head, *others = _heading_ids(blocks)
+        self._follow(source, {self._head: None} | {other: other for other in others}, made)
+        return made
 
     def _put_into(
         self, piece: Piece, target: Piece, before: str | None, level: int = 1, heading_id: str = ""
@@ -396,8 +460,10 @@ class Outline:
         blocks = headings.to_heading(
             piece.title, piece.status, piece.note, text_of(piece), level, heading_id or new_id()
         )
-        self.write(target, put(text_of(target), blocks, before))
-        self._hide(piece, target)
+        text, ids = _insert(text_of(target), blocks, before)
+        self.write(target, text)
+        self._follow(piece, ids, piece)  # in case one got a new id
+        self._hide(piece, target, next(iter(ids.values())))
 
     # --- the changes
 
@@ -414,16 +480,28 @@ class Outline:
         self._place(piece, place, part_id, before)
         self._finish("add")
 
+    def add_from_version(self, version_id: int) -> int:
+        """A loose piece with the text of an earlier version, wherever that is. Its id."""
+        self._admin_only()
+        version = self.db.get(PieceVersion, version_id)
+        if version is None or version.piece_id not in self.pieces:
+            not_found()
+        whole = headings.Whole(version.title, PieceStatus.NOT_STARTED, "", version.text)
+        piece = self._make(PieceKind.PAGE, whole, version.text)
+        self._place(piece, Place.LOOSE, None, None)
+        self._finish("add")
+        return piece.id
+
     def add_section(self, piece_id: int, title: str, level: int, before: str | None) -> None:
         piece = self._open(piece_id)
         _spot(text_of(piece), level, before)
         blocks = headings.new_section(level, new_id(), title)
-        text, heading_id = _insert(text_of(piece), blocks, before)
+        text, ids = _insert(text_of(piece), blocks, before)
         self.write(piece, text)
         self._by_ids = {
             "way": "unadd",
             "piece": piece.id,
-            "heading": heading_id,
+            "heading": next(iter(ids.values())),
             "added": fingerprint(blocks),
         }
         self._finish("add")
@@ -510,14 +588,15 @@ class Outline:
             not_possible()  # into itself
         onto = rest if source is target else text_of(target)
         _spot(onto, level, before)
-        text, moved_id = _insert(onto, blocks, before)
+        text, ids = _insert(onto, blocks, before)
         if source is not target:
             self.write(source, rest)
+            self._follow(source, ids, target)
         self.write(target, text)
         self._by_ids = {
             "way": "move",
             "piece": target.id,
-            "heading": moved_id,
+            "heading": ids[heading_id],
             "to": source.id,
             "before": after,
         }
@@ -584,7 +663,7 @@ class Outline:
         index = text["content"].index(self._heading(piece, heading_id))
         if index == 0:
             not_possible()
-        made = self._stand_alone(text["content"][index:], piece.kind)
+        made = self._stand_alone(piece, text["content"][index:], piece.kind)
         after = self._next(piece)
         self._place(made, piece.place, piece.part_id, after.id if after else None)
         self.write(piece, {"type": "doc", "content": text["content"][:index]})
@@ -682,7 +761,15 @@ class Outline:
         """Numbers the lists again, and stores how to undo what was done, if anything was."""
         self._number()
         self.db.flush()
-        undo: Undo = {"pieces": {}, "order": [], "texts": {}, "made": {}, "by_ids": self._by_ids}
+        undo: Undo = {
+            "pieces": {},
+            "moved": sorted(self._moved),
+            "order": [],
+            "texts": {},
+            "made": {},
+            "head": self._head,
+            "by_ids": self._by_ids,
+        }
         for key, piece in self.pieces.items():
             if key not in self._before:
                 undo["made"][str(key)] = _state(piece)
@@ -696,7 +783,7 @@ class Outline:
                 }
         orders = self._current_orders()
         for (place, part_id), ids in self._orders.items():
-            if orders.get((place, part_id)) != ids:
+            if place != Place.TRASH and orders.get((place, part_id)) != ids:
                 undo["order"].append([place, part_id, ids])
         for key, version in self._versions.items():
             undo["texts"][str(key)] = {
@@ -705,6 +792,8 @@ class Outline:
             }
         if not any(undo[name] for name in ("pieces", "order", "texts", "made")):
             return
+        touched = {*map(int, (*undo["pieces"], *undo["texts"], *undo["made"])), *self._moved}
+        undo["where"] = {str(key): _where(self.pieces[key]) for key in sorted(touched)}
         self.db.add(OutlineStep(at=self.now, user_id=self.user_id, label=code, undo=undo))
         self.db.flush()
         self._trim_steps()
@@ -734,28 +823,45 @@ class Outline:
         self.db.flush()
         self._trim_steps()
 
-    def _undo(self, code: str, undo: Undo) -> None:
-        for key, change in undo["pieces"].items():
+    def _check_undo(self, undo: Undo) -> None:
+        """Refuses unless all that the step touched is where it left it, and unless what that
+        goes back into is there."""
+        for key, where in undo["where"].items():
             piece = self.pieces.get(int(key))
-            if piece is None:
+            if piece is None or _where(piece) != where:
                 _changed_since()
-            now = _columns(piece)
+        for key, change in undo["pieces"].items():
+            now = _columns(self.pieces[int(key)])
             for name, value in change["after"].items():
                 # The time in the trash is not what anyone wrote, and undoing renews it.
                 if name != "trashed_at" and now[name] != value:
                     _changed_since()
-        made = [self.pieces.get(int(key)) for key in undo["made"]]
-        touched = any(
-            piece is None or _state(piece) != state
+            before = change["before"]
+            joined = (before.get("came_from") or {}).get("joined")
+            if joined is not None and joined not in self.pieces:
+                _changed_since()
+            if before.get("part_id") is not None:
+                part = self.pieces.get(before["part_id"])
+                if part is None or part.kind != PieceKind.PART:
+                    _changed_since()
+                # Where it will be, as this may be the step that put it in the trash.
+                of_part = undo["pieces"].get(str(part.id), {"before": {}})["before"]
+                if of_part.get("place", part.place) != Place.BODY:
+                    _changed_since()
+
+    def _undo(self, code: str, undo: Undo) -> None:
+        self._check_undo(undo)
+        made = [self.pieces[int(key)] for key in undo["made"]]
+        touched = [
+            piece
             for piece, state in zip(made, undo["made"].values(), strict=True)
-        )
+            if _state(piece) != state
+        ]
         if code == "add" and made:
-            for piece in filter(None, made):
-                self._unadd_piece(piece, touched)
+            for piece in made:
+                self._unadd_piece(piece, piece in touched)
             return
         texts = {int(key): entry for key, entry in undo["texts"].items()}
-        if any(key not in self.pieces for key in texts):
-            _changed_since()
         if touched or any(
             entry["version"] is None or fingerprint(self.pieces[key].text) != entry["after"]
             for key, entry in texts.items()
@@ -763,33 +869,53 @@ class Outline:
             if undo["by_ids"] is None:
                 _changed_since()
             self._undo_by_ids(undo["by_ids"])
-            return
-        for key, entry in texts.items():
-            version = self.db.get(PieceVersion, entry["version"])
-            if version is None or version.piece_id != key:
-                _changed_since()
-            self.write(self.pieces[key], version.text)
-        for piece in filter(None, made):
-            self._unmake(piece, next(iter(texts)))
+        else:
+            for key, entry in texts.items():
+                version = self.db.get(PieceVersion, entry["version"])
+                if version is None or version.piece_id != key:
+                    _changed_since()
+                self.write(self.pieces[key], version.text)
+            for piece in made:
+                self._unmake(piece, self.pieces[next(iter(texts))], undo["head"])
         self._restore_rows(undo)
 
     def _restore_rows(self, undo: Undo) -> None:
+        moved = {key for key in undo["moved"] if key in self.pieces}
         for key, change in undo["pieces"].items():
-            piece = self.pieces[int(key)]
-            for name, value in change["before"].items():
+            piece, before = self.pieces[int(key)], change["before"]
+            for name, value in before.items():
                 kind = _ENUMS.get(name)
                 setattr(piece, name, kind(value) if kind else value)
-            if "trashed_at" in change["before"]:
+            if "trashed_at" in before:
                 # 30 new days, or it could be gone with the next look at the outline.
-                piece.trashed_at = self.now if change["before"]["trashed_at"] else None
-            if "place" in change["before"] and piece.place == Place.TRASH:
-                end_editing(piece)
+                piece.trashed_at = self.now if before["trashed_at"] else None
+            if "place" in before or "part_id" in before:
+                moved.add(piece.id)
+                if piece.place == Place.TRASH:
+                    end_editing(piece)
+        for key in moved:
+            self.pieces[key].position = len(self.pieces)  # the end, if no list says more
         for place, part_id, ids in undo["order"]:
-            index = {piece_id: number for number, piece_id in enumerate(ids)}
-            row = self._members(Place(place), part_id)
-            row.sort(key=lambda piece: index.get(piece.id, len(index)))
-            for position, piece in enumerate(row):
-                piece.position = position
+            self._reorder(self._members(Place(place), part_id), ids, moved)
+
+    def _reorder(self, row: list[Piece], ids: list[int], moved: set[int]) -> None:
+        """Gives those that were moved their old places in a list, next to the same neighbors.
+        The others stay as they are among themselves, whatever became of the list since."""
+        result = [piece.id for piece in row if piece.id not in moved]
+        back = {piece.id for piece in row} & moved
+        for index in reversed(range(len(ids))):
+            if ids[index] not in back:
+                continue
+            after = next((other for other in ids[index + 1 :] if other in result), None)
+            before = next((other for other in reversed(ids[:index]) if other in result), None)
+            if after is not None:
+                result.insert(result.index(after), ids[index])
+            elif before is not None:
+                result.insert(result.index(before) + 1, ids[index])
+            else:
+                result.append(ids[index])
+        for position, key in enumerate(result):
+            self.pieces[key].position = position
 
     def _was_written_in(self, piece: Piece) -> bool:
         """Whether it has versions that hold more than what the outline itself moved."""
@@ -798,15 +924,18 @@ class Outline:
         return self.db.scalar(found) is not None
 
     def _unadd_piece(self, piece: Piece, touched: bool) -> None:
-        if touched or self._was_written_in(piece) or self._members(Place.BODY, piece.id):
+        holds = self._members(Place.BODY, piece.id) or any(
+            (other.came_from or {}).get("joined") == piece.id for other in self.pieces.values()
+        )
+        if touched or holds or self._was_written_in(piece):
             self._trash_piece(piece)
         else:
             self._drop(piece)
 
-    def _unmake(self, piece: Piece, source_id: int) -> None:
+    def _unmake(self, piece: Piece, source: Piece, heading_id: str | None) -> None:
         """For a piece cut out of another, whose words are back there."""
         if self._was_written_in(piece):
-            self._hide(piece, self.pieces[source_id])
+            self._hide(piece, source, heading_id)
         else:
             self._drop(piece)
 

@@ -896,6 +896,144 @@ def test_deleting_for_good_takes_what_went_into_it(admin: Writer, two: tuple[int
     assert outline["can_undo"] is None
 
 
+def expire(admin: Writer, *piece_ids: int) -> None:
+    """As if they had been in the trash for over 30 days."""
+    pieces = everything(admin.db)
+    for piece_id in piece_ids:
+        pieces[piece_id].trashed_at = datetime.now(UTC) - timedelta(days=31)
+    admin.db.commit()
+
+
+def gone_for_good(admin: Writer, piece_id: int, how: str) -> Json:
+    if how == "delete":
+        return admin.ask("DELETE", f"/trash/{piece_id}")
+    expire(admin, piece_id)
+    return admin.outline()
+
+
+def undo_all(admin: Writer) -> Json:
+    """Undoes until there is nothing left to undo. None may be refused."""
+    outline = admin.outline()
+    while outline["can_undo"]:
+        outline = admin.undo()
+        check_all(admin.db)
+    return outline
+
+
+def place_of(db: Session, words: str) -> list[int]:
+    """Which pieces that can be seen have these words."""
+    return [
+        key
+        for key, piece in everything(db).items()
+        if not hidden(piece) and words in json.dumps([piece.title, piece.text])
+    ]
+
+
+@pytest.mark.parametrize("how", ["delete", "expire"])
+def test_no_undo_into_a_piece_in_the_trash_after_a_part_is_gone(admin: Writer, how: str) -> None:
+    kept = admin.add("kept")
+    admin.ask("PATCH", "/items", {"item": item(kept), "title": "still"})
+    part = admin.add("P", kind="part")
+    one = admin.chapter("One", *book_text(), part_id=part)
+    other = admin.chapter("Two", p("x"))
+    admin.move(one, A, piece_id=other)
+    admin.ask("POST", "/trash", {"item": item(one)})
+    admin.ask("POST", "/trash", {"item": item(part)})
+    gone_for_good(admin, part, how)
+    undo_all(admin)
+    assert place_of(admin.db, "a a") == [other]
+    # What had nothing to do with the part could still be undone.
+    assert everything(admin.db).keys() == {one, other}
+
+
+@pytest.mark.parametrize("how", ["delete", "expire"])
+@pytest.mark.parametrize("first", ["move", "trash"])
+def test_no_undo_into_a_part_in_the_trash(admin: Writer, first: str, how: str) -> None:
+    part = admin.add("P", kind="part")
+    c, c2 = admin.chapter("C", p("c"), part_id=part), admin.add("C2", part_id=part)
+    if first == "move":
+        admin.move(c, place="body")
+    else:
+        admin.ask("POST", "/trash", {"item": item(c)})
+    admin.ask("POST", "/trash", {"item": item(part)})
+    admin.ask("POST", "/trash", {"item": item(c2)})
+    gone_for_good(admin, c2, how)
+    outline = undo_all(admin)
+    assert c in [entry["id"] for entry in outline["body"] + outline["trash"]]
+
+
+@pytest.mark.parametrize("how", ["delete", "expire"])
+def test_no_undo_that_doubles_a_section(admin: Writer, how: str) -> None:
+    part = admin.add("P", kind="part")
+    one, other = admin.chapter("One", *book_text()), admin.chapter("Two", p("x"))
+    made = admin.move(one, A, part_id=part)["body"][0]["chapters"][0]["id"]
+    admin.move(made, piece_id=other)
+    admin.ask("POST", "/trash", {"item": item(part)})
+    gone_for_good(admin, part, how)
+    undo_all(admin)
+    assert place_of(admin.db, "a a") == [other]
+
+
+@pytest.mark.parametrize("how", ["delete", "expire"])
+def test_no_undo_of_an_add_that_went_into_another(admin: Writer, how: str) -> None:
+    part = admin.add("P", kind="part")
+    before = admin.add("before", part_id=part)
+    made = admin.chapter("M", p("written"), part_id=part)
+    reshape(admin, item(made), combine_with_previous=True)
+    admin.ask("POST", "/trash", {"item": item(part)})
+    gone_for_good(admin, part, how)
+    undo_all(admin)
+    assert place_of(admin.db, "written") == [before]
+
+
+def test_undo_checks_where_things_are_before_it_changes_any(admin: Writer) -> None:
+    """Even if a step were left that no longer fits, nothing would be done."""
+    one, other = admin.chapter("One", *book_text()), admin.chapter("Two", p("x"))
+    admin.move(one, A, piece_id=other)
+    piece = everything(admin.db)[one]
+    piece.place, piece.trashed_at = Place.TRASH, datetime.now(UTC)
+    admin.db.commit()
+    kept = texts(admin.db)
+    admin.undo_refused("changed_since")
+    assert texts(admin.db) == kept
+
+
+def test_steps_that_share_nothing_with_a_deleted_piece_stay(admin: Writer) -> None:
+    part = admin.add("P", kind="part")
+    one, other = admin.add("one", part_id=part), admin.add("other", part_id=part)
+    admin.ask("PATCH", "/items", {"item": item(one), "title": "Uno"})
+    admin.ask("POST", "/trash", {"item": item(other)})
+    outline = admin.ask("DELETE", f"/trash/{other}")
+    assert outline["can_undo"]["code"] == "rename"
+    assert admin.undo()["body"][0]["chapters"][0]["title"] == "one"
+
+
+def test_what_went_into_a_piece_follows_its_section(admin: Writer) -> None:
+    one, two, three = (admin.chapter(name, p(name), h(1, new_id(), name)) for name in "abc")
+    outline = reshape(admin, item(two), combine_with_previous=True)
+    section = outline["body"][0]["sections"][-1]["id"]
+
+    def joined() -> Any:
+        return (everything(admin.db)[two].came_from or {}).get("joined")
+
+    assert joined() == one
+    admin.move(one, section, piece_id=three)
+    assert joined() == three
+    admin.write(three, *written(admin.db, three)["content"], p("more"))
+    admin.undo()  # by ids, as it was written in
+    assert joined() == one
+    # By way of a piece of its own, which then goes into another.
+    made = admin.move(one, section, place="loose")["loose"][0]["id"]
+    assert joined() == made
+    admin.move(made, piece_id=three)
+    admin.ask("POST", "/trash", {"item": item(one)})
+    admin.ask("DELETE", f"/trash/{one}")
+    assert {two, made, three} == everything(admin.db).keys()
+    admin.ask("POST", "/trash", {"item": item(three)})
+    admin.ask("DELETE", f"/trash/{three}")
+    assert everything(admin.db) == {}
+
+
 # --- texts that are open, and versions
 
 
@@ -1175,11 +1313,11 @@ def test_a_very_long_chapter(admin: Writer) -> None:
 WORD = re.compile(r"w\d+w")
 
 
-def all_words(db: Session) -> Counter[str]:
+def all_words(db: Session, *only: int) -> Counter[str]:
     """Every made-up word in the titles, headings, texts, and notes that can be seen."""
     found: Counter[str] = Counter()
     for piece in everything(db).values():
-        if hidden(piece):
+        if hidden(piece) or (only and piece.id not in only):
             continue
         parts = [piece.title, piece.note]
         for block in (piece.text or {"content": []})["content"]:
@@ -1221,13 +1359,19 @@ def merged(found: Counter[str]) -> Counter[str]:
 
 def check_all(db: Session) -> None:
     groups: dict[Any, list[int]] = {}
-    for piece in everything(db).values():
+    pieces = everything(db)
+    for piece in pieces.values():
         if piece.text is not None:
             assert check(piece.text) == piece.text
             assert piece.words == count_words(piece.text)
         assert (piece.text is None) == (piece.kind is PieceKind.PART)
         if hidden(piece):
+            assert (piece.came_from or {})["joined"] in pieces
             continue
+        if piece.part_id is not None:
+            part = pieces[piece.part_id]
+            assert (part.kind, part.place) == (PieceKind.PART, Place.BODY)
+            assert piece.place is Place.BODY
         groups.setdefault((piece.place, piece.part_id), []).append(piece.position)
         assert (piece.trashed_at is None) == (piece.place is not Place.TRASH)
         if piece.place is Place.BODY:
@@ -1388,6 +1532,63 @@ def test_random_changes_lose_nothing_and_can_all_be_undone(admin: Writer, seed: 
     assert outline["can_undo"] is None
 
 
+def random_end(rng: random.Random, admin: Writer) -> set[str]:
+    """Deletes something in the trash for good, or lets it expire. The words that go with it."""
+    trash = [entry["id"] for entry in admin.outline()["trash"]]
+    if not trash:
+        return set()
+    if rng.random() < 0.5:
+        chosen = [rng.choice(trash)]
+        lost = set(merged(all_words(admin.db, *chosen)))
+        admin.ask("DELETE", f"/trash/{chosen[0]}")
+    else:
+        chosen = rng.sample(trash, rng.randint(1, min(2, len(trash))))
+        lost = set(merged(all_words(admin.db, *chosen)))
+        expire(admin, *chosen)
+        admin.outline()
+    assert not everything(admin.db).keys() & set(chosen)
+    return lost
+
+
+@pytest.mark.parametrize("seed", [201, 202])
+def test_random_changes_and_deleting_for_good(admin: Writer, seed: int) -> None:
+    """With no writing in between, no undo is ever refused, and every word stays in one place
+    until the piece it is in is deleted for good."""
+    rng = random.Random(seed)
+    words = Words(rng)
+    parts = [admin.add(words.one(), kind="part") for _ in range(2)]
+    for number in range(8):
+        more = {"part_id": rng.choice(parts)} if number < 5 else {}
+        admin.chapter(words.one(), *words.text(), **more)
+    admin.db.execute(text("DELETE FROM outline_steps"))
+    admin.db.commit()
+    expected = set(merged(all_words(admin.db)))
+    undone = ended = 0
+    for _ in range(130):
+        roll = rng.random()
+        outline = admin.outline()
+        if roll < 0.2:
+            lost = random_end(rng, admin)
+            expected -= lost
+            ended += bool(lost)
+        elif roll < 0.45 and outline["can_undo"]:
+            admin.undo()
+            undone += 1
+        elif any(outline[place] for place in PLACES):
+            method, path, body = random_change(rng, words, outline)
+            if path != "/sections" and "title" not in body:  # those add words
+                answer = admin.http.request(method, f"/api/outline{path}", json=body)
+                assert answer.status_code in (200, 404, 409), answer.text
+        check_all(admin.db)
+        found = merged(all_words(admin.db))
+        assert set(found) == expected
+        assert sum(found.values()) - len(expected) <= 2 * long_titles(admin.db)
+    undo_all(admin)
+    assert set(merged(all_words(admin.db))) == expected
+    assert undone > 10
+    assert ended > 1
+
+
 def long_titles(db: Session) -> int:
     return sum(len(piece.title) > 290 for piece in everything(db).values())
 
@@ -1399,9 +1600,14 @@ def test_random_changes_with_writing_between_them_lose_nothing(admin: Writer, se
     words = Words(rng)
     for _ in range(5):
         admin.chapter(words.one(), *words.text())
+    # The adding is not to be undone: a chapter with nothing in it goes, and its title with it.
+    admin.db.execute(text("DELETE FROM outline_steps"))
+    admin.db.commit()
     expected = set(merged(all_words(admin.db)))
     undone = refused = 0
     for _ in range(150):
+        if rng.random() < 0.05:
+            expected -= random_end(rng, admin)
         roll = rng.random()
         pieces = [q for q in everything(admin.db).values() if q.text and q.place != Place.TRASH]
         if roll < 0.3 and pieces:
@@ -1413,7 +1619,7 @@ def test_random_changes_with_writing_between_them_lose_nothing(admin: Writer, se
             new = p(word) if rng.random() < 0.6 else h(rng.choice([1, 2]), new_id(), word)
             admin.write(piece.id, *blocks[:at], new, *blocks[at:])
             expected.add(word)
-        elif roll < 0.6:
+        elif roll < 0.6 or not everything(admin.db):
             step = {"step_id": admin.newest_step()}
             answer = admin.http.post("/api/outline/undo", json=step)
             assert answer.status_code in (200, 409)

@@ -187,6 +187,7 @@ def routes(piece_id: int, version_id: int = 1) -> list[tuple[str, str, Any]]:
         ("POST", f"{at}/restore", {"version_id": version_id}),
         ("GET", f"/versions/{version_id}", None),
         ("PATCH", f"/versions/{version_id}", {"name": "x"}),
+        ("POST", f"/versions/{version_id}/as-loose-piece", None),
     ]
 
 
@@ -208,8 +209,10 @@ def test_a_piece_that_went_into_another_is_not_found(admin: Author, one: int) ->
     admin.save(other, admin.open(other), 1, p("y"))
     (version,) = admin.versions(other)
     admin.ask("POST", "/reshape", {"item": item(other), "combine_with_previous": True})
-    for method, path, body in routes(other, version["id"]):
-        admin.refuse("not_found", method, path, body)
+    for method, path, body in routes(other):
+        if path.startswith("/pieces"):
+            admin.refuse("not_found", method, path, body)
+    assert version["id"] in [found["id"] for found in admin.versions(one)]
     assert stored(admin.db, other).text == doc(p("y"))
 
 
@@ -717,6 +720,8 @@ def test_when_a_save_keeps_the_text_before(admin: Author, one: int) -> None:
         "words": 11,
         "reason": "writing",
         "name": None,
+        "device": None,
+        "from_title": None,
     }
     age_versions(admin.db, one, minutes=9)
     admin.save(one, token, 3, p("c"))
@@ -781,24 +786,89 @@ def test_unsent_words_are_kept_wherever_the_piece_is_open(
 
 
 @pytest.mark.parametrize("how", ["combine", "undo"])
-def test_unsent_words_go_along_when_a_piece_goes_into_another(
-    admin: Author, one: int, how: str
-) -> None:
-    """They are in no text, so in a list that nobody can open they would be as good as lost."""
+def test_versions_of_a_piece_that_went_into_another(admin: Author, one: int, how: str) -> None:
+    """They are listed with the one that has its words now, unsent words among them."""
     if how == "combine":
         other = admin.chapter("Two", p("x"))
     else:
         body = {"item": item(one), "split_before": C}
         other = admin.ask("POST", "/reshape", body)["body"][1]["id"]
     kept = admin.unsent(other, p("an hour of words"))
+    assert kept["from_title"] is None
     if how == "combine":
         admin.ask("POST", "/reshape", {"item": item(other), "combine_with_previous": True})
+        title = "Two"
     else:
         admin.undo()
+        title = "Second"
     admin.refuse("not_found", "GET", f"/pieces/{other}/versions")
-    assert kept in admin.versions(one)
-    found = admin.call("GET", f"/versions/{kept['id']}")
+    assert kept | {"from_title": title} in admin.versions(one)
+    own = [version for version in admin.versions(one) if version["reason"] == "outline"]
+    assert own and all(version["from_title"] is None for version in own)
+    path = f"/versions/{kept['id']}"
+    found = admin.call("GET", path)
     assert (found["piece_id"], found["text"]) == (one, doc(p("an hour of words")))
+    assert (found["title"], found["from_title"]) == (title, title)
+    assert admin.call("PATCH", path, {"name": "Mine"})["name"] == "Mine"
+    now = stored(admin.db, one).text
+    admin.refuse("not_possible", "POST", f"/pieces/{one}/restore", {"version_id": kept["id"]})
+    assert stored(admin.db, one).text == now
+    admin.ask("POST", "/trash", {"item": item(one)})
+    assert admin.call("GET", path)["piece_id"] == one
+    admin.refuse("in_trash", "PATCH", path, {"name": "x"})
+
+
+def test_versions_go_where_their_section_goes(admin: Author, one: int) -> None:
+    two, three = admin.chapter("Two", p("x")), admin.chapter("Three", p("z"))
+    kept = admin.unsent(two, p("an hour of words"))
+    outline = admin.ask("POST", "/reshape", {"item": item(two), "combine_with_previous": True})
+    section = outline["body"][0]["sections"][-1]["id"]
+    admin.move(one, section, piece_id=three)
+    listed = kept | {"from_title": "Two"}
+    assert listed not in admin.versions(one)
+    assert listed in admin.versions(three)
+    admin.ask("POST", "/trash", {"item": item(one)})
+    admin.ask("DELETE", f"/trash/{one}")
+    assert listed in admin.versions(three)
+
+
+def test_a_version_as_a_loose_piece(admin: Author, helper: Author, one: int) -> None:
+    kept = admin.unsent(one, h(1, A, "Lost"), p("and found"))
+    path = f"/versions/{kept['id']}/as-loose-piece"
+    helper.refuse("not_allowed", "POST", path)
+    admin.refuse("not_found", "POST", "/versions/999/as-loose-piece")
+    before = admin.outline()
+    answer = admin.call("POST", path)
+    (made,) = answer["outline"]["loose"]
+    assert answer["piece_id"] == made["id"]
+    assert (made["title"], made["kind"], made["words"]) == ("One", "page", 3)
+    assert answer["outline"] == admin.outline()
+    assert answer["outline"]["can_undo"]["code"] == "add"
+    assert stored(admin.db, made["id"]).text == doc(h(1, A, "Lost"), p("and found"))
+    assert admin.undo()["loose"] == before["loose"] == []
+    # From one whose piece went into another, or is in the trash.
+    first = admin.chapter("First", p("f"), before=one)
+    admin.ask("POST", "/reshape", {"item": item(one), "combine_with_previous": True})
+    admin.call("POST", path)
+    admin.ask("POST", "/trash", {"item": item(first)})
+    assert len(admin.call("POST", path)["outline"]["loose"]) == 2
+
+
+def test_versions_know_their_device(admin: Author, one: int) -> None:
+    token = admin.open(one, device="Tablet")
+    admin.save(one, token, 1, p("1"))
+    age_versions(admin.db, one, minutes=11)
+    admin.save(one, token, 2, p("2"))
+    # The first holds what was there before the tablet came, so it is not the tablet's.
+    assert [version["device"] for version in admin.versions(one)] == ["Tablet", None]
+    body = {"text": doc(p("3")), "reason": "unsent"}
+    path = f"/pieces/{one}/versions"
+    assert admin.call("POST", path, body | {"device": " Pho\tne\x07 "})["device"] == "Pho ne"
+    assert admin.call("POST", path, {"name": "x", "device": "y" * 90})["device"] == "y" * 80
+    assert admin.call("POST", path, {"name": "x"})["device"] is None
+    admin.refuse("invalid_request", "POST", path, {"device": "Phone"})
+    assert admin.versions(one)[2]["device"] == "Pho ne"
+    assert admin.call("GET", f"/versions/{admin.versions(one)[2]['id']}")["device"] == "Pho ne"
 
 
 def test_names(admin: Author, helper: Author, one: int) -> None:
@@ -1005,7 +1075,7 @@ def test_the_routes_run_beside_other_requests(app: FastAPI) -> None:
         for route in iter_route_contexts(app.routes)
         if str(route.path).startswith(("/api/pieces", "/api/versions"))
     ]
-    assert len(found) == 9
+    assert len(found) == 10
     for route in found:
         assert isinstance(route, APIRoute)
         assert not inspect.iscoroutinefunction(route.endpoint)

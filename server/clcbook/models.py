@@ -263,6 +263,7 @@ class PieceVersion(Base):
     created_by: Mapped[int | None] = _user_or_null()
     reason: Mapped[VersionReason] = mapped_column(Enum(VersionReason, values_callable=_values))
     name: Mapped[str | None] = mapped_column(String(120))
+    device: Mapped[str | None] = mapped_column(String(80))  # where it was written, if known
 
 
 class OutlineStep(Base):

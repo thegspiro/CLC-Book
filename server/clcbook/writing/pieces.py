@@ -78,6 +78,7 @@ def keep_version(
     *,
     other: Checked | None = None,
     name: str | None = None,
+    device: str | None = None,
 ) -> PieceVersion:
     """Keeps the text as it is now, or the other one, among the earlier versions."""
     assert piece.text is not None
@@ -92,6 +93,7 @@ def keep_version(
         created_by=by,
         reason=reason,
         name=name,
+        device=device,
     )
     db.add(version)
     return version
