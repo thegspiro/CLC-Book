@@ -7,13 +7,14 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
 from clcbook.auth.guard import COOKIE
 from clcbook.auth.sessions import add_session
 from clcbook.config import Settings
-from clcbook.models import Role
+from clcbook.models import Passkey, Role, User
 from tests.factories import ORIGIN
 from tests.integration.conftest import make_user
 
@@ -67,11 +68,33 @@ def test_the_state_and_the_reason(sign_in_as: SignInAs, tmp_path: Path) -> None:
     }
 
 
-def test_no_backup_yet_is_a_warning_a_day_after_the_first_account(sign_in_as: SignInAs) -> None:
+def test_no_backup_yet_is_a_warning_a_day_after_the_first_passkey(
+    sign_in_as: SignInAs, db: Session
+) -> None:
     now = datetime.now(UTC)
-    new = sign_in_as(Role.ADMIN, now - timedelta(hours=23)).get("/api/backups/status").json()
-    assert (new["state"], new["needs_attention"]) == ("never", False)
-    # The first account counts, not that of whoever asks.
-    sign_in_as(Role.REVIEWER, now - timedelta(hours=25))
-    old = sign_in_as(Role.ADMIN, now).get("/api/backups/status").json()
-    assert (old["state"], old["needs_attention"]) == ("never", True)
+    # An account that is older than any passkey starts no clock: there was nothing to back up.
+    client = sign_in_as(Role.ADMIN, now - timedelta(days=3))
+
+    def add_passkey(age: timedelta, credential_id: bytes) -> None:
+        db.add(
+            Passkey(
+                user_id=db.scalars(select(User.id)).first(),
+                credential_id=credential_id,
+                public_key=b"key",
+                sign_count=0,
+                label="Phone",
+                transports=[],
+                created_at=now - age,
+            )
+        )
+        db.commit()
+
+    def asked() -> tuple[str, bool]:
+        answer = client.get("/api/backups/status").json()
+        return answer["state"], answer["needs_attention"]
+
+    assert asked() == ("never", False)
+    add_passkey(timedelta(hours=23), b"new")
+    assert asked() == ("never", False)
+    add_passkey(timedelta(hours=25), b"old")  # the first one counts
+    assert asked() == ("never", True)

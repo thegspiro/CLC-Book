@@ -1,5 +1,12 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { nextPasskeyName, PasskeyError, promptForNewPasskey, promptForPasskey } from "./passkeys";
+import { messages } from "./messages";
+import {
+  nextPasskeyName,
+  PasskeyError,
+  promptForNewPasskey,
+  promptForPasskey,
+  validPasskeyName,
+} from "./passkeys";
 
 const browser = vi.hoisted(() => ({
   startRegistration: vi.fn(),
@@ -54,4 +61,22 @@ test("does not suggest a name twice", () => {
   vi.stubGlobal("navigator", { userAgent: "Windows NT", maxTouchPoints: 0 });
   expect(nextPasskeyName(["Windows computer", "Phone"])).toBe("Windows computer 2");
   expect(nextPasskeyName(["Windows computer", "windows computer 2"])).toBe("Windows computer 3");
+});
+
+test.each([
+  ["a tab inside", "My\tphone", false],
+  ["a newline inside", "My\nphone", false],
+  ["a delete character", "My\u007fphone", false],
+  ["half a character", "My\ud800phone", false],
+  ["an emoji", "My phone \u{1f600}", true],
+  ["80 emoji", "\u{1f600}".repeat(80), true],
+  ["81 emoji", "\u{1f600}".repeat(81), false],
+  ["only spaces", "   ", false],
+  ["a tab at the end, which is cut off", "Phone\t", true],
+])("takes a name with %s as the server does", (_, name, expected) => {
+  expect(validPasskeyName(name)).toBe(expected);
+});
+
+test("says what a name may not hold", () => {
+  expect(messages.invalid_label).toContain("no tabs or line breaks");
 });

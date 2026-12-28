@@ -144,19 +144,30 @@ list_tables "$work/tables" || fail "$why"
 if has_line "$UNFINISHED" "$work/tables"; then
     fail "A restore was not finished, so the database holds only part of the book. Finish it first, as docs/restore.md says."
 fi
-answer=0
+# Nobody can sign in to a copy of a book in which no account has a passkey, as between
+# setup-link and the first passkey. That is not the book yet.
+accounts=0
+passkeys=0
 if has_line alembic_version "$work/tables" && has_line users "$work/tables"; then
     ask 'SELECT EXISTS (SELECT 1 FROM users)' || fail "$why"
+    accounts=$answer
+    if has_line passkeys "$work/tables"; then
+        ask 'SELECT EXISTS (SELECT 1 FROM passkeys JOIN users ON users.id = passkeys.user_id)' ||
+            fail "$why"
+        passkeys=$answer
+    fi
 fi
-if [ "$answer" != 1 ]; then
+if [ "$passkeys" != 1 ]; then
     earlier=$(find "$BACKUPS/daily" "$BACKUPS/monthly" -name 'db-*.sql.gz' -print -quit)
     if [ -z "$last_success$earlier" ]; then
         settled=yes
         clear_partial
-        complain "There is no book to back up yet: the database has no account in it."
+        complain "There is no book to back up yet: no account in the database has a passkey."
         exit 3
     fi
-    fail "The database has no account in it, so it is not the book. Nothing was saved, and the earlier backups are untouched. If the book has disappeared, follow docs/restore.md."
+    missing="The database has no account in it"
+    [ "$accounts" != 1 ] || missing="No account in the database has a passkey"
+    fail "$missing, so it is not the book. Nothing was saved, and the earlier backups are untouched. If the book has disappeared, follow docs/restore.md."
 fi
 
 # --- The writing ---

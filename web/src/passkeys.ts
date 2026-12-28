@@ -76,7 +76,9 @@ export function nextPasskeyName(taken: string[]): string {
 
 /** Whether the server will take this name. Its own rule is the same. */
 export function validPasskeyName(name: string): boolean {
+  const trimmed = name.trim();
   // Counted as the server does, which takes an emoji as one.
-  const { length } = Array.from(name.trim());
-  return length >= 1 && length <= 80;
+  const { length } = Array.from(trimmed);
+  // No control characters (a pasted tab, say) and no half characters.
+  return length >= 1 && length <= 80 && !/[\p{Cc}\p{Cs}]/u.test(trimmed);
 }
