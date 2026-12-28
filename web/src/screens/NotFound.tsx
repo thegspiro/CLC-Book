@@ -9,7 +9,7 @@ export function NotFound() {
         <Title>There is no page here</Title>
         <p>The address may have a typing mistake, or the page may have moved.</p>
         <div className="actions">
-          <ButtonLink kind="main" to="/">
+          <ButtonLink kind="main" to="/outline">
             Go to the outline
           </ButtonLink>
         </div>

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
 import { preview } from "vite";
 import { run, sql, until } from "./run";
 
@@ -164,12 +164,7 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
   watch: [
     async ({ page }, use) => {
       const problems: string[] = [];
-      page.on("pageerror", (error) => problems.push(String(error)));
-      page.on("console", (message) => {
-        // A refusal by the server, such as 401 when signed out, is logged by the browser.
-        if (message.type() === "error" && !message.text().startsWith("Failed to load resource"))
-          problems.push(message.text());
-      });
+      watchFor(page.context(), problems);
       await use(undefined);
       expect(problems).toEqual([]);
     },
@@ -179,6 +174,16 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
 export { expect };
 
 const code = (page: Page) => page.locator(".code");
+
+/** Collects every error on every page of a browser, as a second window or a phone is. */
+export function watchFor(context: BrowserContext, problems: string[]): void {
+  context.on("weberror", (error) => problems.push(String(error.error())));
+  context.on("console", (message) => {
+    // A refusal by the server, such as 401 when signed out, is logged by the browser.
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource"))
+      problems.push(message.text());
+  });
+}
 
 /** From a setup link to the outline. Returns the recovery code. */
 export async function setUp(page: Page, setupUrl: string): Promise<string> {

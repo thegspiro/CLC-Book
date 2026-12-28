@@ -1,3 +1,4 @@
+import { block, everyKind, heading, line, words } from "../src/writing/sampleText";
 import { sql } from "./run";
 
 /** Made-up books, straight into the tables, since writing one by hand takes too long. */
@@ -21,6 +22,8 @@ export interface Piece {
   /** Before the first section. */
   words?: number;
   sections?: Section[];
+  /** The whole text as it is stored, in place of the two above. */
+  text?: object;
 }
 
 const paragraph = (words: number, comeBack = false) => ({
@@ -58,7 +61,7 @@ export async function writeBook(database: string, pieces: Piece[]): Promise<void
     const rows = pieces.slice(from, from + 5).map((piece, index) => {
       const { id, kind, title, place = "body", part, status = "not_started", words = 0 } = piece;
       const total = (piece.sections ?? []).reduce((sum, section) => sum + section.words, words);
-      const text = kind === "part" ? "NULL" : quoted(JSON.stringify(textOf(piece)));
+      const text = kind === "part" ? "NULL" : quoted(JSON.stringify(piece.text ?? textOf(piece)));
       const at = [quoted(place), part ?? "NULL", from + index];
       const says = [quoted(title), quoted(status), "''", text, total];
       return `(${[id, quoted(kind), ...at, ...says, 1, "UTC_TIMESTAMP()"].join(",")})`;
@@ -97,6 +100,28 @@ export const smallBook: Piece[] = [
   },
   { id: 7, kind: "page", place: "loose", title: "Missions", words: 900, status: "drafting" },
   { id: 8, kind: "page", place: "aside", title: "The piano tuner’s story", words: 340 },
+];
+
+/** The small book, with that text in its first chapter. */
+export const writtenBook: Piece[] = smallBook.map((piece) =>
+  piece.id === 3 ? { ...piece, text: everyKind, words: 116, sections: [] } : piece,
+);
+
+/** 20,000 words in one chapter, with a section every thousand. */
+export const longChapter: Piece[] = [
+  {
+    ...{ id: 1, kind: "chapter", title: "All of it", status: "drafting" },
+    text: block(
+      "doc",
+      ...Array.from({ length: 20 }, (_, section) => [
+        heading(1, `Part ${section + 1}`, `part${section}`),
+        ...Array.from({ length: 12 }, (_, at) =>
+          line(words(`Line ${at}. ${"They carried the chairs in and out again. ".repeat(10)}`)),
+        ),
+      ]).flat(),
+    ),
+    words: 20_000,
+  },
 ];
 
 /** 25 chapters with four sections each. */

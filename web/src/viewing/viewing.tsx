@@ -3,17 +3,23 @@
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { schemes, type Scheme } from "./schemes";
 
+/** The size of the words on the page while writing, in pixels at the browser's usual size. */
+export const textSizes = [16, 18, 20, 22, 24] as const;
+export type TextSize = (typeof textSizes)[number];
+
 interface Choice {
   scheme: Scheme;
   followDevice: boolean;
+  textSize: TextSize;
 }
 
 interface Viewing extends Choice {
   setScheme: (scheme: Scheme) => void;
   setFollowDevice: (on: boolean) => void;
+  setTextSize: (size: TextSize) => void;
 }
 
-const standard: Choice = { scheme: "light", followDevice: false };
+const standard: Choice = { scheme: "light", followDevice: false, textSize: 18 };
 // The one used last in this browser, for the screens before signing in and for the script in
 // index.html. A user key is 86 characters long, so it can never be "last".
 const LAST = "last";
@@ -27,7 +33,9 @@ export function readViewing(storage: Pick<Storage, "getItem">, userKey: string):
     const { scheme } = stored;
     if (typeof scheme !== "string" || !Object.hasOwn(schemes, scheme)) return standard;
     const followDevice = "followDevice" in stored && stored.followDevice === true;
-    return { scheme: scheme as Scheme, followDevice };
+    const size = "textSize" in stored ? stored.textSize : null;
+    const textSize = textSizes.find((one) => one === size) ?? standard.textSize;
+    return { scheme: scheme as Scheme, followDevice, textSize };
   } catch {
     return standard;
   }
@@ -80,6 +88,10 @@ export function ViewingProvider(props: { userKey: string | undefined; children: 
   }, [scheme]);
 
   useLayoutEffect(() => {
+    document.documentElement.dataset.textSize = String(choice.textSize);
+  }, [choice.textSize]);
+
+  useLayoutEffect(() => {
     if (userKey !== undefined) write(LAST, choice);
   }, [userKey, choice]);
 
@@ -90,12 +102,16 @@ export function ViewingProvider(props: { userKey: string | undefined; children: 
   const viewing: Viewing = {
     scheme,
     followDevice: choice.followDevice,
+    textSize: choice.textSize,
     setScheme: (chosen) => {
-      choose({ scheme: chosen, followDevice: false });
+      choose({ ...choice, scheme: chosen, followDevice: false });
     },
     // Keeps what is on the screen, so that turning it off again changes nothing.
     setFollowDevice: (on) => {
-      choose({ scheme: on ? deviceScheme() : scheme, followDevice: on });
+      choose({ ...choice, scheme: on ? deviceScheme() : scheme, followDevice: on });
+    },
+    setTextSize: (textSize) => {
+      choose({ ...choice, textSize });
     },
   };
   return <Context value={viewing}>{children}</Context>;

@@ -12,6 +12,18 @@ const shapes = {
   note: <path d="M4 3.5h12v9L12 16.5H4zM7 7.5h6M7 11h3.5" />,
   more: <path d="M4.5 10h.01M10 10h.01M15.5 10h.01" />,
   handle: <path d="M7 4.5h.01M7 10h.01M7 15.5h.01M13 4.5h.01M13 10h.01M13 15.5h.01" />,
+  menu: <path d="M3 5.5h14M3 10h14M3 14.5h10" />,
+  close: <path d="M5 5l10 10M15 5L5 15" />,
+  undo: <path d="M7.5 4L3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H9" />,
+  redo: <path d="M12.5 4l4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h3" />,
+  left: <path d="M2.5 4h15v12h-15zM7.5 4v12" />,
+  details: <path d="M2.5 4h15v12h-15zM12.5 4v12" />,
+  bullets: <path d="M8 5h10M8 10h10M8 15h10M3.5 5h.01M3.5 10h.01M3.5 15h.01" />,
+  numbers: (
+    <path d="M9 5h9M9 10h9M9 15h9M2.5 4l1.5-1v5M2.3 12.5c.3-1.2 2.7-1.2 2.7.2 0 1-2.7 2.6-2.7 3.3h2.9" />
+  ),
+  quote: <path d="M3 4.5v11M7.5 5h10M7.5 10h10M7.5 15h6" />,
+  scene: <path d="M2.5 4h15M2.5 16h15M5 10h.01M10 10h.01M15 10h.01" />,
   info: (
     <>
       <circle cx="10" cy="10" r="8" />

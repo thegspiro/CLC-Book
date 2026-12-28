@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, NavLink, useNavigate } from "react-router";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { useAction } from "../action";
 import { api } from "../api";
 import { useBackups } from "../backups";
@@ -14,8 +14,12 @@ interface Props {
   menu?: boolean;
   /** Who is signed in, and the way out. */
   account?: boolean;
-  /** Called by "Sign out" instead of signing out, on a screen that has to ask first. */
-  askBeforeSignOut?: () => void;
+  /** Called by "Sign out" with what it would do, on a screen that has to ask first. */
+  askBeforeSignOut?: (signOut: () => void) => void;
+  /** Before the account: whether the work is saved. */
+  state?: ReactNode;
+  /** All that is in the bar, on a screen that needs the room for something else. */
+  bar?: ReactNode;
   /** Puts the content on a sheet of its own, for the screens on the way in. */
   sheet?: boolean;
   children?: ReactNode;
@@ -24,19 +28,18 @@ interface Props {
 /** The bar and the page below it, the same on every screen. */
 export function Layout(props: Props) {
   const { menu = false, account = false, sheet = false, askBeforeSignOut, children } = props;
+  const { state, bar } = props;
   return (
     <div className="app">
       <header className="bar">
-        <span className="brand">CLC Book</span>
-        {menu && (
-          <nav aria-label="Main" className="menu">
-            <NavLink to="/" end>
-              Write
-            </NavLink>
-            <NavLink to="/settings">Settings</NavLink>
-          </nav>
+        {bar ?? (
+          <>
+            <span className="brand">CLC Book</span>
+            {menu && <Areas />}
+            {state}
+            {account && <Account ask={askBeforeSignOut} />}
+          </>
         )}
-        {account && <Account ask={askBeforeSignOut} />}
       </header>
       <BackupWarning />
       {sheet ? (
@@ -47,6 +50,20 @@ export function Layout(props: Props) {
         <main className="page">{children}</main>
       )}
     </div>
+  );
+}
+
+function Areas() {
+  const { pathname } = useLocation();
+  // The outline belongs to writing, but the link leads from it to the page.
+  const writes = /^\/write(\/|$)/.test(pathname) ? "page" : pathname === "/outline" && "true";
+  return (
+    <nav aria-label="Main" className="menu">
+      <Link to="/write" aria-current={writes || undefined}>
+        Write
+      </Link>
+      <NavLink to="/settings">Settings</NavLink>
+    </nav>
   );
 }
 
@@ -100,14 +117,20 @@ export function SignOutFailed({ code }: { code: string }) {
   );
 }
 
-function Account({ ask }: { ask: (() => void) | undefined }) {
+function Account({ ask }: { ask: Props["askBeforeSignOut"] }) {
   const { display_name } = useMe();
   const { busy, error, signOut } = useSignOut();
   return (
     <>
       <div className="account">
         <span className="account-name">{display_name}</span>
-        <Button busy={busy} onClick={ask ?? signOut}>
+        <Button
+          busy={busy}
+          onClick={() => {
+            if (ask === undefined) signOut();
+            else ask(signOut);
+          }}
+        >
           Sign out
         </Button>
       </div>

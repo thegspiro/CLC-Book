@@ -4,6 +4,8 @@ export class Unsaved {
   /** Planning notes and titles, by the id of their section or piece. */
   readonly notes = new Map<string, string>();
   readonly titles = new Map<string, string>();
+  /** Notes that will be saved without being asked, so that the outline does not open them as unfinished. */
+  readonly sending = new Set<string>();
   /** What could not be sent when the session ended, in words. */
   lost: string | null = null;
   // Ids that were given to the same writing, one after another. A section that becomes a chapter

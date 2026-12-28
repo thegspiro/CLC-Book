@@ -1,15 +1,8 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMe } from "../session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { Float } from "../ui/Float";
 import { Icon } from "../ui/Icon";
 import { Layout } from "../ui/Layout";
 import { Menu, type MenuItem } from "../ui/Menu";
@@ -114,7 +107,9 @@ export function Outline() {
   const { notes } = drafts;
   const { role, user_key } = useMe();
   const [folded, setFolded] = useFolded(user_key);
-  const [openNotes, setOpenNotes] = useState<ReadonlySet<string>>(() => new Set(notes.keys()));
+  const [openNotes, setOpenNotes] = useState<ReadonlySet<string>>(
+    () => new Set([...notes.keys()].filter((id) => !drafts.sending.has(id))),
+  );
   const [question, setQuestion] = useState<Question | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [news, setNews] = useState<string | null>(null);
@@ -1024,20 +1019,5 @@ function AskToDelete(props: { piece: Trashed; onClose: (sure: boolean) => void }
         </Button>
       </div>
     </Dialog>
-  );
-}
-
-/** Over the bottom of the window, so that it is seen wherever the page is and moves nothing. */
-function Float(props: { error: string | null; news: string | null; children: ReactNode }) {
-  const { error, news, children } = props;
-  const id = useId();
-  if (error === null && news === null) return null;
-  return (
-    <div className="float" key={error ?? id}>
-      <Notice tone={error === null ? "info" : "error"}>
-        <p role={error === null ? "status" : undefined}>{error ?? news}</p>
-        {children}
-      </Notice>
-    </div>
   );
 }

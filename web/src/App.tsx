@@ -12,6 +12,7 @@ import { PasskeySettings } from "./screens/PasskeySettings";
 import { RecoverySettings, Settings, ViewingSettings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
 import { SignIn } from "./screens/SignIn";
+import { LastPiece, Write } from "./screens/Write";
 import { WrongAddress } from "./screens/WrongAddress";
 import { codeOf, SessionProvider, useSession } from "./session";
 import { Layout } from "./ui/Layout";
@@ -90,7 +91,10 @@ function Pages() {
         <BackupsProvider>
           <OutlineProvider>
             <Routes>
-              <Route path="/" element={<Outline />} />
+              <Route path="/" element={<LastPiece />} />
+              <Route path="/outline" element={<Outline />} />
+              <Route path="/write" element={<LastPiece />} />
+              <Route path="/write/:pieceId" element={<Write />} />
               <Route path="/recover" element={<Navigate to="/" replace />} />
               <Route path="/settings" element={<Settings />}>
                 <Route index element={<ViewingSettings />} />

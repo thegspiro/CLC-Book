@@ -1,0 +1,71 @@
+import type { Editor as TextEditor } from "@tiptap/core";
+import type { Node } from "@tiptap/pm/model";
+import { useLayoutEffect, useRef } from "react";
+import { makeEditor } from "./makeEditor";
+import { placeAt, type Place } from "./reading";
+import type { Doc } from "./types";
+
+interface Props {
+  /** The text to begin with. Another one later changes nothing: give it another key. */
+  text: Doc;
+  editable: boolean;
+  label: string;
+  /** After every change. The text itself is never changed afterwards, so it can be kept. */
+  onChange: (text: Node) => void;
+  onPlace: (place: Place) => void;
+  /** The editor itself, for the toolbar, and null when it goes. */
+  onReady: (editor: TextEditor | null) => void;
+}
+
+/** What covers the page at the top and bottom, in pixels, and a line or two more. */
+const margin = () =>
+  window.matchMedia("(width >= 48rem)").matches
+    ? { top: 170, bottom: 90 }
+    : { top: 100, bottom: 110 };
+
+/** The page to write on. */
+export function Editor(props: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  const made = useRef<TextEditor>(null);
+  const latest = useRef(props);
+  useLayoutEffect(() => {
+    latest.current = props;
+  });
+  useLayoutEffect(() => {
+    const element = host.current;
+    if (element === null) return;
+    const { text, editable, label, onReady } = latest.current;
+    const attributes = { class: "text", "aria-label": label };
+    const editor = makeEditor({ element, text, editable, attributes, margin: margin() });
+    let place = "";
+    const tellPlace = () => {
+      const now = placeAt(editor.state.doc, editor.state.selection);
+      if (JSON.stringify(now) === place) return;
+      place = JSON.stringify(now);
+      latest.current.onPlace(now);
+    };
+    editor.on("transaction", ({ transaction, appendedTransactions }) => {
+      const changed = [transaction, ...appendedTransactions].some((one) => one.docChanged);
+      if (changed) latest.current.onChange(editor.state.doc);
+      tellPlace();
+    });
+    made.current = editor;
+    onReady(editor);
+    tellPlace();
+    return () => {
+      made.current = null;
+      onReady(null);
+      editor.destroy();
+    };
+  }, []);
+  const { editable, label } = props;
+  useLayoutEffect(() => {
+    const editor = made.current;
+    if (editor === null) return;
+    if (editor.options.editable !== editable) editor.setEditable(editable, false);
+    editor.view.dom.setAttribute("aria-label", label);
+    if (editable) editor.view.dom.removeAttribute("aria-readonly");
+    else editor.view.dom.setAttribute("aria-readonly", "true");
+  }, [editable, label]);
+  return <div ref={host} className="text-host" />;
+}
