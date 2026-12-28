@@ -283,11 +283,13 @@ def _walk(blocks: list[Block]) -> Iterator[Node]:
         stack.extend(reversed(node.get("content", [])))
 
 
-def _textblocks(block: Block) -> Iterator[Node]:
+def textblocks(block: Block) -> Iterator[Node]:
+    """The paragraphs and headings in a block, however deep, in the order of the text."""
     return (node for node in _walk([block]) if node["type"] in ("paragraph", "heading"))
 
 
-def _plain(nodes: list[Node], line_break: str) -> str:
+def plain_text(nodes: list[Node], line_break: str) -> str:
+    """The words of a paragraph or heading, without its marks and stops."""
     return "".join(
         node["text"] if node["type"] == "text" else line_break
         for node in nodes
@@ -297,9 +299,10 @@ def _plain(nodes: list[Node], line_break: str) -> str:
 
 def _words(block: Block) -> int:
     return sum(
-        any(unicodedata.category(char)[0] in "LN" for char in piece)
-        for textblock in _textblocks(block)
-        for piece in _BETWEEN_WORDS.split(_plain(textblock.get("content", []), "\n"))
+        # isalpha() is \p{L}. Nearly every word ends the search there, and far sooner.
+        piece[:1].isalpha() or any(unicodedata.category(char)[0] in "LN" for char in piece)
+        for textblock in textblocks(block)
+        for piece in _BETWEEN_WORDS.split(plain_text(textblock.get("content", []), "\n"))
     )
 
 
@@ -307,7 +310,7 @@ def count_words(doc: Doc) -> int:
     return sum(_words(block) for block in doc["content"])
 
 
-def _private_marks(blocks: list[Block]) -> Iterator[tuple[str, Node]]:
+def private_marks(blocks: list[Block]) -> Iterator[tuple[str, Node]]:
     """The kind of every private mark, and the object in the text that holds its id and note."""
     for node in _walk(blocks):
         if node["type"] == "heading":
@@ -353,16 +356,16 @@ def marks(doc: Doc) -> list[MarkPlace]:
 
     number = 0
     for block in doc["content"]:
-        for textblock in _textblocks(block):
+        for textblock in textblocks(block):
             number += 1
             inline = textblock.get("content", [])
             if textblock["type"] == "heading":
                 section_id = textblock["attrs"]["id"]
-                title = _plain(inline, " ")
+                title = plain_text(inline, " ")
                 for entry in textblock["attrs"]["marks"]:
                     place(entry["kind"], entry).around = title[:EXCERPT_LENGTH]
             # Kept as the paragraph is read, so that many stops do not mean reading it many times.
-            opening = _plain(inline, " ")[:EXCERPT_LENGTH]
+            opening = plain_text(inline, " ")[:EXCERPT_LENGTH]
             before = ""
             for position, node in enumerate(inline):
                 if node["type"] == "stop":
@@ -381,7 +384,7 @@ def marks(doc: Doc) -> list[MarkPlace]:
                     # A stop does not divide the marked words; a break leaves a space.
                     if node["type"] == "stop" and found_here.end == (number, position - 1):
                         found_here.end = (number, position)
-                before = (before + _plain([node], " "))[-EXCERPT_LENGTH:]
+                before = (before + plain_text([node], " "))[-EXCERPT_LENGTH:]
     return [
         MarkPlace(mark_id, mark.kind, mark.note, mark.words or mark.around, mark.section_id)
         for mark_id, mark in found.items()
@@ -399,7 +402,7 @@ def sections(doc: Doc) -> list[Section]:
             attrs = block["attrs"]
             entry = Section(
                 id=attrs["id"],
-                title=_plain(block.get("content", []), " "),
+                title=plain_text(block.get("content", []), " "),
                 level=attrs["level"],
                 status=attrs["status"],
                 note=attrs["note"],
@@ -466,14 +469,14 @@ def put(doc: Doc, blocks: list[Block], before: str | None) -> Doc:
     taken = {block["attrs"]["id"] for block in content if block["type"] == "heading"}
     for block in incoming:
         if block["type"] == "heading" and block["attrs"]["id"] in taken:
-            block["attrs"]["id"] = _new_id()
+            block["attrs"]["id"] = new_id()
 
-    there = {attrs["id"]: (kind, attrs["note"]) for kind, attrs in _private_marks(content)}
+    there = {attrs["id"]: (kind, attrs["note"]) for kind, attrs in private_marks(content)}
     renamed: dict[str, str] = {}
-    for kind, attrs in _private_marks(incoming):
+    for kind, attrs in private_marks(incoming):
         if there.get(attrs["id"], (kind, attrs["note"])) != (kind, attrs["note"]):
-            renamed.setdefault(attrs["id"], _new_id())
-    for _, attrs in _private_marks(incoming):
+            renamed.setdefault(attrs["id"], new_id())
+    for _, attrs in private_marks(incoming):
         attrs["id"] = renamed.get(attrs["id"], attrs["id"])
 
     if content == EMPTY["content"]:
@@ -494,7 +497,8 @@ def relevel(blocks: list[Block], level: int) -> list[Block]:
     return result
 
 
-def _new_id() -> str:
+def new_id() -> str:
+    """An id for a heading or a mark."""
     return "".join(secrets.choice(_ID_ALPHABET) for _ in range(_ID_LENGTH))
 
 
@@ -506,11 +510,11 @@ def with_new_ids(blocks: list[Block]) -> list[Block]:
     result = copy.deepcopy(blocks)
     for block in result:
         if block["type"] == "heading":
-            block["attrs"]["id"] = _new_id()
+            block["attrs"]["id"] = new_id()
     renamed: dict[str, str] = {}
-    for _, attrs in _private_marks(result):
+    for _, attrs in private_marks(result):
         if attrs["id"] not in renamed:
-            fresh = _new_id()
+            fresh = new_id()
             # The second entry is for one object that stands in two places of the blocks.
             renamed[attrs["id"]] = renamed[fresh] = fresh
         attrs["id"] = renamed[attrs["id"]]

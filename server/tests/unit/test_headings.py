@@ -1,0 +1,153 @@
+"""A heading in a text that becomes the title of a piece, and the way back."""
+
+import copy
+from typing import Any
+
+import pytest
+
+from clcbook.writing.document import EMPTY, check, count_words, marks, take
+from clcbook.writing.headings import (
+    DEFAULT_TITLE,
+    fold,
+    from_heading,
+    rename,
+    title_of,
+    to_heading,
+)
+from tests.unit.test_document import (
+    A,
+    B,
+    C,
+    doc,
+    h,
+    marked,
+    node,
+    p,
+    private,
+    section_mark,
+    stop,
+    text,
+)
+
+BOLD = {"type": "bold"}
+
+
+def kinds(made: dict[str, Any]) -> list[tuple[str, str, str]]:
+    return [(mark.id, mark.kind, mark.note) for mark in marks(made)]
+
+
+def test_title_of() -> None:
+    assert title_of("  One\ttwo\x07 \x85") == ("One two", True)
+    assert title_of(" \t") == (DEFAULT_TITLE, True)
+    assert title_of("x" * 300) == ("x" * 300, True)
+    assert title_of("x" * 301) == ("x" * 300, False)
+
+
+def test_a_section_becomes_a_piece_and_a_section_again() -> None:
+    blocks = [h(1, A, "One", note="plan"), p("a"), h(2, B, "Two", status="done"), p("b")]
+    given = copy.deepcopy(blocks)
+    made = from_heading(blocks)
+    assert blocks == given
+    assert (made.title, made.status, made.note) == ("One", "drafting", "plan")
+    assert made.text == doc(p("a"), h(1, B, "Two", status="done"), p("b"))
+    assert to_heading(made.title, made.status, made.note, made.text, 1, A) == blocks
+
+
+def test_only_the_topics_of_the_first_heading_become_sections() -> None:
+    blocks = [h(1, A), h(2, B), h(1, C), h(2, "d" * 12)]
+    levels = [b["attrs"]["level"] for b in from_heading(blocks).text["content"]]
+    assert levels == [1, 1, 2]
+
+
+def test_a_section_with_nothing_under_it_becomes_an_empty_piece() -> None:
+    assert from_heading([h(1, A)]).text == EMPTY
+    assert from_heading([h(1, A, title="")]).title == DEFAULT_TITLE
+
+
+def test_a_long_heading_stays_whole_and_comes_back() -> None:
+    long = "word " * 80 + "end"
+    heading = h(1, A, "")
+    heading["content"] = [text(long, BOLD)]
+    made = from_heading([heading, p("a")])
+    assert made.title == long[:300].strip()
+    assert made.text == doc(p(text(long, BOLD)), p("a"))
+    assert to_heading(made.title, made.status, made.note, made.text, 1, A) == [heading, p("a")]
+
+
+def test_marks_on_a_heading_go_to_the_first_paragraph() -> None:
+    like, again = private("like", "1" * 12, "good"), private("reEdit", "2" * 12)
+    heading = h(1, A, "", marks=[section_mark("comeBack", "3" * 12, "whole")])
+    heading["content"] = [text("One", like, again), stop("4" * 12, "date")]
+    made = from_heading([heading, p(), p("a", text("b", private("like", "5" * 12))), p("c")])
+    check(made.text)
+    assert made.title == "One"
+    assert sorted(kinds(made.text)) == [
+        ("1" * 12, "like", "good"),
+        ("2" * 12, "reEdit", ""),
+        ("3" * 12, "comeBack", "whole"),
+        ("4" * 12, "comeBack", "date"),
+        ("5" * 12, "like", ""),
+    ]
+    assert count_words(made.text) == 2
+
+
+def test_a_mark_with_no_words_to_stand_on_becomes_a_stop() -> None:
+    heading = h(1, A, marks=[section_mark("like", "1" * 12, "keep"), section_mark("reEdit", B)])
+    made = from_heading([heading, h(2, C)])
+    check(made.text)
+    assert sorted(kinds(made.text)) == [("1" * 12, "comeBack", "keep"), (B, "comeBack", "")]
+
+
+def test_a_mark_that_runs_on_from_the_heading_is_not_added_twice() -> None:
+    like = private("like", "1" * 12)
+    heading = h(1, A, "")
+    heading["content"] = [text("One", like)]
+    body = [p("a"), p(text("b", like))]
+    assert from_heading([heading, *body]).text == doc(*body)
+
+
+def test_rename_keeps_the_marks() -> None:
+    heading = h(1, A, "", marks=[section_mark("comeBack", "3" * 12)])
+    heading["content"] = [
+        text("One", BOLD, private("like", "1" * 12, "x")),
+        text("Two", private("like", "2" * 12, "y")),
+        stop("4" * 12, "z"),
+    ]
+    made = check(rename(doc(p("a"), heading), A, "New"))
+    found = made["content"][1]
+    assert [n["text"] for n in found["content"] if n["type"] == "text"] == ["New"]
+    assert found["attrs"] == heading["attrs"]
+    assert {m[2] for m in kinds(made)} == {"", "x", "y", "z"}
+
+
+def test_fold_joins_a_topic_to_what_is_before_it() -> None:
+    made = doc(
+        h(1, A, note="first"),
+        p("a"),
+        h(2, B, "Two", note="second", marks=[section_mark("like", "1" * 12, "x")]),
+        p("b"),
+    )
+    joined = check(fold(made, B))
+    assert joined == doc(
+        h(1, A, note="first\nsecond"),
+        p("a"),
+        p(text("Two", private("like", "1" * 12, "x"))),
+        p("b"),
+    )
+    assert count_words(joined) == count_words(made)
+
+
+def test_a_piece_with_marked_breaks_goes_there_and_back() -> None:
+    blocks = [h(1, A), p(marked(node("hardBreak"), private("like"))), p("b")]
+    made = from_heading(blocks)
+    assert to_heading(made.title, made.status, made.note, made.text, 1, A) == blocks
+
+
+@pytest.mark.parametrize("level", [1, 2])
+def test_to_heading_at_either_level(level: int) -> None:
+    blocks = to_heading("One", "done", "n", doc(p("a")), level, A)
+    assert (
+        take(check(doc(*blocks)), A)[1]
+        == blocks
+        == [h(level, A, "One", status="done", note="n"), p("a")]
+    )
