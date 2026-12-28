@@ -28,6 +28,8 @@ the step did not itself write.
 A piece that goes into another is not deleted, since its earlier versions hang on it and older
 steps name it. It is hidden: in the trash, with came_from {"joined": id, "heading": id}, no
 trashed_at, and no part in the outline. When the section it became moves on, `joined` follows.
+The heading is always one that is there: when it goes from the text, by whatever change, the
+nearest one before it that stays takes its place, or null, the text before the first heading.
 It may name a piece that is itself hidden; holder_of() finds the one that can be seen. Its
 versions are listed there. It goes for good only together with the piece it is joined to.
 
@@ -126,6 +128,31 @@ def holder_of(origins: Mapping[int, dict[str, Any] | None], piece_id: int) -> in
     return piece_id
 
 
+def lost_headings(
+    origins: Mapping[int, dict[str, Any] | None], piece_id: int, old: Doc, new: Doc
+) -> dict[int, dict[str, Any]]:
+    """The hidden pieces whose heading in this piece goes with a change of its text, and what
+    their came_from is to be then."""
+    stay = {heading_id for heading_id, _ in headings.levels(new)}
+    now: dict[str | None, str | None] = {}  # of each heading that goes: the one before it
+    before = None
+    for heading_id, _ in headings.levels(old):
+        if heading_id in stay:
+            before = heading_id
+        else:
+            now[heading_id] = before
+    if not now:
+        return {}
+    return {
+        key: {"joined": piece_id, "heading": now[origin["heading"]]}
+        for key, origin in origins.items()
+        if origin is not None
+        and "joined" in origin
+        and origin["heading"] in now
+        and holder_of(origins, key) == piece_id
+    }
+
+
 def is_expired(piece: Piece, now: datetime) -> bool:
     return piece.trashed_at is not None and piece.trashed_at <= now - TRASH_LIFE
 
@@ -162,13 +189,25 @@ def may_undo(step: OutlineStep, user_id: int, is_admin: bool) -> bool:
     if is_admin:
         return True
     undo = step.undo
+    changed = {
+        key: change
+        for key, change in undo["pieces"].items()
+        # A hidden piece that is under another heading now, but in the same piece, is no change
+        # that anyone made.
+        if not (change["before"].keys() == {"came_from"} and _is_joined_alike(change))
+    }
     return (
         step.user_id == user_id
         and not undo["made"]
         and not undo["order"]
-        and len(undo["pieces"].keys() | undo["texts"].keys()) == 1
-        and all(change["before"].keys() <= _OWN for change in undo["pieces"].values())
+        and len(changed.keys() | undo["texts"].keys()) == 1
+        and all(change["before"].keys() <= _OWN for change in changed.values())
     )
+
+
+def _is_joined_alike(change: dict[str, Any]) -> bool:
+    before, after = (change[when]["came_from"] or {} for when in ("before", "after"))
+    return "joined" in before and before["joined"] == after.get("joined")
 
 
 def _columns(piece: Piece) -> dict[str, Any]:
@@ -258,6 +297,7 @@ class Outline:
         self._before = {key: _columns(piece) for key, piece in self.pieces.items()}
         self._orders = self._current_orders()
         self._versions: dict[int, PieceVersion | None] = {}  # of the texts it has changed
+        self._old_texts: dict[int, Doc] = {}
         self._moved: set[int] = set()
         self._head: str | None = None
         self._by_ids: dict[str, Any] | None = None
@@ -341,6 +381,7 @@ class Outline:
         if new == piece.text:
             return
         ready = checked(new)
+        self._old_texts.setdefault(piece.id, text_of(piece))
         if piece.id not in self._versions:
             self._versions[piece.id] = (
                 keep_version(self.db, piece, VersionReason.OUTLINE, self.user_id, self.now)
@@ -394,6 +435,15 @@ class Outline:
             ):
                 now = {"joined": target.id, "heading": ids[origin["heading"]]}
                 self.pieces[key].came_from = now
+
+    def _keep_headings(self) -> None:
+        """Finds another heading for the hidden pieces whose own is gone from a text. Only at the
+        end, when each is where it belongs: some may have left with their heading."""
+        for piece_id, old in self._old_texts.items():
+            origins = {key: piece.came_from for key, piece in self.pieces.items()}
+            new = text_of(self.pieces[piece_id])
+            for key, came_from in lost_headings(origins, piece_id, old, new).items():
+                self.pieces[key].came_from = came_from
 
     def _remove(self, piece: Piece, action: str, by: int | None) -> None:
         """Deletes for good, with what went into it, and with the steps that would need it."""
@@ -762,6 +812,7 @@ class Outline:
 
     def _finish(self, code: Code) -> None:
         """Numbers the lists again, and stores how to undo what was done, if anything was."""
+        self._keep_headings()
         self._number()
         self.db.flush()
         undo: Undo = {
@@ -820,6 +871,7 @@ class Outline:
             self._undo(step.label, step.undo)
         except DocumentError:
             _changed_since()
+        self._keep_headings()
         self._number()
         step.undone_at = self.now
         step.undo = {}
@@ -836,8 +888,11 @@ class Outline:
         for key, change in undo["pieces"].items():
             now = _columns(self.pieces[int(key)])
             for name, value in change["after"].items():
-                # The time in the trash is not what anyone wrote, and undoing renews it.
-                if name != "trashed_at" and now[name] != value:
+                # The time in the trash is not what anyone wrote, and undoing renews it. What a
+                # hidden piece is joined to is in `where`; its heading may have gone since.
+                if name == "trashed_at" or (name == "came_from" and "joined" in (value or {})):
+                    continue
+                if now[name] != value:
                     _changed_since()
             before = change["before"]
             joined = (before.get("came_from") or {}).get("joined")
@@ -871,15 +926,16 @@ class Outline:
         ):
             if undo["by_ids"] is None:
                 _changed_since()
+            # Such a step changed no row but those of hidden pieces, which follow the words.
             self._undo_by_ids(undo["by_ids"])
-        else:
-            for key, entry in texts.items():
-                version = self.db.get(PieceVersion, entry["version"])
-                if version is None or version.piece_id != key:
-                    _changed_since()
-                self.write(self.pieces[key], version.text)
-            for piece in made:
-                self._unmake(piece, self.pieces[next(iter(texts))], undo["head"])
+            return
+        for key, entry in texts.items():
+            version = self.db.get(PieceVersion, entry["version"])
+            if version is None or version.piece_id != key:
+                _changed_since()
+            self.write(self.pieces[key], version.text)
+        for piece in made:
+            self._unmake(piece, self.pieces[next(iter(texts))], undo["head"])
         self._restore_rows(undo)
 
     def _restore_rows(self, undo: Undo) -> None:
@@ -926,6 +982,11 @@ class Outline:
         found = select(PieceVersion.id).where(PieceVersion.piece_id == piece.id, other).limit(1)
         return self.db.scalar(found) is not None
 
+    def _was_opened(self, piece: Piece) -> bool:
+        """Whether anyone has it open, or ever had. A window that left, or whose token was ended,
+        can still have words that are not here yet, so there must be a piece to send them to."""
+        return piece.editor_hash is not None or piece.editor_seen_at is not None
+
     def _unadd_piece(self, piece: Piece, touched: bool) -> None:
         """Deletes it only if there is nothing in it. One made from a version began with words,
         and by now they may be nowhere else."""
@@ -933,17 +994,15 @@ class Outline:
         holds = self._members(Place.BODY, piece.id) or any(
             (other.came_from or {}).get("joined") == piece.id for other in self.pieces.values()
         )
-        # Whoever has it open, or had and may come back, can have words that are not here yet.
-        # Of a piece in the trash those can still be kept.
-        is_open = piece.editor_hash is not None or piece.editor_id is not None
-        if touched or has_text or holds or is_open or self._was_written_in(piece):
+        is_kept = self._was_opened(piece) or self._was_written_in(piece)
+        if touched or has_text or holds or is_kept:
             self._trash_piece(piece)
         else:
             self._drop(piece)
 
     def _unmake(self, piece: Piece, source: Piece, heading_id: str | None) -> None:
         """For a piece cut out of another, whose words are back there."""
-        if self._was_written_in(piece):
+        if self._was_opened(piece) or self._was_written_in(piece):
             self._hide(piece, source, heading_id)
         else:
             self._drop(piece)
@@ -973,9 +1032,10 @@ class Outline:
         onto = rest if source is piece else text_of(source)
         if blocks[0]["attrs"]["level"] == 1 and dict(headings.levels(onto)).get(how["before"]) == 2:
             _changed_since()  # it would take a topic that was not its own
-        restored = put(onto, blocks, how["before"])
+        restored, ids = _insert(onto, blocks, how["before"])
         if source is not piece:
             self.write(piece, rest)
+            self._follow(piece, ids, source)
         self.write(source, restored)
 
 
