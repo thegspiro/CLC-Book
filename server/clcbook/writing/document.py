@@ -1,0 +1,564 @@
+r"""The rules for a text: what shape it may have, how its words are counted, and how a
+section is cut out of it and put into another.
+
+A text is Tiptap's JSON. check() is the only function that takes input from outside; every
+other function expects a text, or blocks of one, that has passed it. No function changes its
+arguments, and what one returns shares nothing with them.
+
+How words are counted. The browser's counter (web/src/writing/words.ts) must do the same:
+
+* The text of one paragraph or heading is its text nodes joined as they are, so that bold,
+  italic, and marks do not divide a word. A hardBreak is a new line. A stop is nothing.
+  Paragraphs and headings are counted one by one, so a block edge always divides words.
+* It is split at every \p{White_Space} character, at every em dash (U+2014), and at every
+  en dash (U+2013) that does not stand between two digits (\p{Nd}), so that a range of years
+  is one word.
+* A piece counts if it holds a letter or a number (\p{L} or \p{N}).
+"""
+
+import copy
+import re
+import secrets
+import unicodedata
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Any
+
+Doc = dict[str, Any]
+Block = dict[str, Any]
+Node = dict[str, Any]
+
+EMPTY: Doc = {"type": "doc", "content": [{"type": "paragraph"}]}
+
+STATUSES = ("not_started", "drafting", "ready", "done")
+PRIVATE_KINDS = ("comeBack", "reEdit", "like")
+_STOP_KIND = "comeBack"  # a stop is Come back at a place with no words selected
+
+MAX_LIST_DEPTH = 6
+MAX_NODES = 500_000  # more than a request of 8 MB can carry
+HEADING_NOTE_LENGTH = 5_000
+MARK_NOTE_LENGTH = 2_000
+EXCERPT_LENGTH = 80
+
+_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+_ID_LENGTH = 12
+_ID = re.compile(rf"[a-z0-9]{{{_ID_LENGTH}}}")
+
+# Exactly \p{White_Space}. Python's \s and str.split() take a few characters more.
+_SPACE = "\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
+# In a str pattern \d is \p{Nd}.
+_BETWEEN_WORDS = re.compile(rf"[{_SPACE}\u2014]+|(?<!\d)\u2013|\u2013(?!\d)")
+
+_LISTS = frozenset({"bulletList", "orderedList"})
+_TOP = _LISTS | {"paragraph", "heading", "blockquote", "sceneBreak"}
+_PARAGRAPHS = frozenset({"paragraph"})
+_ITEMS = frozenset({"listItem"})
+_ITEM_REST = _LISTS | _PARAGRAPHS
+_INLINE = frozenset({"text", "hardBreak", "stop"})
+
+
+class DocumentError(Exception):
+    """A text that is not accepted, or a place in one that is not there."""
+
+    def __init__(self, code: str = "bad_text") -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class MarkPlace:
+    """One private mark, however many places its id stands on."""
+
+    id: str
+    kind: str
+    note: str
+    excerpt: str
+    section_id: str | None  # the heading, section or topic, under which it starts
+
+
+@dataclass
+class Section:
+    """A section or a topic. A section's words and marks include those of its topics."""
+
+    id: str
+    title: str
+    level: int
+    status: str
+    note: str
+    words: int = 0
+    marks: list[MarkPlace] = field(default_factory=list)
+    topics: list[Section] = field(default_factory=list)
+
+
+# --- checking
+
+
+def _require(condition: bool) -> None:
+    if not condition:
+        raise DocumentError
+
+
+def _object(value: object, required: set[str], optional: frozenset[str] = frozenset()) -> Node:
+    """The value, if it is an object with all the required keys and no unknown one."""
+    if not isinstance(value, dict):
+        raise DocumentError
+    _require(required <= value.keys() <= required | optional)
+    return value
+
+
+def _string(value: object, limit: int | None = None) -> str:
+    """The value, if it is a string that can be stored: no NUL and no half of a character."""
+    if not isinstance(value, str) or "\0" in value:
+        raise DocumentError
+    _require(limit is None or len(value) <= limit)
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise DocumentError from None
+    return value
+
+
+def _one_of(value: object, allowed: frozenset[str] | tuple[str, ...]) -> str:
+    if not isinstance(value, str) or value not in allowed:
+        raise DocumentError
+    return value
+
+
+def _id(value: object) -> str:
+    if not isinstance(value, str) or _ID.fullmatch(value) is None:
+        raise DocumentError
+    return value
+
+
+class _Checker:
+    """Copies a text while checking it, with a stack of its own instead of recursion."""
+
+    def __init__(self) -> None:
+        self.nodes = 0
+        self.headings: set[str] = set()
+        self.marks: dict[str, tuple[str, str]] = {}  # id: kind and note
+        # What is still to be read: a list of children, the list their copies go into,
+        # the node types allowed there, and how many lists surround them.
+        self.stack: list[tuple[list[Any], list[Node], frozenset[str], int]] = []
+
+    def check(self, value: object) -> Doc:
+        doc = _object(value, {"type", "content"})
+        _require(doc["type"] == "doc")
+        result: Doc = {"type": "doc", "content": []}
+        self.later(doc["content"], result["content"], _TOP, 0)
+        while self.stack:
+            children, copies, allowed, depth = self.stack.pop()
+            for position, child in enumerate(children):
+                # The first child of a list item is a paragraph.
+                here = _PARAGRAPHS if position == 0 and allowed is _ITEM_REST else allowed
+                copies.append(self.node(child, here, depth))
+        return result
+
+    def later(self, value: object, copies: list[Node], allowed: frozenset[str], depth: int) -> None:
+        if not isinstance(value, list) or not value:
+            raise DocumentError
+        self.nodes += len(value)
+        _require(self.nodes <= MAX_NODES)
+        self.stack.append((value, copies, allowed, depth))
+
+    def node(self, value: object, allowed: frozenset[str], depth: int) -> Node:
+        if not isinstance(value, dict):
+            raise DocumentError
+        kind = _one_of(value.get("type"), allowed)
+        if kind == "text":
+            return self.text(value)
+        if kind == "sceneBreak":
+            _object(value, {"type"})
+            return {"type": kind}
+        # ProseMirror gives a break or a stop the marks of the text around it.
+        if kind == "hardBreak":
+            _object(value, {"type"}, frozenset({"marks"}))
+            return self.marked({"type": kind}, value)
+        if kind == "stop":
+            _object(value, {"type", "attrs"}, frozenset({"marks"}))
+            attrs = _object(value["attrs"], {"id", "note"})
+            return self.marked({"type": kind, "attrs": self.private(_STOP_KIND, attrs)}, value)
+        result: Node = {"type": kind}
+        content = frozenset[str]()
+        if kind == "paragraph" or kind == "heading":
+            keys = {"type", "attrs"} if kind == "heading" else {"type"}
+            _object(value, keys, frozenset({"content"}))
+            if kind == "heading":
+                result["attrs"] = self.heading(value["attrs"])
+            content = _INLINE
+        else:
+            _object(value, {"type", "content"})
+            if kind in _LISTS:
+                depth += 1
+                _require(depth <= MAX_LIST_DEPTH)
+                content = _ITEMS
+            elif kind == "listItem":
+                content = _ITEM_REST
+            else:
+                content = _PARAGRAPHS
+        if "content" in value:
+            result["content"] = []
+            self.later(value["content"], result["content"], content, depth)
+        return result
+
+    def text(self, value: Node) -> Node:
+        _object(value, {"type", "text"}, frozenset({"marks"}))
+        result: Node = {"type": "text", "text": _string(value["text"])}
+        _require(result["text"] != "")
+        return self.marked(result, value)
+
+    def marked(self, result: Node, value: Node) -> Node:
+        """Adds to the copy of an inline node the marks it was given."""
+        if "marks" not in value:
+            return result
+        given = value["marks"]
+        # There are five kinds and each may appear once.
+        if not isinstance(given, list) or not 0 < len(given) <= 5:
+            raise DocumentError
+        seen: set[str] = set()
+        result["marks"] = []
+        for mark in given:
+            if not isinstance(mark, dict):
+                raise DocumentError
+            kind = _one_of(mark.get("type"), ("bold", "italic", *PRIVATE_KINDS))
+            _require(kind not in seen)
+            seen.add(kind)
+            if kind in PRIVATE_KINDS:
+                attrs = _object(_object(mark, {"type", "attrs"})["attrs"], {"id", "note"})
+                result["marks"].append({"type": kind, "attrs": self.private(kind, attrs)})
+            else:
+                _object(mark, {"type"})
+                result["marks"].append({"type": kind})
+        return result
+
+    def private(self, kind: str, attrs: Node) -> Node:
+        """The id and note of a private mark, which must agree wherever the id stands."""
+        mark_id = _id(attrs["id"])
+        note = _string(attrs["note"], MARK_NOTE_LENGTH)
+        _require(self.marks.setdefault(mark_id, (kind, note)) == (kind, note))
+        return {"id": mark_id, "note": note}
+
+    def heading(self, value: object) -> Node:
+        attrs = _object(value, {"level", "id", "status", "note", "marks"})
+        level = attrs["level"]
+        # type(), because True and 1.0 equal 1.
+        _require(type(level) is int and level in (1, 2))
+        heading_id = _id(attrs["id"])
+        _require(heading_id not in self.headings)
+        self.headings.add(heading_id)
+        given = attrs["marks"]
+        if not isinstance(given, list) or len(given) > len(PRIVATE_KINDS):
+            raise DocumentError
+        section_marks: list[Node] = []
+        seen: set[str] = set()
+        for entry in given:
+            _object(entry, {"kind", "id", "note"})
+            kind = _one_of(entry["kind"], PRIVATE_KINDS)
+            _require(kind not in seen)
+            seen.add(kind)
+            section_marks.append({"kind": kind, **self.private(kind, entry)})
+        return {
+            "level": level,
+            "id": heading_id,
+            "status": _one_of(attrs["status"], STATUSES),
+            "note": _string(attrs["note"], HEADING_NOTE_LENGTH),
+            "marks": section_marks,
+        }
+
+
+def check(doc: object) -> Doc:
+    """A clean copy of the text, or DocumentError if anything in it is not allowed."""
+    return _Checker().check(doc)
+
+
+# --- reading
+
+
+def _walk(blocks: list[Block]) -> Iterator[Node]:
+    """Every node, in the order of the text."""
+    stack = list(reversed(blocks))
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(reversed(node.get("content", [])))
+
+
+def textblocks(block: Block) -> Iterator[Node]:
+    """The paragraphs and headings in a block, however deep, in the order of the text."""
+    return (node for node in _walk([block]) if node["type"] in ("paragraph", "heading"))
+
+
+def plain_text(nodes: list[Node], line_break: str) -> str:
+    """The words of a paragraph or heading, without its marks and stops."""
+    return "".join(
+        node["text"] if node["type"] == "text" else line_break
+        for node in nodes
+        if node["type"] != "stop"
+    )
+
+
+def _words(block: Block) -> int:
+    return sum(
+        # isalpha() is \p{L}. Nearly every word ends the search there, and far sooner.
+        piece[:1].isalpha() or any(unicodedata.category(char)[0] in "LN" for char in piece)
+        for textblock in textblocks(block)
+        for piece in _BETWEEN_WORDS.split(plain_text(textblock.get("content", []), "\n"))
+    )
+
+
+def count_words(doc: Doc) -> int:
+    return sum(_words(block) for block in doc["content"])
+
+
+def private_marks(blocks: list[Block]) -> Iterator[tuple[str, Node]]:
+    """The kind of every private mark, and the object in the text that holds its id and note."""
+    for node in _walk(blocks):
+        if node["type"] == "heading":
+            for entry in node["attrs"]["marks"]:
+                yield entry["kind"], entry
+        elif node["type"] == "stop":
+            yield _STOP_KIND, node["attrs"]
+        for mark in node.get("marks", []):
+            if mark["type"] in PRIVATE_KINDS:
+                yield mark["type"], mark["attrs"]
+
+
+@dataclass
+class _Found:
+    """A mark while its places are being gathered."""
+
+    kind: str
+    note: str
+    section_id: str | None
+    words: str = ""  # the marked words, up to the length of an excerpt
+    around: str = ""  # for a place with no words: a title, or the words beside it
+    end: tuple[int, int] = (-1, -1)  # block and node where the marked words last stood
+
+    def add(self, words: str, block: int, position: int) -> None:
+        if len(self.words) < EXCERPT_LENGTH:
+            gap = " " if self.words and self.end != (block, position - 1) else ""
+            self.words = (self.words + gap + words)[:EXCERPT_LENGTH]
+        self.end = (block, position)
+
+
+def marks(doc: Doc) -> list[MarkPlace]:
+    """The private marks, in the order in which they first stand in the text.
+
+    The excerpt is the marked words; for a whole section, its title; for a stop, or a mark
+    on nothing but breaks and stops, the words of its paragraph before it, or else those
+    after it.
+    """
+    found: dict[str, _Found] = {}
+    section_id: str | None = None
+
+    def place(kind: str, attrs: Node) -> _Found:
+        return found.setdefault(attrs["id"], _Found(kind, attrs["note"], section_id))
+
+    number = 0
+    for block in doc["content"]:
+        for textblock in textblocks(block):
+            number += 1
+            inline = textblock.get("content", [])
+            if textblock["type"] == "heading":
+                section_id = textblock["attrs"]["id"]
+                title = plain_text(inline, " ")
+                for entry in textblock["attrs"]["marks"]:
+                    place(entry["kind"], entry).around = title[:EXCERPT_LENGTH]
+            # Kept as the paragraph is read, so that many stops do not mean reading it many times.
+            opening = plain_text(inline, " ")[:EXCERPT_LENGTH]
+            before = ""
+            for position, node in enumerate(inline):
+                if node["type"] == "stop":
+                    stopped = place(_STOP_KIND, node["attrs"])
+                    stopped.around = stopped.around or (before if before.strip() else opening)
+                for mark in node.get("marks", []):
+                    if mark["type"] not in PRIVATE_KINDS:
+                        continue
+                    found_here = place(mark["type"], mark["attrs"])
+                    if node["type"] == "text":
+                        found_here.add(node["text"], number, position)
+                        continue
+                    # A break or a stop has no words, but a mark on it alone is still a place.
+                    around = before if before.strip() else opening
+                    found_here.around = found_here.around or around
+                    # A stop does not divide the marked words; a break leaves a space.
+                    if node["type"] == "stop" and found_here.end == (number, position - 1):
+                        found_here.end = (number, position)
+                before = (before + plain_text([node], " "))[-EXCERPT_LENGTH:]
+    return [
+        MarkPlace(mark_id, mark.kind, mark.note, mark.words or mark.around, mark.section_id)
+        for mark_id, mark in found.items()
+    ]
+
+
+def sections(doc: Doc) -> list[Section]:
+    """The sections, each with its topics. A topic before the first section stands alone."""
+    result: list[Section] = []
+    by_id: dict[str, list[Section]] = {}  # a heading's id: it, and the section around it
+    section: Section | None = None
+    current: list[Section] = []
+    for block in doc["content"]:
+        if block["type"] == "heading":
+            attrs = block["attrs"]
+            entry = Section(
+                id=attrs["id"],
+                title=plain_text(block.get("content", []), " "),
+                level=attrs["level"],
+                status=attrs["status"],
+                note=attrs["note"],
+            )
+            if entry.level == 2 and section is not None:
+                section.topics.append(entry)
+                current = [entry, section]
+            else:
+                result.append(entry)
+                current = [entry]
+                section = entry if entry.level == 1 else None
+            by_id[entry.id] = current
+        words = _words(block)
+        for entry in current:
+            entry.words += words
+    for mark in marks(doc):
+        if mark.section_id is not None:
+            for entry in by_id[mark.section_id]:
+                entry.marks.append(mark)
+    return result
+
+
+# --- moving
+
+
+def _heading_index(blocks: list[Block], heading_id: str) -> int:
+    for index, block in enumerate(blocks):
+        if block["type"] == "heading" and block["attrs"]["id"] == heading_id:
+            return index
+    raise DocumentError("not_found")
+
+
+def take(doc: Doc, heading_id: str) -> tuple[Doc, list[Block]]:
+    """The text without that section or topic, and the blocks taken out.
+
+    A section runs to the next section and so holds its topics; a topic runs to the next
+    heading. If nothing is left, the text is one empty paragraph.
+    """
+    blocks = copy.deepcopy(doc["content"])
+    start = _heading_index(blocks, heading_id)
+    level = blocks[start]["attrs"]["level"]
+    end = start + 1
+    while end < len(blocks):
+        if blocks[end]["type"] == "heading" and blocks[end]["attrs"]["level"] <= level:
+            break
+        end += 1
+    rest = blocks[:start] + blocks[end:]
+    return {"type": "doc", "content": rest or copy.deepcopy(EMPTY["content"])}, blocks[start:end]
+
+
+def put(doc: Doc, blocks: list[Block], before: str | None) -> Doc:
+    """The text with these blocks before that heading; None is the end.
+
+    A text that is only one empty paragraph is replaced by the blocks. Where an incoming
+    heading has the id of one already there, or an incoming mark has the id of a mark there
+    with another kind or note, the incoming one gets a new id, so that the result is allowed.
+    """
+    content = copy.deepcopy(doc["content"])
+    incoming = copy.deepcopy(blocks)
+    index = len(content) if before is None else _heading_index(content, before)
+    if not incoming:
+        return {"type": "doc", "content": content}
+
+    taken = {block["attrs"]["id"] for block in content if block["type"] == "heading"}
+    for block in incoming:
+        if block["type"] == "heading" and block["attrs"]["id"] in taken:
+            block["attrs"]["id"] = new_id()
+
+    there = {attrs["id"]: (kind, attrs["note"]) for kind, attrs in private_marks(content)}
+    renamed: dict[str, str] = {}
+    for kind, attrs in private_marks(incoming):
+        if there.get(attrs["id"], (kind, attrs["note"])) != (kind, attrs["note"]):
+            renamed.setdefault(attrs["id"], new_id())
+    for _, attrs in private_marks(incoming):
+        attrs["id"] = renamed.get(attrs["id"], attrs["id"])
+
+    if content == EMPTY["content"]:
+        return {"type": "doc", "content": incoming}
+    content[index:index] = incoming
+    return {"type": "doc", "content": content}
+
+
+def relevel(blocks: list[Block], level: int) -> list[Block]:
+    """The blocks with their first heading at this level. Later headings stay as they are."""
+    if level not in (1, 2):
+        raise ValueError(f"no heading level {level}")
+    result = copy.deepcopy(blocks)
+    for block in result:
+        if block["type"] == "heading":
+            block["attrs"]["level"] = level
+            break
+    return result
+
+
+def new_id() -> str:
+    """An id for a heading or a mark."""
+    return "".join(secrets.choice(_ID_ALPHABET) for _ in range(_ID_LENGTH))
+
+
+def with_new_ids(blocks: list[Block]) -> list[Block]:
+    """A copy of the blocks with new ids for every heading and mark, for a duplicate.
+
+    What shared a mark id before shares the new one.
+    """
+    result = copy.deepcopy(blocks)
+    for block in result:
+        if block["type"] == "heading":
+            block["attrs"]["id"] = new_id()
+    renamed: dict[str, str] = {}
+    for _, attrs in private_marks(result):
+        if attrs["id"] not in renamed:
+            fresh = new_id()
+            # The second entry is for one object that stands in two places of the blocks.
+            renamed[attrs["id"]] = renamed[fresh] = fresh
+        attrs["id"] = renamed[attrs["id"]]
+    return result
+
+
+def without_private(doc: Doc) -> Doc:
+    """The text as others may see it: no marks, stops, statuses, or notes.
+
+    Headings keep their attributes, emptied, so that the result is still an allowed text.
+    Text that only a private mark or a stop had divided is joined again.
+    """
+    result = copy.deepcopy(doc)
+    for node in _walk(result["content"]):
+        if node["type"] == "heading":
+            node["attrs"] |= {"status": STATUSES[0], "note": "", "marks": []}
+        if "content" not in node:
+            continue
+        kept: list[Node] = []
+        joined: list[list[str]] = []  # for each kept node, the texts it is made of
+        for child in node["content"]:
+            if child["type"] == "stop":
+                continue
+            if "marks" in child:
+                public = [m for m in child["marks"] if m["type"] not in PRIVATE_KINDS]
+                if public:
+                    child["marks"] = public
+                else:
+                    del child["marks"]
+            last = kept[-1] if kept else None
+            if last and last["type"] == child["type"] == "text" and _style(last) == _style(child):
+                joined[-1].append(child["text"])
+            else:
+                kept.append(child)
+                joined.append([child.get("text", "")])
+        for child, texts in zip(kept, joined, strict=True):
+            if child["type"] == "text":
+                child["text"] = "".join(texts)
+        if kept:
+            node["content"] = kept
+        else:
+            del node["content"]
+    return result
+
+
+def _style(node: Node) -> set[str]:
+    return {mark["type"] for mark in node.get("marks", [])}

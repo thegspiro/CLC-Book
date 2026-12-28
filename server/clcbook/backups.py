@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from clcbook.auth.guard import require
 from clcbook.config import Settings
 from clcbook.db import DbSession
-from clcbook.models import Passkey, Role, User
+from clcbook.models import AuditEntry, Role, User
 
 LATE_AFTER = timedelta(hours=26)
 # With no backup at all, how long after the first passkey this is normal. Until there is one,
@@ -102,7 +102,8 @@ def backup_status(
     settings: Settings = request.app.state.settings
     now = datetime.now(UTC)
     status = read_backup_status(settings.backup_dir, now)
-    first = db.scalar(select(func.min(Passkey.created_at)))
+    # From the log, not the passkeys: the first one may have been replaced since.
+    first = db.scalar(select(func.min(AuditEntry.at)).where(AuditEntry.action == "passkey_added"))
     return BackupStatusOut(
         **status.model_dump(), needs_attention=needs_attention(status, first, now)
     )

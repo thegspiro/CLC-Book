@@ -13,6 +13,7 @@ from sqlalchemy import (
     LargeBinary,
     MetaData,
     String,
+    Text,
     TypeDecorator,
 )
 from sqlalchemy.dialects import mysql
@@ -48,6 +49,36 @@ class Purpose(StrEnum):
     SIGN_IN = "sign_in"
 
 
+class PieceKind(StrEnum):
+    PART = "part"
+    CHAPTER = "chapter"
+    PAGE = "page"  # a front, back, or loose piece that is not a chapter
+
+
+class Place(StrEnum):
+    FRONT = "front"
+    BODY = "body"
+    BACK = "back"
+    LOOSE = "loose"
+    ASIDE = "aside"
+    TRASH = "trash"
+
+
+class PieceStatus(StrEnum):
+    NOT_STARTED = "not_started"
+    DRAFTING = "drafting"
+    READY = "ready"
+    DONE = "done"
+
+
+class VersionReason(StrEnum):
+    WRITING = "writing"
+    OUTLINE = "outline"
+    RESTORE = "restore"
+    UNSENT = "unsent"
+    NAMED = "named"
+
+
 def _values(enum: type[StrEnum]) -> list[str]:
     return [member.value for member in enum]
 
@@ -74,6 +105,11 @@ _TABLE = {
 def _user_id(**options: Any) -> Mapped[Any]:
     """A column that goes when its user goes."""
     return mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), **options)
+
+
+def _user_or_null() -> Mapped[Any]:
+    """A column that names a user, and is emptied when that user goes."""
+    return mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class User(Base):
@@ -166,3 +202,79 @@ class AuditEntry(Base):
     action: Mapped[str] = mapped_column(String(64))
     ip: Mapped[str | None] = mapped_column(String(45))
     detail: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))
+
+
+class Piece(Base):
+    """A part, a chapter, or a page. Its place and position say where it is in the outline."""
+
+    __tablename__ = "pieces"
+    __table_args__ = (
+        Index("ix_pieces_place_part_id_position", "place", "part_id", "position"),
+        _TABLE,
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[PieceKind] = mapped_column(Enum(PieceKind, values_callable=_values))
+    place: Mapped[Place] = mapped_column(Enum(Place, values_callable=_values))
+    # The part it is in. A deleted part leaves its chapters.
+    part_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("pieces.id", ondelete="SET NULL")
+    )
+    position: Mapped[int]
+    title: Mapped[str] = mapped_column(String(300))
+    status: Mapped[PieceStatus] = mapped_column(
+        Enum(PieceStatus, values_callable=_values),
+        default=PieceStatus.NOT_STARTED,
+        server_default=PieceStatus.NOT_STARTED.value,
+    )
+    note: Mapped[str] = mapped_column(Text, default="")
+    text: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))  # None: a part
+    words: Mapped[int] = mapped_column(default=0, server_default="0")
+    revision: Mapped[int] = mapped_column(default=0, server_default="0")
+    updated_at: Mapped[datetime]
+    updated_by: Mapped[int | None] = _user_or_null()
+    # Who has it open for writing: the hash of their token, and where and when.
+    editor_hash: Mapped[bytes | None] = mapped_column(mysql.BINARY(32))
+    editor_id: Mapped[int | None] = _user_or_null()
+    editor_device: Mapped[str | None] = mapped_column(String(80))
+    editor_seen_at: Mapped[datetime | None]
+    # Whether anything has been saved with that token yet.
+    editor_saved: Mapped[bool] = mapped_column(default=False, server_default="0")
+    trashed_at: Mapped[datetime | None]
+    came_from: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+
+
+class PieceVersion(Base):
+    """An earlier state of a piece's text."""
+
+    __tablename__ = "piece_versions"
+    __table_args__ = (
+        Index("ix_piece_versions_piece_id_created_at", "piece_id", "created_at"),
+        _TABLE,
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    piece_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("pieces.id", ondelete="CASCADE"))
+    revision: Mapped[int]
+    title: Mapped[str] = mapped_column(String(300))
+    text: Mapped[dict[str, Any]] = mapped_column(JSON)
+    words: Mapped[int]
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+    reason: Mapped[VersionReason] = mapped_column(Enum(VersionReason, values_callable=_values))
+    name: Mapped[str | None] = mapped_column(String(120))
+    device: Mapped[str | None] = mapped_column(String(80))  # where it was written, if known
+
+
+class OutlineStep(Base):
+    """One change to the outline, with what undoes it."""
+
+    __tablename__ = "outline_steps"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    at: Mapped[datetime]
+    user_id: Mapped[int | None] = _user_or_null()
+    label: Mapped[str] = mapped_column(String(200))
+    undo: Mapped[dict[str, Any]] = mapped_column(JSON)
+    undone_at: Mapped[datetime | None]

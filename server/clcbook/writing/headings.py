@@ -1,0 +1,224 @@
+"""A heading in a text, when it becomes the title of a piece, and the way back.
+
+A title is plain and short, and a heading need not be either. So that nothing is lost:
+
+* A heading of more than 300 characters is cut for the title, and stays whole as the first
+  paragraph. On the way back that paragraph is the heading again.
+* A private mark on a heading goes to the first paragraph that has words without a mark of its
+  kind. If there is none, it becomes a stop with the same note, at the start.
+* Only bold, italic, and the id of the heading go. Undo brings those back.
+
+As in document.py, no function changes its arguments.
+"""
+
+import copy
+import unicodedata
+from dataclasses import dataclass
+
+from clcbook.writing.document import (
+    EMPTY,
+    HEADING_NOTE_LENGTH,
+    STATUSES,
+    Block,
+    Doc,
+    DocumentError,
+    Node,
+    plain_text,
+    private_marks,
+    textblocks,
+)
+
+TITLE_LENGTH = 300
+DEFAULT_TITLE = "Untitled"
+
+
+@dataclass(frozen=True)
+class Whole:
+    """What a section holds when it stands by itself."""
+
+    title: str
+    status: str
+    note: str
+    text: Doc
+
+
+@dataclass(frozen=True)
+class _Mark:
+    kind: str
+    id: str
+    note: str
+    is_stop: bool
+
+
+def heading(level: int, heading_id: str, title: str, status: str, note: str) -> Block:
+    return {
+        "type": "heading",
+        "attrs": {"level": level, "id": heading_id, "status": status, "note": note, "marks": []},
+        "content": [{"type": "text", "text": title}],
+    }
+
+
+def new_section(level: int, heading_id: str, title: str) -> list[Block]:
+    return [heading(level, heading_id, title, STATUSES[0], ""), {"type": "paragraph"}]
+
+
+def levels(doc: Doc) -> list[tuple[str, int]]:
+    """The id and level of each heading."""
+    return [
+        (block["attrs"]["id"], block["attrs"]["level"])
+        for block in doc["content"]
+        if block["type"] == "heading"
+    ]
+
+
+def find(doc: Doc, heading_id: str) -> Block:
+    """That heading itself, not a copy. DocumentError if it is not there."""
+    blocks: list[Block] = doc["content"]
+    for block in blocks:
+        if block["type"] == "heading" and block["attrs"]["id"] == heading_id:
+            return block
+    raise DocumentError("not_found")
+
+
+def title_of(words: str) -> tuple[str, bool]:
+    """These words as a title, and whether all of them fit into it."""
+    clean = "".join(
+        char if unicodedata.category(char) != "Cc" else " " if char.isspace() else ""
+        for char in words
+    ).strip()
+    if len(clean) > TITLE_LENGTH:
+        return clean[:TITLE_LENGTH].strip(), False
+    return clean or DEFAULT_TITLE, True
+
+
+def _marks(block: Block) -> list[_Mark]:
+    """The private marks on a heading and in it, each once."""
+    stops = {n["attrs"]["id"] for n in block.get("content", []) if n["type"] == "stop"}
+    found: dict[str, _Mark] = {}
+    for kind, attrs in private_marks([block]):
+        mark_id = attrs["id"]
+        found.setdefault(mark_id, _Mark(kind, mark_id, attrs["note"], mark_id in stops))
+    return list(found.values())
+
+
+def _settle(blocks: list[Block], marks: list[_Mark], onto: str) -> None:
+    """Puts each mark that is not in the blocks on words in them, or else in as a stop.
+
+    `onto` is the type of block that may take them. This one does change the blocks.
+    """
+    there = {attrs["id"] for _, attrs in private_marks(blocks)}
+    places = [found for block in blocks for found in textblocks(block) if found["type"] == onto]
+    for mark in marks:
+        if mark.id in there:
+            continue
+        attrs = {"id": mark.id, "note": mark.note}
+        if not mark.is_stop:
+            free: list[Node] = []
+            for place in places:
+                free = [
+                    child
+                    for child in place.get("content", [])
+                    if child["type"] == "text"
+                    and all(other["type"] != mark.kind for other in child.get("marks", []))
+                ]
+                if any(child["text"].strip() for child in free):
+                    break
+                free = []
+            if free:
+                for child in free:
+                    child["marks"] = [
+                        *child.get("marks", []),
+                        {"type": mark.kind, "attrs": dict(attrs)},
+                    ]
+                continue
+        if not places:
+            places.append({"type": onto})
+            blocks.insert(0, places[0])
+        places[0]["content"] = [{"type": "stop", "attrs": attrs}, *places[0].get("content", [])]
+
+
+def from_heading(blocks: list[Block]) -> Whole:
+    """The blocks of a section or topic, heading first, as a piece of their own.
+
+    Its topics become sections. A split brings later sections along, whose topics stay topics.
+    """
+    first, *rest = copy.deepcopy(blocks)
+    title, fits = title_of(plain_text(first.get("content", []), " "))
+    for block in rest:
+        if block["type"] == "heading":
+            if block["attrs"]["level"] == 1:
+                break
+            block["attrs"]["level"] = 1
+    if not fits:
+        rest.insert(0, {"type": "paragraph", "content": first["content"]})
+    rest = rest or copy.deepcopy(EMPTY["content"])
+    _settle(rest, _marks(first), "paragraph")
+    attrs = first["attrs"]
+    return Whole(title, attrs["status"], attrs["note"], {"type": "doc", "content": rest})
+
+
+def to_heading(
+    title: str, status: str, note: str, text: Doc, level: int, heading_id: str
+) -> list[Block]:
+    """A piece as a section or topic: its sections become topics, and its topics stay topics."""
+    rest = copy.deepcopy(text["content"])
+    first = heading(level, heading_id, title, status, note)
+    opening = rest[0].get("content", []) if rest[0]["type"] == "paragraph" else []
+    if title_of(plain_text(opening, " ")) == (title, False):
+        first["content"] = opening
+        del rest[0]
+    for block in rest:
+        if block["type"] == "heading":
+            block["attrs"]["level"] = 2
+    return [first, *rest]
+
+
+def rename(doc: Doc, heading_id: str, title: str) -> Doc:
+    """The text with new words in that heading, which keeps its marks and stops."""
+    result = copy.deepcopy(doc)
+    block = find(result, heading_id)
+    marks = _marks(block)
+    block["content"] = [{"type": "text", "text": title}]
+    _settle([block], marks, "heading")
+    return result
+
+
+def fold(doc: Doc, heading_id: str) -> Doc:
+    """The text with that topic joined to what is before it.
+
+    Its title becomes a paragraph, and its note goes to the heading before. DocumentError if
+    there is no heading before it, or if that one has no room for the note.
+    """
+    result = copy.deepcopy(doc)
+    block = find(result, heading_id)
+    content = result["content"]
+    index = content.index(block)
+    before = [other for other in content[:index] if other["type"] == "heading"]
+    if not before:
+        raise DocumentError("not_possible")
+    attrs = before[-1]["attrs"]
+    note = "\n".join(filter(None, (attrs["note"], block["attrs"]["note"])))
+    if len(note) > HEADING_NOTE_LENGTH:
+        raise DocumentError("not_possible")
+    attrs["note"] = note
+    end = index + 1
+    while end < len(content) and content[end]["type"] != "heading":
+        end += 1
+    own = content[index + 1 : end]
+    if block.get("content"):
+        own.insert(0, {"type": "paragraph", "content": block["content"]})
+    _settle(own, _marks(block), "paragraph")
+    result["content"] = content[:index] + own + content[end:]
+    return result
+
+
+def replace(doc: Doc, heading_id: str, *, attrs: Node, content: list[Node] | None = None) -> Doc:
+    """The text with these attributes of that heading changed, and its content if given."""
+    result = copy.deepcopy(doc)
+    block = find(result, heading_id)
+    block["attrs"] |= attrs
+    if content is not None:
+        block.pop("content", None)
+        if content:
+            block["content"] = copy.deepcopy(content)
+    return result

@@ -1,17 +1,32 @@
 import threading
+from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, inspect, text
+from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.orm import Session
 
 from clcbook.audit import record
 from clcbook.locks import DATABASE_LOCK
-from clcbook.models import Base
+from clcbook.models import (
+    Base,
+    OutlineStep,
+    Piece,
+    PieceKind,
+    PieceStatus,
+    PieceVersion,
+    Place,
+    User,
+    VersionReason,
+)
+from clcbook.writing.document import check
 from tests.integration.conftest import Alembic, make_user
 
-EXPECTED_TABLES = {
+# Each comes after the tables it refers to.
+WRITING_TABLES = ("pieces", "piece_versions", "outline_steps")
+ACCOUNT_TABLES = {
     "users",
     "passkeys",
     "challenges",
@@ -20,6 +35,7 @@ EXPECTED_TABLES = {
     "setup_links",
     "audit_log",
 }
+EXPECTED_TABLES = ACCOUNT_TABLES | set(WRITING_TABLES)
 
 
 def tables(engine: Engine) -> set[str]:
@@ -107,7 +123,7 @@ def test_every_time_keeps_microseconds(alembic: Alembic, engine: Engine) -> None
                 "WHERE table_schema = DATABASE() AND data_type = 'datetime'"
             )
         ).all()
-    assert precisions == [6] * 14
+    assert precisions == [6] * 20
 
 
 def test_downgrade_refuses_to_discard_accounts(
@@ -115,7 +131,7 @@ def test_downgrade_refuses_to_discard_accounts(
 ) -> None:
     with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
         alembic.downgrade("base")
-    assert tables(engine_with_one_user) >= EXPECTED_TABLES
+    assert tables(engine_with_one_user) >= ACCOUNT_TABLES
 
 
 @pytest.mark.parametrize("value", ["", "no", "YES"])
@@ -136,6 +152,7 @@ def test_downgrade_refuses_to_discard_the_audit_log(
 ) -> None:
     record(db, "sign_in_refused", None, "203.0.113.9")  # before any account exists
     db.commit()
+    alembic.downgrade("0001")
     if users_table == "missing":  # as if an earlier downgrade had stopped partway
         with engine.begin() as connection:
             connection.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
@@ -155,7 +172,7 @@ def test_downgrade_discards_accounts_when_told_to(
 
 
 def test_downgrade_finishes_after_stopping_halfway(alembic: Alembic, engine: Engine) -> None:
-    alembic.upgrade("head")
+    alembic.upgrade("0001")
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -210,6 +227,296 @@ def test_deleting_a_user_removes_their_rows_but_keeps_the_log(db: Session) -> No
         db.execute(text(statement), values)
     db.delete(user)
     db.flush()
-    for table in EXPECTED_TABLES - {"users", "audit_log"}:
+    for table in ACCOUNT_TABLES - {"users", "audit_log"}:
         assert db.scalar(text(f"SELECT COUNT(*) FROM {table}")) == 0, table
     assert db.execute(text("SELECT user_id, action FROM audit_log")).all() == [(None, "sign_in")]
+
+
+# The writing tables, from migration 0002.
+
+NOW = datetime(2026, 3, 1, 12, 0, 0, 123456, tzinfo=UTC)
+# Precomposed and decomposed Greek, pointed Hebrew, emoji of several code points, the two
+# separators that are not line ends to JSON, and what JSON has to escape.
+HARD_WORDS = (
+    "\u1f18\u03bd \u1f00\u03c1\u03c7\u1fc7 \u0395\u0313\u03bd "
+    "\u05d1\u05bc\u05b0\u05e8\u05b5\u05d0\u05e9\u05c1\u05b4\u05d9\u05ea "
+    "\U0001f600 \U0001f469\u200d\U0001f4bb \U00010348 "
+    "a\u2028b\u2029c \t\r\n \\ \\u0041 \"q\" 'r' \x7f \ufeff e\u0301  "
+)
+
+
+def paragraph(words: str) -> dict[str, Any]:
+    return {"type": "paragraph", "content": [{"type": "text", "text": words}]}
+
+
+def hard_text() -> dict[str, Any]:
+    """An accepted text with those words, ordered lists, and lists as deep as they go."""
+    nested: dict[str, Any] = {
+        "type": "bulletList",
+        "content": [{"type": "listItem", "content": [paragraph(HARD_WORDS)]}],
+    }
+    for _ in range(5):
+        nested = {
+            "type": "orderedList",
+            "content": [{"type": "listItem", "content": [paragraph("in"), nested]}],
+        }
+    heading = {
+        "type": "heading",
+        "attrs": {
+            "level": 1,
+            "id": "abcdefghijkl",
+            "status": "done",
+            "note": HARD_WORDS,
+            "marks": [],
+        },
+        "content": [{"type": "text", "text": HARD_WORDS}],
+    }
+    numbered = [paragraph(f"{number} {HARD_WORDS}") for number in range(40, 0, -1)]
+    return check({"type": "doc", "content": [heading, nested, *numbered]})
+
+
+def large_text(size: int) -> dict[str, Any]:
+    """A text with at least `size` bytes of words, in many short paragraphs and one long one."""
+    words = "\u03bb\u03cc\u03b3\u03bf\u03c2 \U0001f600 \u05e9\u05dc\u05d5\u05dd word "
+    short = words * 4
+    half = size // 2
+    content = [paragraph(short) for _ in range(half // len(short.encode()) + 1)]
+    content.append(paragraph(words * (half // len(words.encode()) + 1)))
+    return {"type": "doc", "content": content}
+
+
+def piece(**overrides: Any) -> Piece:
+    values: dict[str, Any] = {
+        "kind": PieceKind.CHAPTER,
+        "place": Place.BODY,
+        "position": 0,
+        "title": "A made-up chapter",
+        "text": {"type": "doc", "content": [{"type": "paragraph"}]},
+        "updated_at": NOW,
+    }
+    return Piece(**(values | overrides))
+
+
+def version(of: Piece, **overrides: Any) -> PieceVersion:
+    values: dict[str, Any] = {
+        "piece_id": of.id,
+        "revision": of.revision,
+        "title": of.title,
+        "text": of.text,
+        "words": of.words,
+        "created_at": NOW,
+        "reason": VersionReason.WRITING,
+    }
+    return PieceVersion(**(values | overrides))
+
+
+def step(**overrides: Any) -> OutlineStep:
+    values: dict[str, Any] = {"at": NOW, "label": "Moved a chapter", "undo": {"moves": []}}
+    return OutlineStep(**(values | overrides))
+
+
+def version_number(engine: Engine) -> str:
+    with engine.connect() as connection:
+        return str(connection.scalar(text("SELECT version_num FROM alembic_version")))
+
+
+def test_upgrade_from_accounts_keeps_the_users(alembic: Alembic, engine: Engine) -> None:
+    alembic.upgrade("0001")
+    with Session(engine) as session:
+        session.add(make_user(display_name="Kept"))
+        session.commit()
+    alembic.upgrade("head")
+    assert tables(engine) >= EXPECTED_TABLES
+    with Session(engine) as session:
+        assert session.scalars(text("SELECT display_name FROM users")).all() == ["Kept"]
+
+
+@pytest.mark.parametrize("made", [1, 2, 3])
+def test_the_writing_upgrade_finishes_after_stopping_between_tables(
+    alembic: Alembic, engine: Engine, made: int
+) -> None:
+    alembic.upgrade("0001")
+    for table in WRITING_TABLES[:made]:
+        Base.metadata.tables[table].create(engine)
+    alembic.upgrade("head")
+    assert tables(engine) >= EXPECTED_TABLES
+    assert schema_differences(engine) == []
+
+
+def test_the_writing_upgrade_adds_indexes_that_are_missing(
+    alembic: Alembic, engine: Engine
+) -> None:
+    alembic.upgrade("head")
+    with engine.begin() as connection:
+        # As if the run had stopped between each table and its index. The second table then
+        # has the index that MySQL makes by itself for the foreign key.
+        connection.execute(text("DROP INDEX ix_pieces_place_part_id_position ON pieces"))
+        connection.execute(
+            text(
+                "ALTER TABLE piece_versions "
+                "ADD INDEX fk_piece_versions_piece_id_pieces (piece_id), "
+                "DROP INDEX ix_piece_versions_piece_id_created_at"
+            )
+        )
+        connection.execute(text("UPDATE alembic_version SET version_num = '0001'"))
+    alembic.upgrade("head")
+    assert "ix_pieces_place_part_id_position" in index_names(engine, "pieces")
+    assert "ix_piece_versions_piece_id_created_at" in index_names(engine, "piece_versions")
+    assert schema_differences(engine) == []
+
+
+@pytest.mark.parametrize("table", WRITING_TABLES)
+def test_downgrade_refuses_to_discard_writing(alembic: Alembic, db: Session, table: str) -> None:
+    if table == "outline_steps":
+        db.add(step())
+    else:
+        chapter = piece()
+        db.add(chapter)
+        db.flush()
+        if table == "piece_versions":  # without its piece, as after a change by hand
+            db.add(version(chapter))
+            db.flush()
+            db.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+            db.execute(text("DELETE FROM pieces"))
+            db.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+    db.commit()
+    with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
+        alembic.downgrade("0001")
+    db.rollback()
+    assert db.scalar(text(f"SELECT COUNT(*) FROM {table}")) == 1
+    assert set(inspect(db.get_bind()).get_table_names()) >= EXPECTED_TABLES
+
+
+def test_downgrade_discards_writing_when_told_to(
+    alembic: Alembic, db: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db.add(make_user())
+    chapter = piece()
+    db.add(chapter)
+    db.flush()
+    db.add_all([version(chapter), step()])
+    db.commit()
+    monkeypatch.setenv("ALLOW_DATA_LOSS", "yes")
+    alembic.downgrade("0001")
+    assert tables(engine) == ACCOUNT_TABLES | {"alembic_version"}
+    assert version_number(engine) == "0001"
+    assert db.scalar(text("SELECT COUNT(*) FROM users")) == 1
+
+
+@pytest.mark.parametrize("left", [0, 1, 2])
+def test_the_writing_downgrade_finishes_after_stopping_partway(
+    alembic: Alembic, engine: Engine, left: int
+) -> None:
+    alembic.upgrade("head")
+    with engine.begin() as connection:
+        for table in reversed(WRITING_TABLES[left:]):
+            connection.execute(text(f"DROP TABLE {table}"))
+    alembic.downgrade("0001")
+    assert tables(engine) == ACCOUNT_TABLES | {"alembic_version"}
+    assert version_number(engine) == "0001"
+
+
+def test_a_downgrade_that_the_accounts_refuse_can_be_upgraded_again(
+    alembic: Alembic, engine_with_one_user: Engine
+) -> None:
+    with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
+        alembic.downgrade("base")
+    assert version_number(engine_with_one_user) == "0001"
+    alembic.upgrade("head")
+    assert tables(engine_with_one_user) >= EXPECTED_TABLES
+
+
+def test_a_piece_starts_not_started_with_nothing_in_it(db: Session) -> None:
+    part = piece(kind=PieceKind.PART, text=None)
+    db.add(part)
+    db.commit()
+    db.refresh(part)
+    assert (part.status, part.note, part.words, part.revision) == (
+        PieceStatus.NOT_STARTED,
+        "",
+        0,
+        0,
+    )
+    row = db.execute(text("SELECT kind, place, status, text, came_from FROM pieces")).one()
+    assert tuple(row) == ("part", "body", "not_started", None, None)  # NULL, not JSON null
+
+
+def test_a_text_and_its_order_come_back_as_they_were(db: Session) -> None:
+    written = hard_text()
+    chapter = piece(text=written, title=HARD_WORDS, note=HARD_WORDS, came_from=written)
+    db.add(chapter)
+    db.flush()
+    db.add_all([version(chapter), step(undo=written)])
+    chapter_id = chapter.id
+    db.commit()
+    db.expunge_all()
+    stored = db.get_one(Piece, chapter_id)
+    assert stored.text == written
+    assert stored.came_from == written
+    assert stored.title == HARD_WORDS
+    assert stored.note == HARD_WORDS
+    assert stored.updated_at == NOW
+    assert db.scalars(select(PieceVersion.text)).one() == written
+    assert db.scalars(select(OutlineStep.undo)).one() == written
+
+
+@pytest.mark.parametrize("megabytes", [5, 7])
+def test_a_large_text_is_stored_and_replaced(db: Session, megabytes: int) -> None:
+    # With the server's own limits: max_allowed_packet, and the room for one change in its log.
+    written = large_text(megabytes * 1024 * 1024)
+    chapter = piece(text=written)
+    db.add(chapter)
+    db.flush()
+    db.add(version(chapter))
+    chapter_id = chapter.id
+    db.commit()
+    changed = {"type": "doc", "content": [paragraph("first"), *written["content"]]}
+    chapter.text = changed
+    db.commit()
+    db.expunge_all()
+    assert db.get_one(Piece, chapter_id).text == changed
+    assert db.scalars(select(PieceVersion.text)).one() == written
+
+
+def test_deleting_a_part_leaves_its_chapters(db: Session) -> None:
+    part = piece(kind=PieceKind.PART, text=None)
+    db.add(part)
+    db.flush()
+    chapter = piece(part_id=part.id)
+    db.add(chapter)
+    db.commit()
+    db.delete(part)
+    db.commit()
+    db.refresh(chapter)
+    assert chapter.part_id is None
+
+
+def test_deleting_a_piece_removes_its_versions(db: Session) -> None:
+    chapter = piece()
+    db.add(chapter)
+    db.flush()
+    db.add(version(chapter))
+    db.commit()
+    db.delete(chapter)
+    db.commit()
+    assert db.scalar(text("SELECT COUNT(*) FROM piece_versions")) == 0
+
+
+def test_deleting_a_user_keeps_the_writing(db: Session, admin: User) -> None:
+    chapter = piece(
+        updated_by=admin.id,
+        editor_hash=b"h" * 32,
+        editor_id=admin.id,
+        editor_device="Laptop",
+        editor_seen_at=NOW,
+    )
+    db.add(chapter)
+    db.flush()
+    db.add_all([version(chapter, created_by=admin.id), step(user_id=admin.id)])
+    db.commit()
+    db.delete(admin)
+    db.commit()
+    db.expire_all()
+    assert (chapter.updated_by, chapter.editor_id) == (None, None)
+    assert db.scalars(select(PieceVersion.created_by)).all() == [None]
+    assert db.scalars(select(OutlineStep.user_id)).all() == [None]

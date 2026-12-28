@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from starlette.types import Message, Receive, Scope, Send
 
-from clcbook.app import MAX_BODY_BYTES, RequestChecks, create_app, from_environment
+from clcbook.app import MAX_BODY_BYTES, MAX_TEXT_BYTES, RequestChecks, create_app, from_environment
 from clcbook.errors import ApiError
 from tests.factories import ORIGIN, make_settings
 
@@ -122,6 +122,57 @@ def test_body_at_the_limit_reaches_the_route(client: TestClient) -> None:
     assert response.json() == {"length": MAX_BODY_BYTES - 12}
 
 
+LARGE = [("PUT", "/api/pieces/12/text"), ("POST", "/api/pieces/12/versions")]
+
+
+@pytest.mark.parametrize(("method", "path"), LARGE)
+def test_a_whole_text_may_be_larger(client: TestClient, method: str, path: str) -> None:
+    assert MAX_TEXT_BYTES == 8 * 1024 * 1024
+    # Without signing in, so 401 is what the route itself answers.
+    body = b'{"text": "' + b"x" * (MAX_TEXT_BYTES - 12) + b'"}'
+    headers = SAME_SITE | {"Content-Type": "application/json"}
+    assert client.request(method, path, content=body, headers=headers).status_code in (401, 422)
+    for content in (body + b" ", chunks(MAX_TEXT_BYTES + 1)):
+        response = client.request(method, path, content=content, headers=headers)
+        assert (response.status_code, response.json()) == (413, {"error": "too_large"})
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/pieces/12/text"),
+        ("PATCH", "/api/pieces/12/text"),
+        ("PUT", "/api/pieces/12/versions"),
+        ("PUT", "/api/pieces/12/text/"),
+        ("PUT", "/api/pieces//text"),
+        ("PUT", "/api/pieces/x/text"),
+        ("PUT", "/api/pieces/\u0661/text"),
+        ("PUT", "/x/api/pieces/12/text"),
+        ("POST", "/api/pieces/12/restore"),
+        ("POST", "/api/pieces/12/editing"),
+        ("POST", "/api/versions/12"),
+        ("POST", "/api/outline/pieces"),
+        ("POST", "/api/auth/options"),
+    ],
+)
+def test_no_other_request_may_be(client: TestClient, method: str, path: str) -> None:
+    content = b"x" * (MAX_BODY_BYTES + 1)
+    response = client.request(method, path, content=content, headers=SAME_SITE)
+    assert (response.status_code, response.json()) == (413, {"error": "too_large"})
+
+
+@pytest.mark.parametrize("depth", [1_000, 50_000, 500_000])
+@pytest.mark.parametrize(("opening", "closing"), [("[", "]"), ('{"":', "}")])
+def test_deeply_nested_input_is_refused(
+    client: TestClient, depth: int, opening: str, closing: str
+) -> None:
+    depth = min(depth, 200_000 if len(opening) > 1 else depth)
+    content = '{"text": ' + opening * depth + "1" + closing * depth + "}"
+    headers = SAME_SITE | {"Content-Type": "application/json"}
+    response = client.post("/test/note", content=content, headers=headers)
+    assert (response.status_code, response.json()) == (422, {"error": "invalid_request"})
+
+
 def piece(body: bytes, *, more: bool = True) -> Message:
     return {"type": "http.request", "body": body, "more_body": more}
 
@@ -146,7 +197,12 @@ def run_checks(incoming: list[Message]) -> tuple[list[Message], list[Message], l
         while received[-1].get("more_body") or (unread and received[-1]["type"] == "http.request"):
             received.append(await receive())
 
-    scope = {"type": "http", "method": "POST", "headers": [(b"origin", ORIGIN.encode())]}
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/x",
+        "headers": [(b"origin", ORIGIN.encode())],
+    }
     asyncio.run(RequestChecks(inner, ORIGIN)(scope, receive, send))
     return received, sent, unread
 

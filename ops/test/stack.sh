@@ -203,6 +203,66 @@ check_headers big
 ok "a body over 1 MB is refused with too_large"
 
 # 12
+# Someone signed in, and a chapter. The token is made up, and good for this database only.
+session=stack-test-session
+sql "INSERT INTO login_sessions (token_hash, user_id, created_at, last_seen_at, expires_at, user_agent)
+    SELECT UNHEX(SHA2('$session', 256)), id, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6),
+        UTC_TIMESTAMP(6) + INTERVAL 1 DAY, 'test' FROM users;
+    INSERT INTO pieces (id, kind, place, position, title, note, text, updated_at)
+    VALUES (1, 'chapter', 'body', 0, 'Large', '', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',
+        UTC_TIMESTAMP(6))" || fail "add a session and a chapter"
+send() {
+    name=$1
+    method=$2
+    path=$3
+    shift 3
+    request "$name" -X "$method" -H "Origin: $origin" -H "Cookie: __Host-clc_session=$session" \
+        -H 'Content-Type: application/json' "$@" "$origin/api$path"
+}
+# a_text MEGABYTES: a text of that size, in paragraphs of about 1 KB.
+a_text() {
+    awk -v count="$(($1 * 1024))" 'BEGIN {
+        word = "stone river "
+        while (length(words) < 957) words = words word
+        words = substr(words, 1, 957)
+        printf "{\"type\":\"doc\",\"content\":["
+        for (i = 1; i <= count; i++)
+            printf "%s{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}", (i > 1 ? "," : ""), words
+        printf "]}"
+    }'
+}
+[ "$(send opened POST /pieces/1/editing -d '{"device":"Stack","take":false}')" = 200 ] ||
+    fail "opening a chapter"
+token=$(sed 's/^{"token":"\([^"]*\)".*/\1/' "$tmp/opened.body")
+for size in 7 9; do
+    { printf '{"token":"%s","revision":0,"text":' "$token" && a_text "$size" && printf '}'; } \
+        >"$tmp/save.$size"
+    { printf '{"reason":"unsent","text":' && a_text "$size" && printf '}'; } >"$tmp/unsent.$size"
+done
+[ "$(wc -c <"$tmp/save.7")" -gt 7000000 ] || fail "the large text is not large"
+[ "$(send saved PUT /pieces/1/text --data-binary "@$tmp/save.7")" = 200 ] ||
+    fail "a text of 7 MB is not saved: $(cat "$tmp/saved.body")"
+grep -q '^{"revision":1,' "$tmp/saved.body" || fail "what saving says"
+check_headers saved
+[ "$(send kept POST /pieces/1/versions --data-binary "@$tmp/unsent.7")" = 200 ] ||
+    fail "unsent words of 7 MB are not kept"
+[ "$(send read GET /pieces/1)" = 200 ] || fail "a text of 7 MB cannot be read"
+[ "$(wc -c <"$tmp/read.body")" -gt 7000000 ] || fail "the text comes back short"
+too_large() {
+    [ "$(send large "$@")" = 413 ] || fail "$1 $2 is not refused"
+    [ "$(cat "$tmp/large.body")" = '{"error":"too_large"}' ] || fail "what 413 says for $1 $2"
+    check_headers large
+}
+too_large PUT /pieces/1/text --data-binary "@$tmp/save.9"
+too_large POST /pieces/1/versions --data-binary "@$tmp/unsent.9"
+dd if=/dev/zero of="$tmp/big" bs=1024 count=1500 2>/dev/null
+for request in "PATCH /pieces/1/text" "PUT /pieces/1/versions" "POST /pieces/1/restore" \
+    "POST /pieces/1/editing" "PUT /pieces/1/text/x" "PATCH /versions/1" "POST /outline/pieces"; do
+    too_large "${request% *}" "${request#* }" --data-binary "@$tmp/big"
+done
+ok "a text of 7 MB is saved, one of 9 MB is not, and every other request stays at 1 MB"
+
+# 13
 db_address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
     "$(dc ps -q db)")
 [ -n "$db_address" ] || fail "the database has no address to probe"
@@ -215,7 +275,7 @@ if dc exec -T web nc -z -w 3 "$db_address" 3306 2>/dev/null; then
 fi
 ok "web cannot reach the database"
 
-# 13
+# 14
 sql "UPDATE alembic_version SET version_num = '9999'" || fail "change the version"
 dc restart api >/dev/null 2>&1 || fail "restart api"
 said() {
@@ -226,11 +286,11 @@ wait_for 60 said || fail "api does not say why it stops"
 if dc run --rm -T migrate >"$tmp/migrate.out" 2>&1; then fail "migrate accepts it"; fi
 grep -q "another version of the server" "$tmp/migrate.out" || fail "what migrate says"
 if grep -q Traceback "$tmp/migrate.out"; then fail "migrate shows a traceback"; fi
-sql "UPDATE alembic_version SET version_num = '0001'" || fail "put the version back"
+sql "UPDATE alembic_version SET version_num = '0002'" || fail "put the version back"
 dc up -d --wait --wait-timeout 300 || fail "recovery"
 ok "a database at the wrong migration stops the server with a plain message"
 
-# 14
+# 15
 mkdir "$tmp/locked"
 chmod 555 "$tmp/locked"
 sed "s|^DATA_PATH=.*|DATA_PATH=$tmp/locked|" "$tmp/env" >"$tmp/env.folder"
@@ -243,7 +303,7 @@ grep -q "DATA_PATH" "$tmp/folder.out" || fail "the setting is not named"
 if grep -q Traceback "$tmp/folder.out"; then fail "a traceback is shown"; fi
 ok "a folder with the wrong owner is named, with the fix"
 
-# 15
+# 16
 dc logs --no-color >"$tmp/logs"
 if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi
 for service in db api web backup; do
@@ -261,7 +321,7 @@ for service in db api web backup; do
 done
 ok "no password in logs or health output; restarts, log limits and no new privileges are set"
 
-# 16, last: it takes the stack down
+# 17, last: it takes the stack down
 for setting in DB_PATH DATA_PATH BACKUP_PATH; do
     dc down --timeout 60 || fail "down before a missing $setting"
     sed "s|^$setting=.*|$setting=$tmp/unmounted|" "$tmp/env" >"$tmp/env.folder"

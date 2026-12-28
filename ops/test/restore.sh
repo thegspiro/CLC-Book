@@ -149,6 +149,14 @@ contents() {
         echo "$table $(sql "SELECT COUNT(*) FROM $table") $(sql "CHECKSUM TABLE $table")"
     done
 }
+# The bytes of every text in the book, as MySQL gives them out.
+texts() {
+    for column in pieces.text piece_versions.text outline_steps.undo; do
+        echo "$column"
+        sql "SELECT id, HEX(CAST(\`${column#*.}\` AS CHAR CHARACTER SET utf8mb4))
+            FROM ${column%.*} ORDER BY id"
+    done
+}
 # The names and contents of every file in a folder.
 files() {
     (cd "$1" && find . -type f -exec sha256sum {} + | LC_ALL=C sort)
@@ -239,9 +247,31 @@ sql "CREATE TABLE later_kinds (id INT PRIMARY KEY, at TIMESTAMP(6), words MEDIUM
 sql "SET NAMES utf8mb4; SET time_zone = '+00:00'; INSERT INTO later_kinds VALUES
     (1, '2026-10-25 01:30:00.5', CONCAT('😀 שלום λόγος', CHAR(10), '-- Dump completed'), 0x00FF0A0D275C),
     (2, '2026-10-25 00:30:00.5', REPEAT('λόγος 😀 ', 200000), RANDOM_BYTES(1024))"
+# A part with two chapters in it. One has words of several scripts, a line separator, and what
+# SQL and JSON have to escape; the other is over 5 MB, with an earlier version and an undo step.
+sql "SET NAMES utf8mb4;
+    INSERT INTO pieces (id, kind, place, position, title, note, updated_at, updated_by)
+        VALUES (1, 'part', 'body', 0, 'Μέρος α 😀', '', NOW(6), 1);
+    INSERT INTO pieces (id, kind, place, part_id, position, title, note, text, updated_at)
+        VALUES (2, 'chapter', 'body', 1, 0, 'Ἐν ἀρχῇ 😀', 'a note',
+            JSON_OBJECT('type', 'doc', 'content', JSON_ARRAY(
+                JSON_OBJECT('type', 'paragraph', 'content', JSON_ARRAY(JSON_OBJECT('type', 'text',
+                    'text', CONCAT('Ἐν ἀρχῇ ἦν ὁ λόγος 😀 בְּרֵאשִׁית ',
+                        CONVERT(X'E280A8' USING utf8mb4), ' \\\\ \' \" ', CHAR(9, 13, 10), ' end')))),
+                JSON_OBJECT('type', 'sceneBreak'))), NOW(6)),
+        (3, 'chapter', 'body', 1, 1, 'A long one', '',
+            JSON_OBJECT('type', 'doc', 'content', JSON_ARRAY(
+                JSON_OBJECT('type', 'paragraph', 'content', JSON_ARRAY(JSON_OBJECT('type', 'text',
+                    'text', REPEAT('λόγος 😀 שלום ', 220000)))))), NOW(6));
+    INSERT INTO piece_versions (piece_id, revision, title, text, words, created_at, reason)
+        SELECT id, revision, title, text, words, NOW(6), 'writing' FROM pieces WHERE text IS NOT NULL;
+    INSERT INTO outline_steps (at, user_id, label, \`undo\`)
+        SELECT NOW(6), 1, 'Moved a chapter', JSON_OBJECT('text', text) FROM pieces WHERE id = 2"
 must_back_up
 good=$(find "$backups/daily" -name '*.gz' -printf '%f\n')
 contents >"$tmp/book"
+texts >"$tmp/texts"
+[ "$(wc -c <"$tmp/texts")" -gt 20000000 ] || fail "the long texts were not written"
 files "$data" >"$tmp/files"
 [ "$(person me)" = 'Ἀθηνᾶ 😀 שָׁלוֹם' ] || fail "nobody is signed in before the loss"
 
@@ -258,11 +288,12 @@ grep -q "docker compose up -d --wait" "$tmp/restore.out" || fail "the last step 
 grep -q "nothing to save first" "$tmp/restore.out" || fail "$(cat "$tmp/restore.out")"
 up
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
+texts | cmp "$tmp/texts" - >&2 || fail "the texts are not the same, byte for byte"
 files "$data" | diff "$tmp/files" - >&2 || fail "the files are not the same"
 if person me 2>"$tmp/me"; then fail "a session came back to life"; fi
 grep -q '^401' "$tmp/me" || fail "$(cat "$tmp/me")"
 [ "$(person sign-in)" = 'Ἀθηνᾶ 😀 שָׁלוֹם' ] || fail "the passkey does not sign in"
-ok "on a new machine everything is back: rows, files, passkey, and no old sessions"
+ok "on a new machine everything is back: rows, texts, files, passkey, and no old sessions"
 
 dc stop backup >/dev/null 2>&1 # from here on, only when asked
 
@@ -278,7 +309,7 @@ head -n 60 "$tmp/dump.sql" | damaged short.sql.gz
 refused short.sql.gz "the line that ends every complete copy is missing"
 printf 'hello\n-- Dump completed on 2026-01-01\n' | damaged other.sql.gz
 refused other.sql.gz "not a copy of the book"
-sed "s/^INSERT INTO \`alembic_version\` VALUES ('0001')/INSERT INTO \`alembic_version\` VALUES ('9999')/" \
+sed "s/^INSERT INTO \`alembic_version\` VALUES ('0002')/INSERT INTO \`alembic_version\` VALUES ('9999')/" \
     "$tmp/dump.sql" | damaged newer.sql.gz
 refused newer.sql.gz "made by a newer version"
 # As when root copies one with plain cp. It must not pass for a damaged file.
@@ -486,14 +517,14 @@ contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 ok "when MySQL cannot start, the backups can still be listed, and an empty one takes its place"
 
 # 10, an older backup under a newer version, which here is this one with one more migration
-cat >"$tmp/next/0002_test_only.py" <<'END'
+cat >"$tmp/next/0003_test_only.py" <<'END'
 """Test only: one more."""
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0002"
-down_revision = "0001"
+revision = "0003"
+down_revision = "0002"
 branch_labels = None
 depends_on = None
 
@@ -506,7 +537,7 @@ def upgrade() -> None:
 def downgrade() -> None: ...
 END
 # shellcheck disable=SC2016  # Docker fills them in
-printf 'ARG BASE\nFROM $BASE\nARG TO\nCOPY --chmod=644 0002_test_only.py $TO\n' >"$tmp/next/Dockerfile"
+printf 'ARG BASE\nFROM $BASE\nARG TO\nCOPY --chmod=644 0003_test_only.py $TO\n' >"$tmp/next/Dockerfile"
 newer() { docker build -q -t "$1-next" --build-arg "BASE=$1" --build-arg "TO=$2" "$tmp/next" >/dev/null; }
 newer "$project-server" /app/migrations/versions/
 newer "$project-backup" /usr/local/share/clcbook/migrations/
@@ -529,8 +560,8 @@ if timeout 60 docker compose --progress quiet --env-file "$tmp/env" -p "$project
     --no-deps api >"$tmp/serve.out" 2>&1; then fail "the server accepts an old database"; fi
 grep -q "not up to date" "$tmp/serve.out" || fail "$(cat "$tmp/serve.out")"
 up api web
-dc logs --no-color migrate | grep -q "Ran migration 0002" || fail "the migration did not run"
-[ "$(sql 'SELECT version_num FROM alembic_version')" = 0002 ] || fail "the version"
+dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration did not run"
+[ "$(sql 'SELECT version_num FROM alembic_version')" = 0003 ] || fail "the version"
 [ "$(sql 'SELECT COUNT(*) FROM chapters_test')" = 0 ] || fail "newer rows are left behind"
 [ "$(sql 'SELECT motto FROM users')" = new ] || fail "the new column"
 [ "$(person sign-in)" = 'Ἀθηνᾶ 😀 שָׁלוֹם' ] || fail "the passkey does not sign in"
