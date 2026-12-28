@@ -125,6 +125,12 @@ class KeptOut(VersionOut):
     piece_id: int
 
 
+class RestoredOut(PieceTextOut):
+    """`kept` is the text that was there before, or null if it was the same."""
+
+    kept: VersionOut | None
+
+
 class VersionTextOut(KeptOut):
     title: str
     text: dict[str, Any]
@@ -597,7 +603,7 @@ def restore(
     token: str | None,
     take: bool,
     with_title: bool,
-) -> PieceTextOut:
+) -> RestoredOut:
     """Puts an earlier text back, and keeps the present one as a version.
 
     The window that asks names its token, and may go on with it from the new revision. Everyone
@@ -617,8 +623,9 @@ def restore(
     if not is_own:
         _make_way(piece, person, take, now)
     new_title = title if with_title else piece.title
+    kept = None
     if (old.text, new_title) != (piece.text, piece.title):
-        keep_version(db, piece, VersionReason.RESTORE, person.id, now)
+        kept = keep_version(db, piece, VersionReason.RESTORE, person.id, now)
         piece.title = new_title
         if old.text != piece.text:
             _write(db, piece, old, person, losing, now)
@@ -627,4 +634,7 @@ def restore(
     else:
         end_editing(piece)
     db.flush()
-    return _view(db, piece, person, now)
+    return RestoredOut(
+        **_view(db, piece, person, now).model_dump(),
+        kept=None if kept is None else _listed(db, kept.id),
+    )
