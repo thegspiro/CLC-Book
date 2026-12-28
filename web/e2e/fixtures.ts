@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
+import {
+  expect,
+  test as base,
+  type BrowserContext,
+  type CDPSession,
+  type Page,
+} from "@playwright/test";
 import { preview } from "vite";
 import { run, sql, until } from "./run";
 
@@ -21,6 +27,9 @@ interface Stack {
   newAdmin(): Promise<string>;
   /** Another link for the same person, as after losing every device. */
   setupLink(): Promise<string>;
+  /** As for an update, or when the power goes. */
+  stopServer(): Promise<void>;
+  startServer(): Promise<void>;
 }
 
 function freePort(): Promise<number> {
@@ -43,10 +52,16 @@ async function stop(child: ChildProcess): Promise<void> {
   await ended;
 }
 
+/** What holds the passkeys of a device. */
+interface Device {
+  cdp: CDPSession;
+  authenticatorId: string;
+}
+
 interface Fixtures {
   setupUrl: string;
   /** Goes on as if at another device, with none of the passkeys of the one before. */
-  newDevice: () => Promise<void>;
+  newDevice: () => Promise<Device>;
   watch: undefined;
 }
 
@@ -80,16 +95,25 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
       await sql(`CREATE DATABASE ${database}`);
       await run(python, ["-m", "alembic", "upgrade", "head"], { cwd: server, env });
       const factory = ["--factory", "clcbook.app:from_environment"];
-      const api = spawn(
-        python,
-        ["-m", "uvicorn", ...factory, "--port", String(apiPort), "--log-level", "warning"],
-        { cwd: server, env, stdio: "inherit" },
-      );
-      try {
-        const target = `http://127.0.0.1:${apiPort}`;
+      const target = `http://127.0.0.1:${apiPort}`;
+      let api: ChildProcess | null = null;
+      const startServer = async () => {
+        api ??= spawn(
+          python,
+          ["-m", "uvicorn", ...factory, "--port", String(apiPort), "--log-level", "warning"],
+          { cwd: server, env, stdio: "inherit" },
+        );
         await until("The server", 30, async () => {
           if (!(await fetch(`${target}/api/health`)).ok) throw new Error("not healthy");
         });
+      };
+      const stopServer = async () => {
+        const running = api;
+        api = null;
+        if (running !== null) await stop(running);
+      };
+      try {
+        await startServer();
         const site = await preview({
           root: web,
           logLevel: "error",
@@ -104,8 +128,9 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
           await use({
             origin,
             database,
-            setupLink,
+            ...{ setupLink, startServer, stopServer },
             async newAdmin() {
+              await startServer(); // if the test before ended without it
               const tables = [
                 // What went into another piece or part goes with it.
                 ...["outline_steps", "piece_versions", "pieces"],
@@ -120,7 +145,7 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
           await site.close();
         }
       } finally {
-        await stop(api);
+        await stopServer();
         await sql(`DROP DATABASE ${database}`);
         await rm(data, { recursive: true });
       }
@@ -154,6 +179,7 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
           },
         });
         current = authenticatorId;
+        return { cdp, authenticatorId };
       };
       await newDevice();
       await use(newDevice);

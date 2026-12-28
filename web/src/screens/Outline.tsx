@@ -32,6 +32,7 @@ import {
   type Row,
 } from "../writing/tree";
 import type { Item, OutlineData, Target, Trashed } from "../writing/types";
+import { useOffered, WaitingWords } from "../writing/UnsentWords";
 import { useDragging } from "../writing/useDragging";
 import { counted, daysLeft, nameOfRow } from "../writing/words";
 import { Advice } from "./Advice";
@@ -103,6 +104,7 @@ function endOfSection(outline: OutlineData, item: Item): { before?: string } {
 
 export function Outline() {
   const shared = useOutline();
+  const offered = useOffered();
   const { outline, error, uncertain, busy, waiting, change, reload, clearError, drafts } = shared;
   const { notes } = drafts;
   const { role, user_key } = useMe();
@@ -724,6 +726,7 @@ export function Outline() {
   return (
     <Layout menu account>
       <div className="outline" {...handlers}>
+        <WaitingWords />
         <div className="outline-head">
           <Title>Outline</Title>
           <div className="actions">
@@ -843,6 +846,7 @@ export function Outline() {
       <p className="sr-only" aria-live="polite">
         {said}
       </p>
+      {error === null && news === null && offered.float}
       <Float error={question?.kind === "add" && question.failed ? null : error} news={news}>
         {uncertain && <Button onClick={() => void reload()}>Look again</Button>}
         <Button

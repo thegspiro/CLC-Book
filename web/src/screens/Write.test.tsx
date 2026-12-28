@@ -1,18 +1,30 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
-import { fakeServer, me, setDeviceFinger, setWidth } from "../testing";
-import { forgetDesks } from "../writing/saving";
-import { sample } from "../writing/sample";
+import { fakeServer, kept, me, setDeviceFinger, setWidth } from "../testing";
+import { browser } from "../writing/browser";
+import { piece, sample } from "../writing/sample";
 import type { PieceText } from "../writing/types";
 import { unsaved } from "../writing/unsaved";
 
+const passkey = vi.hoisted(() => ({
+  startRegistration: vi.fn(),
+  startAuthentication: vi.fn(),
+  browserSupportsWebAuthn: vi.fn(() => true),
+}));
+vi.mock("@simplewebauthn/browser", () => passkey);
+
 const site = { public_origin: "https://book.example.org" };
 
+// Time goes by only while a test waits for something, and then fast.
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+});
 afterEach(() => {
-  forgetDesks();
+  vi.useRealTimers();
   unsaved.clear();
 });
 
@@ -50,7 +62,6 @@ function open(path = "/write/11", more: Record<string, never> | object = {}, who
     "POST /pieces/11/editing": { token: "t", piece: hall },
     "POST /pieces/11/editing/leave": null,
     "PUT /pieces/11/text": () => ({ revision: ++revision, words: 1, saved_at: hall.updated_at }),
-    "POST /pieces/11/versions": { id: 1 },
     "POST /pieces/12/editing": {
       token: "u",
       piece: {
@@ -75,7 +86,7 @@ const editor = async () => {
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const chapters = () => within(screen.getByRole("navigation", { name: "Chapters" }));
 const details = () => within(screen.getByRole("region", { name: "Details" }));
-const settle = (ms = 0) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 /** Puts the cursor before these words. */
 async function goTo(words: string) {
@@ -267,15 +278,63 @@ test("the front page is the last piece used here, or the outline", async () => {
   expect(location.pathname).toBe("/write/11");
 });
 
-test("a link leaves only when the words are saved", async () => {
+test("a link saves first, and the piece is let go of", async () => {
   const server = open();
   await goTo("Before");
   await type("Long ");
   expect(screen.getByText("Not saved yet")).toBeTruthy();
-  server.routes["PUT /pieces/11/text"] = { error: "unavailable", status: 503 };
+  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  await waitFor(() => {
+    expect(location.pathname).toBe("/write/12");
+  });
+  await waitFor(() => {
+    expect(server.count("POST /pieces/11/editing/leave")).toBe(1);
+  });
+  expect(server.count("PUT /pieces/11/text")).toBe(1);
+  expect((await text()).textContent).toBe("Dug.");
+});
+
+const unavailable = { error: "unavailable", status: 503 };
+const closing = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+test("with no connection a link leaves too, says what waits, and finds the words again", async () => {
+  const server = open("/write/11", { "PUT /pieces/11/text": unavailable });
+  await goTo("Before");
+  await type("Long ");
+  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  await waitFor(() => {
+    expect(location.pathname).toBe("/write/12");
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(closing()).toBe(false); // they are kept, so there is nothing to warn about
+  await text();
+  expect(await screen.findByText(/“A rented hall” have not been sent yet/)).toBeTruthy();
+  fireEvent.click(chapters().getByRole("link", { name: "1. A rented hall" }));
+  await waitFor(() => {
+    expect(location.pathname).toBe("/write/11");
+  });
+  expect((await text()).textContent).toContain("Long Before anything else.");
+  expect(server.count("POST /pieces/11/editing")).toBe(1);
+});
+
+test("where nothing can be kept, that is said, and leaving asks", async () => {
+  browser.drafts = () => {
+    const fail = () => Promise.reject(new Error("none"));
+    return { put: fail, putNow: () => undefined, remove: fail, replace: fail, of: fail };
+  };
+  const server = open("/write/11", { "PUT /pieces/11/text": unavailable });
+  await goTo("Before");
+  expect(screen.getByRole("alert").textContent).toMatch(/cannot keep your words/);
+  expect(closing()).toBe(false);
+  await type("Long ");
+  expect(closing()).toBe(true);
   fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
   const dialog = within(
-    await screen.findByRole("dialog", { name: "Your last words are not saved" }),
+    await screen.findByRole("dialog", { name: "Your last words are not saved" }, { timeout: 3000 }),
   );
   expect(location.pathname).toBe("/write/11");
   fireEvent.click(dialog.getByRole("button", { name: "Stay here" }));
@@ -284,34 +343,93 @@ test("a link leaves only when the words are saved", async () => {
   await waitFor(() => {
     expect(location.pathname).toBe("/write/12");
   });
-  await waitFor(() => {
-    expect(server.count("POST /pieces/11/editing/leave")).toBe(1);
-  });
-  expect((await text()).textContent).toBe("Dug.");
 });
 
-test("whoever leaves all the same finds the words again, and they are still sent", async () => {
+test("signing out with unsent words asks, and says that they are kept", async () => {
   const server = open("/write/11", {
-    "PUT /pieces/11/text": { error: "unavailable", status: 503 },
+    "PUT /pieces/11/text": unavailable,
+    "POST /auth/sign-out": null,
   });
   await goTo("Before");
   await type("Long ");
-  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Go on" }));
-  await waitFor(() => {
-    expect(location.pathname).toBe("/write/12");
-  });
-  const leaving = new Event("beforeunload", { cancelable: true });
-  window.dispatchEvent(leaving);
-  expect(leaving.defaultPrevented).toBe(true);
-  await text();
-  fireEvent.click(chapters().getByRole("link", { name: "1. A rented hall" }));
-  await waitFor(() => {
-    expect(location.pathname).toBe("/write/11");
-  });
-  expect((await text()).textContent).toContain("Long Before anything else.");
-  expect(server.count("POST /pieces/11/editing")).toBe(1);
+  fireEvent.click(button("Sign out"));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/sent the next time you sign in here/)).toBeTruthy();
+  expect(server.count("POST /auth/sign-out")).toBe(0);
+  fireEvent.click(dialog.getByRole("button", { name: "Sign out" }));
+  await screen.findByRole("heading", { name: "Sign in" });
+  expect(JSON.stringify([...kept.all.values()])).toContain("Long Before");
 });
+
+const wait = { timeout: 6000 };
+const signedOut = { error: "not_signed_in", status: 401 };
+
+test("when the session ends, the page stays under the sign-in, and is saved after it", async () => {
+  const server = open("/write/11", {
+    "PUT /pieces/11/text": signedOut,
+    "POST /auth/options": { challenge_id: "c", options: {} },
+    "POST /auth/verify": me,
+  });
+  passkey.startAuthentication.mockResolvedValue({ id: "k" });
+  await goTo("Before");
+  await type("Long ");
+  const dialog = await screen.findByRole("dialog", { name: "Sign in to go on" }, wait);
+  // No key that is still coming presses a button.
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Sign in to go on" }));
+  expect((await text()).textContent).toContain("Long Before");
+  expect(screen.getByText("Sign in to save")).toBeTruthy();
+  const recovery = within(dialog).getByRole("link", { name: /recovery code/ });
+  expect(recovery.getAttribute("target")).toBe("_blank");
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Not now" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(button("Sign in"));
+  server.routes["PUT /pieces/11/text"] = { revision: 5, words: 1, saved_at: "" };
+  fireEvent.click(
+    within(await screen.findByRole("dialog", {}, wait)).getByRole("button", { name: "Sign in" }),
+  );
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  await screen.findByText("All changes saved");
+  expect(JSON.stringify(server.bodies["PUT /pieces/11/text"])).toContain("Long Before");
+  expect(server.count("POST /pieces/11/editing")).toBe(1);
+}, 15_000);
+
+test("the sign-in does not open while someone types", async () => {
+  open("/write/11", { "PUT /pieces/11/text": signedOut });
+  await goTo("Before");
+  await type("Long ");
+  const dom = await text();
+  for (let at = 0; at < 8; at++) {
+    fireEvent.keyDown(dom, { key: "a" });
+    await settle(500);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+  expect(screen.getByText("Sign in to save")).toBeTruthy();
+  await screen.findByRole("dialog", {}, wait);
+}, 15_000);
+
+test("if someone else signs in there, the page is left, and the words stay for their owner", async () => {
+  const other = { ...me, user_key: "b", display_name: "Second Person" };
+  const server = open("/write/11", {
+    "PUT /pieces/11/text": signedOut,
+    "POST /auth/options": { challenge_id: "c", options: {} },
+    "POST /auth/verify": other,
+  });
+  passkey.startAuthentication.mockResolvedValue({ id: "k" });
+  await goTo("Before");
+  await type("Long ");
+  const dialog = await screen.findByRole("dialog", {}, wait);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Sign in" }));
+  await screen.findByText("Second Person");
+  await screen.findByRole("heading", { name: "Outline" });
+  await settle(200);
+  expect(screen.queryByText(/not been sent/)).toBeNull();
+  expect([...kept.all.values()]).toMatchObject([{ user: "a", piece: 11 }]);
+  expect(server.count("PUT /pieces/11/text")).toBe(1);
+  expect(server.count("POST /pieces/11/versions")).toBe(0);
+}, 15_000);
 
 test("a piece that is open elsewhere is shown, and gone on with here when asked", async () => {
   let taken = false;
@@ -334,26 +452,151 @@ test("a piece that is open elsewhere is shown, and gone on with here when asked"
   expect(taken).toBe(true);
 });
 
-test("when it was changed elsewhere, typing ends, and the words are kept before the new text", async () => {
+const version = {
+  ...{ id: 70, created_at: hall.updated_at, by: "Test Admin", words: 3, reason: "unsent" },
+  ...{ name: null, device: null, from_title: null },
+};
+
+test("changed elsewhere: the words are kept, the new text comes by itself, and it is said", async () => {
+  const loose = sample();
+  loose.can_undo = { id: 9, code: "add" };
+  loose.loose.push(piece(31, "A rented hall"));
   const server = open("/write/11", {
     "PUT /pieces/11/text": { error: "changed_since", status: 409 },
+    "POST /pieces/11/versions": version,
+    "POST /versions/70/as-loose-piece": { piece_id: 31, outline: loose },
   });
   await goTo("Before");
   await type("Long ");
-  await waitFor(
-    () => {
-      expect(screen.getByRole("alert").textContent).toMatch(/changed/);
-    },
-    { timeout: 4000 },
+  server.routes["POST /pieces/11/editing"] = {
+    token: "v",
+    piece: { ...hall, revision: 9, text: { type: "doc", content: [p("As it is now.")] } },
+  };
+  expect((await screen.findByRole("alert", {}, wait)).textContent).toMatch(
+    /changed in another place. It is kept with the earlier versions/,
   );
+  await waitFor(async () => {
+    expect((await text()).textContent).toBe("As it is now.");
+  }, wait);
+  expect((await text()).getAttribute("contenteditable")).toBe("true");
+  expect(server.bodies["POST /pieces/11/versions"]).toMatchObject({ reason: "unsent" });
+  expect(JSON.stringify(server.bodies["POST /pieces/11/versions"])).toContain("Long Before");
+  expect(kept.all.size).toBe(0);
+
+  const writeText = vi.fn(() => Promise.resolve());
+  vi.stubGlobal("navigator", Object.assign(navigator, { clipboard: { writeText } }));
+  fireEvent.click(button("Copy the words"));
+  await screen.findByText(/Copied/);
+  expect(writeText).toHaveBeenCalledWith(
+    expect.stringMatching(/^Long Before anything else\.\n\nThe/),
+  );
+  fireEvent.click(button("Make a loose piece"));
+  await screen.findByText("The words are a loose piece now.");
+  expect(screen.getByRole("link", { name: "Open it" }).getAttribute("href")).toBe("/write/31");
+}, 15_000);
+
+test("taken over elsewhere: it is said where, the words are kept, and can be gone on with here", async () => {
+  const server = open("/write/11", {
+    "PUT /pieces/11/text": { error: "moved_elsewhere", status: 409 },
+    "POST /pieces/11/versions": version,
+    "GET /pieces/11": {
+      ...hall,
+      editing: { device: "Chrome on Windows", name: "Test Admin", mine: true, idle_seconds: 5 },
+    },
+  });
+  await goTo("Before");
+  await type("Long ");
+  const alert = await screen.findByText(/You went on writing on Chrome on Windows/, {}, wait);
+  expect(alert.textContent).toMatch(/kept with the earlier versions/);
   expect((await text()).getAttribute("contenteditable")).toBe("false");
-  fireEvent.click(button("Open it as it is now"));
+  expect(button("Copy the words")).toBeTruthy();
+  fireEvent.click(button("Continue here"));
   await waitFor(() => {
     expect(server.count("POST /pieces/11/editing")).toBe(2);
   });
-  expect(server.bodies["POST /pieces/11/versions"]).toMatchObject({ reason: "unsent" });
-  expect(JSON.stringify(server.bodies["POST /pieces/11/versions"])).toContain("Long Before");
-});
+  expect(server.bodies["POST /pieces/11/editing"]).toMatchObject({ take: true });
+  await waitFor(async () => {
+    expect((await text()).getAttribute("contenteditable")).toBe("true");
+  });
+}, 15_000);
+
+test("a piece that is gone for good leaves its words to copy or to make a loose piece of", async () => {
+  const added = sample();
+  added.can_undo = { id: 9, code: "add" };
+  added.loose.push(piece(31, "A rented hall"));
+  const server = open("/write/11", {
+    "PUT /pieces/11/text": { error: "not_found", status: 404 },
+    "POST /outline/pieces": added,
+    "POST /pieces/31/editing": {
+      token: "w",
+      piece: { ...hall, id: 31, revision: 1, text: { type: "doc", content: [p("")] } },
+    },
+    "PUT /pieces/31/text": { revision: 2, words: 1, saved_at: "" },
+    "POST /pieces/31/editing/leave": null,
+  });
+  await goTo("Before");
+  await type("Long ");
+  expect((await screen.findByRole("alert", {}, wait)).textContent).toMatch(/no longer there/);
+  expect(kept.all.size).toBe(1);
+  fireEvent.click(button("Make a loose piece"));
+  await screen.findByText("The words are a loose piece now.");
+  expect(server.bodies["PUT /pieces/31/text"]).toMatchObject({ token: "w", revision: 1 });
+  expect(JSON.stringify(server.bodies["PUT /pieces/31/text"])).toContain("Long Before");
+  await waitFor(() => {
+    expect(kept.all.size).toBe(0);
+  });
+}, 15_000);
+
+test("a refused text is said plainly, and stays to be put right", async () => {
+  const server = open("/write/11", { "PUT /pieces/11/text": { error: "bad_text", status: 422 } });
+  await goTo("Before");
+  await type("Long ");
+  expect((await screen.findByRole("alert", {}, wait)).textContent).toMatch(
+    /could not accept something.*kept on this device/,
+  );
+  expect((await text()).getAttribute("contenteditable")).toBe("true");
+  expect(kept.all.size).toBe(1);
+  server.routes["PUT /pieces/11/text"] = { revision: 5, words: 1, saved_at: "" };
+  await type("Very ");
+  await screen.findByText("All changes saved", {}, wait);
+  expect(screen.queryByRole("alert")).toBeNull();
+}, 15_000);
+
+test("words of an earlier window are back when the piece is opened, and it says from when", async () => {
+  const at = new Date();
+  at.setHours(9, 5, 0);
+  kept.all.set("x", {
+    ...{ id: "x", user: "a", piece: 11, title: "A rented hall", token: "old", base: 4 },
+    ...{ text: { type: "doc", content: [p("Typed on the train.")] }, sent: null, at: at.getTime() },
+  });
+  const server = open("/write/11", {
+    // The server is not ready for it at first, but opens the piece.
+    "PUT /pieces/11/text": unavailable,
+  });
+  expect((await text()).textContent).toBe("Typed on the train.");
+  expect(await screen.findByText(/Your unsent words from 9:05\sAM are back/)).toBeTruthy();
+  server.routes["PUT /pieces/11/text"] = { revision: 5, words: 1, saved_at: "" };
+  await screen.findByText("All changes saved", {}, wait);
+  expect(kept.all.size).toBe(0);
+}, 15_000);
+
+test("offline and back are said aloud, a save is not", async () => {
+  const server = open();
+  await goTo("Before");
+  const aloud = () => document.querySelector("[aria-live=polite].sr-only")?.textContent;
+  await type("Long ");
+  await screen.findByText("All changes saved", {}, wait);
+  expect(aloud()).toBe("");
+  server.routes["PUT /pieces/11/text"] = unavailable;
+  await type("Very ");
+  await screen.findByText(/Not saved yet: the server is not ready/, {}, wait);
+  expect(screen.getByText("Your words are kept on this device")).toBeTruthy();
+  expect(aloud()).toMatch(/kept on this device/);
+  server.routes["PUT /pieces/11/text"] = { revision: 6, words: 1, saved_at: "" };
+  window.dispatchEvent(new Event("online"));
+  await screen.findByText("All changes saved", {}, wait);
+  expect(aloud()).toBe("All changes are saved again.");
+}, 15_000);
 
 test("a late answer does not take the focus from where the person is", async () => {
   let answer: (value: object) => void = () => undefined;

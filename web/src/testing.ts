@@ -2,6 +2,11 @@
 
 import { cleanup, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+import { browser } from "./writing/browser";
+import { memoryDrafts } from "./writing/drafts";
+
+/** What this browser keeps of unsent words, new for each test. jsdom has no IndexedDB. */
+export let kept = memoryDrafts();
 
 export const me = {
   user_key: "a",
@@ -108,6 +113,8 @@ beforeEach(() => {
   finger = false;
   rem = 80;
   localStorage.clear();
+  kept = memoryDrafts();
+  browser.drafts = () => kept;
   history.replaceState(null, "", "/");
   vi.stubGlobal("matchMedia", (query: string) => ({
     get matches() {

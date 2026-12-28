@@ -114,3 +114,15 @@ export interface PieceText {
     idle_seconds: number;
   };
 }
+
+/** An earlier version of a text, as it is listed. */
+export interface Version {
+  id: number;
+  created_at: string;
+  by: string | null;
+  words: number;
+  reason: "writing" | "outline" | "restore" | "unsent" | "named";
+  name: string | null;
+  device: string | null;
+  from_title: string | null;
+}

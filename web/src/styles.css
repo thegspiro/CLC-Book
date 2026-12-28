@@ -1385,6 +1385,17 @@ html[data-text-size="24"] {
   margin-left: 0;
 }
 
+.save-state-words {
+  display: grid;
+  line-height: 1.25;
+}
+
+.save-state-more {
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--ink);
+}
+
 .save-state .icon {
   width: 1rem;
   height: 1rem;
@@ -1599,13 +1610,14 @@ html[data-text-size="24"] {
 
 .grows:has(textarea)::after {
   content: attr(data-words);
+  padding-bottom: 0.12em;
   visibility: hidden;
   white-space: pre-wrap;
 }
 
 .grows textarea {
   width: 100%;
-  padding: 0;
+  padding: 0 0 0.12em; /* or the tail of a g is cut off */
   overflow: hidden;
   background: none;
   border: 0;
@@ -1983,7 +1995,23 @@ a.chapter-title:hover {
 }
 
 .phone-bar-words .save-state {
+  min-width: 0;
   font-size: 0.8125rem;
+}
+
+/* The bar of a phone has two lines, and the title is the first. */
+.save-state-short,
+.phone-bar-words :is(.save-state-more, .save-state-long) {
+  display: none;
+}
+
+.phone-bar-words .save-state-short {
+  display: inline;
+}
+
+.phone-bar-words .save-state-words > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Above the keys on the screen, as well as the browser allows. */

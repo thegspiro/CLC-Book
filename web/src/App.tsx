@@ -12,6 +12,7 @@ import { PasskeySettings } from "./screens/PasskeySettings";
 import { RecoverySettings, Settings, ViewingSettings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
 import { SignIn } from "./screens/SignIn";
+import { SignInAgain } from "./screens/SignInAgain";
 import { LastPiece, Write } from "./screens/Write";
 import { WrongAddress } from "./screens/WrongAddress";
 import { codeOf, SessionProvider, useSession } from "./session";
@@ -19,6 +20,7 @@ import { Layout } from "./ui/Layout";
 import { useOnce } from "./useOnce";
 import { ViewingProvider } from "./viewing/viewing";
 import { OutlineProvider } from "./writing/outline";
+import { DesksProvider } from "./writing/useDesks";
 
 interface Site {
   public_origin: string;
@@ -88,22 +90,28 @@ function Pages() {
       if (state.me.needs_recovery_code || state.wantsNewCode)
         return <RecoveryCode wanted={!state.me.needs_recovery_code} />;
       return (
-        <BackupsProvider>
+        // Nothing of one person is left for the next, who may sign in over an open page.
+        <BackupsProvider key={state.me.user_key}>
           <OutlineProvider>
-            <Routes>
-              <Route path="/" element={<LastPiece />} />
-              <Route path="/outline" element={<Outline />} />
-              <Route path="/write" element={<LastPiece />} />
-              <Route path="/write/:pieceId" element={<Write />} />
-              <Route path="/recover" element={<Navigate to="/" replace />} />
-              <Route path="/settings" element={<Settings />}>
-                <Route index element={<ViewingSettings />} />
-                <Route path="passkeys" element={<PasskeySettings />} />
-                <Route path="recovery-code" element={<RecoverySettings />} />
-                {state.me.role === "admin" && <Route path="backups" element={<BackupSettings />} />}
-              </Route>
-              <Route path="*" element={<NotFound />} />
-            </Routes>
+            <DesksProvider>
+              <Routes>
+                <Route path="/" element={<LastPiece />} />
+                <Route path="/outline" element={<Outline />} />
+                <Route path="/write" element={<LastPiece />} />
+                <Route path="/write/:pieceId" element={<Write />} />
+                <Route path="/recover" element={<Navigate to="/" replace />} />
+                <Route path="/settings" element={<Settings />}>
+                  <Route index element={<ViewingSettings />} />
+                  <Route path="passkeys" element={<PasskeySettings />} />
+                  <Route path="recovery-code" element={<RecoverySettings />} />
+                  {state.me.role === "admin" && (
+                    <Route path="backups" element={<BackupSettings />} />
+                  )}
+                </Route>
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+              <SignInAgain />
+            </DesksProvider>
           </OutlineProvider>
         </BackupsProvider>
       );

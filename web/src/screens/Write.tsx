@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { messageFor } from "../messages";
-import { useMe } from "../session";
+import { useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Float } from "../ui/Float";
@@ -22,6 +22,7 @@ import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
 import { useMedia } from "../useMedia";
 import * as changes from "../writing/changes";
+import { copyWords } from "../writing/copyWords";
 import { ChapterList } from "../writing/ChapterList";
 import { setHeading } from "../writing/commands";
 import { Editor } from "../writing/Editor";
@@ -31,12 +32,14 @@ import { PageTitle } from "../writing/PageTitle";
 import { usePanels, type Side } from "../writing/panels";
 import { may } from "../writing/places";
 import { countWords, headingsOf, positionOf, type Place } from "../writing/reading";
-import { SaveState } from "../writing/SaveState";
+import { SaidAloud, SaveState } from "../writing/SaveState";
 import { SidePanel, useSettled, type About } from "../writing/SidePanel";
 import { TextSize, Toolbar, UndoButtons } from "../writing/Toolbar";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
 import type { Heading, OutlineData, PieceText, Shelf } from "../writing/types";
 import { useKeyboard } from "../writing/useKeyboard";
+import { OfferButtons, useOffered, WaitingWords, whenOf } from "../writing/UnsentWords";
+import { useNews } from "../writing/useDesks";
 import { useOpenPiece } from "../writing/useOpenPiece";
 import { NotFound } from "./NotFound";
 
@@ -55,6 +58,9 @@ export function Write() {
 
 /** This long after a key, the lists beside the text follow it. */
 const FOLLOW_MS = 150;
+
+/** So long a link waits for the last save, so that the next page already knows of it. */
+const LEAVE_MS = 1_500;
 
 const chapterShelves: Shelf[] = ["front", "body", "back", "loose"];
 
@@ -77,7 +83,9 @@ function withLive(outline: OutlineData, id: number, live: Heading[], words: numb
 function WritePiece({ id }: { id: number }) {
   const { user_key, role } = useMe();
   const { outline, error, change, clearError, drafts } = useOutline();
-  const { opened, saving, busy, kept, openAgain, forgetKept, flush } = useOpenPiece(user_key, id);
+  const { state: session } = useSession();
+  const here = useOpenPiece(id);
+  const { opened, saving, busy, openAgain, flush, keep } = here;
   const navigate = useNavigate();
   const { hash } = useLocation();
   const [panels, showPanel] = usePanels(user_key);
@@ -86,7 +94,7 @@ function WritePiece({ id }: { id: number }) {
   const [text, setText] = useState<Node | null>(null);
   const [place, setPlace] = useState<Place>({ heading_id: null, mark: null });
   const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set([id]));
-  const [stuck, setStuck] = useState<(() => void) | null>(null);
+  const [stuck, setStuck] = useState<{ go: () => void; signsOut: boolean } | null>(null);
   const isWide = useMedia("(width >= 48rem)");
   const fits: Record<Side, boolean> = { chapters: isWide, details: useMedia("(width >= 68rem)") };
   const hasFinger = useMedia("(any-pointer: coarse)");
@@ -97,12 +105,7 @@ function WritePiece({ id }: { id: number }) {
 
   const piece =
     opened.is === "open" ? opened.desk.piece : opened.is === "elsewhere" ? opened.piece : null;
-  const refused =
-    saving.is === "failed" &&
-    saving.final &&
-    saving.code !== "bad_text" &&
-    saving.code !== "too_large";
-  const editable = opened.is === "open" && !refused && may(role, "work in a chapter");
+  const editable = opened.is === "open" && !saving.locked && may(role, "work in a chapter");
 
   // --- what the text says, shortly after it changed
 
@@ -197,11 +200,18 @@ function WritePiece({ id }: { id: number }) {
 
   // --- leaving, only when nothing is lost by it
 
-  const leave = (go: () => void) => {
-    void flush().then((saved) => {
-      if (saved) go();
-      else setStuck(() => go);
+  /** Once it is saved, or in a moment if the words are kept here, from where they are sent later. */
+  const leave = async (go: () => void) => {
+    const moment = new Promise<false>((resolve) => {
+      setTimeout(resolve, LEAVE_MS, false);
     });
+    if ((await Promise.race([flush(), moment])) || (await keep())) go();
+    else setStuck({ go, signsOut: false });
+  };
+  /** After it, nothing more can be sent. */
+  const signOut = async (go: () => void) => {
+    if (await flush()) go();
+    else setStuck({ go, signsOut: true });
   };
   const onLink = (event: MouseEvent) => {
     const link = event.target instanceof Element ? event.target.closest("a") : null;
@@ -219,7 +229,7 @@ function WritePiece({ id }: { id: number }) {
       });
       return;
     }
-    leave(() => void navigate(pathname + section));
+    void leave(() => void navigate(pathname + section));
   };
 
   // --- the lists beside the text
@@ -270,6 +280,14 @@ function WritePiece({ id }: { id: number }) {
       if (outcome !== null) drafts.notes.delete(`${id}`);
     });
   });
+  // One that could not be saved because the session had ended is sent when the person is back.
+  const isBack = session.status === "in" && session.expired === undefined;
+  useEffect(() => {
+    const words = drafts.notes.get(`${id}`);
+    if (!isBack || words === undefined) return;
+    drafts.sending.add(`${id}`);
+    note.later(words);
+  }, [isBack, drafts, id, note]);
   useEffect(() => {
     const ask = (event: BeforeUnloadEvent) => {
       if (drafts.notes.has(`${id}`)) event.preventDefault();
@@ -337,7 +355,7 @@ function WritePiece({ id }: { id: number }) {
   const hide = (side: Side) => <SideButton side={side} shown onPress={toggle} />;
   const bringBack = (side: Side) =>
     !isShown(side) && <SideButton side={side} shown={false} onPress={toggle} />;
-  const reading = opened.is === "elsewhere" || refused;
+  const reading = opened.is === "elsewhere";
 
   let main: ReactNode;
   if (opened.is === "problem")
@@ -364,6 +382,7 @@ function WritePiece({ id }: { id: number }) {
           </div>
         )}
         <div className="paper">
+          <WaitingWords />
           {opened.is === "elsewhere" && (
             <OpenElsewhere
               piece={opened.piece}
@@ -423,7 +442,7 @@ function WritePiece({ id }: { id: number }) {
         menu
         account
         state={piece !== null && state}
-        askBeforeSignOut={leave}
+        askBeforeSignOut={(go) => void signOut(go)}
         bar={
           isWide ? undefined : (
             <PhoneBar
@@ -490,15 +509,8 @@ function WritePiece({ id }: { id: number }) {
             )}
           </Dialog>
         )}
-        <Trouble
-          {...{ saving, busy, kept, error, refused }}
-          again={() => void flush()}
-          reopen={(take) => void openAgain(take)}
-          close={() => {
-            clearError();
-            forgetKept();
-          }}
-        />
+        <SaidAloud state={saving} />
+        <Trouble {...{ here, error, clearError }} />
         {stuck !== null && (
           <Dialog
             title="Your last words are not saved"
@@ -507,17 +519,20 @@ function WritePiece({ id }: { id: number }) {
             }}
           >
             <p>
-              They are still in this window, and are sent as soon as that is possible. If you go on,
-              keep this window open until then.
+              {!saving.kept
+                ? stuck.signsOut
+                  ? "This browser cannot keep them, so they are lost if you sign out now. Copy them first, or wait until they are saved."
+                  : "This browser cannot keep them. If you go on, keep this window open until they are sent."
+                : "They are kept on this device, and are sent the next time you sign in here."}
             </p>
             <div className="actions">
               <Button
                 onClick={() => {
                   setStuck(null);
-                  stuck();
+                  stuck.go();
                 }}
               >
-                Go on
+                {stuck.signsOut ? "Sign out" : "Go on"}
               </Button>
               <Button
                 kind="main"
@@ -630,64 +645,142 @@ function OpenElsewhere(props: { piece: PieceText; code: string; busy: boolean; t
   );
 }
 
+/** Told of in the offer of the words, which comes in a moment. */
+const gone = new Set(["not_found", "not_allowed", "in_trash"]);
+
+function takenBy(holder: PieceText["editing"]): string {
+  if (holder === null) return "This was opened in another place.";
+  const where = holder.device ?? "another device or window";
+  return holder.mine
+    ? `You went on writing on ${where}.`
+    : `${holder.name ?? "Someone else"} went on writing on ${where}.`;
+}
+
 /** What went wrong, over the page, with what can be done. At most one thing at a time. */
 function Trouble(props: {
-  saving: ReturnType<typeof useOpenPiece>["saving"];
-  refused: boolean;
-  busy: boolean;
-  kept: boolean;
+  here: ReturnType<typeof useOpenPiece>;
   error: string | null;
-  again: () => void;
-  reopen: (take: boolean) => void;
-  close: () => void;
+  clearError: () => void;
 }) {
-  const { saving, refused, busy, kept, error, again, reopen, close } = props;
-  if (saving.is === "failed") {
-    const { code } = saving;
-    const isElsewhere = code === "moved_elsewhere";
-    const words: Record<string, string> = {
-      not_signed_in:
-        "You were signed out. Your words are still here: sign in in another window, then try again.",
-      moved_elsewhere:
-        "This has been opened in another place, so what is typed here is no longer saved.",
-      changed_since:
-        "This was changed in another place since you opened it, so what is typed here is no longer saved.",
-      in_trash: "This was deleted in another place, so what is typed here is no longer saved.",
-      not_found: "This is no longer there, so your last words are only in this window. Copy them.",
-    };
-    const offline = code === "offline" ? " Your words stay here and are sent when it can be." : "";
+  const { here, error, clearError } = props;
+  const { saving, busy, back, holder, openAgain, forgetBack, retry } = here;
+  const { is, code, kept, version, locked } = saving;
+  const { offers } = useNews();
+  const offered = useOffered();
+  const { state, askToSignIn } = useSession();
+  const [warned, setWarned] = useState(false);
+  const isPutOff = state.status === "in" && state.expired === "later";
+
+  if (is === "moved" && locked) {
+    const offer = offers.find((one) => one.version !== null && one.version.id === version?.id);
     return (
-      <Float error={`${words[code] ?? messageFor(code)}${offline}`} news={null}>
-        {!refused && code !== "bad_text" && code !== "too_large" && (
-          <Button busy={busy} onClick={again}>
-            Try again
+      <Float
+        error={`${takenBy(holder)} ${
+          version === null
+            ? "What you typed here since is kept on this device, and goes to the earlier versions as soon as the server can be reached."
+            : "What you typed here and was not saved is kept with the earlier versions."
+        }`}
+        news={null}
+      >
+        {version !== null && (
+          <Button kind="main" busy={busy} onClick={() => void openAgain(true)}>
+            Continue here
           </Button>
         )}
-        {code === "not_signed_in" && (
-          <a className="button button-plain" href="/" target="_blank" rel="noreferrer">
-            Sign in
-          </a>
-        )}
-        {refused && code !== "not_found" && code !== "in_trash" && (
-          <Button
-            busy={busy}
-            onClick={() => {
-              reopen(isElsewhere);
-            }}
-          >
-            {isElsewhere ? "Continue here" : "Open it as it is now"}
-          </Button>
-        )}
+        {offer !== undefined && <OfferButtons offer={offer} onMade={offered.onMade} />}
       </Float>
     );
   }
+  if (
+    locked &&
+    version === null &&
+    is !== "signed_out" &&
+    code !== "not_found" &&
+    code !== "not_allowed"
+  )
+    return (
+      <Float
+        error={`This was ${
+          is === "changed" ? "changed" : "deleted"
+        } in another place, so what you type here can no longer be saved in it. It is kept on this device, and goes to the earlier versions as soon as the server can be reached.`}
+        news={null}
+      >
+        {null}
+      </Float>
+    );
+  if (isPutOff)
+    return (
+      <Float
+        error={`You are signed out, so nothing is saved now. ${
+          kept ? "Your words are kept on this device." : "Keep this window open."
+        }`}
+        news={null}
+      >
+        <Button
+          kind="main"
+          onClick={() => {
+            askToSignIn(true);
+          }}
+        >
+          Sign in
+        </Button>
+      </Float>
+    );
+  if (is === "refused" && !locked && code !== null && !gone.has(code))
+    return (
+      <Float
+        error={`${
+          code === "bad_text" || code === "too_large"
+            ? messageFor(code)
+            : "The server did not accept this text, so it is not saved. Reload the page and try again."
+        } ${kept ? "Your words are kept on this device." : "Copy them first: they are only in this window."}`}
+        news={null}
+      >
+        {!kept && <CopyAll here={here} />}
+      </Float>
+    );
+  if (offered.float !== null) return offered.float;
+  if (error !== null)
+    return (
+      <Float error={error} news={null}>
+        <Button onClick={clearError}>Close</Button>
+      </Float>
+    );
+  if (!kept && !warned)
+    return (
+      <Float
+        error="This browser cannot keep your words while they are not saved yet. Writing and saving still work, but keep this window open until it says that all changes are saved."
+        news={null}
+      >
+        {is === "offline" && <Button onClick={retry}>Try again</Button>}
+        <Button
+          onClick={() => {
+            setWarned(true);
+          }}
+        >
+          Close
+        </Button>
+      </Float>
+    );
   return (
     <Float
-      error={error}
-      news={kept ? "What could not be saved is kept with the earlier versions of this." : null}
+      error={null}
+      news={back === null ? null : `Your unsent words from ${whenOf(back)} are back.`}
     >
-      <Button onClick={close}>Close</Button>
+      <Button onClick={forgetBack}>Close</Button>
     </Float>
+  );
+}
+
+function CopyAll({ here: { opened } }: { here: ReturnType<typeof useOpenPiece> }) {
+  return (
+    <Button
+      onClick={() => {
+        if (opened.is === "open") void copyWords(opened.desk.read());
+      }}
+    >
+      Copy the words
+    </Button>
   );
 }
 

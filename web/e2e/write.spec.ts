@@ -105,14 +105,9 @@ test("from the outline to a section, typing, and back where it was left", async 
   expect(await place()).toBe(left);
 });
 
-test("closing with words that are not saved is asked about, and a link saves them first", async ({
-  page,
-}) => {
+test("a link saves the last words first, and lets go of the piece", async ({ page }) => {
   await openPiece(page);
   await page.keyboard.type("Long ago. ");
-  const asked = page.waitForEvent("dialog");
-  void page.close({ runBeforeUnload: true });
-  await (await asked).dismiss();
   await chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
   await expect(page.getByRole("textbox", { name: "Title of the chapter" })).toHaveValue(
     "Breaking ground",
@@ -494,7 +489,7 @@ test("in a second window it is read only until it is taken over, and the first k
   await text(page).getByText("Nobody expected").click();
   await page.keyboard.press("Home");
   await page.keyboard.type("First. ");
-  await expect(page.getByText(/what is typed here is no longer saved/)).toBeVisible();
+  await expect(page.getByText(/You went on writing on Chrome/)).toBeVisible();
   await page.getByRole("button", { name: "Continue here" }).click();
   await expect(text(page).getByText("Second. Nobody expected")).toBeVisible();
   await expect(text(page)).toHaveAttribute("contenteditable", "true");
