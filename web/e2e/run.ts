@@ -8,17 +8,23 @@ export async function run(
   command: string,
   args: string[],
   options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+  input?: string,
 ): Promise<string> {
-  return (await execute(command, args, options)).stdout.trim();
+  const running = execute(command, args, options);
+  // A command that ended before it read this says why by itself.
+  running.child.stdin?.on("error", () => undefined).end(input);
+  return (await running).stdout.trim();
 }
 
 /** Runs SQL as root in the throwaway MySQL. */
 export async function sql(statements: string): Promise<void> {
   const { MYSQL_CONTAINER = "", MYSQL_SECRET = "" } = process.env;
-  await run("docker", [
-    ...["exec", "-e", `MYSQL_PWD=${MYSQL_SECRET}`, MYSQL_CONTAINER],
-    ...["mysql", "-h127.0.0.1", "-uroot", "--default-character-set=utf8mb4", "-e", statements],
-  ]);
+  // Not as an argument, which can only be so long.
+  const args = [
+    ...["exec", "-i", "-e", `MYSQL_PWD=${MYSQL_SECRET}`, MYSQL_CONTAINER],
+    ...["mysql", "-h127.0.0.1", "-uroot", "--default-character-set=utf8mb4"],
+  ];
+  await run("docker", args, {}, statements);
 }
 
 export async function until(what: string, seconds: number, ready: () => Promise<unknown>) {
