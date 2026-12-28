@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { expect, test } from "vitest";
 import { App, Start } from "./App";
@@ -103,4 +103,23 @@ test("signing out goes home, and a failure to sign out is said", async () => {
   fireEvent.click(button);
   expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
   expect(location.pathname).toBe("/");
+});
+
+test("the notes kept from a cut go with Sign out, and stay if that fails", async () => {
+  const NAME = "clc.taken.a";
+  localStorage.setItem(NAME, JSON.stringify({ changed: 1, all: [{ notes: { x: "secret" } }] }));
+  const server = fakeServer({
+    "GET /me": me,
+    "POST /auth/sign-out": { error: "unavailable", status: 503 },
+  });
+  history.replaceState(null, "", "/settings");
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+  await screen.findByText(/You may still be signed in/);
+  expect(localStorage.getItem(NAME)).toContain("secret");
+  server.routes["POST /auth/sign-out"] = null;
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await waitFor(() => {
+    expect(localStorage.getItem(NAME) ?? "").not.toContain("secret");
+  });
 });

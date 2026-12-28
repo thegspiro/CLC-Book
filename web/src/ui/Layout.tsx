@@ -5,6 +5,7 @@ import { api } from "../api";
 import { useBackups } from "../backups";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
+import { forgetTaken } from "../writing/taken";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { Notice } from "./Notice";
@@ -98,11 +99,13 @@ function BackupWarning() {
 
 export function useSignOut() {
   const { signedOut } = useSession();
+  const { user_key } = useMe();
   const { busy, error, run } = useAction();
   const navigate = useNavigate();
   const signOut = () =>
     void run(async () => {
       await api.post("/auth/sign-out");
+      forgetTaken(user_key);
       // So that the next person to sign in here starts at the front.
       void navigate("/");
       signedOut(false);

@@ -63,6 +63,8 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
   const pieces = knownOf(userKey);
   const [, setRound] = useState(0);
   const [failed, setFailed] = useState(false);
+  /** What was asked for last and answered. What is not in the answer is no longer in the book. */
+  const [answered, setAnswered] = useState("");
   // What is set aside is out of the book, and is not listed with the chapters either.
   const listed = useMemo(
     () =>
@@ -85,6 +87,7 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
     let isGone = false;
     void readAll(knownOf(userKey)).then((isGood) => {
       if (isGone) return;
+      if (isGood) setAnswered(wanted);
       setFailed(!isGood);
       setRound((now) => now + 1);
     });
@@ -94,12 +97,13 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
     // What failed is not asked for without end, but only by `again`.
   }, [wanted, userKey]);
 
+  const isAnswered = missing.length === 0 || (on && answered === wanted);
   const places: BookPlace[] = [];
   let toCome = 0;
   for (const piece of listed) {
     const isOpen = piece.id === id;
     const marks = (isOpen ? live : null) ?? pieces.get(piece.id)?.marks;
-    if (marks === undefined) toCome += piece.come_back;
+    if (marks === undefined && !isAnswered) toCome += piece.come_back;
     for (const mark of marks ?? []) {
       const heading =
         mark.heading_id === null || outline === null
@@ -112,7 +116,6 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
       });
     }
   }
-  const isComplete = missing.length === 0;
   const counts = Object.fromEntries(
     privateKinds.map((kind) => [kind, places.filter((one) => one.kind === kind).length]),
   ) as Record<PrivateKind, number>;
@@ -121,10 +124,11 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
     places,
     counts,
     /** Whether something is still missing, and whether it is on its way. */
-    state: isComplete ? ("done" as const) : failed ? ("failed" as const) : ("reading" as const),
+    state: isAnswered ? ("done" as const) : failed ? ("failed" as const) : ("reading" as const),
     again: () => {
       setFailed(false);
       void readAll(pieces).then((isGood) => {
+        if (isGood) setAnswered(wanted);
         setFailed(!isGood);
         setRound((now) => now + 1);
       });

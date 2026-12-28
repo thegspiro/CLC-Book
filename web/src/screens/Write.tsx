@@ -133,6 +133,7 @@ function WritePiece({ id }: { id: number }) {
   });
   const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set([id]));
   const [stuck, setStuck] = useState<Stuck | null>(null);
+  const [notesMissing, setNotesMissing] = useState(false);
   const isWide = useMedia("(width >= 48rem)");
   const fits: Record<Side, boolean> = { chapters: isWide, details: useMedia("(width >= 68rem)") };
   const hasFinger = useMedia("(any-pointer: coarse)");
@@ -661,6 +662,9 @@ function WritePiece({ id }: { id: number }) {
                   soon();
                 }}
                 onMarks={onMarks}
+                onNotesMissing={() => {
+                  setNotesMissing(true);
+                }}
                 onReady={ready}
               />
             </>
@@ -765,7 +769,17 @@ function WritePiece({ id }: { id: number }) {
           {isFocus && heard.length === 0 ? "Focus. Press Escape to leave it." : said}
         </p>
         <SaidAloud state={saving} />
-        <Trouble {...{ id, here: { ...here, openAgain }, error, clearError }} />
+        <Trouble
+          {...{ id, here: { ...here, openAgain } }}
+          error={
+            error ??
+            (notesMissing ? "The private notes stayed in the browser where you cut this." : null)
+          }
+          clearError={() => {
+            if (error === null) setNotesMissing(false);
+            else clearError();
+          }}
+        />
         {stuck !== null && (
           <NotSaved
             words={stuckWords(saving, stuck)}

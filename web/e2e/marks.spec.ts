@@ -229,6 +229,13 @@ test("copied words leave their mark behind, and cut ones take it to another chap
   expect(await stored(page, 4)).toContain("again2000000");
   await expect(details(page).getByRole("heading", { name: "Re-edit" })).toBeVisible();
   await expect(field).toHaveValue("Nobody else reads this");
+  // Deleted by hand, and pasted again: nothing is lost.
+  for (let at = 0; at < 15; at++) await page.keyboard.press("Backspace");
+  await saved(page);
+  expect(await stored(page, 4)).not.toContain("again2000000");
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(field).toHaveValue("Nobody else reads this");
+  await saved(page);
   // Pasted once more, in a third chapter and after the page was loaded again, it is a copy.
   await openPiece(page, "/write/3");
   await text(page).click();
@@ -237,6 +244,50 @@ test("copied words leave their mark behind, and cut ones take it to another chap
   expect((await stored(page)).match(/came to hear it/g)).toHaveLength(1);
   expect(await stored(page)).not.toContain("again2000000");
 });
+
+test("in another browser a cut has its marks, and says that the notes are missing", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openPiece(page);
+  await text(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+x");
+  await saved(page);
+  await page.evaluate(() => {
+    localStorage.clear();
+  });
+  await openPiece(page, "/write/4");
+  await text(page).click();
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(
+    page.getByText("The private notes stayed in the browser where you cut this."),
+  ).toBeVisible();
+  await saved(page);
+  expect(await stored(page, 4)).toContain("again2000000");
+  expect(await axeViolations(page)).toEqual([]);
+});
+
+for (const late of [0, 1_200])
+  test(`letters typed on the way to a mark in another chapter land there, ${late} ms`, async ({
+    page,
+  }) => {
+    await openPiece(page, "/write/4");
+    const list = chapters(page).getByRole("region", { name: "Come back to" });
+    const link = list.getByRole("link", { name: /second winter/ });
+    await link.waitFor();
+    await page.route("**/api/pieces/3/editing", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, late));
+      await route.continue();
+    });
+    await link.click();
+    await page.keyboard.type(" They burned the chairs.", { delay: 15 });
+    await expect(text(page)).toContainText("The second winter was harder. They burned the chairs.");
+    await expect(text(page).locator(".stop-box")).toHaveText(/second winter/);
+    await saved(page);
+    expect(await stored(page)).toContain(" They burned the chairs.");
+  });
 
 test("marked words written anew, letter by letter, stay marked", async ({ page }) => {
   await openPiece(page);

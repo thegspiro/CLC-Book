@@ -12,6 +12,7 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { isApple } from "../keyNames";
 import { kinds, privateKinds, type PrivateKind } from "./kinds";
 import { isWhole, kindOf, markedLines, sectionMarks, type MarkedLine } from "./marking";
+import { NOTED } from "./notes";
 import { placeAt } from "./reading";
 import { cuts, cutWith, noteTaken, setPasted, take } from "./taken";
 
@@ -209,43 +210,113 @@ function notesIn(content: Fragment): Map<string, string> {
   return notes;
 }
 
-/** On how much of it these marks are. */
-function marksSize(content: Fragment, ids: readonly string[]): number {
-  let size = 0;
-  const has = (one: { id?: unknown }) => ids.includes(one.id as string);
+/** On how much of it each mark is. */
+function sizesIn(content: Fragment): Map<string, number> {
+  const sizes = new Map<string, number>();
+  const add = (id: unknown, size: number) =>
+    sizes.set(id as string, (sizes.get(id as string) ?? 0) + size);
   content.descendants((node) => {
-    size += node.nodeSize * node.marks.filter(({ attrs }) => has(attrs)).length;
-    if (node.type.name === "stop" && has(node.attrs)) size += 1;
-    if (node.type.name === "heading") size += sectionMarks(node).filter(has).length;
+    for (const mark of node.marks) if (kindOf(mark) !== null) add(mark.attrs.id, node.nodeSize);
+    if (node.type.name === "stop") add(node.attrs.id, 1);
+    if (node.type.name === "heading") for (const { id } of sectionMarks(node)) add(id, 1);
   });
-  return size;
+  return sizes;
 }
 
-/** For the clipboard, which any program can read: without the notes, which are kept here. */
+/** For the clipboard, which any program can read: that there are notes, which are kept here. */
 function withoutNotes(slice: Slice, isCut: boolean): Slice {
-  const marks = notesIn(slice.content);
-  const notes = Object.fromEntries(marks);
+  const notes = Object.fromEntries(notesIn(slice.content));
   slice.content.descendants((node) => {
     if (node.type.name === "heading") notes[node.attrs.id as string] = node.attrs.note as string;
   });
-  const cut = isCut ? [...marks.keys()] : [];
-  if (Object.keys(notes).length > 0) take({ notes, cut, size: marksSize(slice.content, cut) });
-  return rewritten(slice, { note: () => "" });
+  const cut = isCut ? Object.fromEntries(sizesIn(slice.content)) : {};
+  if (Object.keys(notes).length > 0) take({ notes, cut, pasted: {} });
+  return rewritten(slice, { note: (_, note) => (note === "" ? "" : NOTED) });
 }
 
-/** With the notes again. What a mark in the text says by now is what the rest of it says too. */
-function withNotes(slice: Slice, there: ReadonlyMap<string, string>): Slice {
+/**
+ * With the notes again. What a mark in the text says by now is what the rest of it says too. If
+ * one is not known here, because it was cut in another browser, `onMissing` tells of it.
+ */
+function withNotes(slice: Slice, there: ReadonlyMap<string, string>, onMissing: () => void): Slice {
   return rewritten(slice, {
-    note: (id, note) => there.get(id) ?? (note === "" ? (noteTaken(id) ?? "") : note),
+    note: (id, own) => {
+      const note = there.get(id) ?? (own === NOTED ? noteTaken(id) : own);
+      if (note === undefined) onMissing();
+      return note ?? "";
+    },
   });
 }
 
+const here = () => location.pathname;
+
 /** An undone paste was none, so the next one is the first. After an undone cut, none is. */
 function afterUndo(before: Node, now: Node): void {
+  const [was, is] = [sizesIn(before.content), sizesIn(now.content)];
   for (const one of cuts()) {
-    const more = marksSize(now.content, one.cut) - marksSize(before.content, one.cut);
-    if (Math.abs(more) === one.size) setPasted(one, more > 0);
+    const pasted = { ...one.pasted };
+    for (const [id, size] of Object.entries(one.cut)) {
+      const rest = was.get(id) ?? 0;
+      const more = (is.get(id) ?? 0) - rest;
+      if (more === -size) Reflect.deleteProperty(pasted, id);
+      else if (more === size) pasted[id] ??= { at: here(), rest };
+    }
+    if (JSON.stringify(pasted) !== JSON.stringify(one.pasted)) setPasted(one, pasted);
   }
+}
+
+/** What was pasted and is deleted again can be pasted once more, or its notes would be lost. */
+function afterDeleting(done: readonly Transaction[], before: Node, now: Node): void {
+  const went = new Set<string>();
+  for (const { mapping, docs } of done)
+    mapping.maps.forEach((map, index) => {
+      map.forEach((from, to) => {
+        const old = to > from ? docs[index]?.slice(from, to).content : undefined;
+        for (const id of old === undefined ? [] : notesIn(old).keys()) went.add(id);
+      });
+    });
+  if (went.size === 0) return;
+  const sizes = sizesIn(now.content);
+  for (const one of cuts()) {
+    const kept = Object.entries(one.pasted).filter(
+      ([id, { at, rest }]) => at !== here() || !went.has(id) || (sizes.get(id) ?? 0) > rest,
+    );
+    if (kept.length < Object.keys(one.pasted).length)
+      setPasted(one, Object.fromEntries(kept), notesIn(before.content));
+  }
+}
+
+/** What is pasted, with the marks that it is to have. */
+function pastedHere(slice: Slice, { state, dom }: EditorView): Slice {
+  const { doc, selection } = state;
+  const there = notesIn(doc.content);
+  const marks = notesIn(slice.content);
+  let isMissing = false as boolean;
+  const known = cutWith(new Set(marks.keys()));
+  const cut = Object.fromEntries(sizesIn(slice.content));
+  // What is selected goes with the paste.
+  const [all, selected] = [sizesIn(doc.content), sizesIn(selection.content().content)];
+  const pasted = { ...known?.pasted };
+  const gone = new Set<string>();
+  for (const id of marks.keys()) {
+    const before = pasted[id];
+    const rest = (all.get(id) ?? 0) - (selected.get(id) ?? 0);
+    if (before !== undefined && (before.at !== here() || rest > before.rest)) gone.add(id);
+    else pasted[id] = { at: here(), rest };
+  }
+  const own = withNotes(rewritten(slice, { gone: (id) => gone.has(id) }), there, () => {
+    isMissing = true;
+  });
+  if (known !== undefined) setPasted(known, pasted, there);
+  else if (marks.size > 0) {
+    // Cut in another browser, or too long ago. From here on it is like one that was cut here.
+    const notes = [...notesIn(own.content)].filter(
+      ([id, note]) => note !== "" || marks.get(id) === "",
+    );
+    take({ notes: Object.fromEntries(notes), cut, pasted });
+  }
+  if (isMissing) dom.dispatchEvent(new CustomEvent("notesmissing", { bubbles: true }));
+  return own;
 }
 
 /**
@@ -275,16 +346,10 @@ function moving() {
       return withoutNotes(own, was === "cut");
     },
     transformPasted: (slice: Slice, view: EditorView) => {
-      const there = notesIn(view.state.doc.content);
-      const own = withNotes(slice, there);
+      if (view.dragging === null) return pastedHere(slice, view);
       // Dropped, it is still at its old place too, until the next moment.
-      if (view.dragging !== null)
-        return how === "drag" ? own : rewritten(own, { gone: everything });
-      const cut = cutWith(new Set(notesIn(slice.content).keys()));
-      if (cut === undefined) return rewritten(own, { gone: (id) => there.has(id) });
-      if (cut.isPasted) return rewritten(own, { gone: everything });
-      setPasted(cut, true);
-      return own;
+      const own = how === "drag" ? slice : rewritten(slice, { gone: everything });
+      return withNotes(own, notesIn(view.state.doc.content), () => undefined);
     },
   };
 }
@@ -353,6 +418,7 @@ export const MarkLook = Extension.create({
       },
       appendTransaction: (done, before, state) => {
         if (done.some(isHistoryTransaction)) afterUndo(before.doc, state.doc);
+        else afterDeleting(done, before.doc, state.doc);
         return notBeside(state);
       },
       props: { decorations: (state) => plugin.getState(state), ...moving() },

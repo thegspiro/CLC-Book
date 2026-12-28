@@ -1,7 +1,7 @@
 /**
  * What was cut or copied here, beside the words. Any program can read the clipboard, so the notes
  * are not in it, but only the ids they belong to. This browser keeps the notes, also for its other
- * tabs and for when the page is loaded again.
+ * tabs and for when the page is loaded again, until the person signs out.
  */
 
 import { recall, remember } from "../stored";
@@ -9,11 +9,14 @@ import { recall, remember } from "../stored";
 export interface Taken {
   /** Of each section and mark in it, by its id. */
   notes: Record<string, string>;
-  /** The marks that a cut took along. The first paste puts them back, and later ones are copies. */
-  cut: string[];
-  /** How much of a text they are on. See marksSize in markLook.ts. */
-  size: number;
-  isPasted: boolean;
+  /** The marks that a cut took along, and how much of the text each is on. */
+  cut: Record<string, number>;
+  /**
+   * Those of them that were pasted: where, and how much they were on there without it. Once a mark
+   * is on no more than that it is taken out, and the next paste has it again. Later ones of a mark
+   * that is still here are copies, without it.
+   */
+  pasted: Record<string, { at: string; rest: number }>;
 }
 interface Kept {
   changed: number;
@@ -23,7 +26,6 @@ interface Kept {
 
 const NAME = "taken";
 const MOST = 5;
-const LIFE_MS = 86_400_000;
 
 let owner = "";
 let kept: Kept = { changed: 0, all: [] };
@@ -33,7 +35,12 @@ export function takeFor(userKey: string): void {
   if (owner === userKey) return;
   owner = userKey;
   kept = { changed: 0, all: [] };
-  if (Date.now() - now().changed > LIFE_MS) remember(NAME, owner, null);
+}
+
+/** When they sign out. The other tabs are told of it by the empty list. */
+export function forgetTaken(userKey: string): void {
+  takeFor(userKey);
+  if (now().all.length > 0) keep([]);
 }
 
 const isKept = (value: unknown): value is Kept =>
@@ -51,8 +58,8 @@ function keep(all: Taken[]): void {
   remember(NAME, owner, kept);
 }
 
-export const take = (one: Omit<Taken, "isPasted">) => {
-  keep([{ ...one, isPasted: false }, ...now().all]);
+export const take = (one: Taken) => {
+  keep([one, ...now().all]);
 };
 
 export const noteTaken = (id: string): string | undefined =>
@@ -60,11 +67,18 @@ export const noteTaken = (id: string): string | undefined =>
 
 /** The newest cut with any of these marks. */
 export const cutWith = (ids: ReadonlySet<string>): Taken | undefined =>
-  now().all.find(({ cut }) => cut.some((id) => ids.has(id)));
+  now().all.find(({ cut }) => Object.keys(cut).some((id) => ids.has(id)));
 
-export const cuts = () => now().all.filter(({ cut }) => cut.length > 0);
+export const cuts = () => now().all.filter(({ cut }) => Object.keys(cut).length > 0);
 
-export function setPasted(one: Taken, isPasted: boolean): void {
-  if (one.isPasted !== isPasted)
-    keep(now().all.map((other) => (other === one ? { ...one, isPasted } : other)));
+/** With what was written in the notes since, if there are any. */
+export function setPasted(
+  one: Taken,
+  pasted: Taken["pasted"],
+  since: ReadonlyMap<string, string> = new Map(),
+): void {
+  const notes = Object.fromEntries(
+    Object.entries(one.notes).map(([id, note]) => [id, since.get(id) ?? note]),
+  );
+  keep(now().all.map((other) => (other === one ? { ...one, notes, pasted } : other)));
 }
