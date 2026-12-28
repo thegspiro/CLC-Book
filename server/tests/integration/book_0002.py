@@ -279,12 +279,25 @@ def an_outer_piece_folded(make: Maker) -> None:
     make.reshape(one, heading, combine_with_previous=True)
 
 
+def a_section_added_and_cut(make: Maker) -> None:
+    """The draft hangs on the added section, which the step before it made."""
+    one = chapter(make, "One", A)
+    make.start()
+    assert make.ask("POST", "/sections", {"piece_id": one, "title": "Added", "level": 1})
+    text_now = everything(make.author.db)[one].text or {}
+    added = text_now["content"][-2]["attrs"]["id"]
+    loose = make.reshape(one, added, into="loose")
+    make.open(loose)
+    make.undo()
+    make.author.unsent(loose, p("an hour of words"))
+
+
 BOOKS = [a_split_of_a_split, a_split_of_a_split_half_undone, a_move_undone, a_move_not_undone]
-BOOKS += [chains, an_outer_piece_folded]
+BOOKS += [chains, an_outer_piece_folded, a_section_added_and_cut]
 
 
 def at_random(make: Maker, seed: int) -> None:
-    """Every third one is also written in and has things deleted for good."""
+    """Every third one is also written in, often, and has things deleted for good."""
     rng = random.Random(seed)
     words, author = Words(rng), make.author
     for _ in range(4):
@@ -334,7 +347,7 @@ def at_random(make: Maker, seed: int) -> None:
             return
         piece = rng.choice(pieces)
         blocks = [*(piece.text or {})["content"]]
-        if rng.random() < 0.5:
+        if rng.random() < 0.3:
             del blocks[rng.randrange(len(blocks))]
         blocks.insert(rng.randint(0, len(blocks)), p(words.one()))
         piece_id, revision = piece.id, piece.revision
@@ -353,6 +366,8 @@ def at_random(make: Maker, seed: int) -> None:
             act()
             if rng.random() < 0.4:
                 draft()
+            if more and rng.random() < 0.3:  # so that undoing goes by ids
+                write()
 
 
 def seeds() -> list[int]:
