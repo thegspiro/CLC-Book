@@ -26,7 +26,8 @@ Nothing is imported from the server, whose code will change while this must not.
 """
 
 import json
-from collections.abc import Iterator, Mapping
+import logging
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 import sqlalchemy as sa
@@ -43,7 +44,8 @@ Spot = tuple[int, str | None]
 # The id and level of each heading of a text, in order.
 Heads = list[tuple[str, int]]
 
-STEP_PARTS = ("pieces", "texts", "made", "where")
+_log = logging.getLogger("clcbook")
+EMPTY = '{"type": "doc", "content": [{"type": "paragraph"}]}'
 
 
 def _hold(bind: sa.Connection) -> bool:
@@ -59,14 +61,100 @@ def _hold(bind: sa.Connection) -> bool:
 
 
 def _steps(bind: sa.Connection) -> Iterator[tuple[int, str, Json]]:
-    """Those that can still be undone, newest first. What has another shape, no server wrote."""
+    """Those that can still be undone, newest first. What has another shape, no server wrote: it
+    is left as it is, and must not stop the server from starting."""
     ids = "SELECT id FROM outline_steps WHERE undone_at IS NULL ORDER BY id DESC"
     for step_id in bind.scalars(sa.text(ids)).all():
         one = "SELECT label, `undo` FROM outline_steps WHERE id = :id FOR UPDATE"
         label, undo = bind.execute(sa.text(one), {"id": step_id}).one()
         undo = json.loads(undo)
-        if isinstance(undo, dict) and all(isinstance(undo.get(n), dict) for n in STEP_PARTS):
+        if _is_step(undo):
             yield step_id, label, undo
+        else:
+            _log.warning("outline step %s is not of a known shape; it is left as it is", step_id)
+
+
+def _is_id(value: Any) -> bool:
+    return type(value) is int
+
+
+def _is_heading(value: Any) -> bool:
+    return value is None or isinstance(value, str)
+
+
+def _is_origin(value: Any) -> bool:
+    """A came_from: of a hidden piece, of one in the trash, or of neither."""
+    if value is None:
+        return True
+    return isinstance(value, dict) and (
+        "joined" not in value or (_is_id(value["joined"]) and _is_heading(value.get("heading")))
+    )
+
+
+def _is_change(value: Any) -> bool:
+    """An entry of `pieces`."""
+    if not isinstance(value, dict):
+        return False
+    before, after = value.get("before"), value.get("after")
+    return (
+        isinstance(before, dict)
+        and isinstance(after, dict)
+        and ("came_from" in before) == ("came_from" in after)
+        and _is_origin(before.get("came_from"))
+        and _is_origin(after.get("came_from"))
+    )
+
+
+def _is_way(value: Any) -> bool:
+    """`by_ids`"""
+    return value is None or (
+        isinstance(value, dict)
+        and (
+            value.get("way") != "move"
+            or (
+                _is_id(value.get("piece"))
+                and _is_id(value.get("to"))
+                and isinstance(value.get("heading"), str)
+            )
+        )
+    )
+
+
+def _is_step(undo: Any) -> bool:
+    """Whether it has all that is read here, in the shape that the server gives it."""
+    entries: dict[str, Callable[[Any], bool]] = {
+        "pieces": _is_change,
+        "texts": lambda v: (
+            isinstance(v, dict)
+            and "version" in v
+            and (v["version"] is None or _is_id(v["version"]))
+        ),
+        "made": lambda v: True,
+        "where": lambda v: isinstance(v, list) and len(v) == 3 and (v[2] is None or _is_id(v[2])),
+    }
+    if not isinstance(undo, dict):
+        return False
+    for name, is_right in entries.items():
+        part = undo.get(name)
+        if not isinstance(part, dict) or not all(
+            key.isascii() and key.isdigit() and is_right(value) for key, value in part.items()
+        ):
+            return False
+    went = undo.get("went", [])
+    return (
+        _is_heading(undo.get("head"))
+        and _is_way(undo.get("by_ids"))
+        and isinstance(went, list)
+        and all(
+            isinstance(entry, list)
+            and len(entry) == 4
+            and _is_id(entry[0])
+            and _is_heading(entry[1])
+            and _is_id(entry[2])
+            and _is_heading(entry[3])
+            for entry in went
+        )
+    )
 
 
 def _store(bind: sa.Connection, step_id: int, undo: Json) -> None:
@@ -75,8 +163,18 @@ def _store(bind: sa.Connection, step_id: int, undo: Json) -> None:
 
 
 def _heads(text: str | None) -> Heads:
-    blocks = (json.loads(text) if text else {}).get("content", [])
-    return [(b["attrs"]["id"], b["attrs"]["level"]) for b in blocks if b["type"] == "heading"]
+    found = json.loads(text) if text else {}
+    blocks = found.get("content") if isinstance(found, dict) else None
+    attrs = [
+        block.get("attrs")
+        for block in (blocks if isinstance(blocks, list) else [])
+        if isinstance(block, dict) and block.get("type") == "heading"
+    ]
+    return [
+        (a["id"], a["level"])
+        for a in attrs
+        if isinstance(a, dict) and isinstance(a.get("id"), str) and _is_id(a.get("level"))
+    ]
 
 
 def _ids(heads: Heads) -> list[str]:
@@ -87,7 +185,9 @@ def _spot(came_from: Any) -> Spot | None:
     """Where a piece with this came_from is hidden, or None if it is not."""
     if not isinstance(came_from, dict) or "joined" not in came_from:
         return None
-    return came_from["joined"], came_from.get("heading")
+    joined, heading_id = came_from["joined"], came_from.get("heading")
+    # No piece has the id 0, so what is not an id is as one that is gone.
+    return joined if _is_id(joined) else 0, heading_id if isinstance(heading_id, str) else None
 
 
 def _came_from(spot: Spot) -> Json:
@@ -99,7 +199,7 @@ class _Book:
 
     def __init__(self, bind: sa.Connection) -> None:
         self.bind = bind
-        self.heads: dict[int, Heads] = {}  # of every piece, also of the hidden ones
+        self.heads: dict[int, Heads] = {}  # of every piece with a text, also of the hidden
         self.raw: dict[int, Spot] = {}  # of the hidden pieces, as it is written down
         self.places: dict[int, str] = {}
         rows = sa.text("SELECT id, place, came_from FROM pieces ORDER BY id FOR UPDATE")
@@ -110,7 +210,9 @@ class _Book:
                 self.raw[piece_id] = spot
             # One at a time, as each can have megabytes.
             text = sa.text("SELECT text FROM pieces WHERE id = :id FOR UPDATE")
-            self.heads[piece_id] = _heads(bind.scalar(text, {"id": piece_id}))
+            found = bind.scalar(text, {"id": piece_id})
+            if found is not None:  # a part has none, and nothing can hang on it
+                self.heads[piece_id] = _heads(found)
         self.now: dict[int, Spot] = {}  # of the hidden pieces, on pieces that can be seen
         self.loose: list[int] = []  # those that are hidden no more
         for key in sorted(self.raw):
@@ -158,6 +260,14 @@ class _Book:
             return None
         there = _ids(self.heads[piece_id])
         return piece_id, next((found for found in headings if found in there), headings[-1])
+
+    def _links(self, piece_id: int) -> set[int]:
+        """The pieces of the chain from this one on, with the one at its end."""
+        passed = {piece_id}
+        while piece_id in self.raw and self.raw[piece_id][0] not in passed:
+            piece_id = self.raw[piece_id][0]
+            passed.add(piece_id)
+        return passed
 
     def back(self, label: str, undo: Json) -> None:
         """To before this step, which gets `went` if it has none, and names for every hidden piece
@@ -216,6 +326,11 @@ class _Book:
                 before.pop(key, None)
             else:
                 before[key] = self.seen_from(spot) or before.get(key, spot)
+
+        # The step named only the outer piece of a chain, and what was in that one followed.
+        for key, spot in self.raw.items():
+            if key in before and key not in changed and self._links(spot[0]) & changed.keys():
+                before[key] = self.seen_from(spot) or before[key]
 
         for key in now.keys() | changed.keys():
             self._write_row(undo, key, now.get(key), before.get(key))
@@ -327,9 +442,10 @@ def upgrade() -> None:
         position = bind.scalar(sa.text(at))
         loose = (
             "UPDATE pieces SET place = 'loose', part_id = NULL, position = :position, "
-            "trashed_at = NULL, came_from = NULL WHERE id = :id"
+            "trashed_at = NULL, came_from = NULL, kind = IF(text IS NULL, 'chapter', kind), "
+            "text = COALESCE(text, CAST(:empty AS JSON)) WHERE id = :id"
         )
-        bind.execute(sa.text(loose), {"position": position, "id": piece_id})
+        bind.execute(sa.text(loose), {"position": position, "empty": EMPTY, "id": piece_id})
     for step_id, label, undo in _steps(bind):
         before = json.dumps(undo)
         book.back(label, undo)

@@ -24,6 +24,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from clcbook.models import Piece
 from clcbook.writing.document import new_id
 from clcbook.writing.pieces import fingerprint
 from tests.integration.test_outline import PLACES, E, Words, everything, hidden, item, random_change
@@ -79,9 +80,32 @@ def load(db: Session, rows: Json) -> None:
 # --- what an undo has to give back
 
 
+def hangs(pieces: dict[int, Piece]) -> dict[str, list[Any]]:
+    """The piece that has each hidden one, and the heading there: its own, or if that is not in the
+    text, that of the one it is in. One that hangs on nothing is left out."""
+    found: dict[str, list[Any]] = {}
+    for key, piece in pieces.items():
+        headings, passed = [], {key}
+        while hidden(piece):
+            origin = piece.came_from or {}
+            headings.append(origin["heading"])
+            if origin["joined"] not in pieces or origin["joined"] in passed:
+                break
+            piece = pieces[origin["joined"]]
+            passed.add(piece.id)
+        else:
+            if headings:
+                blocks = (piece.text or {})["content"]
+                there = [b["attrs"]["id"] for b in blocks if b["type"] == "heading"]
+                found[str(key)] = [piece.id, next((x for x in headings if x in there), None)]
+    return found
+
+
 def snapshot(db: Session) -> Json:
-    """What each piece that can be seen says and is, and the order of every list."""
-    seen = [piece for piece in everything(db).values() if not hidden(piece)]
+    """What each piece that can be seen says and is, the order of every list, and where each
+    hidden piece hangs."""
+    pieces = everything(db)
+    seen = [piece for piece in pieces.values() if not hidden(piece)]
     lists: dict[str, list[int]] = {}
     for piece in sorted(seen, key=lambda q: (q.place == "trash", q.position, q.id)):
         lists.setdefault(f"{piece.place} {piece.part_id}", []).append(piece.id)
@@ -89,7 +113,7 @@ def snapshot(db: Session) -> Json:
         str(q.id): fingerprint([q.place, q.part_id, q.kind, q.title, q.status, q.note, q.text])
         for q in seen
     }
-    return {"says": says, "lists": lists}
+    return {"says": says, "lists": lists, "hangs": hangs(pieces)}
 
 
 def same(before: Json, now: Json) -> bool:
@@ -105,7 +129,8 @@ def same(before: Json, now: Json) -> bool:
             name: sorted(ids) if name.startswith("trash") else ids for name, ids in lists.items()
         }
         says = {key: says for key, says in state["says"].items() if key in before["says"]}
-        return {"says": says, "lists": {name: ids for name, ids in lists.items() if ids}}
+        hung = {key: at for key, at in state["hangs"].items() if key in before["hangs"]}
+        return {"says": says, "lists": {n: ids for n, ids in lists.items() if ids}, "hangs": hung}
 
     return known(before) == known(now)
 
@@ -238,8 +263,24 @@ def chains(make: Maker) -> None:
     assert make.ask("PATCH", "/items", {"item": item(one, A), "title": "Renamed"})
 
 
+def an_outer_piece_folded(make: Maker) -> None:
+    """The old server named only the outer piece of a chain when its heading went into the text
+    before it. The inner one followed."""
+    one, two = chapter(make, "One", A), chapter(make, "Two")
+    make.author.unsent(two, p("late words"))
+    make.start()
+    make.reshape(two, combine_with_previous=True)
+    last = [b for b in (everything(make.author.db)[one].text or {})["content"] if "attrs" in b][-1]
+    heading = last["attrs"]["id"]
+    assert make.ask("POST", "/trash", {"item": item(one, heading)})
+    trashed = max(everything(make.author.db))
+    assert make.ask("POST", "/put-back", {"item": item(trashed)})
+    make.reshape(one, heading, combine_with_previous=True)
+    make.reshape(one, heading, combine_with_previous=True)
+
+
 BOOKS = [a_split_of_a_split, a_split_of_a_split_half_undone, a_move_undone, a_move_not_undone]
-BOOKS += [chains]
+BOOKS += [chains, an_outer_piece_folded]
 
 
 def at_random(make: Maker, seed: int) -> None:

@@ -88,7 +88,11 @@ def test_every_version_is_there_and_every_step_can_be_undone(name: str, enter: E
     assert now["piece_versions"] == rows["piece_versions"]
     assert listed(author) == [row["id"] for row in rows["piece_versions"]]
     for old_row, row in zip(rows["pieces"], now["pieces"], strict=True):
-        assert row | {"came_from": None} == old_row | {"came_from": None}
+        may_change = {"came_from"}
+        if row["came_from"] is None and "joined" in (old_row["came_from"] or ""):
+            assert row["place"] == "loose"  # it hung on nothing
+            may_change |= {"place", "position"}
+        assert {name for name in row if row[name] != old_row[name]} <= may_change
     undo_everything(author, before)
 
 
@@ -167,6 +171,9 @@ def edited(rows: Json, **came_from: Json) -> Json:
         {"id_2": {"joined": 3, "heading": None}, "id_3": {"joined": 2, "heading": "no" * 6}},
         {"id_2": {"joined": 3, "heading": None}, "id_3": {"joined": 999, "heading": None}},
         {"id_3": {"joined": 999}},
+        {"id_3": {"joined": "2", "heading": None}},
+        {"id_3": {"joined": None}},
+        {"id_3": {"joined": [2], "heading": 5}},
     ],
 )
 def test_a_chain_without_an_end(enter: Enter, circle: Json) -> None:
@@ -184,17 +191,78 @@ def test_a_chain_without_an_end(enter: Enter, circle: Json) -> None:
     author.unsent(3, p("and more"))
 
 
-@pytest.mark.parametrize("undo", [{}, {"moves": []}, [], {"pieces": 1}, None])
+STEP: Json = {"pieces": {}, "moved": [], "order": [], "texts": {}, "made": {}, "where": {}}
+HIDDEN = {"joined": 1, "heading": None}
+
+
+@pytest.mark.parametrize(
+    "undo",
+    [
+        {},
+        {"moves": []},
+        [],
+        {"pieces": 1},
+        None,
+        STEP | {"where": {"1": ["body"]}},
+        STEP | {"where": {"1": None}},
+        STEP | {"where": {"1": ["trash", None, "x"]}},
+        STEP | {"where": {"x": ["trash", None, 1]}},
+        STEP | {"texts": {"1": {}}},
+        STEP | {"texts": {"1": {"version": "x"}}},
+        STEP | {"texts": {"1": None}},
+        STEP | {"pieces": {"1": {}}},
+        STEP | {"pieces": {"1": {"before": {"came_from": HIDDEN}}}},
+        STEP | {"pieces": {"1": {"before": {"came_from": HIDDEN}, "after": {}}}},
+        STEP | {"pieces": {"1": {"before": {"came_from": {"joined": []}}, "after": {}}}},
+        STEP | {"pieces": {"1": {"before": {"came_from": 5}, "after": {"came_from": HIDDEN}}}},
+        STEP | {"by_ids": {"way": "move"}},
+        STEP | {"by_ids": []},
+        STEP | {"made": []},
+        STEP | {"head": 1},
+        STEP | {"went": [[1, None]]},
+        STEP | {"went": None},
+    ],
+)
 def test_a_step_that_no_server_wrote_is_left_alone(
-    old: Session, alembic: Alembic, undo: Any
+    old: Session, alembic: Alembic, undo: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
+    load(old, BOOKS["chains"]["rows"])
     insert = "INSERT INTO outline_steps (at, label, `undo`) VALUES (NOW(6), 'x', :undo)"
     old.execute(text(insert), {"undo": json.dumps(undo)})
     old.commit()
-    before = dump(old)
+    before = dump(old)["outline_steps"][-1]
+    others = dump(old)["outline_steps"][:-1]
+    old.rollback()
     alembic.upgrade("head")
+    assert f"outline step {before['id']} is not of a known shape" in caplog.text
+    after = dump(old)["outline_steps"]
+    assert after[-1] == before
+    # Those before it are read all the same.
+    assert all("went" in json.loads(row["undo"]) for row in after[:-1] if not row["undone_at"])
+    assert len(after) == len(others) + 1
+    old.rollback()
     alembic.downgrade("0002")
-    assert dump(old) == before
+    assert dump(old)["outline_steps"][-1] == before
+
+
+@pytest.mark.parametrize("way", ["heading", "none"])
+def test_nothing_can_hang_on_a_part(enter: Enter, old: Session, way: str) -> None:
+    """It has no text, and the outline refused every change after it."""
+    insert = (
+        "INSERT INTO pieces (id, kind, place, position, title, note, updated_at) "
+        "VALUES (50, 'part', 'body', 2, 'Part', '', NOW(6))"
+    )
+    old.execute(text(insert))
+    old.commit()
+    heading = C if way == "heading" else "z" * 12
+    new = {"joined": 50, "heading": heading}
+    author = enter(edited(BOOKS["a_split_of_a_split_half_undone"]["rows"], id_3=new))
+    check_all(author.db)
+    author.ask("PATCH", "/items", {"item": {"piece_id": 1}, "title": "Goes on"})
+    piece = everything(author.db)[3]
+    assert (piece.place, piece.came_from) == (
+        ("trash", {"joined": 2, "heading": C}) if way == "heading" else ("loose", None)
+    )
 
 
 # --- when it stops partway
