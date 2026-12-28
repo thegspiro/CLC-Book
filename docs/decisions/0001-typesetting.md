@@ -27,6 +27,7 @@ turned into an image and looked at.
   single page, a range (8–9), a mark inside a footnote (5n3), a "see" entry, subheadings, a
   repeat on one page printing once, an italic page for a photo, and sorting that ignores case.
 - Chapters open on right-hand pages, and the pages left blank for that carry no heading or number.
+  Pages that a footnote or photo spills onto after a chapter's last line keep theirs.
 - Trim and bleed boxes are correct. One photo runs off the top and both sides of the page.
 - All three photos are placed at 300 dpi in grayscale. The draft shows a labeled box instead.
 - Literata is embedded, and no other font. Its variable files work, including bold.
@@ -46,7 +47,10 @@ on the Unraid server.
   layout records its number while it is being set.
 - **The photo that bleeds** is positioned by hand from the margins, which differ between left
   and right pages. The running head is switched off on its page.
-- **Blank pages** before a chapter need their heading and number switched off by our own code.
+- **Blank pages** before a chapter. The header and footer are switched off on the page break
+  itself, so only the page Typst inserts loses them. A first version worked the blank pages out
+  from where each chapter's text ended, and wrongly stripped the number and heading from a page
+  holding the rest of a long footnote. A test now covers that.
 - **Silent problems.** Typst only warns about a missing font or a layout that does not settle.
   The build treats every warning as an error.
 

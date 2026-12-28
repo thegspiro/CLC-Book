@@ -27,19 +27,12 @@
 #set document(title: book-title, date: datetime(year: 2026, month: 12, day: 27))
 #set text(font: "Literata", fallback: false, size: body-size, lang: "en", region: "us")
 
-// A page is blank when it only exists so that a chapter can open on the right.
-#let is-blank(number) = {
-  let ends = query(<chapter-end>).map(e => e.location().page())
-  let starts = query(heading.where(level: 1)).map(h => h.location().page())
-  ends.zip(starts).any(((end, start)) => end < number and number < start)
-}
-
 #let running-head() = context {
   let number = here().page()
   set text(size: 8.5pt)
   if draft { return align(right, draft-date) }
   let chapters = query(heading.where(level: 1))
-  if number == 1 or is-blank(number) { return }
+  if number == 1 { return }
   if chapters.any(h => h.location().page() == number) { return }
   if query(<bleed-photo>).any(p => p.location().page() == number) { return }
   let before = chapters.filter(h => h.location().page() < number)
@@ -53,7 +46,7 @@
 
 #let folio() = context {
   let number = here().page()
-  if number == 1 or is-blank(number) { return }
+  if number == 1 { return }
   align(center, text(size: 9pt, str(counter(page).get().first())))
 }
 
@@ -106,9 +99,14 @@
   text(size: body-size, weight: "semibold", it.body)
 })
 
-#let new-chapter() = {
-  [#metadata(none)<chapter-end>]
-  pagebreak(weak: true, to: if not draft { "odd" })
+// Chapters open on the right in print. The page Typst inserts to get there takes the
+// header and footer in force at the break, so turning them off here empties that page and
+// no other: pages that a footnote or photo spills onto keep theirs.
+#let new-chapter() = if draft {
+  pagebreak(weak: true)
+} else {
+  set page(header: none, footer: none)
+  pagebreak(weak: true, to: "odd")
 }
 #let chapter(title) = {
   new-chapter()

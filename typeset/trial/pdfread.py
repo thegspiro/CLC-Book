@@ -100,6 +100,16 @@ def _left_margin(page: PageObject, number: int) -> float:
     return layout.inside if number % 2 else layout.outside
 
 
+def furniture(page: PageObject) -> tuple[str, str, bool]:
+    """(running head, foot, whether anything is set inside the margins)."""
+    layout = _layout(page)
+    top = float(page.trimbox.height) - layout.top
+    chunks = _chunks(page)
+    head = "".join(c.text for c in chunks if c.y > top).strip()
+    foot = "".join(c.text for c in chunks if c.y < layout.bottom - 6).strip()
+    return head, foot, bool(_text_area(page) or images(page))
+
+
 def page_of(pdf: PdfReader, marker: str) -> int:
     """The one page, counted from 1, that holds `marker`."""
     found = [n for n, page in enumerate(pdf.pages, 1) if marker in page.extract_text()]

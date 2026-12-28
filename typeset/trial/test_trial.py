@@ -10,6 +10,7 @@ import build as trial
 from build import build
 from pdfread import (
     footnote_text,
+    furniture,
     images,
     index_entries,
     index_font,
@@ -221,3 +222,50 @@ def test_building_twice_gives_the_same_file(tmp_path):
 def test_a_missing_marker_fails_loudly(print_pdf):
     with pytest.raises(AssertionError, match="NOSUCHMARK"):
         page_of(print_pdf, "NOSUCHMARK")
+
+
+# --- what spills past the end of a chapter --------------------------------
+
+SPILLS = {
+    # A footnote that runs on for pages after the chapter's last line of text.
+    "footnote": '#lorem(150) End.#footnote[#lorem(900)] #mark("BODYEND")',
+    # A photo with no room left on the chapter's last page, so it floats to the next.
+    "photo": '#lorem(500) #mark("BODYEND") #bleed-photo("feedstore.png", 4.3in, [d], [Caption.])',
+}
+
+
+def _build_chapters(tmp_path, monkeypatch, layout, first_chapter):
+    """The book's own templates around two small chapters."""
+    templates = (HERE / "book.typ").read_text(encoding="utf-8")
+    templates = templates.split("// " + "-" * 64 + " title")[0]
+    (tmp_path / "index.typ").write_bytes((HERE / "index.typ").read_bytes())
+    (tmp_path / "book.typ").write_text(
+        f"{templates}Title\n#chapter[One]\n{first_chapter}\n"
+        '#chapter[Two]\n#mark("CHAPTERTWO") Text.\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(trial, "HERE", tmp_path)
+    out = tmp_path / "out.pdf"
+    build(layout, out, markers=True)
+    return PdfReader(out)
+
+
+@pytest.mark.parametrize(
+    "layout, spill", [("print", "footnote"), ("draft", "footnote"), ("print", "photo")]
+)
+def test_overflow_past_a_chapter_end_is_not_a_blank_page(tmp_path, monkeypatch, layout, spill):
+    pdf = _build_chapters(tmp_path, monkeypatch, layout, SPILLS[spill])
+    body_end, next_chapter = page_of(pdf, "BODYEND"), page_of(pdf, "CHAPTERTWO")
+    overflow, blank = [], []
+    for number in range(body_end + 1, next_chapter):
+        head, foot, has_content = furniture(pdf.pages[number - 1])
+        if has_content:
+            overflow.append(number)
+            assert foot == str(number), f"page {number} has text but lost its page number"
+            # A page with a photo running off the top never has a running head.
+            assert bool(head) == (spill != "photo"), f"page {number} running head: {head!r}"
+        else:
+            blank.append(number)
+            assert (head, foot) == ("", ""), f"blank page {number} shows {head!r} {foot!r}"
+    assert overflow, "nothing spilled past the last line of the chapter"
+    assert bool(blank) == (layout == "print"), f"blank pages: {blank}"
