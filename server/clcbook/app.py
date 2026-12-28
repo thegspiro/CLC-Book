@@ -20,6 +20,7 @@ from clcbook.auth.transactions import AuthError
 from clcbook.config import Settings
 from clcbook.db import make_engine
 from clcbook.errors import ApiError
+from clcbook.writing import routes as writing
 
 MAX_BODY_BYTES = 1024 * 1024
 # What a refusal is answered with, when it is not 400.
@@ -200,6 +201,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     app.include_router(routes.router)
     app.include_router(backups.router)
+    app.include_router(writing.router)
     check_guards(app)
     return app
 
