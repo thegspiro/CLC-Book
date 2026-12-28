@@ -1,0 +1,43 @@
+/** What the person reads when something is refused or fails. Each says what to do next. */
+
+const again = "Reload the page and try again.";
+
+export const messages = {
+  // The server's codes.
+  wrong_origin: "This page was opened at another address. Open the book at its usual address.",
+  too_large: "That is too much to send at once. Make it shorter and try again.",
+  not_found: `That is no longer there. ${again}`,
+  method_not_allowed: `This page is out of date. ${again}`,
+  bad_request: `This page is out of date. ${again}`,
+  invalid_request: `The server could not read what was sent. ${again}`,
+  server_error: "Something went wrong on the server. Try again in a few minutes.",
+  unavailable: "The server is not ready. Try again in a minute.",
+  busy: "The server is busy. Try again in a moment.",
+  not_signed_in: "You were signed out. Sign in again to carry on.",
+  not_allowed: "Your account cannot do this. Ask the person who runs the book.",
+  bad_setup_link: "This setup link has been used or has expired. Ask for a new one.",
+  account_disabled: "This account is turned off. Ask the person who runs the book.",
+  challenge_used_or_expired: "That took too long. Try again.",
+  not_verified: "Your passkey could not be checked. Try again.",
+  passkey_exists: "This device already has a passkey for the book. You can use that one.",
+  invalid_label: "Give the passkey a name of 1 to 80 characters.",
+  unknown_passkey:
+    "This passkey no longer works here. Try another passkey, or use your recovery code.",
+  bad_recovery_code: "That code is not right, or it has been used. Check each group and try again.",
+  last_passkey: "This is your only passkey, so it cannot be removed. Add another one first.",
+  // Made by the web server in front of it.
+  slow_down: "There were too many tries. Wait a minute, then try again.",
+  // Made in the browser, or by something between it and the server.
+  too_many_requests: "There were too many tries. Wait a minute, then try again.",
+  offline: "The server cannot be reached. Check your internet connection and try again.",
+  passkey_unsupported:
+    "This device cannot hold a passkey. Set up a screen lock on it, or use another device.",
+  passkey_wrong_address: "Passkeys do not work at this address. Open the book at its usual one.",
+  passkey_failed: "Your device could not finish that. Try again, or use another device.",
+} as const;
+
+export function messageFor(code: string): string {
+  return Object.hasOwn(messages, code)
+    ? messages[code as keyof typeof messages]
+    : messages.server_error;
+}

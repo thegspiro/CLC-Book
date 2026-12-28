@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" data-scheme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#F4F4F2" />
+    <title>CLC Book</title>
+    <!-- Sets the color scheme before anything is drawn. Small and fixed: the site's
+         Content-Security-Policy allows this exact text by its hash. See src/viewing. -->
+    <script>
+      try {
+        const v = JSON.parse(localStorage.getItem("clc.viewing.last"));
+        const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+        const scheme = v.followDevice === true ? (dark ? "dark" : "light") : v.scheme;
+        const bar = { light: "#F4F4F2", dark: "#202226", contrast: "#FFFFFF" }[scheme];
+        if (bar) {
+          document.documentElement.dataset.scheme = scheme;
+          document.querySelector("meta[name=theme-color]").content = bar;
+        }
+      } catch {}
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      crossorigin
+      href="/node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2"
+    />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      crossorigin
+      href="/node_modules/@fontsource-variable/literata/files/literata-latin-wght-normal.woff2"
+    />
+    <script type="module" src="/src/main.tsx"></script>
+  </head>
+  <body>
+    <noscript>This site needs JavaScript. Turn it on in your browser, then reload.</noscript>
+    <div id="root"></div>
+  </body>
+</html>

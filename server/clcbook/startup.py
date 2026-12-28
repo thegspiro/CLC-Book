@@ -1,0 +1,151 @@
+"""What has to be right before the server starts: its folders and its database."""
+
+import os
+import shlex
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+from typing import Any
+
+from alembic import command
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import Engine, text
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+
+from clcbook.locks import LockBusy
+
+# Beside the package, both in the source tree and in the image.
+MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
+# How long to wait for the database, and how often to say so.
+DATABASE_WAIT_SECONDS = 300
+_PAUSE_SECONDS = 2
+_REPORT_SECONDS = 15
+# MySQL's numbers for a wrong name or password, and for a database it does not let this user see.
+_REFUSED = frozenset({1044, 1045, 1049})
+
+OTHER_VERSION = (
+    "The database was last changed by another version of the server. Run the version that "
+    "matches it, or restore a backup made with this one."
+)
+NOT_UP_TO_DATE = (
+    "The database is not up to date. Run the migrations first: docker compose run --rm migrate"
+)
+
+
+class StartupError(Exception):
+    """Ends the command with this one line."""
+
+
+def folder_problem(
+    path: Path, host_path: str, setting: str, uid: int, gid: int, *, write: bool
+) -> str | None:
+    """Why the server cannot use this folder, in words for whoever runs it."""
+    try:
+        if write:
+            with tempfile.TemporaryFile(dir=path):
+                pass
+        else:
+            next(path.iterdir(), None)
+    except OSError:
+        use = "written" if write else "read"
+        return (
+            f"The folder {host_path} ({setting}) cannot be {use} by user {uid}:{gid}, which the "
+            f"server runs as. Make the folder if it is not there, then on the server run: "
+            f"sudo chown -R {uid}:{gid} {shlex.quote(host_path)}"
+        )
+    return None
+
+
+def wait_for_database(
+    engine: Engine,
+    limit: float = DATABASE_WAIT_SECONDS,
+    pause: float = _PAUSE_SECONDS,
+    report_every: float = _REPORT_SECONDS,
+) -> None:
+    """Returns once the database answers. After a reboot it can be minutes behind."""
+    started = time.monotonic()
+    report_at = started
+    while True:
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+            return
+        except SQLAlchemyError as error:
+            now = time.monotonic()
+            cause = getattr(error, "orig", None)
+            refused = bool(cause and cause.args and cause.args[0] in _REFUSED)
+            hint = " It refuses DB_NAME, DB_USER or DB_PASSWORD." if refused else ""
+            if now - started >= limit:
+                raise StartupError(
+                    f"The database did not answer within {limit:.0f} seconds.{hint} Check the db "
+                    "service and the DB_ settings."
+                ) from None
+            if now >= report_at:
+                report_at = now + report_every
+                print(
+                    f"Waiting for the database, {now - started:.0f} seconds so far.{hint}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            time.sleep(pause)
+
+
+def _config() -> Config:
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS).replace("%", "%%"))
+    return config
+
+
+def schema_problem(engine: Engine) -> str | None:
+    """Why this code must not use the database as it stands."""
+    scripts = ScriptDirectory.from_config(_config())
+    with engine.connect() as connection:
+        current = set(MigrationContext.configure(connection).get_current_heads())
+    if current == set(scripts.get_heads()):
+        return None
+    known = {script.revision for script in scripts.walk_revisions()}
+    return NOT_UP_TO_DATE if current <= known else OTHER_VERSION
+
+
+def upgrade(engine: Engine) -> None:
+    """Brings the database up to date, saying what was done."""
+    applied: list[Any] = []
+    try:
+        if schema_problem(engine) == OTHER_VERSION:
+            raise StartupError(OTHER_VERSION)
+        config = _config()
+        config.attributes["applied"] = applied
+        command.upgrade(config, "head")
+    except StartupError:
+        raise
+    except Exception as error:
+        if os.environ.get("CLCBOOK_DEBUG") == "1":
+            traceback.print_exc()
+        raise StartupError(_migration_failure(error)) from None
+    if not applied:
+        print("The database is up to date.")
+
+
+def _migration_failure(error: Exception) -> str:
+    """One line with the error's type and number. Its text is left out, as it can quote values."""
+    number = None
+    if isinstance(error, OSError):
+        number = error.errno
+    elif isinstance(error, DBAPIError) and error.orig is not None and error.orig.args:
+        number = error.orig.args[0]
+    named = type(error).__name__ + (f" {number}" if isinstance(number, int) else "")
+    if isinstance(error, LockBusy):
+        advice = "Another migration or setup-link command is still running. Wait for it to finish"
+    else:
+        advice = (
+            "Check the free space on the database's drive and read the db service's log "
+            "(docker compose logs db)"
+        )
+    return (
+        f"The migration failed: {named}. {advice}, then start again. For the full error: "
+        "docker compose run --rm -e CLCBOOK_DEBUG=1 migrate"
+    )
