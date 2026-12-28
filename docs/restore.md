@@ -97,8 +97,8 @@ You should see: nothing. With many pictures it can take a long time.
 **5. Give two of the folders to the user that the platform runs as.** Look up the numbers after `APP_UID=` and `APP_GID=` in `.env`, and type them in place of `99:100`:
 
 ```sh
-D=$(sh ops/setting.sh DATA_PATH) && sudo chown -R 99:100 "$D"
-D=$(sh ops/setting.sh BACKUP_PATH) && sudo chown -R 99:100 "$D"
+D=$(sh ops/setting.sh DATA_PATH) && sudo chown -R 99:100 "$D" && sudo chmod -R u=rwX,g=rX,o= "$D"
+D=$(sh ops/setting.sh BACKUP_PATH) && sudo chown -R 99:100 "$D" && sudo chmod -R u=rwX,g=rX,o= "$D"
 ```
 
 You should see: nothing.

@@ -238,7 +238,7 @@ D=$(sh ops/setting.sh DATA_PATH) && sudo mkdir -p "$D" && df -h "$D"
 mountpoint /mnt/backup && D=$(sh ops/setting.sh BACKUP_PATH) && sudo mkdir -p "$D" && df -h "$D"
 ```
 
-You should see: `/mnt/backup is a mountpoint`, and three times a line about the drive that the folder is on. The last one should end in `/mnt/backup`.
+You should see: `/mnt/backup is a mountpoint`, and three times a line about the drive that the folder is on. The last one should end in `/mnt/backup`. If this machine has only one drive, connect a second one first: a backup on the same drive is lost together with the book.
 
 If you see `is not a mountpoint` or `No such file or directory`, that drive or share is not there. Connect it, and do this step again. If a line ends in only `/` where a drive's name should be, the folder is not on that drive: compare the name in `.env` with the one here, letter by letter. On Unraid, `/` is the server's memory, and what is there is lost at the next restart.
 
@@ -545,7 +545,7 @@ It says what is wrong and what to do. If you have to ask somebody for help, `doc
 
 **The page says "This is not the book's address".** You opened the book by the server's number or another name. Use the address it shows.
 
-**Cloudflare shows an error page, or the page stays empty.** Try `curl http://127.0.0.1:1972/api/health` on the server. If that answers `{"status":"ok"}`, the book is well, and the trouble is in [step 6](#6-connect-the-cloudflare-tunnel): the address in the tunnel, or a feature that rewrites pages.
+**Cloudflare shows an error page, or the page stays empty.** Try `curl http://127.0.0.1:1972/api/health` on the server. If you wrote an address in front of `1972` in `.env`, use that address in place of `127.0.0.1`. If that answers `{"status":"ok"}`, the book is well, and the trouble is in [step 6](#6-connect-the-cloudflare-tunnel): the address in the tunnel, or a feature that rewrites pages.
 
 **`git pull` or `git clone` says `Authentication failed`, or `not found`.** The key has run out, or it was not made for this repository. Make a new one.
 
