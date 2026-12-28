@@ -94,3 +94,24 @@ test("signing out waits for the answers still coming, whose cookie would outlive
   await Promise.all([me, list]);
   expect(sent[2]).toBe("/api/auth/sign-out");
 });
+
+test("signing out does not wait for ever for an answer that never comes", async () => {
+  vi.useFakeTimers();
+  try {
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      sent.push(url);
+      if (url === "/api/me") return new Promise(() => undefined);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    void api.get("/me");
+    const out = api.post("/auth/sign-out");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent).toEqual(["/api/me"]);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(sent).toEqual(["/api/me", "/api/auth/sign-out"]);
+    await out;
+  } finally {
+    vi.useRealTimers();
+  }
+});

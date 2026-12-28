@@ -193,3 +193,32 @@ test("signing out when no code could be made asks first too", async () => {
   press("Stay");
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });
+
+test("signing out while the code is being made does not say yet that older ones are dead", async () => {
+  let finish: (answer: object) => void = () => undefined;
+  const server = fakeServer({
+    "GET /me": unsaved,
+    "POST /recovery-code": () => new Promise((resolve) => (finish = resolve)),
+  });
+  const said = () => document.querySelector("main")?.textContent ?? "";
+  const asked = (times: number) =>
+    vi.waitFor(() => {
+      expect(server.count("POST /recovery-code")).toBe(times);
+    });
+  open();
+  await screen.findByRole("heading", { name: "Print your recovery code" });
+  await asked(1);
+  press("Sign out");
+  expect(said()).toContain("Any older recovery code stops working once the new one is made.");
+  expect(said()).not.toContain("no longer");
+  finish({ error: "unavailable", status: 503 });
+  await screen.findByText("Any older recovery code may no longer work.");
+  // Trying again does not make that any surer.
+  press("Stay");
+  press("Try again");
+  await asked(2);
+  press("Sign out");
+  expect(said()).toContain("may no longer work");
+  finish({ code: "CODE-1" });
+  await screen.findByText("Any older recovery code no longer works.");
+});

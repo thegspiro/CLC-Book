@@ -51,12 +51,19 @@ async function call<T>(method: string, path: string, body?: object): Promise<T> 
 // The requests still on their way. A signed-in answer renews the session cookie.
 const running = new Set<Promise<unknown>>();
 
+// How long signing out waits for them. Leaving matters more than an answer that never comes.
+const SIGN_OUT_WAIT_MS = 4000;
+
 /**
- * Signing out is sent only when every other answer is in, so that none of them puts the dead
- * cookie back afterwards.
+ * Signing out is sent only when every other answer is in, or has had time to be, so that none
+ * of them puts the dead cookie back afterwards.
  */
 async function send<T>(method: string, path: string, body?: object): Promise<T> {
-  if (path === "/auth/sign-out") await Promise.allSettled(running);
+  if (path === "/auth/sign-out" && running.size > 0)
+    await Promise.race([
+      Promise.allSettled(running),
+      new Promise((resolve) => setTimeout(resolve, SIGN_OUT_WAIT_MS)),
+    ]);
   const request = call<T>(method, path, body);
   running.add(request);
   try {

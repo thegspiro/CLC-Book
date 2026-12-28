@@ -10,6 +10,15 @@ import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
 import { useOnce } from "../useOnce";
 
+/** What has become of a code printed earlier. Unsure: an answer was lost, so nobody knows. */
+type Older = "works" | "unsure" | "dead";
+
+const olderCode: Record<Older, string> = {
+  works: "Any older recovery code stops working once the new one is made.",
+  unsure: "Any older recovery code may no longer work.",
+  dead: "Any older recovery code no longer works.",
+};
+
 /**
  * Makes a new code when it opens, and lets the person go on once they say it is saved.
  * `wanted` means they asked for it in Settings, and their earlier code works until this one is
@@ -24,6 +33,7 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
   const box = useRef<HTMLInputElement>(null);
   const making = useAction();
   const confirming = useAction();
+  const [older, setOlder] = useState<Older>("works");
   const [leaving, setLeaving] = useState(false);
   const askToLeave = () => {
     setLeaving(true);
@@ -33,7 +43,13 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
   const make = () =>
     making.run(async () => {
       setCode(null);
-      setCode((await api.post<{ code: string }>("/recovery-code")).code);
+      try {
+        setCode((await api.post<{ code: string }>("/recovery-code")).code);
+      } catch (error) {
+        setOlder((now) => (now === "dead" ? now : "unsure"));
+        throw error;
+      }
+      setOlder("dead");
       setSaved(false);
     });
   useOnce(make);
@@ -54,8 +70,7 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
   if (leaving)
     return (
       <SignOutQuestion
-        // With no code on the way or here, nobody knows whether the server made one.
-        unsure={making.error !== null}
+        older={older}
         onStay={() => {
           setLeaving(false);
         }}
@@ -168,12 +183,12 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
 }
 
 /** Signing out with a code unconfirmed can lock the person out, so it is asked about first. */
-function SignOutQuestion({ unsure, onStay }: { unsure: boolean; onStay: () => void }) {
+function SignOutQuestion({ older, onStay }: { older: Older; onStay: () => void }) {
   const { busy, error, signOut } = useSignOut();
   return (
     <Layout sheet>
       <Title>Sign out now?</Title>
-      <p>Any older recovery code {unsure ? "may no longer work" : "no longer works"}.</p>
+      <p>{olderCode[older]}</p>
       <p>
         Without a saved recovery code or a passkey that works, you will need a new setup link to get
         back in.

@@ -1,8 +1,11 @@
 """How this package writes: locks, refusals, their log entries, conditional writes, and sweeps.
 
 Lock order: the user's row first (lock_user), then anything else that belongs to them. Every
-change to a user's passkeys, sessions, recovery code or setup links holds that lock, so such
-changes happen one at a time and cannot deadlock each other.
+change to a user's own passkeys, sessions, recovery code or setup links holds that lock, so such
+changes happen one at a time and cannot deadlock each other. One write is outside this order:
+when a browser goes from one user to another, replace_session deletes the first user's session
+while holding only the second user's lock. That can meet a change to the first user in a
+deadlock. MySQL then ends one of the two, which is answered with 503 busy and rolled back whole.
 """
 
 from datetime import datetime, timedelta
