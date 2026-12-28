@@ -10,3 +10,7 @@ In `web`, with Node 22.22 or later:
 - `npm run build` writes the site to `web/dist`.
 - `API_ORIGIN=http://127.0.0.1:<port> npm run dev` shows the app and passes `/api` to a running server, whose `PUBLIC_ORIGIN` must be the address that Vite prints.
 - `E2E_PYTHON=<python with the server's packages> npm run e2e` runs the browser tests on the built site. It needs Docker, for a throwaway MySQL. Run `npx playwright install chromium` first, or point `CHROMIUM_PATH` at a Chromium. With `SHOTS_DIR=<folder>` it also saves a picture of every screen.
+
+## The containers
+
+`.env.example` lists the settings that `compose.yaml` needs. `sh ops/test/stack.sh` builds the stack, starts it from empty folders in its own throwaway project, and checks it from outside. It needs Docker with Compose, curl, and openssl, and takes a few minutes.

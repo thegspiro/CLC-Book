@@ -93,6 +93,19 @@ jobs:
         env:
           E2E_PYTHON: ${{ github.workspace }}/server/.venv/bin/python
 
+  stack:
+    runs-on: ubuntu-latest  # has Docker with Compose, and shellcheck
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: shellcheck ops/test/*.sh
+      - name: docker compose config
+        run: |
+          sed 's/=$/=1/' .env.example > "$RUNNER_TEMP/env"
+          docker compose --env-file "$RUNNER_TEMP/env" config --quiet
+      - run: sh ops/test/stack.sh
+
   typeset-trial:
     runs-on: ubuntu-latest
     steps:

@@ -1,0 +1,363 @@
+#!/bin/sh
+# Starts the whole stack from nothing and checks it from outside.
+#
+# Uses its own Compose project and temporary folders, and removes only those, so it can run on a
+# machine that has a real install. Needs Docker with Compose, curl and openssl.
+# To add a Compose file of your own (for a build proxy, say), set COMPOSE_FILE to
+# "<repository>/compose.yaml:<your file>".
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+project="clc-stack-$$"
+tmp=$(mktemp -d)
+
+# Settings come from the test's own file only, never from this shell or a .env file.
+required="PUBLIC_ORIGIN WEB_PORT DB_NAME DB_USER DB_PASSWORD DB_ROOT_PASSWORD DB_PATH DATA_PATH
+BACKUP_PATH APP_UID APP_GID TZ BACKUP_HOUR"
+for name in $required; do
+    unset "$name"
+done
+unset COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+COMPOSE_FILE="${COMPOSE_FILE:-$root/compose.yaml}:$tmp/test.yaml"
+export COMPOSE_FILE
+
+dc() {
+    docker compose --progress quiet --env-file "$tmp/env" -p "$project" "$@"
+}
+
+# Runs a command as root on the temporary folders, which the containers give other owners.
+as_root() {
+    docker run --rm -v "$tmp:/t" --entrypoint sh mysql:9.7 -c "$1"
+}
+
+cleanup() {
+    status=$?
+    trap - EXIT INT TERM
+    if [ "$status" -ne 0 ] && [ -f "$tmp/env" ]; then
+        echo "--- the stack's last log lines ---" >&2
+        dc logs --no-color --tail 30 >&2 || true
+    fi
+    if [ -f "$tmp/env" ]; then
+        dc down --volumes --remove-orphans --timeout 60 >/dev/null 2>&1 || true
+    fi
+    docker image rm "$project-server" "$project-web" >/dev/null 2>&1 || true
+    as_root 'rm -rf /t/db /t/data /t/backup /t/nowhere' >/dev/null 2>&1 || true
+    rm -rf "$tmp"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+passed=0
+ok() {
+    passed=$((passed + 1))
+    echo "ok $passed - $1"
+}
+fail() {
+    echo "not ok $((passed + 1)) - $1" >&2
+    exit 1
+}
+
+# request NAME CURL-ARGUMENTS...: the status is printed, the answer is kept in $tmp/NAME.*
+request() {
+    answer=$1
+    shift
+    curl -sS --noproxy localhost,127.0.0.1 --max-time 20 \
+        -D "$tmp/$answer.head" -o "$tmp/$answer.body" -w '%{http_code}' "$@"
+}
+
+header() {
+    grep -i "^$2:" "$tmp/$1.head" | sed 's/^[^:]*: *//' | tr -d '\r'
+}
+
+# Every response carries each of these, once.
+check_headers() {
+    for name in content-security-policy x-content-type-options referrer-policy x-robots-tag \
+        permissions-policy cache-control; do
+        count=$(grep -ci "^$name:" "$tmp/$1.head" || true)
+        [ "$count" = 1 ] || fail "$1: $count $name headers"
+    done
+    [ "$(header "$1" x-content-type-options)" = nosniff ] || fail "$1: nosniff"
+    [ "$(header "$1" x-robots-tag)" = "noindex, nofollow" ] || fail "$1: X-Robots-Tag"
+    case $(header "$1" content-security-policy) in
+    "default-src 'none'; "*"frame-ancestors 'none'"*) ;;
+    *) fail "$1: Content-Security-Policy" ;;
+    esac
+    case $(header "$1" permissions-policy) in
+    *"publickey-credentials-get=(self)"*) ;;
+    *) fail "$1: Permissions-Policy" ;;
+    esac
+    if grep -qi '^server:.*[0-9]' "$tmp/$1.head"; then fail "$1: the server's version shows"; fi
+}
+
+health_is_ok() {
+    [ "$(request health "$origin/api/health" 2>/dev/null)" = 200 ] &&
+        [ "$(cat "$tmp/health.body")" = '{"status":"ok"}' ]
+}
+
+# wait_for SECONDS COMMAND...
+wait_for() {
+    end=$(($(date +%s) + $1))
+    shift
+    until "$@"; do
+        [ "$(date +%s)" -lt "$end" ] || return 1
+        sleep 2
+    done
+}
+
+sql() {
+    # shellcheck disable=SC2016  # the variables are the container's
+    dc exec -T db sh -c \
+        'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -e "$1" "$MYSQL_DATABASE"' sql "$1"
+}
+
+free_port() {
+    tried=0
+    while [ "$tried" -lt 50 ]; do
+        candidate=$(awk -v seed="$$$tried" 'BEGIN { srand(seed); print 20000 + int(rand() * 20000) }')
+        code=0
+        curl -s -o /dev/null --noproxy 127.0.0.1 --max-time 2 "http://127.0.0.1:$candidate/" ||
+            code=$?
+        if [ "$code" = 7 ]; then # nothing listens there
+            echo "$candidate"
+            return
+        fi
+        tried=$((tried + 1))
+    done
+    fail "no free port found"
+}
+
+app_uid=$(id -u)
+app_gid=$(id -g)
+if [ "$app_uid" = 0 ]; then
+    app_uid=10001
+    app_gid=10001
+fi
+mkdir "$tmp/db" "$tmp/data" "$tmp/backup" "$tmp/hold"
+chmod 755 "$tmp/hold"
+if [ "$(id -u)" = 0 ]; then
+    chown "$app_uid:$app_gid" "$tmp/data" "$tmp/backup"
+fi
+port=$(free_port)
+origin="http://localhost:$port"
+db_password="stack-app-$$-password"
+root_password="stack-root-$$-password"
+cat >"$tmp/env" <<END
+PUBLIC_ORIGIN=$origin
+WEB_PORT=$port
+DB_NAME=clc_book
+DB_USER=clcbook
+DB_PASSWORD=$db_password
+DB_ROOT_PASSWORD=$root_password
+DB_PATH=$tmp/db
+DATA_PATH=$tmp/data
+BACKUP_PATH=$tmp/backup
+APP_UID=$app_uid
+APP_GID=$app_gid
+TZ=Europe/London
+BACKUP_HOUR=3
+END
+# Lets the test hold MySQL back: while the flag file is there, the server starts a minute late.
+cat >"$tmp/test.yaml" <<END
+services:
+  db:
+    entrypoint:
+      - sh
+      - -c
+      - 'if [ -f /hold/flag ]; then sleep 60; fi; exec docker-entrypoint.sh "\$\$@"'
+      - db
+    volumes:
+      - $tmp/hold:/hold:ro
+END
+
+# 1
+for name in $required; do
+    grep -v "^$name=" "$tmp/env" >"$tmp/env.missing"
+    if docker compose --env-file "$tmp/env.missing" -p "$project" config >"$tmp/config.out" 2>&1; then
+        fail "config passes without $name"
+    fi
+    grep -q "variable $name " "$tmp/config.out" || fail "the message does not name $name"
+done
+dc config --quiet || fail "config with every setting"
+ok "each required setting that is missing is named"
+
+# 2, as a first install does it: nothing built yet
+dc up -d --wait --wait-timeout 600 || fail "up from empty folders"
+dc logs --no-color migrate | grep -q "Ran migration 0001" || fail "migrate does not say what ran"
+ok "up from empty folders"
+
+# 3
+[ "$(request page "$origin/")" = 200 ] || fail "/ is not 200"
+grep -q '<div id="root">' "$tmp/page.body" || fail "/ is not the app"
+health_is_ok || fail "/api/health"
+ok "the app and its health answer through WEB_PORT"
+
+# 4
+published=$(dc port db 3306 2>/dev/null || true)
+case $published in
+'' | *:0) ;;
+*) fail "the database is published at $published" ;;
+esac
+ok "the database has no published port"
+
+# 5
+for service in api web; do
+    # shellcheck disable=SC2016
+    users=$(dc exec -T "$service" sh -c \
+        'for p in /proc/[0-9]*; do awk "/^Uid:/ { print \$2 }" "$p/status" 2>/dev/null; done; true')
+    [ -n "$users" ] || fail "no processes seen in $service"
+    if echo "$users" | grep -qx 0; then fail "a $service process runs as root"; fi
+done
+[ "$(dc exec -T api id -u)" = "$app_uid" ] || fail "api does not run as APP_UID"
+ok "api and web do not run as root"
+
+# 6
+check_headers page
+policy=$(header page content-security-policy)
+hash=$(awk 'BEGIN { RS = "\001" } {
+    s = substr($0, index($0, "<script>") + 8); printf "%s", substr(s, 1, index(s, "</script>") - 1)
+}' "$tmp/page.body" | openssl dgst -sha256 -binary | openssl base64)
+case $policy in
+*"script-src 'self' 'sha256-$hash'"*) ;;
+*) fail "the policy does not carry the hash of the scheme script" ;;
+esac
+rest=$(echo "$policy" | sed "s|'sha256-$hash'||; s/'self'//g; s/'none'//g")
+case $rest in
+*"'"* | *:* | *\**) fail "the policy allows more than the site itself: $policy" ;;
+esac
+ok "only the site itself and the scheme script are allowed"
+
+# 7
+touch "$tmp/hold/flag"
+started=$(date +%s)
+dc restart db api web >/dev/null 2>&1 || fail "restart"
+sleep 20
+[ "$(request down "$origin/api/health")" = 503 ] || fail "no 503 while the database is away"
+[ "$(cat "$tmp/down.body")" = '{"error":"unavailable"}' ] || fail "what 503 says"
+check_headers down
+wait_for 240 health_is_ok || fail "health does not come back by itself"
+[ $(($(date +%s) - started)) -ge 60 ] || fail "MySQL was not held back"
+dc logs --no-color api | grep -q "Waiting for the database" || fail "api did not say it waited"
+rm "$tmp/hold/flag"
+ok "everything recovers by itself after MySQL starts 60 seconds late"
+
+# 8
+dc run --rm -T api clcbook setup-link --name "Stack Test" >"$tmp/link" 2>"$tmp/link.err" ||
+    fail "setup-link with run"
+grep -q "^$origin/setup#" "$tmp/link" || fail "no setup link was printed"
+dc up -d --wait --wait-timeout 300 || fail "second up"
+dc exec -T api clcbook setup-link --name "Someone Else" >"$tmp/link" 2>"$tmp/link.err" ||
+    fail "setup-link with exec"
+grep -q "An admin already exists" "$tmp/link.err" || fail "the account is gone"
+[ "$(sql 'SELECT display_name FROM users')" = "Stack Test" ] || fail "the account changed"
+dc logs --no-color migrate | grep -q "The database is up to date" ||
+    fail "migrate does not say that it is up to date"
+ok "a second up keeps the account; setup-link works with run and exec"
+
+# 9
+asset=$(sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p' "$tmp/page.body")
+[ -n "$asset" ] || fail "no script in the page"
+[ "$(request asset "$origin$asset")" = 200 ] || fail "the script"
+check_headers asset
+[ "$(header asset cache-control)" = "public, max-age=31536000, immutable" ] || fail "asset caching"
+[ "$(header page cache-control)" = no-cache ] || fail "page caching"
+[ "$(request missing "$origin/assets/nothing.js")" = 404 ] || fail "a missing asset is not 404"
+check_headers missing
+[ "$(header missing cache-control)" = no-cache ] || fail "a missing asset is kept"
+[ "$(request folder "$origin/assets/")" = 404 ] || fail "the assets folder"
+[ "$(request deep "$origin/settings/passkeys")" = 200 ] || fail "an unknown path"
+grep -q '<div id="root">' "$tmp/deep.body" || fail "an unknown path is not the app"
+check_headers deep
+[ "$(request health "$origin/api/health")" = 200 ] || fail "health"
+check_headers health
+[ "$(header health cache-control)" = no-store ] || fail "api answers are kept"
+[ "$(request unknown "$origin/api/nothing")" = 404 ] || fail "an unknown api path"
+[ "$(cat "$tmp/unknown.body")" = '{"error":"not_found"}' ] || fail "an unknown api path's answer"
+check_headers unknown
+ok "headers are on the page, an asset, a 404 and the api, each once; caching is right"
+
+# 10
+visit() {
+    request limit -X POST -H "Origin: $origin" -H "CF-Connecting-IP: $1" \
+        -H 'Content-Type: application/json' -d '{}' "$origin$2"
+}
+accepted=0
+count=0
+while [ "$count" -lt 30 ]; do
+    status=$(visit 203.0.113.7 /api/auth/options)
+    [ "$status" = 429 ] && break
+    [ "$status" = 200 ] || fail "sign-in options answered $status"
+    accepted=$((accepted + 1))
+    count=$((count + 1))
+done
+[ "$status" = 429 ] || fail "no rate limit"
+[ "$accepted" -ge 21 ] || fail "limited after only $accepted tries"
+[ "$(cat "$tmp/limit.body")" = '{"error":"slow_down"}' ] || fail "what 429 says"
+check_headers limit
+[ "$(visit 203.0.113.7 /api/setup/options)" = 429 ] || fail "setup is not limited"
+[ "$(visit 203.0.113.8 /api/auth/options)" = 200 ] || fail "another visitor is limited too"
+[ "$(request other -H 'CF-Connecting-IP: 203.0.113.7' "$origin/api/health")" = 200 ] ||
+    fail "the limit reaches beyond sign-in and setup"
+ok "sign-in and setup are limited to each visitor, answering 429 slow_down"
+
+# 11
+dd if=/dev/zero of="$tmp/big" bs=1024 count=1100 2>/dev/null
+[ "$(request big -X POST -H "Origin: $origin" --data-binary "@$tmp/big" \
+    "$origin/api/auth/options")" = 413 ] || fail "a large body is accepted"
+[ "$(cat "$tmp/big.body")" = '{"error":"too_large"}' ] || fail "what 413 says"
+check_headers big
+ok "a body over 1 MB is refused with too_large"
+
+# 12
+db_address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+    "$(dc ps -q db)")
+dc exec -T web nc -z -w 3 api 8000 || fail "the probe cannot even reach api"
+dc exec -T api python -c 'import socket; socket.create_connection(("db", 3306), 3)' ||
+    fail "api cannot reach db"
+if dc exec -T web nc -z -w 3 db 3306 2>/dev/null; then fail "web reaches db by name"; fi
+if dc exec -T web nc -z -w 3 "$db_address" 3306 2>/dev/null; then
+    fail "web reaches db by address"
+fi
+ok "web cannot reach the database"
+
+# 13
+sql "UPDATE alembic_version SET version_num = '9999'" || fail "change the version"
+dc restart api >/dev/null 2>&1 || fail "restart api"
+said() {
+    dc logs --no-color api | grep -q "another version of the server"
+}
+wait_for 60 said || fail "api does not say why it stops"
+[ "$(request wrong "$origin/api/health")" = 503 ] || fail "api serves a wrong database"
+if dc run --rm -T migrate >"$tmp/migrate.out" 2>&1; then fail "migrate accepts it"; fi
+grep -q "another version of the server" "$tmp/migrate.out" || fail "what migrate says"
+if grep -q Traceback "$tmp/migrate.out"; then fail "migrate shows a traceback"; fi
+sql "UPDATE alembic_version SET version_num = '0001'" || fail "put the version back"
+dc up -d --wait --wait-timeout 300 || fail "recovery"
+ok "a database at the wrong migration stops the server with a plain message"
+
+# 14
+sed "s|^DATA_PATH=.*|DATA_PATH=$tmp/nowhere|" "$tmp/env" >"$tmp/env.folder"
+if docker compose --env-file "$tmp/env.folder" -p "$project" run --rm -T migrate \
+    >"$tmp/folder.out" 2>&1; then
+    fail "a folder that cannot be written is accepted"
+fi
+grep -q "chown -R $app_uid:$app_gid $tmp/nowhere" "$tmp/folder.out" || fail "no fix is given"
+grep -q "DATA_PATH" "$tmp/folder.out" || fail "the setting is not named"
+if grep -q Traceback "$tmp/folder.out"; then fail "a traceback is shown"; fi
+ok "a folder with the wrong owner is named, with the fix"
+
+# 15
+dc logs --no-color >"$tmp/logs"
+if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi
+for service in db api web; do
+    id=$(dc ps -q "$service")
+    if docker inspect -f '{{.State.Health}}' "$id" | grep -q -e "$db_password" -e "$root_password"
+    then fail "a password is in $service's health output"; fi
+    [ "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$id")" = unless-stopped ] ||
+        fail "$service does not restart"
+    [ "$(docker inspect -f '{{index .HostConfig.LogConfig.Config "max-size"}}' "$id")" = 10m ] ||
+        fail "$service keeps unlimited logs"
+done
+ok "no password in logs or health output; restarts and log limits are set"
+
+echo "All $passed checks passed."

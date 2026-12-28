@@ -25,6 +25,8 @@ export const messages = {
     "This passkey no longer works here. Try another passkey, or use your recovery code.",
   bad_recovery_code: "That code is not right, or it has been used. Check each group and try again.",
   last_passkey: "This is your only passkey, so it cannot be removed. Add another one first.",
+  // Made by the web server in front of it.
+  slow_down: "There were too many tries. Wait a minute, then try again.",
   // Made in the browser, or by something between it and the server.
   too_many_requests: "There were too many tries. Wait a minute, then try again.",
   offline: "The server cannot be reached. Check your internet connection and try again.",

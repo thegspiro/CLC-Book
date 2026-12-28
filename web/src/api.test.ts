@@ -45,6 +45,11 @@ test.each([
   expect(await failure(api.get("/me"))).toEqual({ status, code });
 });
 
+test("the web server's rate limit keeps its own code", async () => {
+  answer('{"error":"slow_down"}', { status: 429 });
+  expect(await failure(api.post("/auth/options"))).toEqual({ status: 429, code: "slow_down" });
+});
+
 test("no connection is offline", async () => {
   vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
   expect(await failure(api.get("/me"))).toEqual({ status: 0, code: "offline" });

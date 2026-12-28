@@ -6,24 +6,36 @@ import sys
 from collections.abc import Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
+from urllib.request import ProxyHandler, build_opener
 
+import uvicorn
 from pydantic import ValidationError
 from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import OperationalError, ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from clcbook.app import create_app
 from clcbook.auth.passkeys import clean_label
 from clcbook.auth.tokens import create_setup_link
 from clcbook.auth.transactions import log
 from clcbook.config import Settings
 from clcbook.db import make_engine
 from clcbook.models import Role, User
+from clcbook.startup import (
+    StartupError,
+    folder_problem,
+    schema_problem,
+    upgrade,
+    wait_for_database,
+)
 
 # Held while looking for the admin and creating one, so that two runs cannot both create.
 LOCK_NAME = "clcbook_setup_link"
 LOCK_WAIT_SECONDS = 30
 MAX_NAME = 120  # the column's
 _NO_SUCH_TABLE = 1146
+# How long requests under way may take to finish when the server is told to stop.
+STOP_SECONDS = 20
 
 
 class CommandError(Exception):
@@ -82,13 +94,90 @@ def _locked(engine: Engine, name: str, settings: Settings) -> None:
                 lock.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": LOCK_NAME})
 
 
-def _run(name: str) -> None:
+def _settings() -> Settings:
     try:
-        settings = Settings()
+        return Settings()
     except ValidationError as error:
         # Names only: a value may be a password.
         names = sorted({str(part).upper() for e in error.errors() for part in e["loc"]})
         raise CommandError(f"Settings are missing or wrong: {', '.join(names)}") from None
+
+
+def _check_folders(settings: Settings, *, write_backups: bool) -> None:
+    uid, gid = os.getuid(), os.getgid()
+    if uid == 0:
+        raise CommandError("The server does not run as root. Set APP_UID and APP_GID.")
+    folders = (
+        (settings.data_dir, "DATA_PATH", True),
+        (settings.backup_dir, "BACKUP_PATH", write_backups),
+    )
+    for path, setting, write in folders:
+        # Compose passes the folder's name on the host, which is the one to repair.
+        host_path = os.environ.get(setting) or str(path)
+        problem = folder_problem(path, host_path, setting, uid, gid, write=write)
+        if problem is not None:
+            raise CommandError(problem)
+
+
+def _migrate(check_folders: bool) -> None:
+    settings = _settings()
+    # Checked here because this runs first, and may write where the server itself only reads.
+    if check_folders:
+        _check_folders(settings, write_backups=True)
+    engine = make_engine(settings)
+    try:
+        wait_for_database(engine)
+        upgrade(engine)
+    finally:
+        engine.dispose()
+
+
+def _serve(host: str, port: int, check_folders: bool) -> None:
+    settings = _settings()
+    if check_folders:
+        _check_folders(settings, write_backups=False)
+    engine = make_engine(settings)
+    try:
+        wait_for_database(engine)
+        problem = schema_problem(engine)
+    finally:
+        engine.dispose()
+    if problem is not None:
+        raise CommandError(problem)
+    uvicorn.run(
+        create_app(settings),
+        host=host,
+        port=port,
+        # One process. nginx is the only caller, and nothing it forwards is trusted.
+        proxy_headers=False,
+        server_header=False,
+        access_log=False,  # nginx logs requests
+        timeout_graceful_shutdown=STOP_SECONDS,
+    )
+
+
+def _health(port: int) -> None:
+    """For Compose: the server answers, and its database is there and as expected."""
+    settings = _settings()
+    direct = build_opener(ProxyHandler({}))  # a proxy from the environment has no business here
+    try:
+        with direct.open(f"http://127.0.0.1:{port}/api/health", timeout=5):
+            pass
+    except OSError:
+        raise CommandError("The server does not answer.") from None
+    engine = make_engine(settings)
+    try:
+        problem = schema_problem(engine)
+    except SQLAlchemyError:
+        raise CommandError("The database does not answer.") from None
+    finally:
+        engine.dispose()
+    if problem is not None:
+        raise CommandError(problem)
+
+
+def _run(name: str) -> None:
+    settings = _settings()
     engine = make_engine(settings)
     try:
         _locked(engine, name, settings)
@@ -113,10 +202,29 @@ def main(argv: Sequence[str] | None = None) -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("setup-link", help="print a link for adding a passkey")
     setup.add_argument("--name", required=True, help="the admin's name, used on first run only")
+    migrate = commands.add_parser("migrate", help="bring the database up to date")
+    serve = commands.add_parser("serve", help="run the web server")
+    for command in (migrate, serve):
+        command.add_argument(
+            "--check-folders",
+            action="store_true",
+            help="first check that the data and backup folders can be used",
+        )
+    serve.add_argument("--host", required=True)
+    serve.add_argument("--port", required=True, type=int)
+    health = commands.add_parser("health", help="check a running server and its database")
+    health.add_argument("--port", required=True, type=int)
     arguments = parser.parse_args(argv)
     try:
-        _run(arguments.name)
-    except CommandError as error:
+        if arguments.command == "setup-link":
+            _run(arguments.name)
+        elif arguments.command == "migrate":
+            _migrate(arguments.check_folders)
+        elif arguments.command == "serve":
+            _serve(arguments.host, arguments.port, arguments.check_folders)
+        else:
+            _health(arguments.port)
+    except (CommandError, StartupError) as error:
         print(error, file=sys.stderr)
         sys.exit(1)
 

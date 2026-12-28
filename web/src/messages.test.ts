@@ -24,6 +24,7 @@ const codes = [
   "bad_recovery_code",
   "last_passkey",
   "too_many_requests",
+  "slow_down",
   "offline",
   "passkey_unsupported",
   "passkey_wrong_address",

@@ -1,5 +1,7 @@
 """Runs migrations against the database named by the server's own settings."""
 
+from typing import Any
+
 from alembic import context
 from sqlalchemy import text
 
@@ -10,6 +12,15 @@ from clcbook.models import Base
 # Held for the whole run, so that a second run waits and then finds nothing left to do.
 LOCK_NAME = "clcbook_migrate"
 LOCK_WAIT_SECONDS = 300
+
+
+def report(*, step: Any, **_: Any) -> None:
+    """Alembic itself says nothing, so say which migration ran."""
+    applied = context.config.attributes.get("applied")
+    if applied is not None:  # only `clcbook migrate` asks
+        applied.append(step.up_revision_id)
+        summary = (step.up_revision.doc or "").partition(":")[0]
+        print(f"Ran migration {step.up_revision_id}: {summary}", flush=True)
 
 
 def run() -> None:
@@ -23,7 +34,11 @@ def run() -> None:
             if locked != 1:
                 raise RuntimeError("another migration is still running")
             connection.commit()  # the lock belongs to the connection, not the transaction
-            context.configure(connection=connection, target_metadata=Base.metadata)
+            context.configure(
+                connection=connection,
+                target_metadata=Base.metadata,
+                on_version_apply=report,
+            )
             with context.begin_transaction():
                 context.run_migrations()
     finally:
