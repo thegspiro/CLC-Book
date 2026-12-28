@@ -1,0 +1,107 @@
+"""How much of one text is missing from another."""
+
+import random
+import time
+
+import pytest
+
+from clcbook.writing.compare import missing
+from tests.unit.test_document import A, B, doc, h, marked, p, private, stop, text
+
+CHINESE = "".join(chr(0x4E00 + (number * 37) % 5000) for number in range(3000))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (doc(p("one two")), doc(p("one two")), 0),
+        (doc(p("one tw")), doc(p("one two three")), 0),  # typing on
+        (doc(p("one three")), doc(p("one two three")), 0),  # typing in the middle
+        (doc(p("a"), p("b b"), p("c")), doc(p("b b"), p("c"), p("a")), 0),  # a move
+        (doc(p("one two")), doc(p("one"), p("two")), 0),
+        (doc(p("one two")), doc(p(text("one", {"type": "bold"}), " two")), 0),
+        (doc(p("one two three")), doc(p("one three")), 5),
+        (doc(p("word " * 99)), doc(p()), 495),
+        (doc(p("word " * 99)), doc(p("else " * 99)), 495),
+        (doc(h(1, A, "Title"), p("x")), doc(p("x")), 6),
+        (doc(h(1, A, "T", note="plan")), doc(h(1, A, "T")), 5),
+        (doc(p("x", stop(B, "come back"))), doc(p("x")), 10),
+        (doc(p(CHINESE)), doc(p(CHINESE + "\u4e00")), 0),
+    ],
+)
+def test_missing(old: dict[str, object], new: dict[str, object], expected: int) -> None:
+    assert missing(old, new) == expected
+
+
+def test_a_text_without_spaces() -> None:
+    full = doc(p(CHINESE))
+    assert missing(full, doc(p())) >= 3000
+    edited = CHINESE[:500] + "\u4e00" + CHINESE[500:2000] + CHINESE[2001:]
+    assert missing(full, doc(p(edited))) < 5
+
+
+def a_text(seed: int, characters: int, *, chinese: bool = False, vocabulary: int = 230) -> str:
+    """Made-up writing on one subject: a few words are used often, and most of them rarely."""
+    rng, fixed = random.Random(seed), random.Random(1)
+    letters = "etaoinshrdlucm"
+    pool = [
+        chr(0x4E00 + fixed.randrange(5000))
+        if chinese
+        else "".join(fixed.choices(letters, k=min(2 + rank // 12, fixed.randint(3, 8))))
+        for rank in range(vocabulary)
+    ]
+    weights = [1 / (rank + 3) for rank in range(vocabulary)]
+    found = ""
+    while len(found) < characters:
+        words = rng.choices(pool, weights, k=rng.randint(6, 18))
+        found += ("" if chinese else " ").join(words) + ("\u3002" if chinese else ". ")
+    return found
+
+
+@pytest.mark.parametrize("chinese", [False, True])
+def test_new_writing_on_the_same_subject_is_missing(chinese: bool) -> None:
+    """The words of an earlier text must not stand in for those of another one."""
+    earlier = doc(p(a_text(2, 28_000, chinese=chinese, vocabulary=2_000)))
+    for size in (500, 2_500, 6_000):
+        new = doc(p(a_text(3, size, chinese=chinese, vocabulary=2_000)))
+        assert missing(new, earlier) > size * 0.6
+    small = doc(p(a_text(4, 15_000, chinese=chinese)))
+    assert missing(small, doc(p(a_text(5, 28_000, chinese=chinese)))) > 3_000
+
+
+def test_one_word() -> None:
+    assert missing(doc(p("word")), doc(p("other"))) == 5
+    assert missing(doc(p("word")), doc(p("some other word here"))) == 0
+    assert missing(doc(p("\u4e00")), doc(p("x"))) == 1
+    assert missing(doc(p("\U0001f600")), doc(p())) == 2
+
+
+def test_a_few_corrections_are_few_characters() -> None:
+    for chinese in (False, True):
+        old = a_text(6, 3_000, chinese=chinese)
+        new = old[:500] + "x" + old[501:1500] + old[1502:2500] + "y" + old[2500:]
+        assert missing(doc(p(old)), doc(p(new))) < 50
+
+
+def test_a_note_on_words_that_are_divided_counts_once() -> None:
+    mark = private("comeBack", note="note")
+    whole = doc(p(marked(text("one two"), mark)))
+    divided = doc(p(text("one", mark), text(" ", mark, {"type": "bold"}), text("two", mark)))
+    assert missing(divided, whole) == 0
+
+
+@pytest.mark.parametrize(
+    "large",
+    [
+        doc(*[p("some words of a line")] * 100_000),
+        doc(p("word " * 1_400_000)),
+        doc(p("x" * 7_000_000)),
+        doc(p("".join(chr(0x4E00 + n * n % 19_997) for n in range(2_500_000)))),
+        doc(*[p(f"{number}") for number in range(150_000)]),
+    ],
+)
+def test_it_is_fast(large: dict[str, list[object]]) -> None:
+    start = time.monotonic()
+    missing(large, doc(p("other"), *large["content"][1:-1], p("another")))
+    missing(large, doc(p("x")))
+    assert time.monotonic() - start < 6

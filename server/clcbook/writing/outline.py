@@ -67,6 +67,7 @@ from clcbook.writing.document import (
     plain_text,
     put,
     take,
+    with_new_ids,
 )
 from clcbook.writing.pieces import (
     change_text,
@@ -486,8 +487,10 @@ class Outline:
         version = self.db.get(PieceVersion, version_id)
         if version is None or version.piece_id not in self.pieces:
             not_found()
-        whole = headings.Whole(version.title, PieceStatus.NOT_STARTED, "", version.text)
-        piece = self._make(PieceKind.PAGE, whole, version.text)
+        # New ids: it may come to stand beside what it is a copy of, and its marks count apart.
+        text = {"type": "doc", "content": with_new_ids(version.text["content"])}
+        whole = headings.Whole(version.title, PieceStatus.NOT_STARTED, "", text)
+        piece = self._make(PieceKind.PAGE, whole, text)
         self._place(piece, Place.LOOSE, None, None)
         self._finish("add")
         return piece.id
@@ -924,10 +927,16 @@ class Outline:
         return self.db.scalar(found) is not None
 
     def _unadd_piece(self, piece: Piece, touched: bool) -> None:
+        """Deletes it only if there is nothing in it. One made from a version began with words,
+        and by now they may be nowhere else."""
+        has_text = piece.text not in (None, EMPTY)
         holds = self._members(Place.BODY, piece.id) or any(
             (other.came_from or {}).get("joined") == piece.id for other in self.pieces.values()
         )
-        if touched or holds or self._was_written_in(piece):
+        # Whoever has it open, or had and may come back, can have words that are not here yet.
+        # Of a piece in the trash those can still be kept.
+        is_open = piece.editor_hash is not None or piece.editor_id is not None
+        if touched or has_text or holds or is_open or self._was_written_in(piece):
             self._trash_piece(piece)
         else:
             self._drop(piece)
