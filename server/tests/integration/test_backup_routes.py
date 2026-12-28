@@ -7,14 +7,13 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
 from clcbook.auth.guard import COOKIE
 from clcbook.auth.sessions import add_session
 from clcbook.config import Settings
-from clcbook.models import Passkey, Role, User
+from clcbook.models import AuditEntry, Role
 from tests.factories import ORIGIN
 from tests.integration.conftest import make_user
 
@@ -75,18 +74,10 @@ def test_no_backup_yet_is_a_warning_a_day_after_the_first_passkey(
     # An account that is older than any passkey starts no clock: there was nothing to back up.
     client = sign_in_as(Role.ADMIN, now - timedelta(days=3))
 
-    def add_passkey(age: timedelta, credential_id: bytes) -> None:
-        db.add(
-            Passkey(
-                user_id=db.scalars(select(User.id)).first(),
-                credential_id=credential_id,
-                public_key=b"key",
-                sign_count=0,
-                label="Phone",
-                transports=[],
-                created_at=now - age,
-            )
-        )
+    def add_passkey(age: timedelta) -> None:
+        # As registration notes it. The passkey itself may be gone since.
+        entry = AuditEntry(at=now - age, action="passkey_added", user_id=None, ip=None, detail=None)
+        db.add(entry)
         db.commit()
 
     def asked() -> tuple[str, bool]:
@@ -94,7 +85,7 @@ def test_no_backup_yet_is_a_warning_a_day_after_the_first_passkey(
         return answer["state"], answer["needs_attention"]
 
     assert asked() == ("never", False)
-    add_passkey(timedelta(hours=23), b"new")
+    add_passkey(timedelta(hours=23))
     assert asked() == ("never", False)
-    add_passkey(timedelta(hours=25), b"old")  # the first one counts
+    add_passkey(timedelta(hours=25))  # the first one counts, though it was removed
     assert asked() == ("never", True)
