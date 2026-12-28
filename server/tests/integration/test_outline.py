@@ -1371,10 +1371,9 @@ def check_all(db: Session) -> None:
         assert (piece.text is None) == (piece.kind is PieceKind.PART)
         if hidden(piece):
             origin = piece.came_from or {}
-            assert origin["joined"] in pieces
-            while hidden(piece):
-                piece = pieces[(piece.came_from or {})["joined"]]
-            assert origin["heading"] in (None, *heading_ids(piece.text or EMPTY))
+            holder = pieces[origin["joined"]]
+            assert not hidden(holder) and holder.text is not None
+            assert origin["heading"] in (None, *heading_ids(holder.text))
             continue
         if piece.part_id is not None:
             part = pieces[piece.part_id]

@@ -17,7 +17,7 @@ among the earlier versions, whoever has the piece open.
 Each function that writes holds the row of its piece from before it decides until the end of the
 transaction: see pieces.py.
 
-A piece that went into another (see outline.py) can be neither opened nor saved. Only unsent
+A piece that went into another (see hidden.py) can be neither opened nor saved. Only unsent
 words are still taken for it, and are listed with the piece that it is in.
 """
 
@@ -37,15 +37,8 @@ from clcbook.models import Piece, PieceKind, PieceStatus, PieceVersion, Place, U
 from clcbook.writing.compare import missing
 from clcbook.writing.document import DocumentError
 from clcbook.writing.headings import levels
-from clcbook.writing.outline import (
-    chapters,
-    holder_of,
-    is_expired,
-    is_hidden,
-    lost_headings,
-    not_found,
-    not_possible,
-)
+from clcbook.writing.hidden import holder_of, is_hidden, settled
+from clcbook.writing.outline import chapters, is_expired, not_found, not_possible
 from clcbook.writing.pieces import (
     Checked,
     change_text,
@@ -212,7 +205,9 @@ def _losing(db: Session, piece: Piece, new: dict[str, Any]) -> dict[int, dict[st
     # Most texts lose no heading, and then the pieces need not be asked for.
     if {found for found, _ in levels(piece.text)} <= {found for found, _ in levels(new)}:
         return {}
-    return lost_headings(_Hidden(db).origins, piece.id, piece.text, new)
+    hidden = _Hidden(db)
+    within = {hidden_id: hidden.origins[hidden_id] for hidden_id in hidden.within(piece.id)}
+    return settled(within, {piece.id: piece.text}, {piece.id: new})
 
 
 def _write(

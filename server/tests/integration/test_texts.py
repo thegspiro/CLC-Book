@@ -1102,6 +1102,22 @@ def test_undo_of_a_move_after_a_save_took_the_heading(admin: Author, one: int) -
     assert kept not in admin.versions(three)
 
 
+def test_undo_of_a_move_after_the_heading_went_and_came_back(admin: Author, one: int) -> None:
+    """A save took it, so the versions stayed where they were, and another brought it again."""
+    two, section, kept = combined(admin, one, p("x"))
+    three = admin.chapter("Three", p("z"))
+    admin.move(one, section, piece_id=three)
+    now = (stored(admin.db, three).text or {})["content"]
+    token = admin.open(three)
+    revision = admin.save(three, token, 2, p("z"))["revision"]
+    assert anchor(admin, two) is None
+    admin.save(three, token, revision, *now, p("more"))
+    admin.undo()
+    assert anchor(admin, two) == section
+    assert kept in admin.versions(one)
+    assert kept not in admin.versions(three)
+
+
 def test_a_save_that_takes_a_heading_racing_a_move(
     admin: Author, app: FastAPI, one: int, engine: Engine, root_engine: Engine
 ) -> None:
@@ -1155,6 +1171,50 @@ def test_undo_of_a_split_that_nobody_opened_leaves_nothing(admin: Author, one: i
     admin.ask("POST", "/reshape", {"item": item(one), "split_before": C})
     admin.undo()
     assert everything(admin.db).keys() == {one}
+
+
+def made_by(admin: Author, path: str, body: Json) -> int:
+    known = everything(admin.db).keys()
+    admin.ask("POST", path, body)
+    (made,) = everything(admin.db).keys() - known
+    return made
+
+
+def test_undo_of_a_split_of_a_split_keeps_the_unsent_words(admin: Author, one: int) -> None:
+    before = written(admin.db, one)
+    second = made_by(admin, "/reshape", {"item": item(one), "split_before": A})
+    third = made_by(admin, "/reshape", {"item": item(second), "split_before": C})
+    admin.open(third)
+    admin.undo()
+    kept = admin.unsent(third, p("an hour of words"))
+    assert kept in admin.versions(second)
+    admin.undo()
+    assert written(admin.db, one) == before
+    assert everything(admin.db).keys() == {one, third}
+    assert kept in admin.versions(one)
+    assert admin.call("GET", f"/versions/{kept['id']}")["piece_id"] == one
+    assert anchor(admin, third) == C
+    assert admin.unsent(third, p("and more"))["from_title"] == "Second"
+
+
+@pytest.mark.parametrize("same_id", [False, True])
+def test_undo_of_a_move_takes_back_what_was_hidden_since(
+    admin: Author, one: int, same_id: bool
+) -> None:
+    """Also when the heading had another id there, because its own was taken."""
+    two = admin.chapter("Two", p("x"), *([h(1, C, "Copy")] if same_id else []))
+    entry = next(e for e in admin.move(one, C, piece_id=two)["body"] if e["id"] == two)
+    section = entry["sections"][-1]["id"]
+    assert (section == C) != same_id
+    loose = made_by(admin, "/reshape", {"item": item(two, section), "into": "loose"})
+    admin.open(loose)
+    admin.undo()
+    kept = admin.unsent(loose, p("an hour of words"))
+    assert kept in admin.versions(two)
+    admin.undo()
+    assert kept in admin.versions(one)
+    assert kept not in admin.versions(two)
+    assert anchor(admin, loose) == C
 
 
 def test_a_version_as_a_loose_piece(admin: Author, helper: Author, one: int) -> None:

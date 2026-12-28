@@ -13,7 +13,8 @@ The way back, in outline_steps.undo:
             of the text this step made. No version if only a status or note in it changed:
             no words did, so none is kept, and by_ids is the way back
     made    {id: {title, status, note, text}}: pieces this step made, the text as a fingerprint
-    head    the id of the heading that became the title of the piece this step made
+    went    [[from, heading, to, heading]]: the headings that went from one piece to another, and
+            their ids there; null for the title of a piece, and all before its first heading
     where   {id: [place, part_id, joined]}: where it left every piece named above
     by_ids  another way to undo a move, a new name, status, or note, or an added section, for
             when the texts have been written in since
@@ -25,13 +26,9 @@ the revision, because undoing a later step brings back the same text under a hig
 a text has changed, by_ids is used, or the answer is changed_since. Nothing is overwritten that
 the step did not itself write.
 
-A piece that goes into another is not deleted, since its earlier versions hang on it and older
-steps name it. It is hidden: in the trash, with came_from {"joined": id, "heading": id}, no
-trashed_at, and no part in the outline. When the section it became moves on, `joined` follows.
-The heading is always one that is there: when it goes from the text, by whatever change, the
-nearest one before it that stays takes its place, or null, the text before the first heading.
-It may name a piece that is itself hidden; holder_of() finds the one that can be seen. Its
-versions are listed there. It goes for good only together with the piece it is joined to.
+A piece that goes into another is hidden: see hidden.py for what that is, and for the rule that
+_carry() and _settle() keep. Undoing a step carries back whatever hangs on what goes back, also
+what was hidden after the step, and so is not named in it.
 
 Deleting for good, or after 30 days, takes steps out of the history: those that name the piece,
 and every older one that touched a piece which a removed one had changed, since it was made for
@@ -70,6 +67,15 @@ from clcbook.writing.document import (
     put,
     take,
     with_new_ids,
+)
+from clcbook.writing.hidden import (
+    Spot,
+    carried,
+    holder_of,
+    hung_on,
+    is_hidden,
+    settled,
+    spots,
 )
 from clcbook.writing.pieces import (
     change_text,
@@ -113,44 +119,6 @@ def not_found() -> NoReturn:
 
 def _changed_since() -> NoReturn:
     raise ApiError(409, "changed_since")
-
-
-def is_hidden(piece: Piece) -> bool:
-    """Whether it went into another piece."""
-    return "joined" in (piece.came_from or {})
-
-
-def holder_of(origins: Mapping[int, dict[str, Any] | None], piece_id: int) -> int:
-    """The piece that has the words of this one now: itself, unless it is hidden. `origins` is
-    the came_from of every piece in the trash, or of more."""
-    while "joined" in (origin := origins.get(piece_id) or {}):
-        piece_id = origin["joined"]
-    return piece_id
-
-
-def lost_headings(
-    origins: Mapping[int, dict[str, Any] | None], piece_id: int, old: Doc, new: Doc
-) -> dict[int, dict[str, Any]]:
-    """The hidden pieces whose heading in this piece goes with a change of its text, and what
-    their came_from is to be then."""
-    stay = {heading_id for heading_id, _ in headings.levels(new)}
-    now: dict[str | None, str | None] = {}  # of each heading that goes: the one before it
-    before = None
-    for heading_id, _ in headings.levels(old):
-        if heading_id in stay:
-            before = heading_id
-        else:
-            now[heading_id] = before
-    if not now:
-        return {}
-    return {
-        key: {"joined": piece_id, "heading": now[origin["heading"]]}
-        for key, origin in origins.items()
-        if origin is not None
-        and "joined" in origin
-        and origin["heading"] in now
-        and holder_of(origins, key) == piece_id
-    }
 
 
 def is_expired(piece: Piece, now: datetime) -> bool:
@@ -293,13 +261,13 @@ class Outline:
         self.ip = ip
         self.put_back_in: Literal[Place.LOOSE] | None = None
         self.pieces = {piece.id: piece for piece in lock_outline(db)}
+        self._old_texts: dict[int, Doc] = {}
         self._empty_trash()
         self._before = {key: _columns(piece) for key, piece in self.pieces.items()}
         self._orders = self._current_orders()
         self._versions: dict[int, PieceVersion | None] = {}  # of the texts it has changed
-        self._old_texts: dict[int, Doc] = {}
         self._moved: set[int] = set()
-        self._head: str | None = None
+        self._went: dict[Spot, Spot] = {}
         self._by_ids: dict[str, Any] | None = None
 
     # --- finding, and refusing
@@ -414,40 +382,34 @@ class Outline:
         self.pieces[piece.id] = piece
         return piece
 
-    def _hide(self, piece: Piece, into: Piece, heading_id: str | None) -> None:
-        """For a piece whose words are now in another one, under this heading. Its versions stay
-        with it."""
+    def _hide(self, piece: Piece, spot: Spot) -> None:
+        """For a piece whose words are now in another one, there. Its versions stay with it."""
         piece.place, piece.part_id, piece.position = Place.TRASH, None, 0
         piece.trashed_at = None
-        piece.came_from = {"joined": into.id, "heading": heading_id}
+        piece.came_from = hung_on(spot)
         end_editing(piece)
 
-    def _follow(self, source: Piece, ids: Mapping[str, str | None], target: Piece) -> None:
-        """These headings went from one piece to another, with these ids there, or None for one
-        that became its title. The hidden pieces that they had been go along."""
-        origins = {key: piece.came_from for key, piece in self.pieces.items()}
-        for key, origin in origins.items():
-            if (
-                origin is not None
-                and "joined" in origin
-                and origin["heading"] in ids
-                and holder_of(origins, key) == source.id
-            ):
-                now = {"joined": target.id, "heading": ids[origin["heading"]]}
-                self.pieces[key].came_from = now
+    def _origins(self) -> dict[int, dict[str, Any] | None]:
+        return {key: piece.came_from for key, piece in self.pieces.items()}
 
-    def _keep_headings(self) -> None:
-        """Finds another heading for the hidden pieces whose own is gone from a text. Only at the
-        end, when each is where it belongs: some may have left with their heading."""
-        for piece_id, old in self._old_texts.items():
-            origins = {key: piece.came_from for key, piece in self.pieces.items()}
-            new = text_of(self.pieces[piece_id])
-            for key, came_from in lost_headings(origins, piece_id, old, new).items():
-                self.pieces[key].came_from = came_from
+    def _carry(self, went: Mapping[Spot, Spot]) -> None:
+        """These headings went from one piece to another, and what hangs on them goes along."""
+        for key, came_from in carried(self._origins(), went).items():
+            self.pieces[key].came_from = came_from
+
+    def _settle(self) -> None:
+        """The end of every change: each hidden piece is somewhere that is there."""
+        now = {
+            key: piece.text
+            for key, piece in self.pieces.items()
+            if piece.text is not None and not is_hidden(piece)
+        }
+        for key, came_from in settled(self._origins(), self._old_texts, now).items():
+            self.pieces[key].came_from = came_from
 
     def _remove(self, piece: Piece, action: str, by: int | None) -> None:
         """Deletes for good, with what went into it, and with the steps that would need it."""
-        origins = {key: other.came_from for key, other in self.pieces.items()}
+        origins = self._origins()
         gone = {key for key in origins if holder_of(origins, key) == piece.id}
         for key in sorted(gone):
             other = self.pieces[key]
@@ -456,6 +418,7 @@ class Outline:
         self._forget(gone)
         for key in gone:
             self._drop(self.pieces[key])
+        self._settle()
 
     def _forget(self, gone: set[int]) -> None:
         """Takes out the steps that name these pieces, and the older ones that hang on those."""
@@ -497,8 +460,10 @@ class Outline:
     def _stand_alone(self, source: Piece, blocks: list[Block], kind: PieceKind) -> Piece:
         whole = headings.from_heading(blocks)
         made = self._make(kind, whole, whole.text)
-        self._head, *others = _heading_ids(blocks)
-        self._follow(source, {self._head: None} | {other: other for other in others}, made)
+        head, *others = _heading_ids(blocks)
+        self._went = {(source.id, head): (made.id, None)}
+        self._went |= {(source.id, other): (made.id, other) for other in others}
+        self._carry(self._went)
         return made
 
     def _put_into(
@@ -513,8 +478,11 @@ class Outline:
         )
         text, ids = _insert(text_of(target), blocks, before)
         self.write(target, text)
-        self._follow(piece, ids, piece)  # in case one got a new id
-        self._hide(piece, target, next(iter(ids.values())))
+        head, *others = ids
+        self._went = {(piece.id, None): (target.id, ids[head])}
+        self._went |= {(piece.id, other): (target.id, ids[other]) for other in others}
+        self._carry(self._went)
+        self._hide(piece, (target.id, ids[head]))
 
     # --- the changes
 
@@ -644,7 +612,8 @@ class Outline:
         text, ids = _insert(onto, blocks, before)
         if source is not target:
             self.write(source, rest)
-            self._follow(source, ids, target)
+            self._went = {(source.id, old): (target.id, new) for old, new in ids.items()}
+            self._carry(self._went)
         self.write(target, text)
         self._by_ids = {
             "way": "move",
@@ -812,7 +781,7 @@ class Outline:
 
     def _finish(self, code: Code) -> None:
         """Numbers the lists again, and stores how to undo what was done, if anything was."""
-        self._keep_headings()
+        self._settle()
         self._number()
         self.db.flush()
         undo: Undo = {
@@ -821,7 +790,7 @@ class Outline:
             "order": [],
             "texts": {},
             "made": {},
-            "head": self._head,
+            "went": [[*old, *new] for old, new in self._went.items()],
             "by_ids": self._by_ids,
         }
         for key, piece in self.pieces.items():
@@ -871,7 +840,7 @@ class Outline:
             self._undo(step.label, step.undo)
         except DocumentError:
             _changed_since()
-        self._keep_headings()
+        self._settle()
         self._number()
         step.undone_at = self.now
         step.undo = {}
@@ -926,17 +895,29 @@ class Outline:
         ):
             if undo["by_ids"] is None:
                 _changed_since()
-            # Such a step changed no row but those of hidden pieces, which follow the words.
             self._undo_by_ids(undo["by_ids"])
+            self._hang_back(undo)
             return
         for key, entry in texts.items():
             version = self.db.get(PieceVersion, entry["version"])
             if version is None or version.piece_id != key:
                 _changed_since()
             self.write(self.pieces[key], version.text)
+        back: dict[Spot, Spot] = {(to, new): (source, old) for source, old, to, new in undo["went"]}
+        self._carry(back)
         for piece in made:
-            self._unmake(piece, self.pieces[next(iter(texts))], undo["head"])
+            self._unmake(piece, back[piece.id, None])
         self._restore_rows(undo)
+
+    def _hang_back(self, undo: Undo) -> None:
+        """After a step was undone by ids. It changed no row but those of hidden pieces, which are
+        to be in the piece they were in, and under the same heading if that is there again."""
+        for key, change in undo["pieces"].items():
+            piece, before = self.pieces[int(key)], change["before"]["came_from"]
+            holder = self.pieces[before["joined"]]
+            is_there = before["heading"] in {found for found, _ in headings.levels(text_of(holder))}
+            if is_there or (piece.came_from or {})["joined"] != holder.id:
+                piece.came_from = before
 
     def _restore_rows(self, undo: Undo) -> None:
         moved = {key for key in undo["moved"] if key in self.pieces}
@@ -991,19 +972,18 @@ class Outline:
         """Deletes it only if there is nothing in it. One made from a version began with words,
         and by now they may be nowhere else."""
         has_text = piece.text not in (None, EMPTY)
-        holds = self._members(Place.BODY, piece.id) or any(
-            (other.came_from or {}).get("joined") == piece.id for other in self.pieces.values()
-        )
+        hang_on_it = any(holder == piece.id for holder, _ in spots(self._origins()).values())
+        holds = self._members(Place.BODY, piece.id) or hang_on_it
         is_kept = self._was_opened(piece) or self._was_written_in(piece)
         if touched or has_text or holds or is_kept:
             self._trash_piece(piece)
         else:
             self._drop(piece)
 
-    def _unmake(self, piece: Piece, source: Piece, heading_id: str | None) -> None:
+    def _unmake(self, piece: Piece, spot: Spot) -> None:
         """For a piece cut out of another, whose words are back there."""
         if self._was_opened(piece) or self._was_written_in(piece):
-            self._hide(piece, source, heading_id)
+            self._hide(piece, spot)
         else:
             self._drop(piece)
 
@@ -1035,7 +1015,7 @@ class Outline:
         restored, ids = _insert(onto, blocks, how["before"])
         if source is not piece:
             self.write(piece, rest)
-            self._follow(piece, ids, source)
+            self._carry({(piece.id, old): (source.id, new) for old, new in ids.items()})
         self.write(source, restored)
 
 
