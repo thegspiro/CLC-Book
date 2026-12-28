@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { App } from "../App";
-import { fakeServer, findCode, me } from "../testing";
+import { fakeServer, findCode, me, setDeviceDark } from "../testing";
 
 const browser = vi.hoisted(() => ({
   startRegistration: vi.fn(),
@@ -49,6 +49,27 @@ test("a scheme is chosen at once and kept for this person", async () => {
     screen.getByRole("checkbox", { name: "Switch between light and dark when my device does" }),
   );
   expect(light.checked).toBe(true);
+});
+
+test("choosing the scheme the device is already showing keeps it, and stops following", async () => {
+  fakeServer({ "GET /me": me });
+  setDeviceDark(true);
+  open("/settings");
+  const follow = await screen.findByRole<HTMLInputElement>("checkbox");
+  fireEvent.click(follow);
+  const dark = screen.getByRole<HTMLInputElement>("radio", { name: "Dark" });
+  expect(dark.checked).toBe(true);
+  fireEvent.click(dark);
+  expect(follow.checked).toBe(false);
+  expect(localStorage.getItem("clc.viewing.a")).toBe('{"scheme":"dark","followDevice":false}');
+  act(() => {
+    setDeviceDark(false);
+  });
+  expect(document.documentElement.dataset.scheme).toBe("dark");
+  // A browser reports no click for the space bar on a choice already checked.
+  fireEvent.click(follow);
+  fireEvent.keyUp(screen.getByRole("radio", { name: "Light" }), { key: " " });
+  expect(follow.checked).toBe(false);
 });
 
 test("removing a passkey asks first, and says what it does", async () => {
@@ -196,4 +217,33 @@ test("a passkey can be added when the list did not load, which is then asked for
   fireEvent.click(add);
   await screen.findByText("Phone was added.");
   expect(await screen.findByRole("button", { name: "Remove Laptop" })).toBeTruthy();
+});
+
+test("a passkey added while the list is being loaded is not missing from it", async () => {
+  let added: (passkey: object) => void = () => undefined;
+  let listed: (list: object) => void = () => undefined;
+  const server = fakeServer({
+    "GET /me": me,
+    "GET /passkeys": { error: "busy", status: 503 },
+    "POST /passkeys/options": { challenge_id: "c1", options: {} },
+    "POST /passkeys/verify": () => new Promise((resolve) => (added = resolve)),
+  });
+  browser.startRegistration.mockResolvedValue({ id: "new" });
+  open("/settings/passkeys");
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  fireEvent.click(screen.getByRole("button", { name: "Add a passkey" }));
+  await vi.waitFor(() => {
+    expect(server.count("POST /passkeys/verify")).toBe(1);
+  });
+  server.routes["GET /passkeys"] = () => new Promise((resolve) => (listed = resolve));
+  fireEvent.click(retry);
+  await vi.waitFor(() => {
+    expect(server.count("GET /passkeys")).toBe(2);
+  });
+  added(phone);
+  await screen.findByText("Phone was added.");
+  server.routes["GET /passkeys"] = [laptop, phone];
+  listed([laptop]); // answered before the new passkey was saved
+  expect(await screen.findByRole("button", { name: "Remove Phone" })).toBeTruthy();
+  expect(server.count("GET /passkeys")).toBe(3);
 });

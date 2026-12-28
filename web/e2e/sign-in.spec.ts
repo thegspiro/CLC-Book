@@ -15,6 +15,19 @@ test("setup, recovery code, sign out, sign in", async ({ page, setupUrl }) => {
   await expect(page.getByText("Test Admin")).toBeVisible();
 });
 
+test("signing out before the code is saved asks first", async ({ page, setupUrl }) => {
+  await page.goto(setupUrl);
+  await page.getByRole("button", { name: "Create passkey" }).click();
+  await expect(page.locator(".code")).toHaveText(/-/);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign out now?" })).toBeFocused();
+  await page.getByRole("button", { name: "Stay" }).click();
+  await expect(page.getByRole("heading", recoveryHeading)).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign out anyway" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+});
+
 test("recovery code signs in and asks for a new code", async ({ page, setupUrl }) => {
   const code = await setUpAndSignOut(page, setupUrl);
   await page.getByRole("link", { name: "Use my recovery code" }).click();

@@ -5,7 +5,7 @@ import { messageFor } from "../messages";
 import { useSession } from "../session";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
-import { Layout } from "../ui/Layout";
+import { Layout, SignOutFailed, useSignOut } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
 import { useOnce } from "../useOnce";
@@ -24,6 +24,10 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
   const box = useRef<HTMLInputElement>(null);
   const making = useAction();
   const confirming = useAction();
+  const [leaving, setLeaving] = useState(false);
+  const askToLeave = () => {
+    setLeaving(true);
+  };
   const replaced = confirming.error === "bad_recovery_code";
 
   const make = () =>
@@ -47,9 +51,20 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
     });
   };
 
+  if (leaving)
+    return (
+      <SignOutQuestion
+        // With no code on the way or here, nobody knows whether the server made one.
+        unsure={making.error !== null}
+        onStay={() => {
+          setLeaving(false);
+        }}
+      />
+    );
+
   if (making.error !== null || replaced)
     return (
-      <Layout account sheet>
+      <Layout account sheet askBeforeSignOut={askToLeave}>
         <Title>Print your recovery code</Title>
         <Notice tone="error">
           <p>
@@ -77,7 +92,7 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
 
   return (
     <>
-      <Layout account sheet>
+      <Layout account sheet askBeforeSignOut={askToLeave}>
         <Title>Print your recovery code</Title>
         <p>
           If you ever lose your device, this code lets you sign in. Print it and keep it somewhere
@@ -149,6 +164,30 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
         </div>
       )}
     </>
+  );
+}
+
+/** Signing out with a code unconfirmed can lock the person out, so it is asked about first. */
+function SignOutQuestion({ unsure, onStay }: { unsure: boolean; onStay: () => void }) {
+  const { busy, error, signOut } = useSignOut();
+  return (
+    <Layout sheet>
+      <Title>Sign out now?</Title>
+      <p>Any older recovery code {unsure ? "may no longer work" : "no longer works"}.</p>
+      <p>
+        Without a saved recovery code or a passkey that works, you will need a new setup link to get
+        back in.
+      </p>
+      <div className="actions">
+        <Button kind="main" onClick={onStay}>
+          Stay
+        </Button>
+        <Button busy={busy} onClick={signOut}>
+          Sign out anyway
+        </Button>
+      </div>
+      {error !== null && <SignOutFailed code={error} />}
+    </Layout>
   );
 }
 

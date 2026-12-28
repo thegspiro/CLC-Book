@@ -48,8 +48,26 @@ async function call<T>(method: string, path: string, body?: object): Promise<T> 
   throw new ApiError(response.status, code);
 }
 
+// The requests still on their way. A signed-in answer renews the session cookie.
+const running = new Set<Promise<unknown>>();
+
+/**
+ * Signing out is sent only when every other answer is in, so that none of them puts the dead
+ * cookie back afterwards.
+ */
+async function send<T>(method: string, path: string, body?: object): Promise<T> {
+  if (path === "/auth/sign-out") await Promise.allSettled(running);
+  const request = call<T>(method, path, body);
+  running.add(request);
+  try {
+    return await request;
+  } finally {
+    running.delete(request);
+  }
+}
+
 export const api = {
-  get: <T>(path: string) => call<T>("GET", path),
-  post: <T>(path: string, body?: object) => call<T>("POST", path, body),
-  delete: (path: string) => call<undefined>("DELETE", path),
+  get: <T>(path: string) => send<T>("GET", path),
+  post: <T>(path: string, body?: object) => send<T>("POST", path, body),
+  delete: (path: string) => send<undefined>("DELETE", path),
 };

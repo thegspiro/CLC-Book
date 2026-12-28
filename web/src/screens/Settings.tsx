@@ -42,6 +42,9 @@ const choices: { scheme: Scheme; name: string; about: string }[] = [
 export function ViewingSettings() {
   const { scheme, followDevice, setScheme, setFollowDevice } = useViewing();
   const id = useId();
+  const keep = (chosen: Scheme) => {
+    if (chosen === scheme) setScheme(chosen);
+  };
   return (
     <>
       <Title>Viewing</Title>
@@ -57,6 +60,15 @@ export function ViewingSettings() {
               aria-describedby={`${id}-${choice.scheme}-about`}
               onChange={() => {
                 setScheme(choice.scheme);
+              }}
+              // The one already checked reports no change, yet choosing it, by click or by
+              // space bar, means to keep it and stop following the device.
+              onClick={() => {
+                keep(choice.scheme);
+              }}
+              // Chromium sends no click for the space bar on a checked choice.
+              onKeyUp={(event) => {
+                if (event.key === " ") keep(choice.scheme);
               }}
             />
             <Swatch scheme={choice.scheme} />

@@ -1,4 +1,4 @@
-import { expect, setUp, test } from "./fixtures";
+import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 
 /** Pictures of every screen, to look at: SHOTS_DIR=somewhere npx playwright test shots */
 const folder = process.env.SHOTS_DIR ?? "";
@@ -83,6 +83,12 @@ for (const scheme of ["light", "dark", "contrast"])
           localStorage.setItem(key, JSON.stringify({ scheme: chosen, followDevice: false }));
       }, scheme);
       await shot("recovery-code");
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await heading("Sign out now?");
+      expect(await axeViolations(page)).toEqual([]);
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await shot("sign-out-question");
+      await page.getByRole("button", { name: "Stay" }).click();
       await page.getByRole("button", { name: "Continue" }).click();
       await shot("recovery-code-error");
       await page.route("**/api/recovery-code/confirm", (route) =>

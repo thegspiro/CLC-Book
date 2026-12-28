@@ -106,12 +106,16 @@ test("copying says whether it worked", async () => {
 
 test("while the code is being made, says so and offers nothing to press", async () => {
   let finish: (code: object) => void = () => undefined;
-  fakeServer({
+  const server = fakeServer({
     "GET /me": unsaved,
     "POST /recovery-code": () => new Promise((resolve) => (finish = resolve)),
   });
   open();
   await screen.findByRole("heading", { name: "Print your recovery code" });
+  // The heading is there before the code is asked for, and `finish` comes with the asking.
+  await vi.waitFor(() => {
+    expect(server.count("POST /recovery-code")).toBe(1);
+  });
   expect(screen.getByText("Making your code").closest("[role=status]")).not.toBeNull();
   const buttons = () =>
     ["Print", "Copy", "Continue"].map((n) => screen.getByRole("button", { name: n }));
@@ -122,4 +126,70 @@ test("while the code is being made, says so and offers nothing to press", async 
   expect(screen.queryByText("Making your code")).toBeNull();
   for (const button of buttons()) expect(button.getAttribute("aria-disabled")).toBeNull();
   expect(screen.getByRole<HTMLInputElement>("checkbox").disabled).toBe(false);
+});
+
+const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const asks = () => screen.queryByRole("heading", { name: "Sign out now?" });
+
+test("signing out before the code is confirmed asks first", async () => {
+  const server = fakeServer({
+    "GET /me": unsaved,
+    "POST /recovery-code": numbered(),
+    "POST /auth/sign-out": null,
+  });
+  open();
+  await findCode("CODE-1");
+  tick();
+  press("Sign out");
+  expect(asks()).not.toBeNull();
+  expect(document.activeElement).toBe(asks());
+  const said = document.querySelector("main")?.textContent ?? "";
+  expect(said).toContain("Any older recovery code no longer works.");
+  expect(said).toContain("new setup link");
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+    "Stay",
+    "Sign out anyway",
+  ]);
+  expect(screen.getByRole("button", { name: "Stay" }).className).toContain("button-main");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(server.count("POST /auth/sign-out")).toBe(0);
+
+  press("Stay");
+  await findCode("CODE-1"); // the same code, and nothing asked of the server again
+  expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(true);
+  expect(server.count("POST /recovery-code")).toBe(1);
+
+  press("Sign out");
+  press("Sign out anyway");
+  expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+  expect(server.count("POST /auth/sign-out")).toBe(1);
+});
+
+test("a sign-out that fails after asking is said", async () => {
+  fakeServer({
+    "GET /me": unsaved,
+    "POST /recovery-code": numbered(),
+    "POST /auth/sign-out": { error: "unavailable", status: 503 },
+  });
+  open();
+  await findCode("CODE-1");
+  press("Sign out");
+  press("Sign out anyway");
+  expect((await screen.findByRole("alert")).textContent).toContain("You may still be signed in");
+});
+
+test("signing out when no code could be made asks first too", async () => {
+  const server = fakeServer({
+    "GET /me": unsaved,
+    "POST /recovery-code": { error: "unavailable", status: 503 },
+  });
+  open();
+  await screen.findByRole("button", { name: "Try again" });
+  press("Sign out");
+  expect(asks()).not.toBeNull();
+  // Nobody knows whether one was made.
+  expect(document.body.textContent).toContain("Any older recovery code may no longer work.");
+  expect(server.count("POST /auth/sign-out")).toBe(0);
+  press("Stay");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });

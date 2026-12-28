@@ -9,12 +9,25 @@ test("the policy allows the scheme script exactly as index.html has it", () => {
   expect(contentSecurityPolicy(page)).toContain(`script-src 'self' 'sha256-${hash}'`);
 });
 
-test("the policy starts from nothing and adds only the site itself", () => {
-  const policy = contentSecurityPolicy(page);
-  expect(policy).toMatch(/^default-src 'none'; /);
-  for (const part of ["base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"])
-    expect(policy).toContain(part);
-  expect(policy.replace(/'(self|none|sha256-[^']+)'/g, "")).not.toMatch(/['*:]/);
+test("every directive allows exactly its sources, and there is no other directive", () => {
+  const directives = contentSecurityPolicy(page)
+    .split("; ")
+    .map((directive) => directive.split(" "))
+    .map(([name, ...sources]) => [name, sources.sort()]);
+  const script = page.split("<script>")[1]?.split("</script>")[0] ?? "";
+  const hash = createHash("sha256").update(script).digest("base64");
+  expect(directives.sort()).toEqual([
+    ["base-uri", ["'none'"]],
+    ["connect-src", ["'self'"]],
+    ["default-src", ["'none'"]],
+    ["font-src", ["'self'"]],
+    ["form-action", ["'self'"]],
+    ["frame-ancestors", ["'none'"]],
+    ["img-src", ["'self'"]],
+    ["script-src", ["'self'", `'sha256-${hash}'`]],
+    ["style-src", ["'self'"]],
+  ]);
+  expect(contentSecurityPolicy(page)).toMatch(/^default-src 'none'; /);
 });
 
 test("a page without the script, or with a second one, stops the build", () => {

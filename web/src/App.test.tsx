@@ -58,6 +58,29 @@ test("a new screen takes the focus and names the window", async () => {
   expect(document.title).toBe("Viewing, CLC Book");
 });
 
+test("a screen's heading has the focus as soon as it is there", async () => {
+  fakeServer({ "GET /me": me });
+  // Looked at in the same moment the heading appears, before anything else can run.
+  const focused = new Promise<boolean>((resolve) => {
+    new MutationObserver((_, observer) => {
+      const heading = document.querySelector("h1");
+      if (heading === null) return;
+      observer.disconnect();
+      resolve(document.activeElement === heading);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  show();
+  // Outside act, as the app runs, so that React schedules its work as it would there.
+  const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean | undefined };
+  const before = environment.IS_REACT_ACT_ENVIRONMENT;
+  environment.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    expect(await focused).toBe(true);
+  } finally {
+    environment.IS_REACT_ACT_ENVIRONMENT = before;
+  }
+});
+
 test("a page that is not there leads home", async () => {
   history.replaceState(null, "", "/nowhere");
   fakeServer({ "GET /me": me });

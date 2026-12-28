@@ -144,6 +144,19 @@ test("follows the device between light and dark", async ({ page, setupUrl }) => 
   await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
   await page.emulateMedia({ colorScheme: "light" });
   await expect(page.getByRole("radio", { name: "Light" })).toBeChecked();
+  // Choosing the one already checked keeps it, here with the space bar.
+  const follow = page.getByRole("checkbox", { name: /my device/ });
+  await page.getByRole("radio", { name: "Light" }).focus();
+  await page.keyboard.press("Space");
+  await expect(follow).not.toBeChecked();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.getByRole("radio", { name: "Light" })).toBeChecked();
+  // And by a click.
+  await follow.check();
+  await page.getByRole("radio", { name: "Dark" }).click();
+  await expect(follow).not.toBeChecked();
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
 });
 
 test("nothing moves while pages load", async ({ page, setupUrl }) => {

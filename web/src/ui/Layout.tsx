@@ -12,13 +12,16 @@ interface Props {
   menu?: boolean;
   /** Who is signed in, and the way out. */
   account?: boolean;
+  /** Called by "Sign out" instead of signing out, on a screen that has to ask first. */
+  askBeforeSignOut?: () => void;
   /** Puts the content on a sheet of its own, for the screens on the way in. */
   sheet?: boolean;
   children?: ReactNode;
 }
 
 /** The bar and the page below it, the same on every screen. */
-export function Layout({ menu = false, account = false, sheet = false, children }: Props) {
+export function Layout(props: Props) {
+  const { menu = false, account = false, sheet = false, askBeforeSignOut, children } = props;
   return (
     <div className="app">
       <header className="bar">
@@ -31,7 +34,7 @@ export function Layout({ menu = false, account = false, sheet = false, children 
             <NavLink to="/settings">Settings</NavLink>
           </nav>
         )}
-        {account && <Account />}
+        {account && <Account ask={askBeforeSignOut} />}
       </header>
       {sheet ? (
         <main className="desk">
@@ -44,31 +47,40 @@ export function Layout({ menu = false, account = false, sheet = false, children 
   );
 }
 
-function Account() {
+export function useSignOut() {
   const { signedOut } = useSession();
-  const { display_name } = useMe();
   const { busy, error, run } = useAction();
   const navigate = useNavigate();
   const signOut = () =>
-    run(async () => {
+    void run(async () => {
       await api.post("/auth/sign-out");
       // So that the next person to sign in here starts at the front.
       void navigate("/");
       signedOut(false);
     });
+  return { busy, error, signOut };
+}
+
+export function SignOutFailed({ code }: { code: string }) {
+  return (
+    <Notice tone="error">
+      <p>You may still be signed in. {messageFor(code)}</p>
+    </Notice>
+  );
+}
+
+function Account({ ask }: { ask: (() => void) | undefined }) {
+  const { display_name } = useMe();
+  const { busy, error, signOut } = useSignOut();
   return (
     <>
       <div className="account">
         <span className="account-name">{display_name}</span>
-        <Button busy={busy} onClick={() => void signOut()}>
+        <Button busy={busy} onClick={ask ?? signOut}>
           Sign out
         </Button>
       </div>
-      {error !== null && (
-        <Notice tone="error">
-          <p>You may still be signed in. {messageFor(error)}</p>
-        </Notice>
-      )}
+      {error !== null && <SignOutFailed code={error} />}
     </>
   );
 }

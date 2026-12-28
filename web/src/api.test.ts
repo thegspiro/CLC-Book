@@ -59,3 +59,38 @@ test("a good status with an unreadable body is a failure", async () => {
   answer("<html>", { status: 200 });
   expect(await failure(api.get("/me"))).toEqual({ status: 200, code: "server_error" });
 });
+
+test("signing out waits for the answers still coming, whose cookie would outlive it", async () => {
+  const sent: string[] = [];
+  let finish: () => void = () => undefined;
+  let fail: () => void = () => undefined;
+  vi.stubGlobal("fetch", (url: string) => {
+    sent.push(url);
+    if (url === "/api/me")
+      return new Promise((resolve) => {
+        finish = () => {
+          resolve(new Response("{}"));
+        };
+      });
+    if (url === "/api/passkeys")
+      return new Promise((_, reject) => {
+        fail = () => {
+          reject(new TypeError("gone"));
+        };
+      });
+    return Promise.resolve(new Response(null, { status: 204 }));
+  });
+  const me = api.get("/me");
+  const list = api.get("/passkeys").catch(() => "failed");
+  const out = api.post("/auth/sign-out");
+  const turn = () => new Promise((resolve) => setTimeout(resolve));
+  await turn();
+  expect(sent).toEqual(["/api/me", "/api/passkeys"]);
+  finish();
+  await turn();
+  expect(sent).toHaveLength(2);
+  fail(); // a request that fails holds nothing up
+  await out;
+  await Promise.all([me, list]);
+  expect(sent[2]).toBe("/api/auth/sign-out");
+});

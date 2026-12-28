@@ -45,8 +45,22 @@ export function PasskeySettings() {
     setPasskeys(list);
     update({ passkey_count: list.length });
   };
+  // Whether the list is being fetched, and how often passkeys have been added.
+  const fetching = useRef(false);
+  const additions = useRef(0);
   const load = async () => {
-    show(await api.get<Passkey[]>("/passkeys"));
+    fetching.current = true;
+    try {
+      let list: Passkey[];
+      let asked: number;
+      do {
+        asked = additions.current;
+        list = await api.get<Passkey[]>("/passkeys");
+      } while (asked !== additions.current);
+      show(list);
+    } finally {
+      fetching.current = false;
+    }
   };
   useOnce(() => loading.run(load));
 
@@ -140,8 +154,10 @@ export function PasskeySettings() {
         waiting={passkeys === null && loading.error === null}
         onAdded={(passkey) => {
           setRemoved(null);
-          if (current.current === null) void loading.run(load);
-          else show([...current.current, passkey]);
+          if (current.current !== null) show([...current.current, passkey]);
+          // A list still on its way may have been read before this passkey was saved.
+          additions.current += 1;
+          if (current.current === null && !fetching.current) void loading.run(load);
         }}
       />
       {asking !== null && (
