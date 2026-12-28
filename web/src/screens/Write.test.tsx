@@ -334,12 +334,17 @@ test("with no connection a link leaves too, says what waits, and finds the words
   expect(server.count("POST /pieces/11/editing")).toBe(1);
 });
 
-test("where nothing can be kept, that is said, and leaving asks", async () => {
+/** As in a browser that lets a page keep nothing. */
+function keepNothing() {
   browser.drafts = () => {
     const fail = () => Promise.reject(new Error("none"));
     const of = () => Promise.resolve({ drafts: [], isAll: false });
     return { put: fail, putNow: () => false, remove: fail, replace: fail, of };
   };
+}
+
+test("where nothing can be kept, that is said, and leaving asks", async () => {
+  keepNothing();
   const server = open("/write/11", { "PUT /pieces/11/text": unavailable });
   await goTo("Before");
   expect(screen.getByRole("alert").textContent).toMatch(/cannot keep your words/);
@@ -816,6 +821,20 @@ test("a piece that is gone for good leaves its words to copy or to make a loose 
   });
 }, 15_000);
 
+test("a piece that went into another: it is said into which, as the server answers it", async () => {
+  const server = open("/write/11", {
+    "PUT /pieces/11/text": { error: "not_found", status: 404 },
+    "POST /pieces/11/versions": { ...version, from_title: "A rented hall", piece_id: 12 },
+  });
+  await goTo("Before");
+  await type("Long ");
+  await screen.findByText(/it was combined with “Breaking ground” in another place/, {}, wait);
+  expect(screen.getByRole("link", { name: "Open where it is now" }).getAttribute("href")).toBe(
+    "/write/12",
+  );
+  expect(server.count("GET /versions/70")).toBe(0);
+}, 15_000);
+
 test("a refused text is said plainly, and stays to be put right", async () => {
   const server = open("/write/11", { "PUT /pieces/11/text": { error: "bad_text", status: 422 } });
   await goTo("Before");
@@ -925,3 +944,272 @@ test("a piece that is not there is said, and is not opened again by itself", asy
     within(screen.getByRole("main")).getByRole("link", { name: "Open the outline" }),
   ).toBeTruthy();
 });
+
+test("letters typed for one chapter never go into another, and are shown instead", async () => {
+  const server = open("/write/11", { "PUT /pieces/11/text": never });
+  await goTo("They met");
+  await type("Long ");
+  const press = async (name: string) => {
+    fireEvent.click(chapters().getByRole("link", { name }));
+    (document.activeElement as HTMLElement).blur();
+    await settle();
+  };
+  await press("2. Breaking ground");
+  strike("for two ");
+  fireEvent.click(chapters().getByRole("link", { name: /Finding a home$/ }));
+  await settle(200);
+  expect((await text()).textContent).not.toContain("for two");
+  expect(screen.getByText(/^You typed this for “2\. Breaking ground”/)).toBeTruthy();
+  expect(screen.getByText(/^for two/)).toBeTruthy();
+  // The same by way of the dialog, which has the chance to be asked now.
+  await press("2. Breaking ground");
+  expect(screen.queryByText(/^for two/)).toBeNull();
+  strike("and more ");
+  await settle(4_000);
+  if (screen.queryByRole("dialog") !== null) fireEvent.click(button("Stay here"));
+  else expect(location.pathname).toBe("/write/12");
+  await settle(500);
+  expect(await paragraphs()).toEqual(["for two and more Dug."]);
+  expect(screen.queryByText(/^You typed this/)).toBeNull();
+  await settle(5_000);
+  expect(JSON.stringify(server.bodies["PUT /pieces/12/text"])).toContain("for two and more Dug.");
+});
+
+test("a letter that is quicker than the jump to a section is in that section", async () => {
+  open();
+  await goTo("They met");
+  const link = chapters().getByRole("link", { name: /Finding a home$/ });
+  link.focus();
+  fireEvent.click(link);
+  strike("ab");
+  await settle(200);
+  await type("c");
+  expect(await paragraphs()).toContain("abcFinding a home");
+});
+
+test("after “Stay here” they are shown until they are closed", async () => {
+  open("/write/11", { "PUT /pieces/11/text": never });
+  keepNothing();
+  await goTo("They met");
+  await type("Long ");
+  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  (document.activeElement as HTMLElement).blur();
+  strike("for two");
+  await settle(4_000);
+  fireEvent.click(button("Stay here"));
+  await settle();
+  fireEvent.click(chapters().getByRole("link", { name: "1. A rented hall" }));
+  await settle(200);
+  expect((await text()).textContent).not.toContain("for two");
+  expect(screen.getByText("for two")).toBeTruthy();
+  const box = screen.getByText("for two").closest(".float") as HTMLElement;
+  fireEvent.click(within(box).getByRole("button", { name: "Close" }));
+  expect(screen.queryByText("for two")).toBeNull();
+});
+
+test("a chapter that opens while someone is on the way to the next leaves them the keys", async () => {
+  const server = open();
+  await goTo("Before");
+  const answer = await pressSlow(server);
+  strike("two ");
+  server.routes["GET /pieces/13"] = never;
+  server.routes["POST /pieces/13/editing"] = never;
+  fireEvent.click(chapters().getByRole("link", { name: "3. The new building" }));
+  strike("three");
+  await answer();
+  await settle(500);
+  expect(location.pathname).toBe("/write/13");
+  expect(await screen.findByText(/^You typed this for “2\. Breaking ground”/)).toBeTruthy();
+});
+
+test("what was typed for a chapter is still there after signing in again, for that person", async () => {
+  const server = open();
+  await goTo("Before");
+  const opened = server.routes["POST /pieces/12/editing"] as object;
+  const answer = await pressSlow(server);
+  strike("Not lost ");
+  await answer({ error: "not_signed_in", status: 401 });
+  await screen.findByRole("heading", { name: "Sign in" });
+  expect(screen.queryByText(/Not lost/)).toBeNull();
+  server.routes["POST /pieces/12/editing"] = opened;
+  const signIn = async (who: object) => {
+    passkey.startAuthentication.mockResolvedValue({ id: "k" });
+    server.routes["POST /auth/options"] = { challenge_id: "c", options: {} };
+    server.routes["POST /auth/verify"] = who;
+    server.routes["GET /me"] = who;
+    fireEvent.click(button("Sign in"));
+    await settle(500);
+  };
+  await signIn({ ...me, user_key: "b" });
+  expect(await paragraphs()).toEqual(["Dug."]);
+  expect(screen.queryByText(/Not lost/)).toBeNull();
+  server.routes["POST /auth/sign-out"] = null;
+  fireEvent.click(button("Sign out"));
+  // It waits for what the tests before this one never answered.
+  await settle(20_000);
+  await screen.findByRole("heading", { name: "Sign in" });
+  // At the front of the book, where it is shown, and then in the chapter, where it is not.
+  await signIn(me);
+  expect(location.pathname).not.toBe("/write/12");
+  expect(screen.getByText(/^Not lost/)).toBeTruthy();
+  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  await settle(500);
+  expect((await paragraphs()).join()).toContain("Not lost ");
+  expect(screen.queryByText(/^You typed this/)).toBeNull();
+});
+
+test("whoever leaves right after a letter comes back to the place after it", async () => {
+  let piece = hall;
+  open("/write/11", {
+    "POST /pieces/11/editing": () => ({ token: "t", piece }),
+    "PUT /pieces/11/text": (body: { text: PieceText["text"] }) => {
+      piece = { ...hall, revision: piece.revision + 1, text: body.text };
+      return { revision: piece.revision, words: 1, saved_at: hall.updated_at };
+    },
+  });
+  await goTo("Before");
+  await type("Long");
+  fireEvent.click(screen.getByRole("link", { name: "Write" }));
+  for (let at = 0; at < 10; at++) await settle();
+  await settle(500);
+  await type(" ago. ");
+  expect((await text()).textContent).toContain("Long ago. ");
+});
+
+/** Clicks, letters, slow answers, dialogs and jumps, in any order. */
+const seeds = process.env.SEEDS?.split("-").map(Number) ?? [1, 12];
+const [firstSeed = 1, lastSeed = firstSeed] = seeds;
+for (let seed = firstSeed; seed <= lastSeed; seed++)
+  test(`each letter is in its own chapter, once and in order, or is shown (${seed})`, async () => {
+    let state = seed;
+    const below = (n: number) => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    const texts = new Map<number, PieceText>([[11, hall]]);
+    for (const [id, title] of [
+      [12, "Breaking ground"],
+      [13, "The new building"],
+    ] as const) {
+      const content = [p("Dug."), h(1, `Section of ${title}`, `sec${id}`), p("Deep.")];
+      texts.set(id, { ...hall, id, number: id - 10, title, text: { type: "doc", content } });
+    }
+    const slowly = async <T,>(answer: () => T) => {
+      await new Promise((done) => setTimeout(done, [0, 0, 300, 1_000, 4_000][below(5)]));
+      return answer();
+    };
+    const routes: Record<string, unknown> = {};
+    for (const id of texts.keys()) {
+      const now = () => texts.get(id) as PieceText;
+      let token = 0;
+      routes[`GET /pieces/${id}`] = () =>
+        slowly(() => ({ ...now(), editing: { device: "Firefox", name: null, mine: true } }));
+      routes[`POST /pieces/${id}/editing`] = () =>
+        slowly(() =>
+          id === 13 && below(2) === 0
+            ? { error: "open_elsewhere", status: 409 }
+            : { token: `${id}-${++token}`, piece: now() },
+        );
+      routes[`POST /pieces/${id}/editing/leave`] = null;
+      routes[`PUT /pieces/${id}/text`] = (body: { text: PieceText["text"] }) =>
+        slowly(() => {
+          const revision = now().revision + 1;
+          texts.set(id, { ...now(), text: body.text, revision });
+          return { revision, words: 1, saved_at: hall.updated_at };
+        });
+    }
+    // Where nothing can be kept, the dialog comes.
+    if (below(2) === 0) keepNothing();
+    open("/write/11", routes);
+    await settle(5_000);
+
+    /** The letters that were typed in one go, and for which chapter. */
+    const runs: { for: number; letters: string }[] = [];
+    let aim = 11;
+    let isNew = true;
+    let count = 0;
+    const log: string[] = [];
+    const field = () => {
+      const active = document.activeElement;
+      return active?.matches(".text[contenteditable='true']") === true
+        ? (active as HTMLElement & { editor: Editor })
+        : null;
+    };
+    const shownHere = () => Number(location.pathname.split("/").at(-1));
+    const letter = () => {
+      const one = String.fromCodePoint(0x4e00 + count);
+      const inText = field();
+      const target = document.activeElement ?? document.body;
+      if (target.closest("dialog") !== null) return;
+      const isLeft = fireEvent.keyDown(target, { key: one });
+      if (inText !== null) {
+        act(() => {
+          inText.editor.view.dispatch(inText.editor.state.tr.insertText(one));
+        });
+        aim = shownHere();
+      } else if (isLeft) return; // nothing takes it, as on a button
+      count += 1;
+      const last = runs.at(-1);
+      if (isNew || last?.for !== aim) runs.push({ for: aim, letters: one });
+      else last.letters += one;
+      isNew = false;
+    };
+    for (let step = 0; step < 40; step++) {
+      const what = below(10);
+      const dialog = screen.queryByRole("dialog");
+      if (dialog !== null) {
+        const stays = below(2) === 0;
+        log.push(stays ? "stay" : "go on");
+        fireEvent.click(
+          within(dialog).getByRole("button", { name: stays ? "Stay here" : "Go on" }),
+        );
+        if (stays) aim = shownHere();
+        isNew = true;
+      } else if (what < 5) {
+        log.push("type");
+        for (let left = 1 + below(4); left > 0; left--) {
+          letter();
+          await settle([0, 20, 200][below(3)]);
+        }
+      } else if (what < 8) {
+        const links = [...document.querySelectorAll<HTMLAnchorElement>("nav a[href^='/write/']")];
+        const link = links[below(links.length)];
+        if (link !== undefined) {
+          log.push(`click ${link.pathname}${link.hash}`);
+          // A browser takes the focus from the text.
+          link.focus();
+          fireEvent.click(link);
+          aim = Number(link.pathname.split("/").at(-1));
+          isNew = true;
+        }
+      } else if (what === 8) {
+        const take = screen.queryByRole("button", { name: "Continue here" });
+        const paper = document.querySelector(".paper");
+        log.push(take === null ? "press" : "take over");
+        if (paper !== null) fireEvent.pointerDown(paper);
+        if (take !== null) fireEvent.click(take);
+        if (paper !== null || take !== null) aim = shownHere();
+        isNew = true;
+      }
+      await settle([0, 50, 400, 2_000, 6_000][below(5)]);
+    }
+    for (let round = 0; round < 3; round++) {
+      const dialog = screen.queryByRole("dialog");
+      if (dialog !== null)
+        fireEvent.click(within(dialog).getByRole("button", { name: "Stay here" }));
+      await settle(20_000);
+    }
+    const places = new Map<string, string>();
+    for (const [id, one] of texts) places.set(`${id}`, JSON.stringify(one.text));
+    const said = [...document.querySelectorAll(".held-words")].map((one) => one.textContent);
+    places.set("shown", said.join(" "));
+    const all = [...places.values()].join(" ");
+    const story = `${log.join(", ")}\n${JSON.stringify(runs)}\n${JSON.stringify(said)}\n${all.replaceAll(/[ -~]+/g, " ")}`;
+    for (const run of runs) {
+      expect(all.split(run.letters).length - 1, `${run.letters} once: ${story}`).toBe(1);
+      const where = [...places].find(([, words]) => words.includes(run.letters))?.[0];
+      expect([`${run.for}`, "shown"], `${run.letters} in ${where}: ${story}`).toContain(where);
+    }
+  }, 30_000);

@@ -21,6 +21,7 @@ import {
 import { MARK_NOTE_LENGTH } from "./notes";
 import { placeAt } from "./reading";
 import { block, heading, line, words } from "./sampleText";
+import { takeFor } from "./taken";
 import type { PrivateKind } from "./kinds";
 
 const p = (text: string) => line(words(text));
@@ -34,6 +35,7 @@ const start = (...content: object[]) => {
 afterEach(() => {
   editor.destroy();
   localStorage.clear();
+  takeFor("");
 });
 
 function at(text: string, after = false): number {
@@ -322,6 +324,14 @@ test("Backspace after a stop, and Delete before one, go past it first", () => {
   expect(editor.state.selection.head).toBe(at("two"));
   key("Backspace", { ctrlKey: true });
   expect(stops()).toHaveLength(1);
+  for (const more of [{ shiftKey: true }, { ctrlKey: true, shiftKey: true }]) {
+    select(at("two"));
+    key("Backspace", more);
+    expect(editor.state.selection.head).toBe(at("one", true) + 1);
+    key("Delete", more);
+    expect(editor.state.selection.head).toBe(at("two"));
+  }
+  expect(stops()).toMatchObject([{ id, note: "Go on" }]);
 });
 
 test("a marked section that becomes text keeps its marks, on its words", () => {
@@ -477,12 +487,156 @@ test("cut here and pasted into two other chapters, only the first gets the mark"
   expect(html).not.toMatch(/secret|Ask/);
   for (const times of [1, 0]) {
     editor.destroy();
+    history.replaceState(null, "", `/write/${times}`);
     start(p("other"));
     select(at("other", true));
     paste(html);
     expect(marksOf(editor.state.doc)).toMatchObject(times === 1 ? [{ note: "secret" }] : []);
     expect(JSON.stringify(editor.getJSON())).toContain("Ask");
   }
+});
+
+/** Another browser: nothing is kept here of what was cut. */
+const elsewhere = () => {
+  localStorage.clear();
+  takeFor("another");
+};
+const isMissing = () => {
+  let is = false;
+  const hear = () => (is = true);
+  editor.view.dom.addEventListener("notesmissing", hear, { once: true });
+  return () => is;
+};
+
+test("pasted in the wrong place and deleted by hand, it is pasted again with all it had", () => {
+  full();
+  const before = marksOf(editor.state.doc);
+  const html = taken("cut");
+  for (const how of ["all at once", "letter by letter", "pasted over"]) {
+    // An emptied title may be left, and has its own mark still.
+    const start = at("last") - 1;
+    const { tr, doc } = editor.state;
+    editor.view.dispatch(tr.delete(start + 6, doc.content.size).delete(0, start));
+    select(at("last", true));
+    const from = editor.state.selection.from;
+    paste(html);
+    expect(marksOf(editor.state.doc), how).toEqual(before);
+    const to = editor.state.doc.content.size;
+    if (how === "all at once") editor.view.dispatch(editor.state.tr.delete(from, to));
+    else if (how === "letter by letter")
+      while (editor.state.doc.textContent !== "last") {
+        const { size } = editor.state.doc.content;
+        editor.view.dispatch(editor.state.tr.delete(Math.max(from, size - 2), size));
+      }
+    else {
+      // The first paste goes with the second.
+      select(from, to - 1);
+      paste(html);
+      expect(marksOf(editor.state.doc), how).toEqual(before);
+    }
+  }
+});
+
+test("where only the emptied title of a paste is left, the other marks can be pasted again", () => {
+  full();
+  const html = taken("cut");
+  select(at("last", true));
+  paste(html);
+  // Block by block, all that is in the two that were pasted.
+  editor.state.doc.children.toReversed().forEach((block, index, all) => {
+    const from = all.slice(index + 1).reduce((sum, one) => sum + one.nodeSize, 1);
+    if (/Alpha|two/.test(block.textContent))
+      editor.view.dispatch(editor.state.tr.delete(from, from + block.content.size));
+  });
+  expect(marksOf(editor.state.doc).map(({ kind }) => kind)).toEqual(["reEdit"]);
+  select(at("last", true));
+  paste(html);
+  expect(marksOf(editor.state.doc).map(({ kind, note }) => [kind, note])).toEqual(
+    expect.arrayContaining([
+      ["comeBack", ""],
+      ["like", "secret"],
+    ]),
+  );
+});
+
+test("what was written in the note after the paste comes along to the next one", () => {
+  start(p("one two"), p("last"));
+  over("two");
+  toggleMark(editor, "reEdit");
+  const id = marksOf(editor.state.doc)[0]?.id ?? "";
+  setNote(editor, id, "first");
+  const html = taken("cut");
+  select(at("last"));
+  paste(html);
+  setNote(editor, id, "second");
+  over("two");
+  editor.commands.deleteSelection();
+  select(at("last", true));
+  paste(html);
+  expect(marksOf(editor.state.doc)).toMatchObject([{ id, note: "second" }]);
+});
+
+test("a part that is pasted, deleted by hand, and pasted again is marked again", () => {
+  start(p("one two three"), p("last"));
+  select(at("two"), at("three", true));
+  toggleMark(editor, "reEdit");
+  over("two ");
+  const html = taken("cut");
+  select(at("last"));
+  paste(html);
+  over("two ");
+  editor.commands.deleteSelection();
+  select(at("last", true));
+  paste(html);
+  expect(marked("reEdit")).toEqual(["threetwo "]);
+});
+
+test("in another browser the clipboard says that there were notes, and the page tells of it", () => {
+  full();
+  const html = taken("cut");
+  expect(html).not.toMatch(/secret|Ask/);
+  elsewhere();
+  select(at("last", true));
+  let missing = isMissing();
+  paste(html);
+  expect(missing()).toBe(true);
+  expect(marksOf(editor.state.doc).map(({ kind, note }) => [kind, note])).toEqual([
+    ["reEdit", ""],
+    ["comeBack", ""],
+    ["like", ""],
+  ]);
+  // Nothing of the sign itself is in the text.
+  expect(JSON.stringify(editor.getJSON())).not.toMatch(/noted|\\u0000/);
+  editor.destroy();
+  // Without a note there is nothing to tell of.
+  start(p("one two"));
+  over("two");
+  toggleMark(editor, "like");
+  const plain = taken("cut");
+  elsewhere();
+  missing = isMissing();
+  paste(plain);
+  expect(missing()).toBe(false);
+  expect(marked("like")).toEqual(["two"]);
+});
+
+test("a part that is pasted where nothing is known of the cut joins the rest of its mark", () => {
+  start(p("one two three"), p("last"));
+  select(at("two"), at("three", true));
+  toggleMark(editor, "reEdit");
+  const id = marksOf(editor.state.doc)[0]?.id ?? "";
+  setNote(editor, id, "secret");
+  over("two ");
+  const html = taken("cut");
+  elsewhere();
+  select(at("last", true));
+  const missing = isMissing();
+  paste(html);
+  expect(marked("reEdit")).toEqual(["threetwo "]);
+  expect(marksOf(editor.state.doc)).toMatchObject([{ id, note: "secret" }]);
+  expect(missing()).toBe(false);
+  paste(html);
+  expect(marked("reEdit")).toEqual(["threetwo "]);
 });
 
 test("a copy after a cut has none again", () => {

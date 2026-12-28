@@ -1,4 +1,5 @@
 import { Extension } from "@tiptap/core";
+import { isApple } from "../keyNames";
 import {
   addSceneBreak,
   backspace,
@@ -36,12 +37,18 @@ export const Keys = Extension.create({
       Tab: run(indent(1)),
       "Shift-Tab": run(indent(-1)),
       Backspace: () => run(pastStop(-1))() || run(backspace)(),
+      "Shift-Backspace": () => run(pastStop(-1))() || run(backspace)(),
       Delete: () => run(pastStop(1))() || run(forwardDelete)(),
-      // The same for a whole word.
-      "Mod-Backspace": run(pastStop(-1)),
-      "Alt-Backspace": run(pastStop(-1)),
-      "Mod-Delete": run(pastStop(1)),
-      "Alt-Delete": run(pastStop(1)),
+      // The same for a whole word or line. With something selected Shift-Delete cuts it.
+      ...Object.fromEntries(
+        ["Mod", "Alt", "Mod-Shift", "Alt-Shift", "Mod-Alt"].flatMap((held) => [
+          [`${held}-Backspace`, run(pastStop(-1))],
+          [`${held}-Delete`, run(pastStop(1))],
+        ]),
+      ),
+      "Shift-Delete": run(pastStop(1)),
+      // A Mac has letters for them too.
+      ...(isApple && { "Ctrl-h": run(pastStop(-1)), "Ctrl-d": run(pastStop(1)) }),
     };
   },
 });

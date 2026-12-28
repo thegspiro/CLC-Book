@@ -2722,7 +2722,7 @@ a.chapter-title:hover {
   }
 }
 
-.app:has(.tools-below) .float {
+.app:has(.tools-below) .float:not(.float-top) {
   bottom: calc(4.5rem + var(--keyboard, 0px));
 }
 
@@ -3194,6 +3194,16 @@ a.chapter-title:hover {
   left: 1.25rem;
   max-width: 42rem;
   margin: 0 auto;
+}
+
+/* The other end, so that neither covers the other, nor this one the buttons of the text. */
+.float-top {
+  top: calc(var(--bar) + var(--tools) + 0.5rem);
+  bottom: auto;
+  display: grid;
+  gap: 0.5rem;
+  max-height: 60vh;
+  overflow-y: auto;
 }
 
 .float .notice {

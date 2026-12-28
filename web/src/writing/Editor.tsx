@@ -15,6 +15,8 @@ interface Props {
   onPlace: (place: Place) => void;
   /** Private marks were pressed: on their label, or on the box of a place to come back to. */
   onMarks: (ids: string[]) => void;
+  /** Something was pasted that had private notes, and they are not known here. */
+  onNotesMissing: () => void;
   /** The editor itself, for the toolbar, and null when it goes. */
   onReady: (editor: TextEditor | null) => void;
 }
@@ -55,12 +57,17 @@ export function Editor(props: Props) {
       const at = target instanceof Element ? target.closest<HTMLElement>("[data-marks]") : null;
       if (at !== null) latest.current.onMarks((at.dataset.marks ?? "").split(" "));
     };
+    const onMissing = () => {
+      latest.current.onNotesMissing();
+    };
     element.addEventListener("click", onClick);
+    element.addEventListener("notesmissing", onMissing);
     made.current = editor;
     onReady(editor);
     tellPlace();
     return () => {
       element.removeEventListener("click", onClick);
+      element.removeEventListener("notesmissing", onMissing);
       made.current = null;
       onReady(null);
       editor.destroy();

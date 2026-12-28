@@ -10,7 +10,7 @@ import { isId } from "./ids";
 import { Keys } from "./keys";
 import { isKind, privateKinds, type PrivateKind } from "./kinds";
 import { markIcon, MarkLook } from "./markLook";
-import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, noteOf } from "./notes";
+import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, NOTED, noteOf } from "./notes";
 import { Repair } from "./repair";
 import { statuses } from "./words";
 
@@ -20,7 +20,14 @@ const idIn = (element: HTMLElement) => {
   return isId(id) ? id : null;
 };
 const noteIn = (element: HTMLElement, limit: number) =>
-  noteOf(element.getAttribute("data-note") ?? "", limit);
+  element.hasAttribute("data-noted")
+    ? NOTED
+    : noteOf(element.getAttribute("data-note") ?? "", limit);
+/** In the clipboard there is only a sign that there was a note. See markLook.ts. */
+const noteOut = (note: string): Record<string, string> => {
+  if (note === "") return {};
+  return note === NOTED ? { "data-noted": "" } : { "data-note": note };
+};
 
 function sectionMarksIn(element: HTMLElement): object[] {
   try {
@@ -29,15 +36,20 @@ function sectionMarksIn(element: HTMLElement): object[] {
     const seen = new Set<string>();
     return (given as unknown[]).flatMap((entry) => {
       if (typeof entry !== "object" || entry === null) return [];
-      const { kind, id, note } = entry as Record<string, unknown>;
+      const { kind, id, note, noted } = entry as Record<string, unknown>;
       if (!isKind(kind) || seen.has(kind) || !isId(id) || typeof note !== "string") return [];
       seen.add(kind);
-      return [{ kind, id, note: noteOf(note, MARK_NOTE_LENGTH) }];
+      return [{ kind, id, note: noted === true ? NOTED : noteOf(note, MARK_NOTE_LENGTH) }];
     });
   } catch {
     return [];
   }
 }
+
+const sectionMarksOut = (marks: { note: string }[]) =>
+  JSON.stringify(
+    marks.map((one) => (one.note === NOTED ? { ...one, note: "", noted: true } : one)),
+  );
 
 const Doc = Node.create({ name: "doc", topNode: true, content: "block+" });
 const Text = Node.create({ name: "text", group: "inline" });
@@ -88,8 +100,10 @@ const Heading = Node.create({
         "data-level": String(level),
         "data-id": id as string,
         "data-status": status as string,
-        ...(note === "" ? {} : { "data-note": note as string }),
-        ...((marks as object[]).length === 0 ? {} : { "data-marks": JSON.stringify(marks) }),
+        ...noteOut(note as string),
+        ...((marks as object[]).length === 0
+          ? {}
+          : { "data-marks": sectionMarksOut(marks as { note: string }[]) }),
       },
       0,
     ];
@@ -169,7 +183,7 @@ const privateMark = (name: PrivateKind) =>
       {
         "data-mark": name,
         "data-id": mark.attrs.id as string,
-        "data-note": mark.attrs.note as string,
+        ...noteOut(mark.attrs.note as string),
       },
       0,
     ],
@@ -190,7 +204,7 @@ const Stop = Node.create({
     {
       "data-stop": "",
       "data-id": node.attrs.id as string,
-      "data-note": node.attrs.note as string,
+      ...noteOut(node.attrs.note as string),
     },
   ],
   renderText: () => "",

@@ -422,6 +422,37 @@ test("marks that cannot be read are said, and asked for again", async () => {
   expect(list.getByRole("link", { name: /Look up the cost/ })).toBeTruthy();
 });
 
+test("a chapter that is gone when the marks are read is not looked up without end", async () => {
+  open({ "GET /outline/marks": { pieces: allMarks.pieces.filter(({ id }) => id !== 13) } });
+  await text();
+  await settle(200);
+  const list = () => within(chapters().getByRole("region", { name: "Come back to" }));
+  await waitFor(() => {
+    expect(list().queryByText(/Looking up/)).toBeNull();
+  });
+  expect(list().getAllByRole("link")).toHaveLength(1);
+  fireEvent.click(view("Editing"));
+  await settle(200);
+  const marks = within(chapters().getByRole("region", { name: "Your marks" }));
+  expect(marks.getAllByRole("button").map((one) => one.textContent)).toEqual([
+    ...["Re-edit1", "Come back to1", "I like this1"],
+  ]);
+});
+
+test("notes that stayed in another browser are told of", async () => {
+  open();
+  await goTo("In spring");
+  const { view: page } = await editor();
+  const own = '<span data-mark="like" data-id="else11111111" data-noted="">fine</span>';
+  act(() => void page.pasteHTML(`<p data-pm-slice="1 1 []">${own}</p>`));
+  await settle(200);
+  const words = "The private notes stayed in the browser where you cut this.";
+  expect(screen.getByText(words)).toBeTruthy();
+  fireEvent.click(button("Close"));
+  expect(screen.queryByText(words)).toBeNull();
+  expect(await stored()).toContain("else11111111");
+});
+
 test("on a phone: a note over the page, and all three views in reach", async () => {
   setWidth(24);
   setDeviceFinger(true);
