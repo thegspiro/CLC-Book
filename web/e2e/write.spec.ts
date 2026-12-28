@@ -167,6 +167,55 @@ test("a section that is cut and pasted keeps its status and note, and a copy get
   await saved(page);
 });
 
+test("a section is moved to another chapter with its status and note", async ({ page }) => {
+  await openPiece(page);
+  await text(page).getByText("The first gathering").click();
+  await page.keyboard.press("Home");
+  await text(page)
+    .getByText("Finding a home")
+    .click({ modifiers: ["Shift"], position: { x: 1, y: 9 } });
+  await page.keyboard.press("ControlOrMeta+x");
+  const ids = () =>
+    text(page)
+      .locator("h2")
+      .evaluateAll((all) => all.map((one) => one.getAttribute("data-id")));
+  expect(await ids()).toEqual(["home00000000"]);
+  await chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
+  await expect(page).toHaveURL(/\/write\/4$/);
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  await text(page).click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("ControlOrMeta+v");
+  expect(await ids()).toEqual(["gathering000"]);
+  await saved(page);
+  const there = JSON.stringify((await stored(page, 4)).text);
+  expect(there).toContain("Ask who tuned the piano");
+  expect(there).not.toContain("Finding a home");
+});
+
+test("the editor is loaded after signing in, and a page that is too old for it says so", async ({
+  page,
+}) => {
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+  const editorFile = /\/assets\/(Write|canShow)-/;
+  await page.goto("/outline");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign in" }).waitFor();
+  asked.length = 0;
+  await page.goto("/write/3");
+  await page.getByRole("button", { name: "Sign in" }).waitFor();
+  expect(asked.filter((path) => editorFile.test(path))).toEqual([]);
+  // As after an update, when the server has other files.
+  await page.route(editorFile, (route) => route.fulfill({ status: 404, body: "" }));
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Reload the page" })).toBeVisible();
+  expect(await axeViolations(page)).toEqual([]);
+  await page.unroute(editorFile);
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+});
+
 test("whatever is done to a text, the server accepts it and counts the same words", async ({
   page,
 }) => {

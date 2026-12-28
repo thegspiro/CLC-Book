@@ -212,6 +212,19 @@ test("closed with no connection: opened again, the words are back and sent", asy
   expect(tab.desks.news().offers).toEqual([]);
 });
 
+test("sent in the background just before it is opened: it is said all the same, and once", async () => {
+  await unsentWords("a");
+  const tab = new Tab(browser);
+  tab.desks.run();
+  await pass(5_000);
+  expect(textOf(1)).toEqual(["one", "a"]);
+  await done(tab.open(1));
+  expect(tab.back).not.toBeNull();
+  await done(tab.leave());
+  await done(tab.open(1));
+  expect(tab.back).toBeNull();
+});
+
 test("also at once after a crash, while the server still counts it as open", async () => {
   await unsentWords("a");
   const tab = new Tab(browser);
@@ -372,6 +385,25 @@ test("leaving for another piece lets go of the first once it is saved, however l
   expect(tab.desks.here(1)).toBeUndefined();
   expect(tab.desks.news().waiting).toEqual([]);
   expect(server.rows.get(1)?.token).toBeNull();
+});
+
+test("back at once, before the server has heard that it was let go of: it opens", async () => {
+  const tab = new Tab(browser);
+  await done(tab.open(1));
+  browser.delay = () => 400;
+  void tab.leave();
+  await pass(0);
+  browser.delay = () => 5;
+  expect(await done(tab.open(1))).toBe("open");
+  // One that is never answered is not waited for for long.
+  browser.delay = () => 60_000;
+  void tab.leave();
+  await pass(0);
+  browser.delay = () => 5;
+  let result = "";
+  void tab.open(1).then((is) => (result = is));
+  await pass(5_000);
+  expect(result).toBe("open_elsewhere");
 });
 
 test("a text that is refused comes back to be put right", async () => {

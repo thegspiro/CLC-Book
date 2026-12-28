@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { whenCalm } from "../calm";
 import { codeOf, useSession } from "../session";
+import { canShow } from "./canShow";
 import type { Desk } from "./desks";
 import { askToKeep } from "./drafts";
 import type { SaveState } from "./saving";
 import type { Doc, PieceText } from "./types";
-import { canShow, useDesks } from "./useDesks";
+import { useDesks } from "./useDesks";
 
 export type Opened =
   | { is: "opening" }

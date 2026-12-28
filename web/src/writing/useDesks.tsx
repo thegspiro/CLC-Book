@@ -17,19 +17,17 @@ import { createDesks, type Desks, type News } from "./desks";
 import { deviceName } from "./device";
 import { browser } from "./browser";
 import { realClock } from "./saving";
-import { schema } from "./schema";
 import { writingServer } from "./server";
 import type { Doc } from "./types";
 
-/** Never shown with something missing: whoever then saved it would lose that. */
-export function canShow(text: Doc): boolean {
+/** Only the writing screen knows, and what a text may hold is loaded with it. */
+const canShow = async (text: Doc) => {
   try {
-    schema.nodeFromJSON(text).check();
-    return true;
+    return (await import("./canShow")).canShow(text);
   } catch {
-    return false;
+    return false; // it then goes to the earlier versions
   }
-}
+};
 
 const Context = createContext<Desks | null>(null);
 

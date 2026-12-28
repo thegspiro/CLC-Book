@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { api } from "./api";
 import { BackupsProvider } from "./backups";
 import { BackupSettings } from "./screens/BackupStatus";
+import { LastPiece } from "./screens/LastPiece";
 import { NotFound } from "./screens/NotFound";
+import { Outdated } from "./screens/Outdated";
 import { Outline } from "./screens/Outline";
 import { Problem } from "./screens/Problem";
 import { RecoveryCode } from "./screens/RecoveryCode";
@@ -13,7 +15,6 @@ import { RecoverySettings, Settings, ViewingSettings } from "./screens/Settings"
 import { Setup } from "./screens/Setup";
 import { SignIn } from "./screens/SignIn";
 import { SignInAgain } from "./screens/SignInAgain";
-import { LastPiece, Write } from "./screens/Write";
 import { WrongAddress } from "./screens/WrongAddress";
 import { codeOf, SessionProvider, useSession } from "./session";
 import { Layout } from "./ui/Layout";
@@ -21,6 +22,16 @@ import { useOnce } from "./useOnce";
 import { ViewingProvider } from "./viewing/viewing";
 import { OutlineProvider } from "./writing/outline";
 import { DesksProvider } from "./writing/useDesks";
+
+// The editor is as large as all the rest, and nobody needs it to sign in.
+const loadWrite = () => import("./screens/Write");
+const Write = lazy(() =>
+  loadWrite().then(
+    ({ Write }) => ({ default: Write }),
+    // After an update the server no longer has the file that this older page asks for.
+    () => ({ default: Outdated }),
+  ),
+);
 
 interface Site {
   public_origin: string;
@@ -69,6 +80,11 @@ function OwnViewing({ children }: { children: ReactNode }) {
 
 function Pages() {
   const { state, load } = useSession();
+  const isIn = state.status === "in";
+  useEffect(() => {
+    // Ahead of time, so that the first chapter opens as quickly as the next.
+    if (isIn) loadWrite().catch(() => undefined);
+  }, [isIn]);
   useOnce(() => {
     if (state.status === "unknown") void load();
   });
@@ -98,7 +114,14 @@ function Pages() {
                 <Route path="/" element={<LastPiece />} />
                 <Route path="/outline" element={<Outline />} />
                 <Route path="/write" element={<LastPiece />} />
-                <Route path="/write/:pieceId" element={<Write />} />
+                <Route
+                  path="/write/:pieceId"
+                  element={
+                    <Suspense fallback={<Loading />}>
+                      <Write />
+                    </Suspense>
+                  }
+                />
                 <Route path="/recover" element={<Navigate to="/" replace />} />
                 <Route path="/settings" element={<Settings />}>
                   <Route index element={<ViewingSettings />} />

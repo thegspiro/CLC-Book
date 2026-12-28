@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { everyKind } from "./sampleText";
-import { plainWords } from "./copyWords";
+import { asHtml, plainWords } from "./copyWords";
 import { schema } from "./schema";
 
 test("every word is copied, one paragraph after another", () => {
@@ -24,4 +24,15 @@ test("also those of a text that this page does not know how to show", () => {
     content: [{ type: "new", content: [{ type: "text", text: "a" }] }],
   };
   expect(plainWords(strange)).toBe("a");
+});
+
+test("with the headings, lists, and the like, and without what is private", () => {
+  const html = asHtml(everyKind) ?? "";
+  const page = document.createElement("div");
+  page.innerHTML = html;
+  expect(page.querySelectorAll("h2, h3, blockquote, ul, ol, hr, br, strong, em")).toHaveLength(11);
+  expect(page.querySelectorAll("li")).toHaveLength(5);
+  expect(html).not.toMatch(/data-|Ask who/);
+  expect(asHtml({ type: "doc", content: [{ type: "text", text: "<b>&" }] })).toBe("&lt;b&gt;&amp;");
+  expect(asHtml({ type: "doc", content: [{ type: "new" }] })).toBeNull();
 });

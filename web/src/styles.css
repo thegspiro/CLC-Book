@@ -1505,6 +1505,17 @@ html[data-text-size="24"] {
   text-decoration: line-through;
 }
 
+/* A picture has no words to strike through. */
+[data-scheme="contrast"] .tool[aria-disabled]:has(.icon) {
+  background: center / 1.625rem 1.625rem no-repeat
+    linear-gradient(
+      to top right,
+      transparent calc(50% - 1px),
+      currentcolor calc(50% - 1px) calc(50% + 1px),
+      transparent calc(50% + 1px)
+    );
+}
+
 .tool-bold {
   font-size: 1.0625rem;
   font-weight: 700;
@@ -1733,6 +1744,7 @@ html[data-text-size="24"] {
 
 .text hr::before {
   content: "*\2003*\2003*";
+  color: var(--ink);
 }
 
 .text hr.ProseMirror-selectednode {
@@ -2354,6 +2366,11 @@ dialog::backdrop {
   .row-now,
   .place:has(:checked) {
     border-inline-start: 4px solid Highlight;
+  }
+
+  .tool[aria-disabled] {
+    color: GrayText;
+    opacity: 1;
   }
 
   .tool[aria-pressed="true"],

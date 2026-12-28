@@ -3,6 +3,7 @@ import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
+import "../screens/Write"; // or it would be loaded while the clock of the tests stands still
 import { fakeServer, kept, me, setDeviceFinger, setWidth } from "../testing";
 import { browser } from "../writing/browser";
 import { piece, sample } from "../writing/sample";
@@ -359,6 +360,74 @@ test("signing out with unsent words asks, and says that they are kept", async ()
   fireEvent.click(dialog.getByRole("button", { name: "Sign out" }));
   await screen.findByRole("heading", { name: "Sign in" });
   expect(JSON.stringify([...kept.all.values()])).toContain("Long Before");
+});
+
+const never = () => new Promise<never>(() => undefined);
+
+test("with no answer to a save a link leaves in a moment, but not from under someone who types", async () => {
+  open("/write/11", { "PUT /pieces/11/text": never });
+  await goTo("Before");
+  await type("Long ");
+  const link = () => chapters().getByRole("link", { name: "2. Breaking ground" });
+  fireEvent.click(link());
+  await settle(500);
+  fireEvent.keyDown(await text(), { key: "a" });
+  await settle(10_000);
+  expect(location.pathname).toBe("/write/11");
+  fireEvent.click(link());
+  await settle(500);
+  fireEvent.pointerDown(await text());
+  await settle(10_000);
+  expect(location.pathname).toBe("/write/11");
+  fireEvent.click(link());
+  await settle(2_000);
+  expect(location.pathname).toBe("/write/12");
+});
+
+test("signing out says so when it has to wait, and is off when someone types", async () => {
+  const server = open("/write/11", { "PUT /pieces/11/text": never, "POST /auth/sign-out": null });
+  await goTo("Before");
+  await type("Long ");
+  fireEvent.click(button("Sign out"));
+  await settle(1_000);
+  fireEvent.keyDown(await text(), { key: "a" });
+  await settle(10_000);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(button("Sign out"));
+  await settle(2_100);
+  expect(screen.getByRole("dialog").textContent).toMatch(/kept on this device/);
+  expect(server.count("POST /auth/sign-out")).toBe(0);
+});
+
+test("a note of a section is one step to undo for each visit", async () => {
+  open();
+  await goTo("They met");
+  const field = details().getByLabelText<HTMLTextAreaElement>("Note");
+  const made = await editor();
+  const { state } = made;
+  const write = (value: string) => {
+    fireEvent.change(field, { target: { value } });
+  };
+  act(() => {
+    field.focus();
+  });
+  write("Ask Ruth a");
+  write("Ask Ruth ab");
+  act(() => {
+    field.blur();
+    field.focus();
+  });
+  write("Ask Ruth abc");
+  const note = async () => (await editor()).state.doc.child(1).attrs.note as string;
+  act(() => {
+    field.blur();
+    made.commands.undo();
+  });
+  expect(await note()).toBe("Ask Ruth ab");
+  act(() => {
+    made.commands.undo();
+  });
+  expect((await editor()).state.doc.toJSON()).toEqual(state.doc.toJSON());
 });
 
 const wait = { timeout: 6000 };

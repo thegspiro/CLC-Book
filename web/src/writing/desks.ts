@@ -110,13 +110,15 @@ interface Env {
   locks: Locks;
   clock: Clock;
   /** Whether the editor can show this text, with nothing missing. */
-  canShow: (text: Doc) => boolean;
+  canShow: (text: Doc) => boolean | Promise<boolean>;
   /** The session has ended, or, with `other_person`, it is someone else's now. */
   signedOut: (code: string) => void;
 }
 
 /** How long opening waits for another window that may be sending the same draft just now. */
 const WAIT_FOR_CLAIM_MS = 3_000;
+/** And for the answer to letting go of it here. */
+const LEAVE_MS = 3_000;
 const LOOK_AGAIN_MS = 60_000;
 const AGAIN_MS = 30_000;
 const ANSWER_MS = 120_000;
@@ -141,6 +143,8 @@ export function createDesks(env: Env): Desks {
   const busy = new Map<number, Promise<unknown>>();
   /** Of windows that are gone, by the draft's id. */
   const waiting = new Map<string, Waiting>();
+  /** When those were typed that went in and were not told of, by their piece. */
+  const wentIn = new Map<number, number>();
   let offers: readonly Offer[] = [];
   let stopped = false;
   const isStopped = () => stopped;
@@ -307,6 +311,8 @@ export function createDesks(env: Env): Desks {
     }
     for (const one of found) {
       const { draft, outcome } = one;
+      if (outcome.is === "sent" && outcome.now)
+        wentIn.set(id, Math.max(wentIn.get(id) ?? 0, draft.at));
       if (outcome.is === "sent" || outcome.is === "aside") {
         waiting.delete(draft.id);
         offers = offers.filter(({ key }) => key !== draft.id);
@@ -395,7 +401,19 @@ export function createDesks(env: Env): Desks {
       return;
     }
     drop(desk);
-    if (saver.state().is !== "moved") await server.leave(piece.id, token).catch(() => undefined);
+    if (saver.state().is === "moved") return;
+    // Whoever comes back at once waits for it, or would find it open in this very window.
+    await alone(piece.id, () => {
+      const left = server.leave(piece.id, token).catch(() => undefined);
+      return Promise.race([
+        left,
+        new Promise((done) =>
+          clock.after(LEAVE_MS, () => {
+            done(null);
+          }),
+        ),
+      ]);
+    });
   };
 
   const openNow = async (id: number, take: boolean) => {
@@ -411,14 +429,14 @@ export function createDesks(env: Env): Desks {
       const { token, piece } = await server.open(id, device, take);
       const own = newId();
       const release = await locks.hold(own);
-      let back: number | null = null;
+      let back = wentIn.get(id) ?? null;
+      wentIn.delete(id);
       let unsent: { text: Doc; at: number } | undefined;
       for (const { draft, outcome } of found) {
         const { at } = draft;
-        if (outcome.is === "sent" && outcome.now) back = Math.max(back ?? 0, at);
         if (outcome.is === "sent" || outcome.is === "aside") continue;
         if (same(piece.text, draft.text)) await forget(draft);
-        else if (unsent === undefined && fits(draft, piece) && canShow(draft.text)) {
+        else if (unsent === undefined && fits(draft, piece) && (await canShow(draft.text))) {
           unsent = { text: draft.text, at };
           back = at;
           const { title, revision: base } = piece;

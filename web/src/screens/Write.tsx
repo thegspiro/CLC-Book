@@ -10,7 +10,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { Navigate, useLocation, useNavigate, useParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
@@ -43,12 +43,6 @@ import { useNews } from "../writing/useDesks";
 import { useOpenPiece } from "../writing/useOpenPiece";
 import { NotFound } from "./NotFound";
 
-/** "/" and "/write": the piece that was written in last on this device. */
-export function LastPiece() {
-  const last = lastPlace(useMe().user_key);
-  return <Navigate to={last === null ? "/outline" : `/write/${last.piece}`} replace />;
-}
-
 export function Write() {
   const { pieceId = "" } = useParams();
   if (!/^[1-9]\d{0,9}$/.test(pieceId)) return <NotFound />;
@@ -61,6 +55,16 @@ const FOLLOW_MS = 150;
 
 /** So long a link waits for the last save, so that the next page already knows of it. */
 const LEAVE_MS = 1_500;
+/** After it nothing can be sent any more, so signing out waits longer, and then says so. */
+const SIGN_OUT_MS = 2_000;
+
+/** Whether it is so by then. */
+const inTime = (work: Promise<boolean>, ms: number) => {
+  const late = new Promise<false>((resolve) => {
+    setTimeout(resolve, ms, false);
+  });
+  return Promise.race([work, late]);
+};
 
 const chapterShelves: Shelf[] = ["front", "body", "back", "loose"];
 
@@ -200,19 +204,29 @@ function WritePiece({ id }: { id: number }) {
 
   // --- leaving, only when nothing is lost by it
 
+  const leaving = useRef(0);
+  /** For whoever goes on writing meanwhile: the page must not go from under their hands. */
+  const stay = () => {
+    leaving.current += 1;
+  };
+  /** Does it when this is so, or asks. The last thing that was pressed is what counts. */
+  const goWhen = async (isSafe: () => Promise<boolean>, go: () => void, signsOut: boolean) => {
+    stay();
+    const mine = leaving.current;
+    const safe = await isSafe();
+    if (leaving.current !== mine) return;
+    if (safe) go();
+    else setStuck({ go, signsOut });
+  };
   /** Once it is saved, or in a moment if the words are kept here, from where they are sent later. */
-  const leave = async (go: () => void) => {
-    const moment = new Promise<false>((resolve) => {
-      setTimeout(resolve, LEAVE_MS, false);
-    });
-    if ((await Promise.race([flush(), moment])) || (await keep())) go();
-    else setStuck({ go, signsOut: false });
-  };
+  const leave = (go: () => void) =>
+    goWhen(
+      async () => (await inTime(flush(), LEAVE_MS)) || (await inTime(keep(), LEAVE_MS)),
+      go,
+      false,
+    );
   /** After it, nothing more can be sent. */
-  const signOut = async (go: () => void) => {
-    if (await flush()) go();
-    else setStuck({ go, signsOut: true });
-  };
+  const signOut = (go: () => void) => goWhen(() => inTime(flush(), SIGN_OUT_MS), go, true);
   const onLink = (event: MouseEvent) => {
     const link = event.target instanceof Element ? event.target.closest("a") : null;
     if (link === null || link.target !== "" || link.origin !== location.origin) return;
@@ -223,6 +237,7 @@ function WritePiece({ id }: { id: number }) {
     const { pathname, hash: section } = link;
     setSheet(null);
     if (pathname === `/write/${id}`) {
+      stay();
       // After the sheet has given the focus back.
       setTimeout(() => {
         jump(section === "" ? null : section.slice(1));
@@ -331,12 +346,12 @@ function WritePiece({ id }: { id: number }) {
         if (heading === null) void change(changes.setStatus(item, title, status));
         else if (editor !== null) setHeading(editor, heading.id, { status });
       }}
-      onNote={(words) => {
+      onNote={(words, visit) => {
         if (heading === null) {
           drafts.notes.set(`${id}`, words);
           drafts.sending.add(`${id}`);
           note.later(words);
-        } else if (editor !== null) setHeading(editor, heading.id, { note: words });
+        } else if (editor !== null) setHeading(editor, heading.id, { note: words }, visit);
       }}
     />
   );
@@ -381,7 +396,12 @@ function WritePiece({ id }: { id: number }) {
             {bringBack("details")}
           </div>
         )}
-        <div className="paper">
+        <div
+          className="paper"
+          onKeyDownCapture={stay}
+          onInputCapture={stay}
+          onPointerDownCapture={stay}
+        >
           <WaitingWords />
           {opened.is === "elsewhere" && (
             <OpenElsewhere
