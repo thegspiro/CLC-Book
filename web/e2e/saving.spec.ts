@@ -531,6 +531,16 @@ async function closing(page: Page): Promise<boolean> {
   await closed;
   return asked;
 }
+/**
+ * Not only the address: that is new a moment before the page is, whose own notice has much the same
+ * words. Until the outline offers them, the words are still on their way to the server.
+ */
+async function offeredOnOutline(page: Page) {
+  await expect(page).toHaveURL(/outline$/);
+  await expect(page.getByRole("heading", { name: "Outline", exact: true })).toBeVisible();
+  await expect(alert(page)).toContainText("What you wrote in “A rented hall”");
+  await expect(alert(page)).toContainText("only in this window");
+}
 const makeLoose = (page: Page) => page.getByRole("button", { name: "Make a loose piece" });
 
 test("deleted for good and nothing can be kept: a loose piece gets all the words", async ({
@@ -578,8 +588,7 @@ test("refused and nothing can be kept: the words go along to the outline, and cl
   await expect(dialog).toContainText("The server did not accept them");
   await expect(dialog).not.toContainText("until they are sent");
   await dialog.getByRole("button", { name: "Go on" }).click();
-  await expect(page).toHaveURL(/outline$/);
-  await expect(alert(page)).toContainText("only in this window");
+  await offeredOnOutline(page);
   await page.unroute(TEXT);
   await page.getByRole("link", { name: "Open it" }).click();
   await expect(text(page)).toContainText("Too much.");
@@ -598,8 +607,7 @@ test("only in this window, and on another page of it: closing asks, and so does 
   await expect(alert(page)).toContainText("only in this window");
   await page.getByRole("link", { name: "Open outline" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Go on" }).click();
-  await expect(page).toHaveURL(/outline$/);
-  await expect(alert(page)).toContainText("only in this window");
+  await offeredOnOutline(page);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("dialog")).toContainText("Copy them first");
   await page.getByRole("button", { name: "Stay here" }).click();

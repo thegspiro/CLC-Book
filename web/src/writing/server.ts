@@ -35,14 +35,10 @@ export function writingServer(userKey: string, device: string): WritingServer {
     async setAside(id, text, signal) {
       await isStillMe();
       const body = { text, reason: "unsent", device };
-      const version = await api.post<Version>(`/pieces/${id}/versions`, body, { signal });
-      if (typeof version.from_title !== "string") return version;
-      // The piece has gone into another. They are safe, whether or not it can be told into which.
-      const more = api.get<{ piece_id: number }>(`/versions/${version.id}`);
-      return more.then(
-        ({ piece_id }) => ({ ...version, into: piece_id }),
-        () => version,
-      );
+      const path = `/pieces/${id}/versions`;
+      const kept = await api.post<Version & { piece_id: number }>(path, body, { signal });
+      const { piece_id, ...version } = kept;
+      return version.from_title === null ? version : { ...version, into: piece_id };
     },
     leave: (id, token, closing = false) =>
       api.post(`/pieces/${id}/editing/leave`, { token }, { outlives: closing }),

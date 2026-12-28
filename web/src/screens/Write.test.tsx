@@ -801,6 +801,20 @@ test("a piece that is gone for good leaves its words to copy or to make a loose 
   });
 }, 15_000);
 
+test("a piece that went into another: it is said into which, as the server answers it", async () => {
+  const server = open("/write/11", {
+    "PUT /pieces/11/text": { error: "not_found", status: 404 },
+    "POST /pieces/11/versions": { ...version, from_title: "A rented hall", piece_id: 12 },
+  });
+  await goTo("Before");
+  await type("Long ");
+  await screen.findByText(/it was combined with “Breaking ground” in another place/, {}, wait);
+  expect(screen.getByRole("link", { name: "Open where it is now" }).getAttribute("href")).toBe(
+    "/write/12",
+  );
+  expect(server.count("GET /versions/70")).toBe(0);
+}, 15_000);
+
 test("a refused text is said plainly, and stays to be put right", async () => {
   const server = open("/write/11", { "PUT /pieces/11/text": { error: "bad_text", status: 422 } });
   await goTo("Before");
