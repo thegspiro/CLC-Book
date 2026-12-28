@@ -16,14 +16,15 @@ Stage 1 has four parts that can each be built, tried, and judged alone, so it ge
 | Design section | Part |
 | --- | --- |
 | Risks: typesetting trial. How it runs: containers, access, secrets. Accounts: Gabriel's passkeys, recovery code, last-resort command. Backups and tested restore. Viewing: three schemes, per device, follow-device switch. | 1 |
-| Write: chapter list, right panel, Hide buttons, saving every few seconds, offline typing, versions, Continue here, phone sheets. Viewing: writing text size. Writing, Editing, and Focus, with the three marks. Outline: all of it, including Set aside, trash, undo, statuses, counts, planning notes. | 2 |
-| Sources (list, forms, previews, where cited). Footnotes and bibliography: all of it, including the three Cite choices and the 17th edition setting. The editing draft layout, the background worker, and the checks shown before a PDF. | 3 |
-| Bringing in your Word file: all of it. Zotero import. Photos already in the Word file, with captions. Full download: Word copy with real footnotes, photos, Zotero-readable source list. Upload in pieces. Stage 1 test on Gabriel's own devices. | 4 |
+| Write: chapter list, right panel, Hide buttons, saving every few seconds, offline typing, versions, Continue here, phone sheets. Viewing: writing text size. Writing, Editing, and Focus, with the three marks. Outline: all of it, including Set aside, trash, undo, statuses, counts, planning notes. Loose pieces. | 2 |
+| Sources (list, forms, previews, where cited). Footnotes and bibliography: all of it, including the three Cite choices and the 17th edition setting. The editing draft layout, the background worker, and the checks shown before a PDF. One project layout that drives every export, book looks with previews, and exporting the bibliography alone. | 3 |
+| Bringing in your Word file: all of it. Zotero import. Photos already in the Word file, with captions. The “##” marks, picture credits, and existing index marks in that file. Word export of the book, a chapter, a loose piece, or the bibliography. Full download: Word copy with real footnotes, photos, Zotero-readable source list. Upload in pieces. Stage 1 test on Gabriel's own devices. | 4 |
 
-The design's index, tagging, photo library, other people's accounts, guest passwords, public sections, reading copy, and print-ready book belong to stages 2 to 5 and are not planned here.
+The design's index, tagging, photo library, other people's accounts, guest passwords, public sections, reading copy, and print-ready book, research pages, and the remaining parts of the book belong to stages 2 to 5 and are not planned here.
 
 ## Decisions that hold across all four parts
 
+- **The manuscript stays private.** It names living people. It is never committed, quoted in the repository, or used as test data. Import tests use a made-up file with the same constructions.
 - **One Python code base, several containers.** The server and the later worker share the `clcbook` package and one image, started with different commands.
 - **One citation formatter.** Part 3 adds a TypeScript package around `citeproc` 2.5.0 and the Zotero style files. The browser imports it, and the worker runs the same package with Node, so the screen and the PDF cannot disagree.
 - **Uploaded originals are stored by content hash and never rewritten.** This makes "never altered" checkable and lets the nightly backup copy only new files.

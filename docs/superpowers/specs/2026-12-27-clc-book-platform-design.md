@@ -1,6 +1,6 @@
 # CLC Book writing platform: design for approval
 
-Approved by Gabriel on 2026-12-27. This is the repository copy of the design document. Sharing with guests and the public was added afterward at Gabriel's request, and its details are still proposals.
+Approved by Gabriel on 2026-12-27. This is the repository copy of the design document. Sharing with guests and the public was added afterward at Gabriel's request, and its details are still proposals. On 2026-12-28 these were added at his request, again with proposed details: loose pieces, research pages, parts of the book, one layout that drives every export, book looks, Word export, and what his Word file holds.
 
 This is a private website, running on your own server, where you write the church history from first draft to print-ready PDF. It keeps your footnotes, bibliography, index, and photo list correct while you write. Nothing gets built until you approve this design.
 
@@ -18,7 +18,7 @@ If you agree with a proposal, you don’t need to do anything except approve the
 | 4. Book size, and color or black-and-white photos | 6 × 9 inches, black-and-white inside. Both are settings you can change later. | The printer’s rules and price depend on these. I need the real answer before the print layout is finished, not before we start. |
 | 5. Where the photos are now | Copy them into a folder on the server and the platform takes them in from there. | If you already have captions in a spreadsheet or inside the photo files, I would bring those in too. |
 
-The most useful thing you can send me is the Word file. How its footnotes were made is the biggest unknown in the first stage, and I can tell by looking at it.
+Your Word file has arrived. What I found in it is under “Bringing in your Word file.”
 
 ## Purpose and limits
 
@@ -30,7 +30,7 @@ Goals
 - Cite a source in a few clicks, and have Chicago footnotes and the bibliography follow automatically.
 - Tag people, places, and things under any name you use for them, and get one correct index.
 - Place captioned photos in the text, and get a photo index with page numbers.
-- Produce three PDFs from the same manuscript whenever you want them.
+- Produce three PDFs, and Word copies, from the same manuscript whenever you want them.
 - Let other people read and respond without giving them control of the book.
 
 Not included
@@ -39,7 +39,7 @@ Not included
 - An e-book.
 - Several people typing in the same chapter at the same moment.
 - Writing with no internet connection. A dropped connection will not lose your work, but starting offline is not supported.
-- Research extras such as timelines, family trees, or storage for scanned documents.
+- A drawn family tree chart, or storage for scanned documents.
 
 What would make this a failure, even if everything works
 
@@ -115,6 +115,15 @@ A contributor can rearrange the pieces inside a chapter. Only you can move, add,
 
 A subject that runs through several chapters, such as “missions,” is handled by tagging instead. Its record lists every passage about it, wherever it appears in the book.
 
+### Loose pieces
+
+You asked for a way to write an article or a section before you know where it belongs. Loose pieces is a list below the chapters for exactly that. The details are my proposal.
+
+- A loose piece is a full page of writing. It can have footnotes, tags, photos, and your marks, just like a chapter.
+- When you know where it goes, drag it into a chapter as a section, or make it a chapter of its own. Everything in it goes along, and the footnotes renumber.
+- Loose pieces stay out of the book until you place them. You can export one by itself at any time.
+- Set aside is different: it holds writing you have taken out of the book.
+
 ### Sources
 
 This is a searchable list of every book, article, newspaper, letter, sermon, interview, church record, archive item, and website you use. Each one has a form with the right fields for its type, a preview of its footnote and bibliography entry, and a list of every place you cite it. Sources can also be brought in from Zotero.
@@ -130,6 +139,10 @@ Every comment from every chapter is in one list, newest first, and each links to
 ### Export
 
 Pick a layout, pick the whole book or certain chapters, and press Make PDF. Past PDFs stay listed with their dates. Before a print export, a checklist warns you about problems such as uncertain citations, photos too small to print well, or missing captions.
+
+You choose one book layout for the whole project, and everything you export follows it, including the page numbers in the contents, index, and photo list. You can change the layout at any time, and the numbers update the next time you export. You can also pick a different layout for a single export.
+
+Each export can be a PDF or a Word file, and can hold the whole book, certain chapters, or one element such as the index alone.
 
 ### Look and feel
 
@@ -202,6 +215,22 @@ Each person, place, or thing has one record: the name as it should appear in the
 - Find mentions searches the book for a record’s names and shows each untagged one for a yes or no. It never tags by itself, because “C.J.” or a shared surname could be someone else.
 - Duplicate records can be merged, and every tag follows.
 
+### Research pages
+
+You asked to keep more about each person, place, and thing than the book will use, to link families, and to see the photos a person is tagged in. Each record therefore has a research page. Which facts it holds is my proposal.
+
+| Page for | What it can hold |
+| --- | --- |
+| A person | Birth and death, roles with their years, family, a biography, notes |
+| A place | Address, dates in use, what it was used for, history, notes |
+| A thing | What kind it is, dates, description, where it is now, notes |
+
+- Family links go both ways. If you link a parent to a child, both pages show it, and each name opens that person’s page. A relative who is not in the book can have a page too.
+- A person’s page shows every photo they are tagged in, and every passage that mentions them.
+- Any fact can point to the source it came from. Dates can be approximate.
+- Every field is optional.
+- Research pages never print, and reviewers, guests, and the public never see them. To use something in the book, you write it into a chapter.
+
 ### The index
 
 The index is built from your tags each time you export, with the page numbers of that layout.
@@ -234,9 +263,37 @@ All three come from the same manuscript, so you never keep separate copies.
 | Contents, footnotes, bibliography, photo index, index | All | All | All |
 | Extras | Printer’s extra edge (“bleed”) if a photo runs off the page | Line numbers, draft date on every page | Title page |
 
-The fonts, chapter openings, and page headings are yours to choose. When the first PDF layout is ready I will show you two or three sample pages from your own text to pick from.
+You choose the look of the book in the platform. There will be a few to pick from, each with its own fonts, chapter openings, and page headings, and the sample chapter you liked is one of them. You see your own pages in each look before you pick.
 
 Before you pay for a print run, order a single proof copy. Printers’ file rules differ, so I will check the print file against your printer’s rules once you have chosen one.
+
+### Parts of the book
+
+You asked for the standard parts of a printed book. Each one can be switched on or off for each export, and each can be exported by itself. A part exported by itself keeps the page numbers it has in the whole book.
+
+| Front of the book | Back of the book |
+| --- | --- |
+| Title page | Appendices |
+| Copyright page | Timeline |
+| Dedication | Glossary and abbreviations |
+| Table of contents | Bibliography |
+| Photo list | Index |
+| Foreword | About the author |
+| Preface |  |
+| Acknowledgments |  |
+
+- The contents, photo list, bibliography, and index build themselves. You write the others as ordinary pages.
+- The timeline starts from dated entries that you write. It is a printed page, not a research tool (my call).
+- The order follows the usual one for books, and you can change it. The photo list can go at the back instead (my call).
+- Your Word file also has a discography and a key people list. Those come in as appendices.
+
+### Word files
+
+You asked for Word export as well as PDF. How it behaves is my proposal.
+
+- Footnotes are real Word footnotes. Headings, photos, captions, and the bibliography come along, and the contents and index are ones that Word can update.
+- The Word file follows your book layout’s page size, margins, and fonts as closely as Word allows. Word breaks lines and pages in its own way, so its page numbers can differ from the PDF. Send a printer the PDF.
+- A Word file is a copy. Changes made in it do not come back into the platform.
 
 ## Bringing in your Word file
 
@@ -247,7 +304,16 @@ The import carries over chapters, headings, formatting, footnotes, bibliography,
 - Show you the results in three groups: matched, probably matched, and not matched. You confirm or correct them, a screen at a time.
 - Lose nothing. Until you confirm a footnote, it keeps your original wording exactly, and it still prints.
 
-How much is automatic depends on how the footnotes were made. If you used Zotero, Mendeley, or EndNote, the citations can be read directly. If they were typed by hand, expect more to check.
+This is what I found in your file:
+
+- 321 real Word footnotes, all typed by hand. Each keeps its place, and you confirm the source it is matched to. Notes that say “see page” become links that stay correct.
+- A bibliography of about 20 sources, followed by about 50 picture credits. The credits move to the pictures they describe. Many sources in the footnotes seem to be missing from the bibliography, and the import offers to add them.
+- 111 places marked “##”, your own sign for something to revisit. Each becomes a Come back mark and the signs are removed, as you asked. Words between the signs, such as “Add Picture,” move into the mark. Where “##” stands in for a missing date or number, a visible blank stays.
+- Notes that say only “Verify,” with no “##”, become Source needed marks (my call).
+- 171 index marks for about 30 names and subjects. They become tags when tagging arrives in the second stage. Until then the import keeps them safely.
+- Nearly every picture has a caption, which comes along. Only a few pictures are sharp enough to print at their present size, so keep the original photos.
+
+The import shows you every “##” and every footnote before anything is final.
 
 The import can be thrown away and run again until you are happy with it. After that, the platform holds the real manuscript, and changes made in the old Word file will not carry over.
 
@@ -270,7 +336,7 @@ You specified the roles, and that guests view and may comment where you can see 
 - Inviting someone means creating a link in Settings and sending it to them yourself. It works once and expires after seven days. You can end anyone’s access immediately.
 - If you lose your device, you can sign in with a second passkey or a printed recovery code. You set up both on the first day. A command on the server is the last resort.
 - Choose the web address carefully. Passkeys are tied to the site’s address, so changing it later means everyone has to set up a new one.
-- Guests see chapters and nothing else. Reviewers can also look at the source list. The photo library, unused photos, permission notes, and private notes on people are only for you and contributors.
+- Guests see chapters and nothing else. Reviewers can also look at the source list. The photo library, unused photos, permission notes, and research pages are only for you and contributors.
 - Undo covers more than chapters. Earlier versions are also kept for sources, for people, places, and things, and for photo details. Only you can merge or delete records.
 - A chapter left open cannot lock you out. You can take over any chapter at any time. A contributor can take one over after 15 idle minutes. Whatever the other person had typed is saved first.
 
@@ -318,7 +384,7 @@ These are all my call. Each part runs in its own Docker container, so the same s
 
 ### Access and safety
 
-- Your Cloudflare tunnel is the only way in from the internet. The database is never exposed.
+- Your Cloudflare tunnel is the only way in from the internet. The database is never exposed. The address is clcbook.gabrieljspiro.com, and the tunnel points at port 1972 on your server.
 - The server checks permission on every request, so a hidden chapter or photo is never sent to a guest at all.
 - Passwords and keys for the system itself live in your server’s settings, never in the code.
 - Cloudflare limits each upload to 100 MB on its free plan and cuts off a request after about two minutes. Large files are therefore sent in pieces, and PDFs are made in the background.
@@ -335,11 +401,11 @@ These are all my call. Each part runs in its own Docker container, so the same s
 
 Each stage ends with something you can use, and you try it before the next one begins.
 
-- Writing and sources. The editor with its three views and your marks, the outline, Word import, sources, footnotes, bibliography, versions, backups, and the viewing settings, with the editing draft PDF. Photos already in your Word file stay in place with their captions. The full download is here too, including a Word copy with real footnotes and the bibliography. Your own passkey sign-in is here too, because the site is on the internet from the first day. You can start writing in the platform at the end of this stage.
-- People, places, things, and the index. Records, aliases, tagging, Find mentions, and the finished index in the PDF.
-- Photos. The library, bringing in your couple thousand photos, captions, the photo index, and the reading copy PDF.
+- Writing and sources. The editor with its three views and your marks, the outline, Word import, sources, footnotes, bibliography, loose pieces, versions, backups, and the viewing settings, with the editing draft PDF and the choice of book looks. Photos already in your Word file stay in place with their captions. The full download is here too, including a Word copy with real footnotes and the bibliography. Your own passkey sign-in is here too, because the site is on the internet from the first day. You can start writing in the platform at the end of this stage.
+- People, places, things, and the index. Records, aliases, tagging, Find mentions, research pages with family links, and the finished index in the PDF.
+- Photos. The library, bringing in your couple thousand photos, captions, the photos on each person’s page, the photo index, and the reading copy PDF.
 - Other people. Contributor and reviewer accounts, guest passwords, public sections, comments, and suggested wording.
-- Print-ready book. The final layout at your chosen size, the pre-print checklist, and a check against your printer’s rules.
+- Print-ready book. The remaining front and back parts, the final layout at your chosen size, the pre-print checklist, and a check against your printer’s rules.
 
 Tests are written with every stage. They cover footnote formatting, index page numbers, permissions, import, and restoring a backup.
 
