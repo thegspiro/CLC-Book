@@ -31,6 +31,7 @@ require_settings
 work=$(mktemp -d /tmp/restore.XXXXXX)
 saved=    # the copy of the database as it was, once there is one
 touched=  # whether the database has been changed
+copied=0  # how many uploaded files were copied back
 settled=
 locked=
 partial=$BACKUPS/partial/before-restore.partial
@@ -45,6 +46,8 @@ give_up() {
         complain "The restore was not finished, so the book cannot be opened yet. Nothing is lost."
         complain "To try again:  $RUN $file"
         [ -z "$saved" ] || complain "To go back to how it was before:  $RUN $saved"
+    elif [ "$copied" -gt 0 ]; then
+        complain "The writing has not been changed. $copied missing files were copied back, and stay."
     else
         complain "The book has not been changed."
     fi
@@ -226,9 +229,12 @@ note() {
 }
 
 echo "Comparing the uploaded files with their copies, and copying back what is missing ..."
-copied=0
 full=
-if [ -d "$BACKUPS/files" ]; then
+without_files=
+if [ ! -d "$BACKUPS/files" ]; then
+    without_files="No uploaded files were brought back: there is no folder $BACKUP_PATH/files."
+    echo "$without_files"
+else
     rm -f "${DATA:?}/$COPYING" 2>/dev/null || true
     : >"$work/kinds"
     compare_files "$BACKUPS/files" "$DATA" /dev/null || note "$why"
@@ -267,11 +273,13 @@ if [ -d "$BACKUPS/files" ]; then
         [ "$kind" != differs ] ||
             note "$DATA_PATH/$path: it is there, but not the same as its backup copy. It was not touched. If it is damaged, copy it back from $BACKUP_PATH/files/$path."
     done <"$work/kinds"
+    echo "Files copied back: $copied."
 fi
-echo "Files copied back: $copied."
 
 # --- The database ---
 
+# The copying can have taken hours, in which the locks may have been lost.
+nobody_else || give_up "$why"
 echo "Restoring the database. Do not stop this ..."
 touched=yes
 # The mark comes first and goes last, so a restore that is cut off at any moment is known as one.
@@ -322,6 +330,11 @@ unsolved=$(wc -l <"$work/problems")
 echo
 if [ "$unsolved" = 0 ]; then
     echo "The backup is restored."
+    if [ -n "$without_files" ]; then
+        echo "$without_files"
+        echo "If the book had pictures or other files, copy the folder files from your old backup folder"
+        echo "to $BACKUP_PATH, then restore the same backup again before you write anything new."
+    fi
 else
     echo "The writing is restored. These files are not:"
     head -n 20 "$work/problems" | sed 's/^/  - /'

@@ -132,9 +132,9 @@ def _migrate(check_folders: bool) -> None:
     # Checked here because this runs first, and may write where the server itself only reads.
     if check_folders:
         _check_folders(settings, write_backups=True)
+    wait_for_database(settings)
     engine = make_engine(settings)
     try:
-        wait_for_database(engine)
         upgrade(engine)
     finally:
         engine.dispose()
@@ -144,8 +144,8 @@ def _serve(host: str, port: int, check_folders: bool) -> None:
     settings = _settings()
     if check_folders:
         _check_folders(settings, write_backups=False)
+    wait_for_database(settings)
     engine = make_engine(settings)
-    wait_for_database(engine)
     lock = ServerLock(engine)
     # Before the database is looked at, so that no restore can change it after that.
     if not lock.take(SERVER_WAIT_SECONDS):

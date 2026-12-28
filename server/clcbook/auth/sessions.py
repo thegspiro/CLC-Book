@@ -99,21 +99,25 @@ def log_session_ended(db: Session, user_id: int, ip: str | None) -> None:
 
 
 def find_session(
-    db: Session, token: str, now: datetime, *, on_renewed: Callable[[], None] | None = None
+    db: Session,
+    token: str,
+    now: datetime,
+    *,
+    on_found: Callable[[datetime], None] | None = None,
 ) -> User | None:
     """The user this token signs in, or None. Using a session extends it.
 
-    `on_renewed` is called when this use moved the session's end, so that the cookie can follow.
+    `on_found` is given the end of the session as it is stored, so that the cookie can follow.
     """
     digest = hash_token(token)
     row = db.execute(
-        select(User, LoginSession.last_seen_at)
+        select(User, LoginSession.last_seen_at, LoginSession.expires_at)
         .join(LoginSession, LoginSession.user_id == User.id)
         .where(LoginSession.token_hash == digest, LoginSession.expires_at > now)
     ).one_or_none()
     if row is None:
         return None
-    user, last_seen_at = row
+    user, last_seen_at, expires_at = row
     if user.disabled_at is not None:
         return None
     if now - last_seen_at >= TOUCH_AFTER:
@@ -128,8 +132,16 @@ def find_session(
             .values(last_seen_at=now, expires_at=now + SESSION_LIFE),
         )
         db.commit()
-        if renewed and on_renewed is not None:
-            on_renewed()
+        if renewed:
+            expires_at = now + SESSION_LIFE
+        else:
+            ends = select(LoginSession.expires_at).where(LoginSession.token_hash == digest)
+            stored = db.scalar(ends)
+            if stored is None:  # ended meanwhile
+                return None
+            expires_at = stored
+    if on_found is not None:
+        on_found(expires_at)
     return user
 
 

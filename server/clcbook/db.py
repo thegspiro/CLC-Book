@@ -20,8 +20,12 @@ _SESSION_SETUP = (
 )
 
 
-def make_engine(settings: Settings) -> Engine:
-    """An engine for these settings. It connects when first used, not here."""
+def make_engine(settings: Settings, *, timeout: float | None = None) -> Engine:
+    """An engine for these settings. It connects when first used, not here.
+
+    With `timeout`, each answer has to come within that many seconds. Only the wait for MySQL
+    at startup sets it: a request or a migration may rightly take long.
+    """
     password = settings.db_password.get_secret_value()
     url = URL.create(
         "mysql+pymysql",
@@ -44,6 +48,11 @@ def make_engine(settings: Settings) -> Engine:
             # PyMySQL would encode a str as Latin-1, and its error for a character outside
             # Latin-1 carries the whole password.
             "password": password.encode(),
+            **(
+                {}
+                if timeout is None
+                else dict.fromkeys(("connect_timeout", "read_timeout", "write_timeout"), timeout)
+            ),
         },
     )
 

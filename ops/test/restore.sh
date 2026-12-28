@@ -44,6 +44,15 @@ case " $* " in
 esac
 exec /usr/bin/mysql "$@"
 END
+# And for the one that copies a file back.
+cat >"$tmp/bin/cp" <<'END'
+#!/bin/sh
+if [ -e /say/hold-copy ] && [ "$1" = --preserve=timestamps ]; then
+    touch /say/copying
+    while [ -e /say/hold-copy ]; do sleep 0.2; done
+fi
+exec /usr/bin/cp "$@"
+END
 chmod 755 "$tmp/bin/"*
 cp "$root/server/tests/__init__.py" "$root/server/tests/soft_passkey.py" "$tmp/tests/"
 cp "$root/ops/test/passkey.py" "$tmp/tests/"
@@ -58,6 +67,7 @@ services:
   restore:
     volumes:
       - $tmp/bin/mysql:/usr/local/bin/mysql:ro
+      - $tmp/bin/cp:/usr/local/bin/cp:ro
       - $tmp/say:/say
 END
 
@@ -342,6 +352,13 @@ COMPOSE_FILE=$whole
 as_root 'rm /t/backup/files/large'
 must_restore "$good"
 files "$data" | diff "$tmp/files" - >&2 || fail "the files are not the same"
+as_root 'mv /t/backup/files /t/files-away' # only part of the backup folder was copied here
+must_restore "$good"
+restore_says "The backup is restored."
+restore_says "No uploaded files were brought back"
+as_root 'mv /t/files-away /t/backup/files'
+must_restore "$good"
+if grep -q "No uploaded files" "$tmp/restore.out"; then fail "says so with the files there"; fi
 ok "files that cannot be copied back are named, and the writing is restored all the same"
 
 # 7, cut off while it loads: by Ctrl-C, which sends INT, and by a crash
@@ -379,6 +396,21 @@ end_restore
 restore_says "connection to the database was lost"
 restore_says "The book has not been changed."
 contents | diff "$tmp/book" - >&2 || fail "the database changed"
+# The same while the files are copied back, which can take hours.
+rm "$data/.odd/empty"
+touch "$tmp/say/hold-copy"
+begin_restore "$good" "press Enter"
+echo restore >&7
+copying() { [ -e "$tmp/say/copying" ]; }
+wait_for 60 copying || fail "the copying was not held up: $(cat "$tmp/restore.out")"
+sql "KILL $(sql "SELECT id FROM performance_schema.processlist WHERE user = 'clcbook'")"
+rm "$tmp/say/hold-copy"
+end_restore
+[ "$code" = 1 ] || fail "restore goes on without its locks: $(cat "$tmp/restore.out")"
+restore_says "connection to the database was lost"
+restore_says "The writing has not been changed."
+contents | diff "$tmp/book" - >&2 || fail "the database changed"
+[ -e "$data/.odd/empty" ] || fail "the file was not copied back"
 as_root "touch /t/backup/partial/before-restore.partial && chown $app_uid:$app_gid /t/backup/partial/*"
 dc run --rm -T restore >"$tmp/list" 2>&1 || fail "listing: $(cat "$tmp/list")"
 [ -e "$backups/partial/before-restore.partial" ] || fail "a listing deletes the work of another run"

@@ -1,5 +1,6 @@
 import socket
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -110,18 +111,44 @@ def test_the_traceback_shows_only_when_asked_for(
     assert ("Traceback" in capsys.readouterr().err) is shown
 
 
+def waited_in_vain(
+    listener: socket.socket, capsys: pytest.CaptureFixture[str], limit: float
+) -> tuple[list[str], float]:
+    """What was said while waiting for the database there, and for how long it was waited for."""
+    host, port = listener.getsockname()
+    settings = make_settings(db_host=host, db_port=port, db_password="pw-x1")
+    started = time.monotonic()
+    with pytest.raises(StartupError, match="did not answer"):
+        wait_for_database(settings, limit=limit, pause=0.05, report_every=0.1)
+    waited = time.monotonic() - started
+    said = capsys.readouterr().err
+    assert "pw-x1" not in said
+    lines = said.splitlines()
+    assert all(line.startswith("Waiting for the database") for line in lines)
+    return lines, waited
+
+
 def test_waiting_for_the_database_gives_up_with_a_plain_message(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))  # bound and not listening, so connections are refused
-        engine = make_engine(
-            make_settings(db_host="127.0.0.1", db_port=closed.getsockname()[1], db_password="pw-x1")
-        )
-        with pytest.raises(StartupError, match="did not answer"):
-            wait_for_database(engine, limit=0.3, pause=0.05, report_every=0.1)
-    said = capsys.readouterr().err
-    lines = said.splitlines()
+        lines, _ = waited_in_vain(closed, capsys, limit=0.3)
     assert 1 <= len(lines) <= 5
-    assert all(line.startswith("Waiting for the database") for line in lines)
-    assert "pw-x1" not in said
+
+
+def test_a_database_that_accepts_and_says_nothing_is_given_up_on_in_time(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(startup, "_TRY_SECONDS", 0.4)
+    # The system accepts for it, and nothing is ever sent.
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        lines, waited = waited_in_vain(silent, capsys, limit=1)
+    assert len(lines) >= 2  # each silence was one failed try, and another was made
+    assert 1 <= waited < 2
+
+
+def test_one_try_never_outlasts_the_whole_wait(capsys: pytest.CaptureFixture[str]) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        _, waited = waited_in_vain(silent, capsys, limit=0.3)
+    assert waited < 1.5

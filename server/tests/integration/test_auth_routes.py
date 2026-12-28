@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import socket
 import threading
 import time
@@ -939,7 +940,6 @@ def test_the_cookie_is_renewed_whenever_the_session_is(
     signed_in: TestClient, db: Session, method: str, path: str, body: object
 ) -> None:
     token = signed_in.cookies[COOKIE]
-    assert "set-cookie" not in signed_in.request(method, path, json=body).headers
     then = not_used_for_two_minutes(db)
     cookie = signed_in.request(method, path, json=body).headers["set-cookie"]
     assert cookie.startswith(f"{COOKIE}={token};")
@@ -973,6 +973,33 @@ def test_a_refusal_carries_no_renewed_cookie(
     response = signed_in.request(method, path, json=body)
     assert response.status_code == status
     assert "set-cookie" not in response.headers
+
+
+def cookie_life(cookie: str) -> int:
+    found = re.search(r"Max-Age=(\d+)", cookie)
+    assert found is not None, cookie
+    return int(found[1])
+
+
+def test_the_answer_after_a_refusal_brings_the_renewed_cookie(
+    signed_in: TestClient, db: Session
+) -> None:
+    then = not_used_for_two_minutes(db)
+    assert signed_in.delete("/api/passkeys/999999").status_code == 404
+    db.rollback()
+    seen = db.scalars(select(LoginSession.last_seen_at)).one()
+    assert seen > then  # renewed there, with nothing to tell the browser
+    response = signed_in.get("/api/me")
+    db.rollback()
+    assert db.scalars(select(LoginSession.last_seen_at)).one() == seen  # nothing written now
+    assert response.headers["set-cookie"].startswith(f"{COOKIE}={signed_in.cookies[COOKIE]};")
+    assert 2592000 - 60 <= cookie_life(response.headers["set-cookie"]) <= 2592000
+
+
+def test_the_cookie_ends_when_the_stored_session_does(signed_in: TestClient, db: Session) -> None:
+    db.execute(update(LoginSession).values(expires_at=datetime.now(UTC) + timedelta(hours=1)))
+    db.commit()
+    assert 3540 <= cookie_life(signed_in.get("/api/me").headers["set-cookie"]) <= 3600
 
 
 def test_signing_out_only_clears_the_cookie(signed_in: TestClient, db: Session) -> None:

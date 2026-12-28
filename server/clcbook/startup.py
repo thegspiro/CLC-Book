@@ -16,6 +16,8 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, Engine, inspect, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
+from clcbook.config import Settings
+from clcbook.db import make_engine
 from clcbook.locks import LockBusy
 
 # Beside the package, both in the source tree and in the image.
@@ -23,6 +25,8 @@ MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 # How long to wait for the database, and how often to say so.
 DATABASE_WAIT_SECONDS = 300
 _PAUSE_SECONDS = 2
+# How long one try may wait for each answer. A MySQL that is stuck can accept and say nothing.
+_TRY_SECONDS = 15
 _REPORT_SECONDS = 15
 # MySQL's numbers for a wrong name or password, and for a database it does not let this user see.
 _REFUSED = frozenset({1044, 1045, 1049})
@@ -62,8 +66,18 @@ def folder_problem(
     return None
 
 
+def _answers(settings: Settings, timeout: float) -> None:
+    """Raises unless the database answers. The connection is not kept, as it has a time limit."""
+    engine = make_engine(settings, timeout=timeout)
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    finally:
+        engine.dispose()
+
+
 def wait_for_database(
-    engine: Engine,
+    settings: Settings,
     limit: float = DATABASE_WAIT_SECONDS,
     pause: float = _PAUSE_SECONDS,
     report_every: float = _REPORT_SECONDS,
@@ -71,10 +85,10 @@ def wait_for_database(
     """Returns once the database answers. After a reboot it can be minutes behind."""
     started = time.monotonic()
     report_at = started
+    left = limit
     while True:
         try:
-            with engine.connect() as connection:
-                connection.execute(text("SELECT 1"))
+            _answers(settings, max(min(left, _TRY_SECONDS), 0.05))
             return
         except SQLAlchemyError as error:
             now = time.monotonic()
@@ -93,7 +107,8 @@ def wait_for_database(
                     file=sys.stderr,
                     flush=True,
                 )
-            time.sleep(pause)
+            time.sleep(min(pause, started + limit - now))
+            left = started + limit - time.monotonic()
 
 
 def _config() -> Config:

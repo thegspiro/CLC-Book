@@ -5,8 +5,7 @@ one does not.
 """
 
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
-from functools import partial
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -23,8 +22,8 @@ COOKIE = "__Host-clc_session"
 _COOKIE_FLAGS: dict[str, Any] = {"path": "/", "secure": True, "httponly": True, "samesite": "lax"}
 
 
-def set_session_cookie(response: Response, token: str) -> None:
-    response.set_cookie(COOKIE, token, max_age=int(SESSION_LIFE.total_seconds()), **_COOKIE_FLAGS)
+def set_session_cookie(response: Response, token: str, life: timedelta = SESSION_LIFE) -> None:
+    response.set_cookie(COOKIE, token, max_age=int(life.total_seconds()), **_COOKIE_FLAGS)
 
 
 def clear_session_cookie(response: Response) -> None:
@@ -39,10 +38,15 @@ class _Require:
         token = request.cookies.get(COOKIE)
         user = None
         if token:
+            now = datetime.now(UTC)
+
             # A session lasts from its last use, and so must the cookie that carries it. A
-            # refusal raised below or by the handler is a new response, without the cookie.
-            renew = partial(set_session_cookie, response, token)
-            user = find_session(db, token, datetime.now(UTC), on_renewed=renew)
+            # refusal raised below or by the handler is a new response, without the cookie, so
+            # every other answer brings it, whether or not the session was extended just now.
+            def follow(expires_at: datetime) -> None:
+                set_session_cookie(response, token, expires_at - now)
+
+            user = find_session(db, token, now, on_found=follow)
         if user is None:
             raise ApiError(401, "not_signed_in")
         if self.roles and user.role not in self.roles:
