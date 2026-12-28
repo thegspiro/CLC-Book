@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from clcbook.config import Settings
 from clcbook.db import make_engine
-from clcbook.locks import DATABASE_LOCK
+from clcbook.locks import DATABASE_LOCK, LockBusy
 from clcbook.models import Base
 
 # The lock is held for the whole run, so that a second run waits and then finds nothing left
@@ -33,7 +33,7 @@ def run() -> None:
                 {"name": DATABASE_LOCK, "seconds": LOCK_WAIT_SECONDS},
             )
             if locked != 1:
-                raise RuntimeError("another migration, or a setup-link command, is still running")
+                raise LockBusy("another migration, or a setup-link command, is still running")
             connection.commit()  # the lock belongs to the connection, not the transaction
             context.configure(
                 connection=connection,

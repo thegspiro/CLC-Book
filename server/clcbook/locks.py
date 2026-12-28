@@ -5,3 +5,7 @@ So a downgrade cannot find the tables empty while the first account is being mad
 """
 
 DATABASE_LOCK = "clcbook_database"
+
+
+class LockBusy(RuntimeError):
+    """The lock was not had in time."""

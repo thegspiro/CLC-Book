@@ -1,6 +1,9 @@
 # The whole platform. Every setting comes from .env: copy .env.example and fill it in.
 name: clcbook
 
+# No folder below is made if it is missing: a drive that is not mounted must stop the start,
+# not turn into a new, empty database.
+
 x-logging: &logging
   driver: json-file
   options:
@@ -57,7 +60,7 @@ services:
         source: "${DB_PATH:?set DB_PATH to the folder for the database}"
         target: /var/lib/mysql
         bind:
-          create_host_path: true
+          create_host_path: false
     networks:
       - db
     healthcheck:
@@ -71,6 +74,8 @@ services:
       start_interval: 2s
     # MySQL writes out what it holds before it stops. Cutting that short costs a repair.
     stop_grace_period: 2m
+    security_opt:
+      - no-new-privileges:true
     logging: *logging
 
   migrate:
@@ -84,12 +89,12 @@ services:
         source: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
         target: /data
         bind:
-          create_host_path: true
+          create_host_path: false
       - type: bind
         source: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
         target: /backups
         bind:
-          create_host_path: true
+          create_host_path: false
     networks:
       - db
     depends_on:
@@ -109,13 +114,13 @@ services:
         source: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
         target: /data
         bind:
-          create_host_path: true
+          create_host_path: false
       - type: bind
         source: "${BACKUP_PATH:?set BACKUP_PATH to the folder for backups}"
         target: /backups
         read_only: true
         bind:
-          create_host_path: true
+          create_host_path: false
     networks:
       - db
       - app

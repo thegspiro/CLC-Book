@@ -36,6 +36,25 @@ def test_migrate_refuses_a_database_from_another_version(engine: Engine) -> None
     assert "Traceback" not in result.stderr
 
 
+def test_a_statement_that_fails_is_one_plain_line(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE users (id int)"))  # in the migration's way
+    monkeypatch.delenv("CLCBOOK_DEBUG", raising=False)
+    result = finish(start("migrate"))
+    assert result.returncode == 1
+    lines = result.stderr.splitlines()
+    assert len(lines) == 1, result.stderr
+    # 3780: a later table's key does not fit the table in its way.
+    assert "OperationalError 3780" in lines[0]
+
+    monkeypatch.setenv("CLCBOOK_DEBUG", "1")
+    result = finish(start("migrate"))
+    assert result.returncode == 1
+    assert "Traceback" in result.stderr
+
+
 def test_serve_refuses_a_database_that_is_not_migrated() -> None:
     result = finish(start("serve", "--host", "127.0.0.1", "--port", "0"))
     assert result.returncode == 1

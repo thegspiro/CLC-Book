@@ -41,7 +41,7 @@ cleanup() {
         dc down --volumes --remove-orphans --timeout 60 >/dev/null 2>&1 || true
     fi
     docker image rm "$project-server" "$project-web" >/dev/null 2>&1 || true
-    as_root 'rm -rf /t/db /t/data /t/backup /t/nowhere' >/dev/null 2>&1 || true
+    as_root 'rm -rf /t/db /t/data /t/backup /t/unmounted' >/dev/null 2>&1 || true
     rm -rf "$tmp"
     exit "$status"
 }
@@ -217,14 +217,24 @@ policy=$(header page content-security-policy)
 hash=$(awk 'BEGIN { RS = "\001" } {
     s = substr($0, index($0, "<script>") + 8); printf "%s", substr(s, 1, index(s, "</script>") - 1)
 }' "$tmp/page.body" | openssl dgst -sha256 -binary | openssl base64)
-case $policy in
-*"script-src 'self' 'sha256-$hash'"*) ;;
-*) fail "the policy does not carry the hash of the scheme script" ;;
-esac
-rest=$(echo "$policy" | sed "s|'sha256-$hash'||; s/'self'//g; s/'none'//g")
-case $rest in
-*"'"* | *:* | *\**) fail "the policy allows more than the site itself: $policy" ;;
-esac
+# Every directive with exactly these sources, and no other directive.
+allowed="base-uri 'none'
+connect-src 'self'
+default-src 'none'
+font-src 'self'
+form-action 'self'
+frame-ancestors 'none'
+img-src 'self'
+script-src 'self' 'sha256-$hash'
+style-src 'self'"
+# One directive to a line, its sources in order, and the lines in order.
+directives=$(printf '%s\n' "$policy" | tr ';' '\n' | LC_ALL=C awk 'NF {
+    for (i = 3; i <= NF; i++)
+        for (j = i; j > 2 && $j < $(j - 1); j--) { t = $j; $j = $(j - 1); $(j - 1) = t }
+    $1 = $1
+    print
+}' | LC_ALL=C sort)
+[ "$directives" = "$allowed" ] || fail "the policy is not exactly what is allowed: $policy"
 ok "only the site itself and the scheme script are allowed"
 
 # 7
@@ -245,14 +255,16 @@ ok "everything recovers by itself after MySQL starts 60 seconds late"
 dc run --rm -T api clcbook setup-link --name "Stack Test" >"$tmp/link" 2>"$tmp/link.err" ||
     fail "setup-link with run"
 grep -q "^$origin/setup#" "$tmp/link" || fail "no setup link was printed"
-dc up -d --wait --wait-timeout 300 || fail "second up"
+# Every container is removed, so what is read next can only come from the folder.
+dc down --timeout 60 || fail "down"
+dc up -d --wait --wait-timeout 300 || fail "up again"
 dc exec -T api clcbook setup-link --name "Someone Else" >"$tmp/link" 2>"$tmp/link.err" ||
     fail "setup-link with exec"
 grep -q "An admin already exists" "$tmp/link.err" || fail "the account is gone"
 [ "$(sql 'SELECT display_name FROM users')" = "Stack Test" ] || fail "the account changed"
 dc logs --no-color migrate | grep -q "The database is up to date" ||
     fail "migrate does not say that it is up to date"
-ok "a second up keeps the account; setup-link works with run and exec"
+ok "down and up keep the account; setup-link works with run and exec"
 
 # 9
 asset=$(sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p' "$tmp/page.body")
@@ -311,6 +323,7 @@ ok "a body over 1 MB is refused with too_large"
 # 12
 db_address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
     "$(dc ps -q db)")
+[ -n "$db_address" ] || fail "the database has no address to probe"
 dc exec -T web nc -z -w 3 api 8000 || fail "the probe cannot even reach api"
 dc exec -T api python -c 'import socket; socket.create_connection(("db", 3306), 3)' ||
     fail "api cannot reach db"
@@ -336,12 +349,14 @@ dc up -d --wait --wait-timeout 300 || fail "recovery"
 ok "a database at the wrong migration stops the server with a plain message"
 
 # 14
-sed "s|^DATA_PATH=.*|DATA_PATH=$tmp/nowhere|" "$tmp/env" >"$tmp/env.folder"
+mkdir "$tmp/locked"
+chmod 555 "$tmp/locked"
+sed "s|^DATA_PATH=.*|DATA_PATH=$tmp/locked|" "$tmp/env" >"$tmp/env.folder"
 if docker compose --env-file "$tmp/env.folder" -p "$project" run --rm -T migrate \
     >"$tmp/folder.out" 2>&1; then
     fail "a folder that cannot be written is accepted"
 fi
-grep -q "chown -R $app_uid:$app_gid $tmp/nowhere" "$tmp/folder.out" || fail "no fix is given"
+grep -q "chown -R $app_uid:$app_gid $tmp/locked" "$tmp/folder.out" || fail "no fix is given"
 grep -q "DATA_PATH" "$tmp/folder.out" || fail "the setting is not named"
 if grep -q Traceback "$tmp/folder.out"; then fail "a traceback is shown"; fi
 ok "a folder with the wrong owner is named, with the fix"
@@ -357,7 +372,25 @@ for service in db api web; do
         fail "$service does not restart"
     [ "$(docker inspect -f '{{index .HostConfig.LogConfig.Config "max-size"}}' "$id")" = 10m ] ||
         fail "$service keeps unlimited logs"
+    case $(docker inspect -f '{{.HostConfig.SecurityOpt}}' "$id") in
+    *no-new-privileges*) ;;
+    *) fail "$service may gain privileges" ;;
+    esac
 done
-ok "no password in logs or health output; restarts and log limits are set"
+ok "no password in logs or health output; restarts, log limits and no new privileges are set"
+
+# 16, last: it takes the stack down
+for setting in DB_PATH DATA_PATH BACKUP_PATH; do
+    dc down --timeout 60 || fail "down before a missing $setting"
+    sed "s|^$setting=.*|$setting=$tmp/unmounted|" "$tmp/env" >"$tmp/env.folder"
+    if docker compose --progress quiet --env-file "$tmp/env.folder" -p "$project" \
+        up -d --wait --wait-timeout 300 >"$tmp/unmounted.out" 2>&1; then
+        fail "starts although $setting is not there"
+    fi
+    grep -q "bind source path does not exist: $tmp/unmounted" "$tmp/unmounted.out" ||
+        fail "a missing $setting is not named: $(cat "$tmp/unmounted.out")"
+    [ ! -e "$tmp/unmounted" ] || fail "a missing $setting was made"
+done
+ok "a folder that is not there stops the start, and is not made"
 
 echo "All $passed checks passed."

@@ -3,9 +3,13 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from alembic import command
+from sqlalchemy.exc import OperationalError
 
+from clcbook import startup
 from clcbook.db import make_engine
-from clcbook.startup import StartupError, folder_problem, wait_for_database
+from clcbook.locks import LockBusy
+from clcbook.startup import StartupError, folder_problem, upgrade, wait_for_database
 from tests.factories import make_settings
 
 
@@ -34,6 +38,76 @@ def test_a_folder_that_refuses_writing(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(tempfile, "TemporaryFile", refuse)
     said = problem(tmp_path)
     assert said is not None and "cannot be written by user 99:100" in said
+
+
+def test_the_suggested_command_quotes_the_folder(tmp_path: Path) -> None:
+    said = folder_problem(
+        tmp_path / "nowhere", "/srv/our book; data", "DATA_PATH", 99, 100, write=True
+    )
+    assert said is not None
+    assert "chown -R 99:100 '/srv/our book; data'" in said
+
+
+def migration_that_raises(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def fail(*_: object) -> None:
+        raise error
+
+    monkeypatch.delenv("CLCBOOK_DEBUG", raising=False)
+    monkeypatch.setattr(startup, "schema_problem", lambda _: None)
+    monkeypatch.setattr(command, "upgrade", fail)
+
+
+def failed_migration() -> str:
+    with pytest.raises(StartupError) as caught:
+        upgrade(make_engine(make_settings()))
+    return str(caught.value)
+
+
+def disk_full() -> OperationalError:
+    cause = Exception(1021, "Disk full (/var/lib/mysql/secret-value)")
+    return OperationalError("INSERT secret-value", {}, cause)
+
+
+@pytest.mark.parametrize(
+    ("error", "named"),
+    [
+        (disk_full(), "OperationalError 1021"),
+        (OSError(28, "No space left: secret-value"), "OSError 28"),
+        (KeyError("secret-value"), "KeyError"),
+    ],
+)
+def test_a_failed_migration_is_named_in_one_line_without_values(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    named: str,
+) -> None:
+    migration_that_raises(monkeypatch, error)
+    said = failed_migration()
+    assert named in said and "start again" in said and "CLCBOOK_DEBUG=1" in said
+    assert "\n" not in said and "secret-value" not in said
+    assert capsys.readouterr().err == ""
+
+
+def test_a_migration_that_waited_too_long_for_the_lock_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    migration_that_raises(monkeypatch, LockBusy())
+    said = failed_migration()
+    assert "LockBusy" in said and "still running" in said and "start again" in said
+
+
+@pytest.mark.parametrize(("debug", "shown"), [("1", True), ("0", False), ("", False)])
+def test_the_traceback_shows_only_when_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    debug: str,
+    shown: bool,
+) -> None:
+    migration_that_raises(monkeypatch, disk_full())
+    monkeypatch.setenv("CLCBOOK_DEBUG", debug)
+    failed_migration()
+    assert ("Traceback" in capsys.readouterr().err) is shown
 
 
 def test_waiting_for_the_database_gives_up_with_a_plain_message(

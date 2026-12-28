@@ -1,8 +1,11 @@
 """What has to be right before the server starts: its folders and its database."""
 
+import os
+import shlex
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +14,9 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+
+from clcbook.locks import LockBusy
 
 # Beside the package, both in the source tree and in the image.
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
@@ -50,7 +55,7 @@ def folder_problem(
         return (
             f"The folder {host_path} ({setting}) cannot be {use} by user {uid}:{gid}, which the "
             f"server runs as. Make the folder if it is not there, then on the server run: "
-            f"sudo chown -R {uid}:{gid} {host_path}"
+            f"sudo chown -R {uid}:{gid} {shlex.quote(host_path)}"
         )
     return None
 
@@ -108,11 +113,39 @@ def schema_problem(engine: Engine) -> str | None:
 
 def upgrade(engine: Engine) -> None:
     """Brings the database up to date, saying what was done."""
-    if schema_problem(engine) == OTHER_VERSION:
-        raise StartupError(OTHER_VERSION)
-    config = _config()
     applied: list[Any] = []
-    config.attributes["applied"] = applied
-    command.upgrade(config, "head")
+    try:
+        if schema_problem(engine) == OTHER_VERSION:
+            raise StartupError(OTHER_VERSION)
+        config = _config()
+        config.attributes["applied"] = applied
+        command.upgrade(config, "head")
+    except StartupError:
+        raise
+    except Exception as error:
+        if os.environ.get("CLCBOOK_DEBUG") == "1":
+            traceback.print_exc()
+        raise StartupError(_migration_failure(error)) from None
     if not applied:
         print("The database is up to date.")
+
+
+def _migration_failure(error: Exception) -> str:
+    """One line with the error's type and number. Its text is left out, as it can quote values."""
+    number = None
+    if isinstance(error, OSError):
+        number = error.errno
+    elif isinstance(error, DBAPIError) and error.orig is not None and error.orig.args:
+        number = error.orig.args[0]
+    named = type(error).__name__ + (f" {number}" if isinstance(number, int) else "")
+    if isinstance(error, LockBusy):
+        advice = "Another migration or setup-link command is still running. Wait for it to finish"
+    else:
+        advice = (
+            "Check the free space on the database's drive and read the db service's log "
+            "(docker compose logs db)"
+        )
+    return (
+        f"The migration failed: {named}. {advice}, then start again. For the full error: "
+        "docker compose run --rm -e CLCBOOK_DEBUG=1 migrate"
+    )
