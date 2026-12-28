@@ -431,24 +431,109 @@ test("nor from under a note in the sheet of a phone", async () => {
   expect(location.pathname).toBe("/write/11");
 });
 
-test("a chapter that opens takes the focus only when nobody is typing", async () => {
+/** Presses a chapter that opens when it is told to. */
+async function pressSlow(server: ReturnType<typeof open>, link = "2. Breaking ground") {
   let answer: (it: object) => void = () => undefined;
-  const server = open();
-  await goTo("Before");
-  const opened = server.routes["POST /pieces/12/editing"];
-  server.routes["POST /pieces/12/editing"] = () => new Promise((done) => (answer = done));
-  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  const route = "POST /pieces/12/editing";
+  const opened = server.routes[route] as object;
+  server.routes[route] = () => new Promise((done) => (answer = done));
+  fireEvent.click(chapters().getByRole("link", { name: link }));
   await waitFor(() => {
     expect(location.pathname).toBe("/write/12");
   });
-  await settle(100);
-  fireEvent.keyDown(document.body, { key: "a" }); // meant for what was there before
-  answer(opened as object);
+  return async (how: object = opened) => {
+    answer(how);
+    await settle(300);
+  };
+}
+function strike(words: string) {
+  for (const one of words)
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: one === "\n" ? "Enter" : one,
+    });
+}
+const paragraphs = async () =>
+  (await editor()).state.doc.content.content.map((node) => node.textContent);
+
+test("what is typed while a chapter opens is in it, in order, and is one step back", async () => {
+  const server = open();
+  await goTo("Before");
+  const answer = await pressSlow(server);
+  strike("Now a line\nand ");
+  await answer();
+  expect(document.activeElement).toBe(await text());
+  expect(await paragraphs()).toEqual(["Now a line", "and Dug."]);
+  const { state } = await editor();
+  expect(state.selection.$from.parentOffset).toBe(4);
+  await type("more ");
+  await settle(5_000);
+  expect(JSON.stringify(server.bodies["PUT /pieces/12/text"])).toContain("and more Dug.");
+  const made = await editor();
+  act(() => void made.commands.undo());
+  expect(await paragraphs()).toEqual(["Now a line", "and Dug."]);
+  act(() => void made.commands.undo());
+  expect(await paragraphs()).toEqual(["Dug."]);
+});
+
+test("a chapter that opens leaves the focus in a field someone went to", async () => {
+  const server = open();
+  await goTo("Before");
+  const answer = await pressSlow(server);
+  strike("ab");
+  const field = document.body.appendChild(document.createElement("input"));
+  field.focus();
+  strike("cd");
+  await answer();
+  expect(document.activeElement).toBe(field);
+  expect(await paragraphs()).toEqual(["abDug."]);
+  field.remove();
+});
+
+test("what is typed for a chapter that is open elsewhere can be copied, or goes on in it", async () => {
+  const server = open();
+  await goTo("Before");
+  const { piece } = server.routes["POST /pieces/12/editing"] as { piece: PieceText };
+  server.routes["GET /pieces/12"] = {
+    ...piece,
+    editing: { device: "Firefox on Linux", name: null, mine: true },
+  };
+  const opened = server.routes["POST /pieces/12/editing"] as object;
+  const answer = await pressSlow(server);
+  strike("Not ");
+  await answer({ error: "open_elsewhere", status: 409 });
+  strike("lost ");
+  await settle();
+  expect(screen.getByText(/^Not lost/)).toBeTruthy();
+  expect(await paragraphs()).toEqual(["Dug."]);
+  server.routes["POST /pieces/12/editing"] = opened;
+  fireEvent.pointerDown(button("Continue here"));
+  fireEvent.click(button("Continue here"));
+  strike("now ");
   await settle(300);
-  const now = await text();
-  expect(document.activeElement).not.toBe(now);
-  await settle(2_000);
-  expect(document.activeElement).toBe(now);
+  expect(await paragraphs()).toEqual(["Not lost now Dug."]);
+  expect(screen.queryByText(/^Not lost now $/)).toBeNull();
+});
+
+test("what is typed for a chapter that does not open is shown", async () => {
+  const server = open();
+  await goTo("Before");
+  const answer = await pressSlow(server);
+  strike("Not lost");
+  await answer({ error: "server_error", status: 500 });
+  expect(screen.getByRole("heading", { name: "This cannot be opened now" })).toBeTruthy();
+  expect(screen.getByText("Not lost")).toBeTruthy();
+});
+
+test("with a screen to touch, the keys of a real keyboard still reach the text", async () => {
+  setDeviceFinger(true);
+  const server = open();
+  await goTo("Before");
+  const answer = await pressSlow(server);
+  await answer();
+  expect(document.activeElement?.tagName).toBe("H1"); // no keyboard comes up over the page
+  strike("a");
+  expect(document.activeElement).toBe(await text());
+  expect(await paragraphs()).toEqual(["aDug."]);
 });
 
 test("signing out says so when it has to wait, and is off when someone types", async () => {

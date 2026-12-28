@@ -2229,6 +2229,11 @@ kbd {
   margin-top: 0.6em;
 }
 
+.held-words {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Said in an empty text, and gone with the first letter. */
 .text[contenteditable="true"] > p:only-child:has(> br:only-child)::before {
   content: "Begin writing here";
