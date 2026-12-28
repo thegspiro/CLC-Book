@@ -39,7 +39,7 @@ import type { SaveState as State } from "../writing/saving";
 import { SidePanel, useSettled, type About } from "../writing/SidePanel";
 import { TextSize, Toolbar, UndoButtons } from "../writing/Toolbar";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
-import { isField, isIn, typedAhead } from "../writing/typedAhead";
+import { addressOf, isField, isIn, typedAhead } from "../writing/typedAhead";
 import type { Heading, OutlineData, PieceText, Shelf } from "../writing/types";
 import { useKeyboard } from "../writing/useKeyboard";
 import {
@@ -198,6 +198,39 @@ function WritePiece({ id }: { id: number }) {
     });
   };
 
+  /** Gives the keys to the text, where the cursor is. */
+  const focusText = () => {
+    if (editor?.isEditable !== true) return;
+    const focus = !hasFinger && !typedAhead.isAway();
+    if (focus) editor.view.focus();
+    else if (hasFinger) page.current?.querySelector("h1")?.focus({ preventScroll: true });
+    takeWords(editor, !focus);
+  };
+  const writing = {
+    path: `/write/${id}`,
+    focus: focusText,
+    putIn:
+      editor === null || !editable
+        ? null
+        : (words: string) => {
+            goOnHere();
+            const { selection, tr } = editor.state;
+            // After words that are marked, and not in their place.
+            if (selection instanceof TextSelection && !selection.empty)
+              editor.view.dispatch(tr.setSelection(TextSelection.near(selection.$to, -1)));
+            typeIn(editor, words);
+            editor.view.dispatch(editor.state.tr.scrollIntoView());
+            focusText();
+          },
+    keepClear: () => {
+      if (editor === null) return;
+      const { top } = editor.view.coordsAtPos(editor.state.selection.head);
+      // Whoever reads somewhere else is not taken away from there.
+      if (top > 0 && top < window.innerHeight)
+        editor.view.dispatch(editor.state.tr.scrollIntoView());
+    },
+  };
+
   const jump = (heading: string | null, focus = !hasFinger) => {
     if (editor === null) return;
     const { doc, tr } = editor.state;
@@ -311,7 +344,8 @@ function WritePiece({ id }: { id: number }) {
       return;
     event.preventDefault();
     event.stopPropagation();
-    const { pathname, hash: section } = link;
+    const { hash: section } = link;
+    const pathname = addressOf(link.pathname, user_key);
     setSheet(null);
     if (pathname === `/write/${id}`) {
       stay();
@@ -320,7 +354,9 @@ function WritePiece({ id }: { id: number }) {
       // After the sheet has given the focus back.
       setTimeout(() => {
         const focus = !hasFinger && !typedAhead.isAway();
-        jump(section === "" ? null : section.slice(1), focus);
+        // "Write" leads to where the cursor is.
+        if (link.pathname !== pathname) focusText();
+        else jump(section === "" ? null : section.slice(1), focus);
       });
       return;
     }
@@ -543,6 +579,7 @@ function WritePiece({ id }: { id: number }) {
         account
         state={piece !== null && state}
         askBeforeSignOut={(go) => void signOut(go)}
+        writing={writing}
         bar={
           isWide ? undefined : (
             <PhoneBar

@@ -664,14 +664,14 @@ form {
 .outline-head {
   position: sticky;
   z-index: 6;
-  top: 0;
+  top: var(--notice, 0);
   margin: -0.5rem 0;
   padding: 0.5rem 0;
   background: var(--page);
 }
 
 html:has(.outline-head) {
-  scroll-padding-top: 5rem;
+  scroll-padding-top: calc(5rem + var(--notice, 0px));
 }
 
 .outline-head .actions,
@@ -1323,14 +1323,14 @@ a.title-button:hover {
 /* Where the buttons can take two lines */
 @media (width < 24rem) {
   html:has(.outline-head) {
-    scroll-padding-top: 7.5rem;
+    scroll-padding-top: calc(7.5rem + var(--notice, 0px));
   }
 }
 
 /* On a phone on its side there is no room to spare. */
 @media (height < 26rem) {
   html:has(.outline-head) {
-    scroll-padding-top: 0.5rem;
+    scroll-padding-top: calc(0.5rem + var(--notice, 0px));
   }
 
   .outline-head,
@@ -1430,11 +1430,11 @@ html[data-text-size="24"] {
 
 .side {
   position: sticky;
-  top: var(--bar);
+  top: calc(var(--bar) + var(--notice, 0px));
   flex: none;
   width: 13.75rem;
-  height: calc(100vh - var(--bar));
-  height: calc(100dvh - var(--bar));
+  height: calc(100vh - var(--bar) - var(--notice, 0px));
+  height: calc(100dvh - var(--bar) - var(--notice, 0px));
   padding: 0.625rem 0.75rem 2rem;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1556,7 +1556,7 @@ html[data-text-size="24"] {
 .tools {
   position: sticky;
   z-index: 7;
-  top: var(--bar);
+  top: calc(var(--bar) + var(--notice, 0px));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1695,7 +1695,7 @@ html[data-text-size="24"] {
   font-weight: 600;
   line-height: 1.3;
   overflow-wrap: anywhere;
-  scroll-margin-top: calc(var(--bar) + var(--tools) + 1.5rem);
+  scroll-margin-top: calc(var(--bar) + var(--notice, 0px) + var(--tools) + 1.5rem);
 }
 
 .text h2 {
@@ -1762,6 +1762,34 @@ html[data-text-size="24"] {
   background: var(--sel);
   outline: 2px solid var(--pri);
   border-radius: 0.25rem;
+}
+
+/* It stays in sight, and what stays below it makes room for it: --notice is how high it is. */
+.called-off {
+  position: sticky;
+  z-index: 8;
+  top: 0;
+  display: grid;
+  gap: 0.5rem;
+  max-height: 40vh;
+  padding: 0.5rem 1.25rem;
+  overflow-y: auto;
+  background: var(--bg);
+  border-bottom: var(--hairline);
+}
+
+.called-off .notice {
+  width: 100%;
+  max-width: 42rem;
+  margin: 0 auto;
+}
+
+.called-off .notice-body {
+  gap: 0.5rem;
+}
+
+.app:has(.write) .called-off {
+  top: var(--bar);
 }
 
 .held-words {
@@ -2067,7 +2095,7 @@ a.chapter-title:hover {
   font-size: 0.875rem;
 }
 
-.app:has(.tools-below) .float:not(.float-top) {
+.app:has(.tools-below) .float {
   bottom: calc(4.5rem + var(--keyboard, 0px));
 }
 
@@ -2108,7 +2136,7 @@ a.chapter-title:hover {
   }
 
   .text :is(h2, h3) {
-    scroll-margin-top: calc(var(--bar) + 1rem);
+    scroll-margin-top: calc(var(--bar) + var(--notice, 0px) + 1rem);
   }
 
   .text {
@@ -2130,16 +2158,6 @@ a.chapter-title:hover {
   left: 1.25rem;
   max-width: 42rem;
   margin: 0 auto;
-}
-
-/* The other end, so that neither covers the other, nor this one the buttons of the text. */
-.float-top {
-  top: calc(var(--bar) + var(--tools) + 0.5rem);
-  bottom: auto;
-  display: grid;
-  gap: 0.5rem;
-  max-height: 60vh;
-  overflow-y: auto;
 }
 
 .float .notice {
@@ -2311,7 +2329,7 @@ dialog::backdrop {
   .outline-head .actions {
     position: sticky;
     z-index: 6;
-    top: 0;
+    top: var(--notice, 0);
     gap: 0.375rem;
     margin: -0.375rem -1rem;
     padding: 0.375rem 1rem;

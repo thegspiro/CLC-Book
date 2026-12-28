@@ -5,7 +5,7 @@ import { api } from "../api";
 import { useBackups } from "../backups";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
-import { CalledOff } from "../writing/CalledOff";
+import { CalledOff, type Writing } from "../writing/CalledOff";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { Notice } from "./Notice";
@@ -24,13 +24,15 @@ interface Props {
   bar?: ReactNode;
   /** Puts the content on a sheet of its own, for the screens on the way in. */
   sheet?: boolean;
+  /** The chapter on this screen, for what was typed on the way to one. */
+  writing?: Writing;
   children?: ReactNode;
 }
 
 /** The bar and the page below it, the same on every screen. */
 export function Layout(props: Props) {
   const { menu = false, account = false, sheet = false, askBeforeSignOut, children } = props;
-  const { state, bar } = props;
+  const { state, bar, writing } = props;
   return (
     <div className="app">
       <header className="bar">
@@ -44,7 +46,7 @@ export function Layout(props: Props) {
         )}
       </header>
       <BackupWarning />
-      {menu && <CalledOff />}
+      {menu && <CalledOff writing={writing} />}
       {sheet ? (
         <main className="desk">
           <div className="sheet">{children}</div>

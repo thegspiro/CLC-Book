@@ -127,6 +127,14 @@ beforeEach(() => {
     addEventListener: (_: string, listener: () => void) => listeners.add(listener),
     removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
   }));
+  // Nothing has a size here.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   vi.stubGlobal("PublicKeyCredential", function () {}); // so that passkeys seem to work
   // The editor makes one to paste, and only asks whether it was stopped.
   vi.stubGlobal("ClipboardEvent", class extends Event {});

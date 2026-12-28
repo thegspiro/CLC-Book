@@ -20,6 +20,12 @@ export const keepPlace = (userKey: string, place: LastPlace) => {
   remember(NAME, userKey, place);
 };
 
+/** Where "/" and "/write" lead to now. */
+export function lastPath(userKey: string): string {
+  const last = lastPlace(userKey);
+  return last === null ? "/outline" : `/write/${last.piece}`;
+}
+
 /** When the piece is no longer there. */
 export function forgetPlace(userKey: string, piece: number): void {
   if (lastPlace(userKey)?.piece === piece) remember(NAME, userKey, null);

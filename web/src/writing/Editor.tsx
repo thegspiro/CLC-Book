@@ -18,10 +18,16 @@ interface Props {
 }
 
 /** What covers the page at the top and bottom, in pixels, and a line or two more. */
-const margin = () =>
-  window.matchMedia("(width >= 48rem)").matches
-    ? { top: 170, bottom: 90 }
-    : { top: 100, bottom: 110 };
+const margin = () => {
+  const isWide = window.matchMedia("(width >= 48rem)").matches;
+  return {
+    get top() {
+      const { style } = document.documentElement;
+      return (isWide ? 170 : 100) + (parseFloat(style.getPropertyValue("--notice")) || 0);
+    },
+    bottom: isWide ? 90 : 110,
+  };
+};
 
 /** The page to write on. */
 export function Editor(props: Props) {
