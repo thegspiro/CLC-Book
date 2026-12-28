@@ -167,12 +167,17 @@ class _Checker:
         kind = _one_of(value.get("type"), allowed)
         if kind == "text":
             return self.text(value)
-        if kind == "sceneBreak" or kind == "hardBreak":
+        if kind == "sceneBreak":
             _object(value, {"type"})
             return {"type": kind}
+        # ProseMirror gives a break or a stop the marks of the text around it.
+        if kind == "hardBreak":
+            _object(value, {"type"}, frozenset({"marks"}))
+            return self.marked({"type": kind}, value)
         if kind == "stop":
-            attrs = _object(_object(value, {"type", "attrs"})["attrs"], {"id", "note"})
-            return {"type": kind, "attrs": self.private(_STOP_KIND, attrs)}
+            _object(value, {"type", "attrs"}, frozenset({"marks"}))
+            attrs = _object(value["attrs"], {"id", "note"})
+            return self.marked({"type": kind, "attrs": self.private(_STOP_KIND, attrs)}, value)
         result: Node = {"type": kind}
         content = frozenset[str]()
         if kind == "paragraph" or kind == "heading":
@@ -200,6 +205,10 @@ class _Checker:
         _object(value, {"type", "text"}, frozenset({"marks"}))
         result: Node = {"type": "text", "text": _string(value["text"])}
         _require(result["text"] != "")
+        return self.marked(result, value)
+
+    def marked(self, result: Node, value: Node) -> Node:
+        """Adds to the copy of an inline node the marks it was given."""
         if "marks" not in value:
             return result
         given = value["marks"]
@@ -319,7 +328,7 @@ class _Found:
     note: str
     section_id: str | None
     words: str = ""  # the marked words, up to the length of an excerpt
-    around: str = ""  # for a stop, which has no words of its own
+    around: str = ""  # for a place with no words: a title, or the words beside it
     end: tuple[int, int] = (-1, -1)  # block and node where the marked words last stood
 
     def add(self, words: str, block: int, position: int) -> None:
@@ -332,8 +341,9 @@ class _Found:
 def marks(doc: Doc) -> list[MarkPlace]:
     """The private marks, in the order in which they first stand in the text.
 
-    The excerpt is the marked words; for a whole section, its title; for a stop alone, the
-    words of its paragraph before it, or after it if there are none before.
+    The excerpt is the marked words; for a whole section, its title; for a stop, or a mark
+    on nothing but breaks and stops, the words of its paragraph before it, or else those
+    after it.
     """
     found: dict[str, _Found] = {}
     section_id: str | None = None
@@ -357,11 +367,20 @@ def marks(doc: Doc) -> list[MarkPlace]:
             for position, node in enumerate(inline):
                 if node["type"] == "stop":
                     stopped = place(_STOP_KIND, node["attrs"])
-                    stopped.around = stopped.around or before or opening
+                    stopped.around = stopped.around or (before if before.strip() else opening)
                 for mark in node.get("marks", []):
-                    if mark["type"] in PRIVATE_KINDS:
-                        words = node["text"] if node["type"] == "text" else " "
-                        place(mark["type"], mark["attrs"]).add(words, number, position)
+                    if mark["type"] not in PRIVATE_KINDS:
+                        continue
+                    found_here = place(mark["type"], mark["attrs"])
+                    if node["type"] == "text":
+                        found_here.add(node["text"], number, position)
+                        continue
+                    # A break or a stop has no words, but a mark on it alone is still a place.
+                    around = before if before.strip() else opening
+                    found_here.around = found_here.around or around
+                    # A stop does not divide the marked words; a break leaves a space.
+                    if node["type"] == "stop" and found_here.end == (number, position - 1):
+                        found_here.end = (number, position)
                 before = (before + _plain([node], " "))[-EXCERPT_LENGTH:]
     return [
         MarkPlace(mark_id, mark.kind, mark.note, mark.words or mark.around, mark.section_id)

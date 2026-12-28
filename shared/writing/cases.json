@@ -592,5 +592,53 @@
         "words": 1
       }
     ]
+  },
+  {
+    "name": "a marked hard break and stop, as the editor writes them",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "hardBreak",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "two"
+            },
+            {
+              "type": "stop",
+              "attrs": {
+                "id": "stop00000002",
+                "note": ""
+              },
+              "marks": [
+                {
+                  "type": "italic"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
   }
 ]

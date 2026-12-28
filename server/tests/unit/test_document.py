@@ -46,6 +46,10 @@ def stop(mark_id: str = M, note: str = "") -> dict[str, Any]:
     return {"type": "stop", "attrs": {"id": mark_id, "note": note}}
 
 
+def marked(made: dict[str, Any], *with_marks: dict[str, Any]) -> dict[str, Any]:
+    return made | {"marks": list(with_marks)}
+
+
 def node(kind: str, *content: Any) -> dict[str, Any]:
     made: dict[str, Any] = {"type": kind}
     if content:
@@ -201,7 +205,20 @@ BAD: dict[str, Callable[[], object]] = {
     "block in a paragraph": lambda: doc(p(p())),
     "scene break with content": lambda: doc(node("sceneBreak", "x")),
     "hard break with content": lambda: doc(p(node("hardBreak", "x"))),
-    "hard break with marks": lambda: doc(p(node("hardBreak") | {"marks": [{"type": "bold"}]})),
+    "hard break with empty marks": lambda: doc(p(node("hardBreak") | {"marks": []})),
+    "hard break with an unknown mark": lambda: doc(p(marked(node("hardBreak"), {"type": "link"}))),
+    "hard break with attributes": lambda: doc(p(node("hardBreak") | {"attrs": {}})),
+    "stop with empty marks": lambda: doc(p(stop() | {"marks": []})),
+    "stop with a mark twice": lambda: doc(p(marked(stop(), {"type": "bold"}, {"type": "bold"}))),
+    "stop with bold attributes": lambda: doc(p(marked(stop(), {"type": "bold", "attrs": {}}))),
+    "scene break with marks": lambda: doc(marked(node("sceneBreak"), {"type": "bold"})),
+    "paragraph with marks": lambda: doc(marked(p(), {"type": "bold"})),
+    "one mark id, a break and text": lambda: doc(
+        p(marked(node("hardBreak"), private("like")), text("y", private("reEdit")))
+    ),
+    "a stop and its own mark disagree": lambda: doc(
+        p(marked(stop(M, "a"), private("comeBack", M, "b")))
+    ),
     "heading without attributes": lambda: doc(without(h(1, A), "attrs")),
     "heading without status": lambda: doc(without(h(1, A), "attrs", "status")),
     "heading without marks": lambda: doc(without(h(1, A), "attrs", "marks")),
@@ -509,3 +526,87 @@ def test_every_function_takes_every_allowed_text() -> None:
     check(put(rest, blocks, None))
     check(put(made, with_new_ids(relevel(blocks, 2)), B))
     check(put(made, blocks, None))
+
+
+def test_a_hard_break_and_a_stop_carry_marks() -> None:
+    every = [
+        {"type": "bold"},
+        {"type": "italic"},
+        private("comeBack", "1" * 12, "one"),
+        private("reEdit", "2" * 12),
+        private("like", "3" * 12),
+    ]
+    made = doc(p(marked(node("hardBreak"), *every), marked(stop("s" * 12), *every)))
+    given = copy.deepcopy(made)
+    checked = check(made)
+    assert checked == given
+    checked["content"][0]["content"][0]["marks"][2]["attrs"]["note"] = "changed"
+    assert made == given
+
+
+def test_a_mark_on_only_a_break_or_a_stop_is_a_place() -> None:
+    made = check(
+        doc(
+            h(1, A),
+            p("one", marked(node("hardBreak"), private("like", "1" * 12)), "two"),
+            p("three ", marked(stop("s" * 12, "date"), private("reEdit", "2" * 12))),
+            p(node("hardBreak"), marked(node("hardBreak"), private("like", "3" * 12)), "four"),
+        )
+    )
+    assert marks(made) == [
+        MarkPlace("1" * 12, "like", "", "one", A),
+        MarkPlace("s" * 12, "comeBack", "date", "three ", A),
+        MarkPlace("2" * 12, "reEdit", "", "three ", A),
+        MarkPlace("3" * 12, "like", "", "  four", A),
+    ]
+
+
+def test_excerpt_across_a_marked_break_or_stop() -> None:
+    mark = private("like")
+    made = check(
+        doc(
+            p(
+                text("some", mark),
+                marked(stop("s" * 12), mark),
+                text("thing", mark),
+                marked(node("hardBreak"), mark),
+                text("new", mark),
+                marked(node("hardBreak"), mark),
+            )
+        )
+    )
+    assert marks(made)[0] == MarkPlace(M, "like", "", "something new", None)
+
+
+def test_without_private_keeps_only_the_looks_of_a_break() -> None:
+    bold = {"type": "bold"}
+    made = check(
+        doc(
+            p(
+                "a",
+                marked(node("hardBreak"), bold, private("comeBack")),
+                marked(node("hardBreak"), private("comeBack")),
+                marked(stop("s" * 12), bold, private("comeBack")),
+                "b",
+            )
+        )
+    )
+    assert check(without_private(made)) == doc(
+        p("a", marked(node("hardBreak"), bold), node("hardBreak"), "b")
+    )
+
+
+def test_marks_on_breaks_and_stops_get_new_ids_too() -> None:
+    blocks = [
+        h(1, A),
+        p(
+            marked(node("hardBreak"), private("like", M)),
+            marked(stop(N), private("like", M)),
+        ),
+    ]
+    _, fresh = with_new_ids(blocks)
+    first, second = (child["marks"][0]["attrs"]["id"] for child in fresh["content"])
+    assert first == second != M
+    target = check(doc(p(text("x", private("like", M, "other")))))
+    result = check(put(target, blocks, None))
+    assert result["content"][2]["content"][0]["marks"][0]["attrs"]["id"] != M
