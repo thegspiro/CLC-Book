@@ -555,6 +555,49 @@ test("if someone else signs in there, the page is left, and the words stay for t
   expect(server.count("POST /pieces/11/versions")).toBe(0);
 }, 15_000);
 
+test("someone else signs in while the storage does not answer: the text is gone at once", async () => {
+  const { of } = kept;
+  const put = () => new Promise<never>((_, no) => setTimeout(no, 5_000, new Error("late")));
+  browser.drafts = () => ({ put, putNow: () => false, remove: put, replace: put, of });
+  const other = { ...me, user_key: "b", display_name: "Second Person" };
+  open("/write/11", {
+    "PUT /pieces/11/text": signedOut,
+    "POST /auth/options": { challenge_id: "c", options: {} },
+    "POST /auth/verify": other,
+  });
+  passkey.startAuthentication.mockResolvedValue({ id: "k" });
+  await goTo("Before");
+  await type("Long ");
+  const dialog = await screen.findByRole("dialog", {}, wait);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Sign in" }));
+  await settle(300);
+  expect(document.body.textContent).not.toContain("Before anything");
+  expect(screen.queryByRole("button", { name: /^Go on as/ })).toBeNull();
+  await screen.findByRole("heading", { name: /has words here that are not saved/ }, wait);
+  expect(button("Go on as Second Person")).toBeTruthy();
+}, 15_000);
+
+test("after words are discarded, the text as it is now can be written in", async () => {
+  const server = open("/write/11", {
+    "PUT /pieces/11/text": { error: "changed_since", status: 409 },
+    "POST /pieces/11/versions": { error: "bad_text", status: 422 },
+  });
+  await goTo("Before");
+  await type("Long ");
+  await screen.findByText(/could not accept something/, {}, wait);
+  server.routes["POST /pieces/11/editing"] = {
+    token: "v",
+    piece: { ...hall, revision: 9, text: { type: "doc", content: [p("As it is now.")] } },
+  };
+  fireEvent.click(button("Discard"));
+  fireEvent.click(button("Discard them"));
+  await waitFor(async () => {
+    expect((await text()).textContent).toBe("As it is now.");
+  }, wait);
+  expect((await text()).getAttribute("contenteditable")).toBe("true");
+  expect(kept.all.size).toBe(0);
+}, 15_000);
+
 test("a piece that is open elsewhere is shown, and gone on with here when asked", async () => {
   let taken = false;
   open("/write/11", {

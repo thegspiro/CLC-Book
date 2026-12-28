@@ -537,6 +537,20 @@ test("a loose piece that the words do not reach leaves them offered, and is used
   expect(tab.desks.news().offers).toEqual([]);
 });
 
+test("a loose piece whose opening lost its answer is opened again at once", async () => {
+  const tab = new Tab(browser);
+  await wordsOfGonePiece(tab, "a");
+  const [offer] = tab.desks.news().offers;
+  if (offer === undefined) throw new Error("nothing is offered");
+  server.add(3, doc());
+  let count = 0;
+  browser.fate = () => (++count === 1 ? "loses its answer" : "arrives");
+  await done(tab.desks.putInto(offer, 3).catch(() => "failed"));
+  expect(tab.desks.news().offers).toHaveLength(1);
+  await done(tab.desks.putInto(offer, 3).catch(() => "failed"));
+  expect(textOf(3)).toEqual(["one", "a"]);
+});
+
 test("a loose piece that is gone or was written in meanwhile is not used again", async () => {
   const tab = new Tab(browser);
   await wordsOfGonePiece(tab, "a");
@@ -605,6 +619,27 @@ test("a page made anew in the window finds what only the window has, but no othe
   await pass(10_000);
   expect(textOf(1)).toEqual(["one", "mine"]);
   expect(again.desks.isAtRisk()).toBe(false);
+});
+
+test("the storage works again while another person goes on here: the owner's words are kept", async () => {
+  browser.disk = "fails";
+  const tab = new Tab(browser);
+  await done(tab.open(1));
+  browser.user = null;
+  tab.type("mine");
+  await pass(3000);
+  const other = tab.renew(2);
+  browser.user = 2;
+  other.desks.run();
+  await pass(1000);
+  browser.disk = "works";
+  await pass(70_000);
+  expect([...browser.drafts.all.values()]).toMatchObject([
+    { user: "user 1", text: doc("one", "mine") },
+  ]);
+  expect(tab.onlyHere.size).toBe(0);
+  expect(other.desks.news()).toMatchObject({ waiting: [], offers: [] });
+  expect(textOf(1)).toEqual(["one"]);
 });
 
 test("kept for certain, nothing is at risk", async () => {

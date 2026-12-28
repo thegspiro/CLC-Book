@@ -248,8 +248,11 @@ export interface Keeper extends Omit<Drafts, "of"> {
   isOnlyHere: (id: string) => boolean;
   /** Those, and any that are on their way to the storage. */
   onlyHere: (user: string) => Draft[];
-  /** Tries once more to put those in the storage, but not these, which their desks look after. */
-  keepAgain: (user: string, except: ReadonlySet<string>) => Promise<void>;
+  /**
+   * Tries once more to put them in the storage, whoever wrote them, but not these, which their
+   * desks look after.
+   */
+  keepAgain: (except: ReadonlySet<string>) => Promise<void>;
 }
 
 /** `memory` is the window's, and outlives the page's parts that come and go in it. */
@@ -298,12 +301,9 @@ export function createKeeper(drafts: Drafts, memory: Map<string, Draft>): Keeper
       return { drafts: newest(there, onlyHere(user)), isAll };
     },
     isOnlyHere: (id) => memory.has(id) && refused.has(id),
-    async keepAgain(user, except) {
-      try {
-        for (const draft of onlyHere(user)) if (!except.has(draft.id)) await put(draft);
-      } catch {
-        // Not yet.
-      }
+    async keepAgain(except) {
+      const left = [...memory.values()].filter(({ id }) => !except.has(id));
+      await Promise.all(left.map((draft) => put(draft).catch(() => undefined)));
     },
   };
 }

@@ -110,7 +110,7 @@ function Pages() {
           <BackupsProvider key={state.me.user_key}>
             <OutlineProvider>
               <DesksProvider>
-                <WordsOfSomeoneElse visitor={state.visitor} />
+                <WordsOfSomeoneElse visitor={state.visitor.me} isAtRisk={state.visitor.isAtRisk} />
               </DesksProvider>
             </OutlineProvider>
           </BackupsProvider>

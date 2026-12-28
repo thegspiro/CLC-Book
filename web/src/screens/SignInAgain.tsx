@@ -26,9 +26,13 @@ export function useComeBack(keep: () => Promise<boolean>): (me: Me) => void {
       signedIn(me, "passkey");
       return;
     }
-    void keep().then((isKept) => {
+    // It reads the text first, and then waits, which can take seconds. The page is hidden by then.
+    const keeping = keep();
+    const isStillThem = visited(me, false);
+    void keeping.then((isKept) => {
+      if (!isStillThem()) return;
       if (!isKept) {
-        visited(me);
+        visited(me, true);
         return;
       }
       void navigate("/", { replace: true });
@@ -112,14 +116,23 @@ export function SignInAgain() {
 
 /**
  * In place of the page, when someone else has signed in while its owner's last words are in this
- * window and nowhere else. It shows nothing of them.
+ * window and nowhere else, or while that is not known yet. It shows nothing of them.
  */
-export function WordsOfSomeoneElse({ visitor }: { visitor: Me }) {
+export function WordsOfSomeoneElse(props: { visitor: Me; isAtRisk: boolean }) {
+  const { visitor, isAtRisk } = props;
   const { signedIn } = useSession();
   const { display_name } = useMe();
   const comeBack = useComeBack(useDesks().keep);
   const { busy, error, signIn } = useSignIn(comeBack);
   const navigate = useNavigate();
+  if (!isAtRisk)
+    return (
+      <Layout>
+        <p className="loading" role="status">
+          Opening the book
+        </p>
+      </Layout>
+    );
   return (
     <Layout sheet>
       <Title>{`${display_name} has words here that are not saved`}</Title>

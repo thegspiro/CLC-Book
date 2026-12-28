@@ -22,6 +22,8 @@ const saved: SaveState = {
   version: null,
 };
 
+const gonePiece = new Set(["not_found", "not_allowed", "in_trash"]);
+
 /** Opens a piece to write in, for as long as the screen shows it. */
 export function useOpenPiece(id: number) {
   const { signedOut, hold } = useSession();
@@ -138,6 +140,12 @@ export function useOpenPiece(id: number) {
   useEffect(() => {
     if (isOver) return whenCalm(() => void latest.current.openAgain(false));
   }, [isOver]);
+
+  // So does it when they were discarded, or are a loose piece now, unless there is none any more.
+  const isFree = saving.is === "changed" && saving.ended && !gonePiece.has(saving.code ?? "");
+  useEffect(() => {
+    if (isFree) void latest.current.openAgain(false);
+  }, [isFree]);
 
   const isTaken = saving.is === "moved" && saving.locked;
   useEffect(() => {

@@ -26,8 +26,11 @@ type State =
       wantsNewCode?: boolean;
       /** The session has ended under a page that stays. The person is asked to sign in, or has put that off. */
       expired?: "ask" | "later";
-      /** Someone else has signed in, but words of `me` are in this window and nowhere else. */
-      visitor?: Me;
+      /**
+       * Someone else has signed in, and sees nothing of `me` from then on. `isAtRisk` once it is
+       * known that words of `me` are in this window and nowhere else.
+       */
+      visitor?: { me: Me; isAtRisk: boolean };
     };
 
 interface Session {
@@ -44,8 +47,8 @@ interface Session {
   hold: (onlyIf?: () => boolean) => () => void;
   /** Whether something that only this window has would be lost with the page. */
   isAtRisk: () => boolean;
-  /** Someone else has signed in while `me` has words that only this window has. */
-  visited: (by: Me) => void;
+  /** Hides the page from someone else who has signed in. Returns whether it is still about them. */
+  visited: (by: Me, isAtRisk: boolean) => () => boolean;
   /** Asks a person whose session has ended to sign in again, or leaves them alone for now. */
   askToSignIn: (ask: boolean) => void;
   update: (changes: Partial<Me>) => void;
@@ -72,6 +75,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       holds.current.delete(one);
     };
   }, []);
+  const visit = useRef<Me | null>(null);
   const session: Session = {
     state,
     async load() {
@@ -84,6 +88,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     },
     signedIn(me, arrival) {
+      visit.current = null;
       setState((now) => {
         if (now.status !== "in" || now.expired === undefined || now.me.user_key !== me.user_key)
           return { status: "in", me, arrival };
@@ -94,11 +99,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return next;
       });
     },
-    visited(by) {
-      setState((now) => (now.status === "in" ? { ...now, expired: "later", visitor: by } : now));
+    visited(by, isAtRisk) {
+      visit.current = by;
+      setState((now) =>
+        now.status === "in" ? { ...now, expired: "later", visitor: { me: by, isAtRisk } } : now,
+      );
+      return () => visit.current === by;
     },
     signedOut(expired) {
       const isHeld = expired && [...holds.current].some(({ onlyIf }) => onlyIf?.() ?? true);
+      if (!isHeld) visit.current = null;
       setState((now) => {
         if (!isHeld || now.status !== "in") return { status: "out", expired };
         return now.expired === undefined ? { ...now, expired: "ask" } : now;

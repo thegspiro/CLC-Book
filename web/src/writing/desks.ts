@@ -423,14 +423,14 @@ export function createDesks(env: Env): Desks {
     askedAgain = false;
     callOff();
     let again: number | null = null;
-    await drafts.keepAgain(user, ownIds());
+    await drafts.keepAgain(ownIds());
     const { drafts: all, isAll } = await drafts.look(user);
     isUnread = !isAll;
     if (isAll) {
       const there = new Set(all.map(({ id }) => id));
       for (const id of [...waiting.keys()]) if (!there.has(id)) waiting.delete(id);
     } else again = AGAIN_MS;
-    if (drafts.onlyHere(user).length > 0) again ??= LOOK_AGAIN_MS;
+    if (env.onlyHere.size > 0) again ??= LOOK_AGAIN_MS;
     const isKnown = ({ id, count }: Draft) =>
       offers.some((one) => one.key === id && one.count >= count);
     for (const id of new Set(all.map(({ piece }) => piece))) {
@@ -629,7 +629,7 @@ export function createDesks(env: Env): Desks {
     isAtRisk,
     async keep() {
       await Promise.all([...desks.values()].map(({ desk }) => desk.saver.keep()));
-      await drafts.keepAgain(user, ownIds());
+      await drafts.keepAgain(ownIds());
       tell();
       return !isAtRisk();
     },
@@ -646,6 +646,7 @@ export function createDesks(env: Env): Desks {
       const own = here?.draft === offer.key ? here : undefined;
       const read = () => own?.desk.read() ?? offer.text;
       const isAgain = tried.has(id);
+      tried.add(id); // before it is asked, as only the answer may be lost
       const remember = (loose: number | null) => {
         offers = offers.map((one) => (one.key === offer.key ? { ...one, loose } : one));
         tell();
@@ -654,7 +655,6 @@ export function createDesks(env: Env): Desks {
       try {
         // If it was opened for this before, it is still open for this.
         const { token, piece } = await inTime(() => server.open(id, device, isAgain));
-        tried.add(id);
         let { revision } = piece;
         while (!same(piece.text, read())) {
           // Someone has written in it meanwhile, and that is theirs.

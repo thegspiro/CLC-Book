@@ -69,9 +69,9 @@ test("what could not be kept stays in the window, and is kept as soon as that wo
   expect(keeper.onlyHere("b")).toEqual([]);
   expect((await keeper.look("a")).drafts).toEqual([draft()]);
   drafts.put = put;
-  await keeper.keepAgain("a", new Set(["x"]));
+  await keeper.keepAgain(new Set(["x"]));
   expect(drafts.all.size).toBe(0);
-  await keeper.keepAgain("a", new Set());
+  await keeper.keepAgain(new Set());
   expect(drafts.all.size).toBe(1);
   expect(keeper.onlyHere("a")).toEqual([]);
 });

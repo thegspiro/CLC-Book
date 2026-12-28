@@ -414,7 +414,7 @@ export function createSaver(options: SaverOptions): Saver {
       next = null;
       sent = null;
       drafts.remove(id, count).catch(() => undefined);
-      show({ is: "changed", code: null, locked: true, ended: true, version: null });
+      show({ is: "changed", locked: true, ended: true, version: null });
     },
   };
 }
