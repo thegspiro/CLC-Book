@@ -25,12 +25,13 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, delete, select
 from sqlalchemy.orm import Session, defer
 
 from clcbook.auth.tokens import hash_token
 from clcbook.errors import ApiError
 from clcbook.models import Piece, PieceKind, PieceStatus, PieceVersion, Place, User, VersionReason
+from clcbook.writing.compare import missing
 from clcbook.writing.document import DocumentError
 from clcbook.writing.outline import (
     chapters,
@@ -49,8 +50,14 @@ OPEN_FOR = timedelta(minutes=2)
 OPEN_FOR_OTHERS = timedelta(minutes=15)
 
 VERSION_EVERY = timedelta(minutes=10)
-# A save that leaves this many words fewer is a cut, not writing, and what was there is kept.
-CUT_WORDS = 100
+# Sooner than that, a text is kept before a save takes something out of it, if so many
+# characters of it are in no version: a few lines when a sentence or more goes, and about five
+# minutes of typing when it is less, so that corrections do not fill the list.
+CUT = 50
+UNKEPT = 200
+UNKEPT_AT_ANY_CUT = 1_000
+# How many versions of a person's own unsent words are looked through for the same.
+SAME_UNSENT_AMONG = 20
 KEEP_ALL_FOR = timedelta(days=30)
 DEVICE_LENGTH = 80
 
@@ -288,13 +295,9 @@ def save(
     if not is_theirs:
         raise ApiError(409, "moved_elsewhere")
     same = new.text == piece.text
-    # The last save once more, because its answer was lost.
-    again = (
-        same
-        and piece.editor_saved
-        and piece.editor_id == person.id
-        and revision == piece.revision - 1
-    )
+    # The last save once more, because its answer was lost. The token may have been ended and
+    # taken up again since, so what counts is who wrote what is there.
+    again = same and piece.updated_by == person.id and revision == piece.revision - 1
     if revision != piece.revision and not again:
         raise ApiError(409, "changed_since")
     if piece.editor_hash is None:
@@ -303,35 +306,52 @@ def save(
         piece.editor_hash = hash_token(token)
     piece.editor_seen_at = now
     if not same:
-        _keep_replaced(db, piece, new.words, now)
+        _keep_replaced(db, piece, new.text, now)
         change_text(piece, new, person.id, now)
         piece.editor_saved = True
     return SavedOut(revision=piece.revision, words=piece.words, saved_at=piece.updated_at)
 
 
-def _newest(db: Session, piece_id: int, *which: Any) -> datetime | None:
-    found = select(PieceVersion.created_at).where(PieceVersion.piece_id == piece_id, *which)
-    return db.scalar(found.order_by(PieceVersion.created_at.desc()).limit(1))
+def _newest(db: Session, piece_id: int, which: ColumnElement[bool]) -> PieceVersion | None:
+    """Without its text, which is loaded if it is asked for."""
+    found = select(PieceVersion).options(defer(PieceVersion.text))
+    found = found.where(PieceVersion.piece_id == piece_id, which)
+    newest_first = found.order_by(PieceVersion.created_at.desc(), PieceVersion.id.desc())
+    return db.scalars(newest_first.limit(1)).one_or_none()
 
 
-def _keep_replaced(db: Session, piece: Piece, words: int, now: datetime) -> None:
-    """Keeps the text that a save replaces, if it is time to."""
+def _would_lose(present: dict[str, Any], new: dict[str, Any], kept: PieceVersion) -> bool:
+    """Whether much of the present text is not in that version, and this save takes from it.
+
+    Much can arrive at once, such as an hour written offline, and then go in one save or in
+    many. So what counts is how much is kept nowhere, not how much goes now.
+    """
+    cut = missing(present, new)
+    if cut == 0:  # it was only written on
+        return False
+    return missing(present, kept.text) >= (UNKEPT if cut >= CUT else UNKEPT_AT_ANY_CUT)
+
+
+def _keep_replaced(db: Session, piece: Piece, new: dict[str, Any], now: datetime) -> None:
+    """Keeps the text that a save replaces, if it is time to, or if it would be lost."""
+    assert piece.text is not None
     # Unsent words are not what the piece said, so they do not count as a version of it.
     newest = _newest(db, piece.id, PieceVersion.reason != VersionReason.UNSENT)
     if (
         piece.editor_saved
         and newest is not None
         # Not if the newest is in the future either, as after the clock was put right.
-        and timedelta(0) <= now - newest <= VERSION_EVERY
-        and piece.words - words < CUT_WORDS
+        and timedelta(0) <= now - newest.created_at <= VERSION_EVERY
+        and not _would_lose(piece.text, new, newest)
     ):
         return
     writing = _newest(db, piece.id, PieceVersion.reason == VersionReason.WRITING)
+    first_today = writing is None or writing.created_at.date() < now.date()
     # By whoever wrote it, which need not be who writes now.
     # The device is known if they wrote it with the token that has the piece.
     device = piece.editor_device if piece.editor_saved else None
     keep_version(db, piece, VersionReason.WRITING, piece.updated_by, now, device=device)
-    if writing is None or writing.date() < now.date():  # the first today
+    if first_today:
         _thin(db, piece.id, now)
 
 
@@ -451,6 +471,15 @@ def name_present(
     db: Session, person: Person, piece_id: int, name: str, device: str | None, now: datetime
 ) -> VersionOut:
     piece = _hold(db, piece_id, now)
+    named = select(PieceVersion.id, PieceVersion.name, PieceVersion.title).where(
+        PieceVersion.piece_id == piece_id,
+        PieceVersion.reason == VersionReason.NAMED,
+        PieceVersion.revision == piece.revision,
+    )
+    for version_id, *what in db.execute(named):
+        # Compared here, because to MySQL "Draft" and "draft" are the same.
+        if what == [name, piece.title]:
+            return _listed(db, version_id)  # sent again, because the answer was lost
     device = _clean_device(device or "")
     version = keep_version(db, piece, VersionReason.NAMED, person.id, now, name=name, device=device)
     db.flush()
@@ -468,11 +497,13 @@ def keep_unsent(
         PieceVersion.piece_id == piece_id,
         PieceVersion.reason == VersionReason.UNSENT,
         PieceVersion.created_by == person.id,
+        PieceVersion.words == new.words,
     )
-    newest = theirs.order_by(PieceVersion.created_at.desc(), PieceVersion.id.desc()).limit(1)
-    last_id = db.scalar(newest)
-    if last_id is not None and _find_version(db, last_id, with_text=True).text == new.text:
-        return _listed(db, last_id)  # sent again, because the answer was lost
+    newest_first = theirs.order_by(PieceVersion.created_at.desc(), PieceVersion.id.desc())
+    for version_id in db.scalars(newest_first.limit(SAME_UNSENT_AMONG)).all():
+        text_there = select(PieceVersion.text).where(PieceVersion.id == version_id)
+        if db.scalar(text_there) == new.text:
+            return _listed(db, version_id)  # sent again, because the answer was lost
     device = _clean_device(device or "")
     version = keep_version(
         db, piece, VersionReason.UNSENT, person.id, now, other=new, device=device
@@ -516,9 +547,9 @@ def restore(
         piece.title = new_title
         if old.text != piece.text:
             change_text(piece, old, person.id, now)
-            if not is_own:
-                end_editing(piece)
     if is_own:
         piece.editor_seen_at = now
+    else:
+        end_editing(piece)
     db.flush()
     return _view(db, piece, person, now)

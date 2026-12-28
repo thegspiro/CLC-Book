@@ -927,7 +927,10 @@ class Outline:
         holds = self._members(Place.BODY, piece.id) or any(
             (other.came_from or {}).get("joined") == piece.id for other in self.pieces.values()
         )
-        if touched or holds or self._was_written_in(piece):
+        # Whoever has it open, or had and may come back, can have words that are not here yet.
+        # Of a piece in the trash those can still be kept.
+        is_open = piece.editor_hash is not None or piece.editor_id is not None
+        if touched or holds or is_open or self._was_written_in(piece):
             self._trash_piece(piece)
         else:
             self._drop(piece)

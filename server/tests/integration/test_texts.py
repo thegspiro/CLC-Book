@@ -392,6 +392,25 @@ def test_a_retry_is_answered_as_it_was(admin: Author, one: int) -> None:
     assert admin.save(one, token, 2, p("b"))["revision"] == 3
 
 
+def test_a_retry_after_the_token_was_ended_without_a_change(
+    admin: Author, helper: Author, one: int
+) -> None:
+    token = admin.open(one)
+    saved = admin.save(one, token, 1, p("a"))
+    admin.ask("POST", "/trash", {"item": item(one)})
+    admin.ask("POST", "/put-back", {"item": item(one)})
+    assert admin.save(one, token, 1, p("a")) == saved
+    admin.leave(one, admin.open(one, take=True))  # another window of the same person
+    assert admin.save(one, token, 1, p("a")) == saved
+    admin.leave(one, token)
+    helper.leave(one, helper.open(one))
+    assert admin.save(one, token, 1, p("a")) == saved
+    admin.leave(one, token)
+    helper.save(one, helper.open(one), 2, p("b"))
+    helper.leave(one, helper.open(one, take=True))
+    admin.no_save("changed_since", one, token, 2, p("b"))  # not theirs
+
+
 def test_a_retry_after_someone_else_is_refused(admin: Author, helper: Author, one: int) -> None:
     token = admin.open(one)
     admin.save(one, token, 1, p("a"))
@@ -572,6 +591,19 @@ def test_undo_of_an_add_after_a_save_keeps_what_was_written(admin: Author) -> No
     assert admin.read(piece)["place"] == "trash"
 
 
+@pytest.mark.parametrize("left", [False, True])
+def test_undo_of_an_add_keeps_a_piece_that_someone_has_open(admin: Author, left: bool) -> None:
+    piece = admin.add("New")
+    token = admin.open(piece)
+    if left:  # as a window does that is only hidden
+        admin.leave(piece, token)
+    revision = admin.read(piece)["revision"]
+    admin.undo()
+    assert admin.read(piece)["place"] == "trash"
+    admin.no_save("in_trash", piece, token, revision, p("words"))
+    admin.unsent(piece, p("words"))
+
+
 def in_turn(
     root_engine: Engine, engine: Engine, piece_id: int, calls: list[Callable[[], Any]]
 ) -> list[Any]:
@@ -738,14 +770,62 @@ def test_when_a_save_keeps_the_text_before(admin: Author, one: int) -> None:
     assert reasons(admin, one) == ["writing"] * 3
 
 
-def test_words_that_vanish_at_once_are_kept(admin: Author, one: int) -> None:
-    """An hour written offline arrives as one save. Emptying the page after it must not lose it."""
+CHINESE = "".join(chr(0x4E00 + (number * 37) % 5000) for number in range(3000))
+HOUR = [p("word " * 250) for _ in range(4)]
+
+
+def kept_texts(author: Author, piece_id: int) -> list[Any]:
+    """The texts of all versions, newest first."""
+    ids = [version["id"] for version in author.versions(piece_id)]
+    return [author.call("GET", f"/versions/{version_id}")["text"] for version_id in ids]
+
+
+@pytest.mark.parametrize(
+    ("large", "after"),
+    [
+        (HOUR, [[p()]]),
+        (HOUR, [[p("other " * 1000)]]),  # as many other words, pasted over it
+        ([p("word " * 99)], [[p()]]),
+        ([p(CHINESE)], [[p()]]),
+        ([p(CHINESE)], [[p(CHINESE[::-1])]]),
+        ([p("word " * 1000)], [[p("word " * left)] for left in range(960, 0, -40)] + [[p()]]),
+        ([p("word " * 1000)], [[p("word " * left)] for left in range(995, 900, -5)]),
+        ([p(CHINESE)], [[p(CHINESE[:left])] for left in range(2990, 2900, -10)]),
+    ],
+)
+def test_what_arrived_at_once_is_in_a_version_before_it_goes(
+    admin: Author, one: int, large: list[Json], after: list[list[Json]]
+) -> None:
+    """An hour written offline is one save, and the last version may be a minute old. However
+    it goes after that, it must not be gone."""
     token = admin.open(one)
-    hour = p("word " * 1000)
-    admin.save(one, token, 1, hour)
-    admin.save(one, token, 2, p())
-    kept = admin.versions(one)
-    assert [version["words"] for version in kept] == [1000, 11]
+    admin.save(one, token, 1, p("a"))
+    admin.save(one, token, 2, *large)
+    for revision, blocks in enumerate(after, start=3):
+        admin.save(one, token, revision, *blocks)
+    assert kept_texts(admin, one) == [doc(*large), doc(*book_text())]
+
+
+def test_what_is_pasted_over_what_was_pasted_is_kept_too(admin: Author, one: int) -> None:
+    token = admin.open(one)
+    texts = [[p(f"{word} " * 500)] for word in ("one", "two", "six", "ten")]
+    for revision, blocks in enumerate(texts, start=1):
+        admin.save(one, token, revision, *blocks)
+    assert kept_texts(admin, one) == [doc(*blocks) for blocks in texts[2::-1]] + [doc(*book_text())]
+
+
+@pytest.mark.parametrize("chinese", [False, True])
+def test_writing_with_small_corrections_does_not_fill_the_list(
+    admin: Author, one: int, chinese: bool
+) -> None:
+    token, revision, words = admin.open(one), 1, ""
+    for turn in range(60):
+        new = CHINESE[turn * 20 : turn * 20 + 20] if chinese else f"line {turn} has some words. "
+        words = words[:-4] + new if turn % 2 else words + new
+        if turn % 7 == 6:  # and one further up
+            words = words[:30] + words[33:]
+        revision = admin.save(one, token, revision, p("before"), p(words), p("after"))["revision"]
+    assert len(admin.versions(one)) <= 2
 
 
 def test_unsent_words_do_not_put_off_the_next_version(admin: Author, one: int) -> None:
@@ -776,12 +856,14 @@ def test_unsent_words_are_kept_wherever_the_piece_is_open(
     after = admin.read(one)
     before["editing"] = after["editing"] = None
     assert after == before
-    # The same words from someone else, and the same again after others, are kept.
+    # The same words from someone else are kept. One's own are not kept again, also when two
+    # windows send theirs in turn.
     admin.unsent(one, p("lost and found"))
-    assert helper.unsent(one, p("lost and found")) == kept
-    helper.unsent(one, p("other"))
-    helper.unsent(one, p("lost and found"))
-    assert reasons(admin, one) == ["unsent"] * 4
+    other = helper.unsent(one, p("not the same"))
+    for _ in range(2):
+        assert helper.unsent(one, p("lost and found")) == kept
+        assert helper.unsent(one, p("not the same")) == other
+    assert reasons(admin, one) == ["unsent"] * 3
     assert admin.call("GET", f"/versions/{kept['id']}")["text"] == doc(p("lost and found"))
 
 
@@ -865,10 +947,41 @@ def test_versions_know_their_device(admin: Author, one: int) -> None:
     path = f"/pieces/{one}/versions"
     assert admin.call("POST", path, body | {"device": " Pho\tne\x07 "})["device"] == "Pho ne"
     assert admin.call("POST", path, {"name": "x", "device": "y" * 90})["device"] == "y" * 80
-    assert admin.call("POST", path, {"name": "x"})["device"] is None
+    assert admin.call("POST", path, {"name": "y"})["device"] is None
     admin.refuse("invalid_request", "POST", path, {"device": "Phone"})
     assert admin.versions(one)[2]["device"] == "Pho ne"
     assert admin.call("GET", f"/versions/{admin.versions(one)[2]['id']}")["device"] == "Pho ne"
+
+
+def test_undoing_a_split_that_was_written_in_and_restored_keeps_the_writing(
+    admin: Author, one: int
+) -> None:
+    body = {"item": item(one), "split_before": C}
+    made = admin.ask("POST", "/reshape", body)["body"][1]["id"]
+    revision, token = admin.read(made)["revision"], admin.open(made)
+    first = stored(admin.db, made).text
+    admin.save(made, token, revision, p("an hour of words"))
+    start = admin.versions(made)[-1]
+    admin.restore(made, start["id"], token=token)
+    assert stored(admin.db, made).text == first
+    admin.undo()
+    assert stored(admin.db, one).text == doc(*book_text())
+    listed = {version["id"] for version in admin.versions(one)}
+    found = [admin.call("GET", f"/versions/{version_id}") for version_id in listed]
+    (hour,) = [version for version in found if version["text"] == doc(p("an hour of words"))]
+    assert (hour["reason"], hour["piece_id"], hour["from_title"]) == ("restore", one, "Second")
+
+
+def test_naming_the_present_text_again_is_the_same_version(admin: Author, one: int) -> None:
+    path = f"/pieces/{one}/versions"
+    named = admin.call("POST", path, {"name": "Draft"})
+    assert admin.call("POST", path, {"name": "Draft"}) == named
+    others = [admin.call("POST", path, {"name": name})["id"] for name in ("draft", "Dr\u00e4ft")]
+    admin.save(one, admin.open(one), 1, p("x"))
+    others.append(admin.call("POST", path, {"name": "Draft"})["id"])
+    assert len({named["id"], *others}) == 4
+    admin.ask("PATCH", "/items", {"item": item(one), "title": "Uno"})
+    assert admin.call("POST", path, {"name": "Draft"})["id"] not in others
 
 
 def test_names(admin: Author, helper: Author, one: int) -> None:
@@ -1015,6 +1128,14 @@ def test_restoring_what_is_open_elsewhere(admin: Author, helper: Author, one: in
     other = admin.chapter("Two", p("x"))
     admin.refuse("not_found", "POST", f"/pieces/{other}/restore", body)
     assert admin.outline()["can_undo"]["code"] == "add"  # it is no step of the outline
+
+
+def test_taking_over_to_restore_what_is_there_already(admin: Author, one: int) -> None:
+    named = admin.call("POST", f"/pieces/{one}/versions", {"name": "x"})
+    admin.open(one)
+    assert admin.restore(one, named["id"], take=True)["editing"] is None
+    assert admin.read(one)["revision"] == 1
+    assert stored(admin.db, one).editor_hash is None
 
 
 def test_a_restore_racing_a_save(
