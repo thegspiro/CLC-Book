@@ -1121,6 +1121,36 @@ def test_undo_of_a_move_after_the_heading_went_and_came_back(admin: Author, one:
     assert kept not in admin.versions(three)
 
 
+@pytest.mark.parametrize("how", ["head came back", "taken out"])
+def test_undo_of_a_move_when_the_heading_is_not_in_the_section(
+    admin: Author, one: int, how: str
+) -> None:
+    """The versions go back with the section that they came with. But if their own heading was only
+    put elsewhere in the text, they stay with that."""
+    two, section, kept = combined(admin, one, p("x"))
+    admin.ask("POST", "/reshape", {"item": item(one, section), "into": "topic"})
+    three = admin.chapter("Three", p("z"), h(1, "t" * 12, "T"))
+    admin.move(one, C, piece_id=three)
+    now = (stored(admin.db, three).text or {})["content"]
+    own = [b for b in now if b.get("attrs", {}).get("id") == section]
+    rest = [b for b in now if b not in own]
+    token = admin.open(three)
+    if how == "taken out":  # to be a topic of T, above the section
+        at = rest.index(next(b for b in rest if b.get("attrs", {}).get("id") == C))
+        admin.save(three, token, 2, *rest[:at], *own, *rest[at:])
+        spot, holder = section, three
+    else:
+        revision = admin.save(three, token, 2, p("z"))["revision"]
+        head = [b for b in rest if b.get("attrs", {}).get("id") == C]
+        admin.save(three, token, revision, p("z"), *head)
+        assert anchor(admin, two) is None
+        spot, holder = C, one
+    admin.undo()
+    assert C in json.dumps(stored(admin.db, one).text)
+    assert anchor(admin, two) == spot
+    assert kept in admin.versions(holder)
+
+
 def test_a_save_that_takes_a_heading_racing_a_move(
     admin: Author, app: FastAPI, one: int, engine: Engine, root_engine: Engine
 ) -> None:
