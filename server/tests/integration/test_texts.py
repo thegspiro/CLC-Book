@@ -27,7 +27,7 @@ from tests.factories import ORIGIN
 from tests.integration.conftest import wait_for_lock_waits
 from tests.integration.test_outline import Json, Writer, book_text, everything, item, written
 from tests.unit.test_compare import a_text
-from tests.unit.test_document import CASES, A, B, C, doc, h, p, stop
+from tests.unit.test_document import CASES, A, B, C, D, doc, h, p, stop
 
 STATUS = {
     "not_found": 404,
@@ -212,7 +212,7 @@ def test_a_piece_that_went_into_another_is_not_found(admin: Author, one: int) ->
     (version,) = admin.versions(other)
     admin.ask("POST", "/reshape", {"item": item(other), "combine_with_previous": True})
     for method, path, body in routes(other):
-        if path.startswith("/pieces"):
+        if path.startswith("/pieces") and "reason" not in (body or {}):
             admin.refuse("not_found", method, path, body)
     assert version["id"] in [found["id"] for found in admin.versions(one)]
     assert stored(admin.db, other).text == doc(p("y"))
@@ -957,6 +957,206 @@ def test_versions_go_where_their_section_goes(admin: Author, one: int) -> None:
     assert listed in admin.versions(three)
 
 
+def combined(admin: Author, one: int, *blocks: Json) -> tuple[int, str, Json]:
+    """A piece that went into another, the heading it is under there, and a version of it."""
+    two = admin.chapter("Two", *blocks)
+    kept = admin.unsent(two, p("an hour of words"))
+    outline = admin.ask("POST", "/reshape", {"item": item(two), "combine_with_previous": True})
+    entry = next(entry for entry in outline["body"] if entry["id"] == one)
+    return two, entry["sections"][-1]["id"], kept | {"from_title": "Two"}
+
+
+@pytest.mark.parametrize("who", ["admin", "helper"])
+def test_unsent_words_for_a_piece_that_was_combined_meanwhile(
+    admin: Author, helper: Author, one: int, who: str
+) -> None:
+    author = admin if who == "admin" else helper
+    two = admin.chapter("Two", p("x"))
+    token = author.open(two)
+    admin.ask("POST", "/reshape", {"item": item(two), "combine_with_previous": True})
+    author.no_save("not_found", two, token, 1, p("x, and an hour"))
+    author.no_open("not_found", two)
+    kept = author.unsent(two, p("x, and an hour"))
+    assert kept["from_title"] == "Two"
+    assert author.unsent(two, p("x, and an hour")) == kept  # sent again
+    assert kept in author.versions(one)
+    found = author.call("GET", f"/versions/{kept['id']}")
+    assert (found["piece_id"], found["text"]) == (one, doc(p("x, and an hour")))
+    assert stored(admin.db, two).text == doc(p("x"))
+    admin.undo()
+    assert author.versions(two) == [kept | {"from_title": None}]
+    assert kept["id"] not in [version["id"] for version in author.versions(one)]
+
+
+def test_unsent_words_for_a_combined_piece_go_by_the_piece_that_has_it(
+    admin: Author, app: FastAPI, one: int
+) -> None:
+    two, _, _ = combined(admin, one, p("x"))
+    reviewer = Author(app, admin.db, Role.REVIEWER)
+    body = {"text": doc(p("late")), "reason": "unsent"}
+    reviewer.refuse("not_allowed", "POST", f"/pieces/{two}/versions", body)
+    admin.ask("POST", "/trash", {"item": item(one)})
+    kept = admin.unsent(two, p("late"))  # as for any piece in the trash
+    assert kept in admin.versions(one)
+    stored(admin.db, one).trashed_at = datetime.now(UTC) - timedelta(days=31)
+    admin.db.commit()
+    admin.refuse("not_found", "POST", f"/pieces/{two}/versions", body)
+
+
+def test_unsent_words_racing_a_combine(
+    admin: Author, app: FastAPI, one: int, engine: Engine, root_engine: Engine
+) -> None:
+    two = admin.chapter("Two", p("x"))
+    other = Author(app, admin.db, Role.ADMIN)
+    combine = lambda: other.ask(  # noqa: E731
+        "POST", "/reshape", {"item": item(two), "combine_with_previous": True}
+    )
+    in_turn(root_engine, engine, two, [combine, lambda: admin.unsent(two, p("late"))])
+    assert [version["from_title"] for version in admin.versions(one)].count("Two") == 1
+
+
+def follows(admin: Author, one: int, two: int, kept: Json, moved: str) -> None:
+    """The section that has the words of `two` goes to a third chapter, and `one` for good."""
+    three = admin.chapter("Three", h(1, "t" * 12), p("z"))
+    admin.move(one, moved, piece_id=three)
+    assert kept in admin.versions(three)
+    admin.ask("POST", "/trash", {"item": item(one)})
+    admin.ask("DELETE", f"/trash/{one}")
+    assert kept in admin.versions(three)
+    assert two in everything(admin.db)
+
+
+def anchor(admin: Author, piece_id: int) -> Any:
+    return (stored(admin.db, piece_id).came_from or {}).get("heading")
+
+
+@pytest.mark.parametrize("undone", [False, True])
+def test_versions_stay_with_a_topic_that_becomes_text(
+    admin: Author, helper: Author, one: int, undone: bool
+) -> None:
+    two, section, kept = combined(admin, one, p("x"))
+    reshape = {"item": item(one, section), "combine_with_previous": True}
+    helper.ask("POST", "/reshape", reshape)  # a topic of Second, after Last topic
+    assert anchor(admin, two) == section
+    folded = helper.ask("POST", "/reshape", reshape)
+    assert section not in json.dumps(folded["body"])
+    assert anchor(admin, two) == "d" * 12
+    if undone:
+        helper.undo()
+        assert anchor(admin, two) == section
+        follows(admin, one, two, kept, section)
+    else:
+        follows(admin, one, two, kept, C)
+
+
+def test_versions_go_back_with_the_piece_they_are_within(admin: Author, one: int) -> None:
+    """Undoing takes the headings out of the text again, but not from those that leave with it."""
+    first = admin.chapter("First", p("f"), before=one)
+    two, section, kept = combined(admin, one, p("x"))
+    admin.ask("POST", "/reshape", {"item": item(one), "combine_with_previous": True})
+    assert kept in admin.versions(first)
+    admin.undo()
+    assert anchor(admin, two) == section
+    assert kept in admin.versions(one)
+    assert kept not in admin.versions(first)
+
+
+@pytest.mark.parametrize("how", ["save", "restore"])
+def test_versions_stay_when_a_heading_goes_from_the_text(admin: Author, one: int, how: str) -> None:
+    two, section, kept = combined(admin, one, p("x"))
+    now = (stored(admin.db, one).text or {})["content"]
+    without = [b for b in now if b.get("attrs", {}).get("id") != section]
+    if how == "save":
+        admin.save(one, admin.open(one), 2, *without)
+    else:
+        first = next(v for v in admin.versions(one) if v["reason"] == "outline")
+        admin.restore(one, first["id"])
+    assert anchor(admin, two) == D
+    follows(admin, one, two, kept, C)
+
+
+def test_versions_stay_with_the_piece_when_no_heading_is_left(admin: Author, one: int) -> None:
+    two, _, kept = combined(admin, one, p("x"))
+    admin.save(one, admin.open(one), 2, p("all in one"))
+    assert anchor(admin, two) is None
+    assert kept in admin.versions(one)
+    before = admin.versions(one)
+    admin.undo_refused("changed_since")
+    assert admin.versions(one) == before
+
+
+def test_undo_of_a_move_after_a_save_took_the_heading(admin: Author, one: int) -> None:
+    """The move is undone by ids. The versions go back with the words, not to a heading that
+    is gone."""
+    two, section, kept = combined(admin, one, p("x"))
+    admin.ask("POST", "/reshape", {"item": item(one, section), "into": "topic"})
+    three = admin.chapter("Three", h(1, "t" * 12), p("z"))
+    admin.move(one, C, piece_id=three)
+    now = (stored(admin.db, three).text or {})["content"]
+    without = [b for b in now if b.get("attrs", {}).get("id") != section]
+    admin.save(three, admin.open(three), 2, *without)
+    assert anchor(admin, two) == D
+    admin.undo()
+    assert anchor(admin, two) == D
+    assert kept in admin.versions(one)
+    assert kept not in admin.versions(three)
+
+
+def test_a_save_that_takes_a_heading_racing_a_move(
+    admin: Author, app: FastAPI, one: int, engine: Engine, root_engine: Engine
+) -> None:
+    """It has more than one piece to change then, and must not meet the outline halfway."""
+    two, section, kept = combined(admin, one, p("x"))
+    three = admin.chapter("Three", p("z"))
+    token = admin.open(one)
+    revision = stored(admin.db, one).revision
+    now = (stored(admin.db, one).text or {})["content"]
+    without = [b for b in now if b.get("attrs", {}).get("id") != section]
+    other = Author(app, admin.db, Role.ADMIN)
+    save = put(admin, one, sent(token, revision, *without))
+    move = lambda: other.move(one, C, piece_id=three)  # noqa: E731
+    saved, _ = in_turn(root_engine, engine, one, [save, move])
+    if saved[0] == 200:  # its words, if any are left, are at the end of the section that moved
+        assert (anchor(admin, two), kept in admin.versions(three)) == (D, True)
+    else:
+        assert (anchor(admin, two), kept in admin.versions(one)) == (section, True)
+
+
+@pytest.mark.parametrize("how", ["open", "left", "ended", "trashed"])
+@pytest.mark.parametrize("cut", ["split", "loose"])
+def test_undo_of_a_split_keeps_a_place_for_unsent_words(
+    admin: Author, helper: Author, one: int, how: str, cut: str
+) -> None:
+    before = written(admin.db, one)
+    body = {"split_before": C} if cut == "split" else {"into": "loose"}
+    what = item(one) if cut == "split" else item(one, C)
+    known = everything(admin.db).keys()
+    admin.ask("POST", "/reshape", {"item": what, **body})
+    (made,) = everything(admin.db).keys() - known
+    token = helper.open(made)
+    if how == "left":
+        helper.leave(made, token)
+    elif how == "ended":  # by a change to its text, which is then undone too
+        admin.ask("PATCH", "/items", {"item": item(made, D), "title": "Other"})
+        admin.undo()
+    elif how == "trashed":
+        admin.ask("POST", "/trash", {"item": item(made)})
+        admin.undo()
+    admin.undo()
+    assert written(admin.db, one) == before
+    helper.no_save("not_found", made, token, 1, p("an hour of words"))
+    kept = helper.unsent(made, p("an hour of words"))
+    assert kept["from_title"] == "Second"
+    assert kept in admin.versions(one)
+    assert anchor(admin, made) == C
+
+
+def test_undo_of_a_split_that_nobody_opened_leaves_nothing(admin: Author, one: int) -> None:
+    admin.ask("POST", "/reshape", {"item": item(one), "split_before": C})
+    admin.undo()
+    assert everything(admin.db).keys() == {one}
+
+
 def test_a_version_as_a_loose_piece(admin: Author, helper: Author, one: int) -> None:
     kept = admin.unsent(one, h(1, A, "Lost"), p("and found"))
     path = f"/versions/{kept['id']}/as-loose-piece"
@@ -1193,16 +1393,28 @@ def test_restoring_what_is_open_elsewhere(admin: Author, helper: Author, one: in
     (old,) = admin.versions(one)
     body = {"version_id": old["id"]}
     path = f"/pieces/{one}/restore"
-    helper.refuse("open_elsewhere", "POST", path, body)
-    helper.refuse("open_elsewhere", "POST", path, body | {"token": token})
-    helper.refuse("still_writing", "POST", path, body | {"take": True})
     admin.refuse("open_elsewhere", "POST", path, body)
+    admin.refuse("open_elsewhere", "POST", path, body | {"token": "1.x"})
     assert written(admin.db, one) == doc(p("now"))
     assert admin.restore(one, old["id"], take=True)["editing"] is None
     admin.no_save("changed_since", one, token, 2, p("late"))
     other = admin.chapter("Two", p("x"))
     admin.refuse("not_found", "POST", f"/pieces/{other}/restore", body)
     assert admin.outline()["can_undo"]["code"] == "add"  # it is no step of the outline
+
+
+def test_only_an_admin_restores(admin: Author, helper: Author, one: int) -> None:
+    token = helper.open(one)
+    helper.save(one, token, 1, p("now"))
+    (old,) = helper.versions(one)
+    path = f"/pieces/{one}/restore"
+    for body in ({"version_id": old["id"], "token": token}, {"version_id": 999}):
+        helper.refuse("not_allowed", "POST", path, body)
+    assert written(admin.db, one) == doc(p("now"))
+    # The rest of what versions are for stays theirs.
+    assert helper.call("GET", f"/versions/{old['id']}")["text"] == doc(*book_text())
+    assert helper.call("PATCH", f"/versions/{old['id']}", {"name": "x"})["name"] == "x"
+    assert helper.save(one, token, 2, p("more"))["revision"] == 3
 
 
 def test_taking_over_to_restore_what_is_there_already(admin: Author, one: int) -> None:

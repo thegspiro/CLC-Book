@@ -320,7 +320,7 @@ def keep_version(piece_id: PathId, body: KeepBody, db: DbSession, user: Writer) 
 
 
 @texts_router.post("/pieces/{piece_id}/restore")
-def restore(piece_id: PathId, body: RestoreBody, db: DbSession, user: Writer) -> texts.PieceTextOut:
+def restore(piece_id: PathId, body: RestoreBody, db: DbSession, user: Admin) -> texts.PieceTextOut:
     return texts.restore(
         db,
         _person(user),

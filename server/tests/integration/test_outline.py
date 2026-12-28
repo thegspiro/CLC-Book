@@ -1054,8 +1054,8 @@ def test_a_changed_text_keeps_a_version_and_ends_the_editing(
         assert piece.revision == revisions[key] + 1
         assert piece.words == count_words(piece.text or EMPTY)
         assert piece.updated_by == admin.id
-        editor = (piece.editor_hash, piece.editor_id, piece.editor_device, piece.editor_seen_at)
-        assert editor == (None, None, None, None)
+        assert (piece.editor_hash, piece.editor_id, piece.editor_device) == (None, None, None)
+        assert piece.editor_seen_at is not None  # a window may still have words of it
     versions = list(db.scalars(select(PieceVersion).order_by(PieceVersion.id)))
     assert [(v.reason, v.created_by) for v in versions] == [(VersionReason.OUTLINE, admin.id)] * 2
     kept = {v.piece_id: (v.text, v.revision, v.words) for v in versions}
@@ -1357,6 +1357,10 @@ def merged(found: Counter[str]) -> Counter[str]:
     return result
 
 
+def heading_ids(text: Doc) -> list[str]:
+    return [b["attrs"]["id"] for b in text["content"] if b["type"] == "heading"]
+
+
 def check_all(db: Session) -> None:
     groups: dict[Any, list[int]] = {}
     pieces = everything(db)
@@ -1366,7 +1370,11 @@ def check_all(db: Session) -> None:
             assert piece.words == count_words(piece.text)
         assert (piece.text is None) == (piece.kind is PieceKind.PART)
         if hidden(piece):
-            assert (piece.came_from or {})["joined"] in pieces
+            origin = piece.came_from or {}
+            assert origin["joined"] in pieces
+            while hidden(piece):
+                piece = pieces[(piece.came_from or {})["joined"]]
+            assert origin["heading"] in (None, *heading_ids(piece.text or EMPTY))
             continue
         if piece.part_id is not None:
             part = pieces[piece.part_id]
