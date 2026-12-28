@@ -527,6 +527,77 @@ test("an unsaved note of a topic that is combined joins the note above it, and h
   expect(area.value).toBe("Saved above\nAsk");
 });
 
+test("a note that is joined while someone is in it keeps their place", async () => {
+  const withTopics = (...topics: Heading[]) =>
+    outline({ body: [piece(11, "A rented hall", [section("The first gathering", 0, topics)])] });
+  const [above, below] = [topic("The borrowed piano"), topic("The first winter")];
+  const server = await open(withTopics(above, { ...below, note: "Below" }));
+  server.routes["POST /outline/reshape"] = withTopics({ ...above, note: "Below" });
+  const letGo = hold(server, "POST /outline/reshape");
+  choose("The borrowed piano", "Note");
+  const area = screen.getByLabelText<HTMLTextAreaElement>("Planning note for The borrowed piano");
+  choose("The first winter", "Combine with the one before");
+  area.focus();
+  fireEvent.change(area, { target: { value: "Above" } });
+  area.setSelectionRange(2, 2);
+  fireEvent.select(area);
+  await letGo();
+  expect(area.value).toBe("Above\nBelow");
+  expect(document.activeElement).toBe(area);
+  expect(area.selectionStart).toBe(2);
+});
+
+test("looking again hands the focus to the row, and keeps it while there is no answer", async () => {
+  const server = await open();
+  const lost = { error: "unavailable", status: 504 };
+  server.routes["PATCH /outline/items"] = lost;
+  server.routes["GET /outline"] = lost;
+  const input = startRename("Preface");
+  fireEvent.change(input, { target: { value: "Foreword" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await settle();
+  button("Look again").focus();
+  click("Look again");
+  await settle();
+  expect(document.activeElement).toBe(button("Look again"));
+  server.routes["GET /outline"] = sample();
+  click("Look again");
+  await settle();
+  expect(screen.queryByRole("button", { name: "Look again" })).toBeNull();
+  expect(document.activeElement).toBe(button("Preface"));
+});
+
+test("what was not saved of a piece that is deleted for good does not hold the page", async () => {
+  const start = outline({
+    front: [piece(1, "Preface")],
+    loose: [piece(30, "Missions", [section("Abroad")])],
+  });
+  const server = await open(start);
+  const holds = () => {
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    return leaving.defaultPrevented;
+  };
+  for (const name of ["Missions", "Abroad"]) {
+    choose(name, "Note");
+    fireEvent.change(screen.getByLabelText(`Planning note for ${name}`), {
+      target: { value: "Ask" },
+    });
+  }
+  choose("Missions", "Delete");
+  await settle();
+  expect(holds()).toBe(true);
+  server.routes["DELETE /outline/trash/30"] = { ...start, loose: [] };
+  click(/^Trash/);
+  click("Delete for good Missions");
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Delete for good" }),
+  );
+  await settle();
+  expect(screen.queryByText("Missions")).toBeNull();
+  expect(holds()).toBe(false);
+});
+
 test("while it waits for the server, a row says so and its controls are off", async () => {
   const server = await open();
   server.routes["POST /outline/reshape"] = outlineWith("findingahome", 77);

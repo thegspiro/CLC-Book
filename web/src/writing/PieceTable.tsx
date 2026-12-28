@@ -1,4 +1,12 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { messages } from "../messages";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -425,8 +433,19 @@ function Rename(props: {
 }
 
 function Note({ row, off, actions }: { row: Row; off: boolean; actions: RowActions }) {
-  const [text, setText] = useState(() => actions.draft(row, "notes") ?? row.note);
+  // The words are kept in one place, outside, as a change to another row can add to them.
+  const text = actions.draft(row, "notes") ?? row.note;
+  const [, drawAgain] = useReducer((times: number) => times + 1, 0);
   const field = useKeptTyping("notes");
+  const typed = useRef(text);
+  const place = useRef<[number, number]>([text.length, text.length]);
+  useLayoutEffect(() => {
+    if (typed.current === text) return;
+    typed.current = text;
+    // Words that come from elsewhere would take whoever is typing to the end of them.
+    if (document.activeElement === field.current)
+      field.current?.setSelectionRange(...place.current);
+  }, [text, field]);
   useLayoutEffect(() => {
     if (actions.isAskedFor(row)) field.current?.focus();
   }, [actions, field, row]);
@@ -451,9 +470,15 @@ function Note({ row, off, actions }: { row: Row; off: boolean; actions: RowActio
           ref={field}
           dir="auto"
           value={text}
+          onSelect={({ currentTarget: { selectionStart, selectionEnd } }) => {
+            place.current = [selectionStart, selectionEnd];
+          }}
           onChange={(event) => {
-            setText(event.target.value);
-            actions.keepDraft(row, "notes", event.target.value);
+            const { value, selectionStart, selectionEnd } = event.target;
+            typed.current = value;
+            place.current = [selectionStart, selectionEnd];
+            actions.keepDraft(row, "notes", value);
+            drawAgain();
           }}
         />
         <p id={`${id}-help`} className="quiet">

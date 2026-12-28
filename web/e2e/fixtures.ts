@@ -188,7 +188,8 @@ export async function setUp(page: Page, setupUrl: string): Promise<string> {
   const shown = (await code(page).textContent()) ?? "";
   await page.getByLabel("I have saved or printed this code").check();
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByText("Test Admin")).toBeVisible();
+  // The name of the person is on the screen before it too.
+  await expect(page.getByRole("heading", { name: "Outline", exact: true })).toBeVisible();
   return shown;
 }
 

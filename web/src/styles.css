@@ -1308,8 +1308,19 @@ button.title-button:hover {
   --indent: 2.5rem;
 }
 
+/* Where the buttons can take two lines */
+@media (width < 24rem) {
+  html:has(.outline-head) {
+    scroll-padding-top: 7.5rem;
+  }
+}
+
 /* On a phone on its side there is no room to spare. */
 @media (height < 26rem) {
+  html:has(.outline-head) {
+    scroll-padding-top: 0.5rem;
+  }
+
   .outline-head,
   .outline-head .actions {
     position: static;
@@ -1505,7 +1516,7 @@ dialog::backdrop {
   }
 
   .outline .outline-head .button {
-    padding-inline: 0.75rem;
+    padding-inline: 0.5rem;
   }
 
   .pieces .cell-move {
