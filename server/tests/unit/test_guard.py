@@ -166,6 +166,11 @@ def test_signing_out_when_signed_out_clears_the_cookie(unreachable: TestClient) 
     assert "domain" not in cookie.lower()
 
 
+def test_health_and_site_declare_their_answers(app: FastAPI) -> None:
+    models = {r.path: getattr(r.response_model, "__name__", None) for r in api_routes(app)}
+    assert (models["/api/health"], models["/api/site"]) == ("Health", "Site")
+
+
 def test_site_names_the_public_address(unreachable: TestClient) -> None:
     assert unreachable.get("/api/site").json() == {"public_origin": ORIGIN}
 

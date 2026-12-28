@@ -228,6 +228,7 @@ def test_every_error_is_a_code_with_security_headers(
         (ApiError(409, "last_passkey"), 409, "last_passkey"),
         (HTTPException(409, detail="last_passkey"), 409, "conflict"),
         (HTTPException(599, detail="anything"), 599, "error"),
+        (HTTPException(400, detail="anything"), 400, "bad_request"),
     ],
 )
 def test_raised_errors_become_codes(raised: Exception, status: int, code: str) -> None:

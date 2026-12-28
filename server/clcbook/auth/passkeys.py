@@ -227,9 +227,19 @@ def finish_registration(
 
 
 def delete_passkey(
-    db: Session, user: User, passkey_id: int, now: datetime, *, ip: str | None = None
+    db: Session,
+    user: User,
+    passkey_id: int,
+    session_token: str,
+    now: datetime,
+    *,
+    ip: str | None = None,
 ) -> None:
-    """Removes one of the user's own passkeys, but never their last."""
+    """Removes one of the user's own passkeys, but never their last.
+
+    The same commit ends the user's sessions other than `session_token`'s, so that a device
+    whose passkey is removed does not stay signed in.
+    """
     user_id = user.id
     # A new transaction. Its first plain read, after the lock, then sees every earlier removal.
     db.commit()
@@ -241,6 +251,8 @@ def delete_passkey(
     if len(owned) == 1:
         refuse(db, "passkey_refused", "last_passkey", user_id, ip, now)
     changed_rows(db, delete(Passkey).where(Passkey.id == passkey_id, Passkey.user_id == user_id))
+    # Sessions are not tied to passkeys, so all but the one asking are ended.
+    end_all_sessions(db, user_id, keep=session_token)
     log(db, "passkey_removed", user_id, ip, {"passkey_id": str(passkey_id)})
     db.commit()
 

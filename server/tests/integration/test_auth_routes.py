@@ -2,10 +2,12 @@
 
 import json
 import logging
+import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -19,9 +21,10 @@ from sqlalchemy.orm import Session
 from webauthn.helpers import base64url_to_bytes
 
 from clcbook.app import create_app
-from clcbook.auth.guard import COOKIE, require
+from clcbook.auth.guard import COOKIE, public, require
 from clcbook.auth.tokens import create_setup_link
 from clcbook.config import Settings
+from clcbook.db import DbSession
 from clcbook.models import AuditEntry, LoginSession, Passkey, RecoveryCode, Role, SetupLink, User
 from tests.factories import ORIGIN
 from tests.integration.conftest import actions, make_user, register, wait_for_lock_waits
@@ -37,8 +40,11 @@ def app(db: Session, settings: Settings) -> Iterator[FastAPI]:
     app.state.engine.dispose()
 
 
-def browser(app: FastAPI) -> TestClient:
-    return TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+SOCKET = "192.0.2.1"  # where the test's requests come from
+
+
+def browser(app: FastAPI, socket: str = SOCKET) -> TestClient:
+    return TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}, client=(socket, 50000))
 
 
 @pytest.fixture
@@ -458,20 +464,23 @@ def test_the_guard_checks_the_role_and_gives_the_user(
 
 
 @pytest.mark.parametrize(
-    ("headers", "logged"),
+    ("socket", "headers", "logged"),
     [
-        ({"CF-Connecting-IP": "203.0.113.7"}, "203.0.113.7"),
-        ({"CF-Connecting-IP": "2001:DB8::0001"}, "2001:db8::1"),
-        ({"CF-Connecting-IP": "203.0.113.7, 198.51.100.1"}, "testclient"),
-        ({"CF-Connecting-IP": "fe80::1%made-up text"}, "testclient"),
-        ({"CF-Connecting-IP": "<script>"}, "testclient"),
-        ({}, "testclient"),
+        (SOCKET, {"CF-Connecting-IP": "203.0.113.7"}, "203.0.113.7"),
+        (SOCKET, {"CF-Connecting-IP": "2001:DB8::0001"}, "2001:db8::1"),
+        (SOCKET, {"CF-Connecting-IP": "203.0.113.7, 198.51.100.1"}, SOCKET),
+        (SOCKET, {"CF-Connecting-IP": "fe80::1%made-up text"}, SOCKET),
+        (SOCKET, {"CF-Connecting-IP": "<script>"}, SOCKET),
+        (SOCKET, {}, SOCKET),
+        ("2001:DB8::0002", {}, "2001:db8::2"),
+        ("made-up text", {}, None),
+        ("fe80::1%made-up text", {}, None),
     ],
 )
 def test_the_logged_address(
-    client: TestClient, db: Session, headers: dict[str, str], logged: str
+    app: FastAPI, db: Session, socket: str, headers: dict[str, str], logged: str | None
 ) -> None:
-    client.post("/api/auth/recover", json={"code": "nonsense"}, headers=headers)
+    browser(app, socket).post("/api/auth/recover", json={"code": "nonsense"}, headers=headers)
     db.rollback()
     assert db.scalars(select(AuditEntry.ip)).one() == logged
 
@@ -481,18 +490,38 @@ def test_the_address_header_gives_no_access(client: TestClient) -> None:
     assert_refused(response, 401, "not_signed_in")
 
 
-def serve(app: FastAPI) -> tuple[uvicorn.Server, threading.Thread, str]:
+def serve(app: FastAPI, port: int = 0) -> tuple[uvicorn.Server, threading.Thread, str]:
     config = uvicorn.Config(
-        app, host="127.0.0.1", port=0, log_config=None, lifespan="off", ws="none"
+        app, host="127.0.0.1", port=port, log_config=None, lifespan="off", ws="none"
     )
     server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run)
+
+    def run() -> None:
+        # uvicorn exits when it cannot start; the check below reports that instead.
+        with suppress(SystemExit):
+            server.run()
+
+    thread = threading.Thread(target=run)
     thread.start()
     deadline = time.monotonic() + 10
-    while not server.started and time.monotonic() < deadline:
+    while not server.started and thread.is_alive() and time.monotonic() < deadline:
         time.sleep(0.01)
+    if not server.started:
+        server.should_exit = True
+        thread.join(10)
+        raise AssertionError("uvicorn did not start; see the captured log")
     port = server.servers[0].sockets[0].getsockname()[1]
     return server, thread, f"http://127.0.0.1:{port}"
+
+
+def test_a_server_that_cannot_start_fails_clearly(app: FastAPI) -> None:
+    before = threading.active_count()
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        with pytest.raises(AssertionError, match="did not start"):
+            serve(app, taken.getsockname()[1])
+    assert threading.active_count() == before
 
 
 def test_secrets_never_reach_the_logs(
@@ -526,7 +555,12 @@ def test_secrets_never_reach_the_logs(
             broken = f'{{"code": "{code}'.encode()
             as_json = {"Content-Type": "application/json"}
             assert post("/api/auth/recover", content=broken, headers=as_json).status_code == 422
-            assert post("/api/auth/recover", json={"code": code}).status_code == 200
+            recovered = post("/api/auth/recover", json={"code": code})
+            assert recovered.status_code == 200
+            second = recovered.cookies[COOKIE]
+            http.headers["Cookie"] = f"{COOKIE}={second}"
+            assert http.get("/api/me").status_code == 200
+            assert post("/api/auth/sign-out").status_code == 204
     finally:
         server.should_exit = True
         thread.join(10)
@@ -537,7 +571,8 @@ def test_secrets_never_reach_the_logs(
         if not r.name.startswith(("httpx", "httpcore"))
     )
     assert "/api/setup/verify" in logged  # the access log is in what was captured
-    for secret in (setup_token, code, code.replace("-", ""), session):
+    assert "/api/auth/sign-out" in logged and "/api/me" in logged
+    for secret in (setup_token, code, code.replace("-", ""), session, second):
         assert secret not in logged
 
 
@@ -569,3 +604,138 @@ def test_hostile_text_is_refused_not_crashed_on(
     assert send("/api/setup/options", {"token": half}) in (400, 422)
     body = {"challenge_id": "a", "credential": used, "label": half, "token": half}
     assert send("/api/setup/verify", body) == 422
+
+
+def test_removing_a_passkey_ends_that_users_other_sessions(
+    signed_in: TestClient,
+    app: FastAPI,
+    db: Session,
+    soft_passkey: SoftPasskey,
+    other_user: User,
+    settings: Settings,
+    own_id: int,
+) -> None:
+    lost = SoftPasskey(settings.rp_id, ORIGIN)
+    lost_id = add_passkey(signed_in, lost).json()["id"]
+    phone, desk, theirs = browser(app), browser(app), browser(app)
+    assert sign_in(phone, lost).status_code == 200
+    assert sign_in(desk, soft_passkey).status_code == 200
+    stranger = SoftPasskey(settings.rp_id, ORIGIN)
+    register(db, other_user, settings, stranger)
+    assert sign_in(theirs, stranger).status_code == 200
+
+    assert signed_in.delete(f"/api/passkeys/{lost_id}").status_code == 204
+
+    assert signed_in.get("/api/me").status_code == 200
+    assert theirs.get("/api/me").status_code == 200
+    for ended in (phone, desk):
+        assert_refused(ended.get("/api/me"), 401, "not_signed_in")
+    assert count(db, LoginSession) == 2
+
+
+def test_a_refused_removal_ends_no_session(
+    signed_in: TestClient,
+    other_client: TestClient,
+    soft_passkey: SoftPasskey,
+    own_id: int,
+    db: Session,
+) -> None:
+    assert sign_in(other_client, soft_passkey).status_code == 200
+    assert_refused(signed_in.delete(f"/api/passkeys/{own_id}"), 409, "last_passkey")
+    assert_refused(signed_in.delete("/api/passkeys/999999"), 404, "not_found")
+    assert other_client.get("/api/me").status_code == 200
+    assert count(db, LoginSession) == 2
+
+
+def test_a_bad_label_leaves_the_challenge_usable(signed_in: TestClient, settings: Settings) -> None:
+    options = signed_in.post("/api/passkeys/options").json()
+    body = {
+        "challenge_id": options["challenge_id"],
+        "credential": SoftPasskey(settings.rp_id, ORIGIN).create(options["options"]),
+        "label": "x" * 81,
+    }
+    assert_refused(signed_in.post("/api/passkeys/verify", json=body), 422, "invalid_label")
+    response = signed_in.post("/api/passkeys/verify", json=body | {"label": "Phone"})
+    assert response.status_code == 200
+
+
+def test_an_account_disabled_during_setup_is_refused(
+    client: TestClient, setup_token: str, soft_passkey: SoftPasskey, db: Session, admin: User
+) -> None:
+    body = setup_body(client, setup_token, soft_passkey)
+    disable(db, admin)
+    assert_refused(client.post("/api/setup/verify", json=body), 403, "account_disabled")
+    assert count(db, Passkey) == 0
+    assert db.scalars(select(SetupLink.used_at)).one() is None
+
+
+def database_failure(app: FastAPI, fail: Callable[[Session], None]) -> Response:
+    @app.get("/api/test/database", dependencies=[public()])
+    def route(db: DbSession) -> None:
+        fail(db)
+
+    return browser(app).get("/api/test/database")
+
+
+def signal(number: int) -> Callable[[Session], None]:
+    """MySQL raises the error with this number, with text that must not be passed on."""
+
+    def fail(db: Session) -> None:
+        statement = f"SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = {number}, MESSAGE_TEXT = 'SECRET'"
+        db.execute(text(statement))
+
+    return fail
+
+
+@pytest.mark.parametrize("number", [1205, 1213])
+def test_a_deadlock_or_lock_timeout_is_busy(
+    app: FastAPI, caplog: pytest.LogCaptureFixture, number: int
+) -> None:
+    response = database_failure(app, signal(number))
+    assert_refused(response, 503, "busy")
+    assert "SECRET" not in caplog.text
+
+
+def test_waiting_too_long_for_a_real_lock_is_busy(
+    app: FastAPI, engine: Engine, admin: User
+) -> None:
+    lock = text(f"SELECT id FROM users WHERE id = {int(admin.id)} FOR UPDATE")
+
+    def wait(db: Session) -> None:
+        db.execute(text("SET SESSION innodb_lock_wait_timeout = 1"))
+        db.execute(lock)
+
+    with engine.connect() as holder:
+        assert holder.execute(lock).all()
+        assert_refused(database_failure(app, wait), 503, "busy")
+
+
+def test_a_lost_connection_is_unavailable(app: FastAPI, root_engine: Engine) -> None:
+    def cut(db: Session) -> None:
+        number = db.scalar(text("SELECT CONNECTION_ID()"))
+        with root_engine.connect() as root:
+            root.execute(text(f"KILL {int(number)}"))
+        db.execute(text("SELECT 1"))
+
+    assert_refused(database_failure(app, cut), 503, "unavailable")
+
+
+@pytest.mark.parametrize(
+    ("statement", "number"),
+    [
+        ("SELECT SECRET_column FROM users", "1054"),  # OperationalError, as an outage is
+        ("SELECT 1 FROM SECRET_table", "1146"),
+    ],
+)
+def test_any_other_database_error_is_a_server_error(
+    app: FastAPI, db: Session, caplog: pytest.LogCaptureFixture, statement: str, number: str
+) -> None:
+    def fail(session: Session) -> None:
+        session.execute(text(statement))
+
+    assert_refused(database_failure(app, fail), 500, "server_error")
+    [record] = [r for r in caplog.records if r.name == "clcbook"]
+    message = record.getMessage()
+    assert number in message and "/api/test/database" in message
+    assert "Error" in message
+    assert "SECRET" not in caplog.text

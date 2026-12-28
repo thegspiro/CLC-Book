@@ -142,16 +142,25 @@ def _settings(request: Request) -> Settings:
     return settings
 
 
+def _address(text: str) -> str | None:
+    """The IP address in its usual form, or None if this is not one."""
+    # "%" starts an IPv6 zone, after which any text at all is accepted.
+    if "%" in text:
+        return None
+    try:
+        return str(ip_address(text))
+    except ValueError:
+        return None
+
+
 def client_ip(request: Request) -> str | None:
     """The visitor's address, for the log only. Anyone can send the header."""
     claimed = request.headers.getlist("cf-connecting-ip")
-    # "%" starts an IPv6 zone, after which any text at all is accepted.
-    if len(claimed) == 1 and "%" not in claimed[0]:
-        try:
-            return str(ip_address(claimed[0]))
-        except ValueError:
-            pass
-    return request.client.host if request.client else None
+    address = _address(claimed[0]) if len(claimed) == 1 else None
+    if address is None and request.client:
+        # Checked too: behind a proxy this may come from a header as well.
+        address = _address(request.client.host)
+    return address
 
 
 def _label(label: str) -> str:
@@ -310,7 +319,8 @@ def remove_passkey(
     db: DbSession,
     user: SignedIn,
 ) -> None:
-    delete_passkey(db, user, passkey_id, datetime.now(UTC), ip=client_ip(request))
+    session = request.cookies[COOKIE]  # there is one: the guard has checked it
+    delete_passkey(db, user, passkey_id, session, datetime.now(UTC), ip=client_ip(request))
 
 
 @router.post("/recovery-code")

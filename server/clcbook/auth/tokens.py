@@ -111,10 +111,16 @@ def _typed_code(text: str) -> str | None:
     return code if len(code) == _CODE_LENGTH and set(code) <= set(_ALPHABET) else None
 
 
-def end_all_sessions(db: Session, user_id: int) -> None:
-    """In the caller's transaction, which must commit."""
+def end_all_sessions(db: Session, user_id: int, *, keep: str | None = None) -> None:
+    """Ends the user's sessions, except the one with the token `keep`.
+
+    In the caller's transaction, which must commit.
+    """
+    conditions = [LoginSession.user_id == user_id]
+    if keep is not None:
+        conditions.append(LoginSession.token_hash != hash_token(keep))
     # One statement, so that it also reaches a session committed since this transaction began.
-    changed_rows(db, delete(LoginSession).where(LoginSession.user_id == user_id))
+    changed_rows(db, delete(LoginSession).where(*conditions))
 
 
 def issue_recovery_code(db: Session, user: User, now: datetime, *, ip: str | None = None) -> str:

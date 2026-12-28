@@ -346,7 +346,7 @@ def test_setup_link_command_never_makes_a_second_admin(run_cli, db):
 | GET `/api/me` | any role | → `Me = {user_key, display_name, role, passkey_count, needs_recovery_code}` |
 | GET `/api/passkeys` | any role | → `[{id, label, created_at, last_used_at}]` |
 | POST `/api/passkeys/options`, `/api/passkeys/verify` | any role | as setup, without the token |
-| DELETE `/api/passkeys/{id}` | any role | → 204. Own passkeys only, otherwise 404. The last one gives 409 `last_passkey` |
+| DELETE `/api/passkeys/{id}` | any role | → 204. Own passkeys only, otherwise 404. The last one gives 409 `last_passkey`. Ends the user's other sessions |
 | POST `/api/recovery-code` | any role | → `{code}`, replacing any earlier code |
 | POST `/api/recovery-code/confirm` | any role | `{code}` → 204. A wrong or outdated code gives 400 `bad_recovery_code` |
 

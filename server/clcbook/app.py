@@ -6,7 +6,8 @@ from http import HTTPStatus
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import InterfaceError, OperationalError
+from pydantic import BaseModel
+from sqlalchemy.exc import DBAPIError, InterfaceError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
@@ -28,6 +29,22 @@ _AUTH_STATUS = {
     "passkey_exists": 409,
 }
 _log = logging.getLogger("clcbook")
+# FastAPI's words, in its HTTPException, for a body it cannot read.
+_UNREADABLE_BODY = "There was an error parsing the body"
+# MySQL and PyMySQL error numbers: the database cannot be reached or used at all ...
+_NO_CONNECTION = frozenset({1040, 1044, 1045, 1049, 1053, 1129, 1130, 1203, 2003, 2006, 2013, 4031})
+# ... or another transaction was in the way (lock wait timeout, deadlock).
+_BUSY = frozenset({1205, 1213})
+
+
+class Health(BaseModel):
+    status: str
+
+
+class Site(BaseModel):
+    public_origin: str
+
+
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
@@ -115,8 +132,7 @@ class RequestChecks:
 
 
 async def _http_error(request: Request, exc: HTTPException) -> JSONResponse:
-    # The only 400 not raised by this code is FastAPI's for a body it cannot read.
-    if exc.status_code == 400:
+    if exc.status_code == 400 and exc.detail == _UNREADABLE_BODY:
         return _error(422, "invalid_request")
     try:
         code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
@@ -139,15 +155,22 @@ async def _auth_error(request: Request, exc: AuthError) -> JSONResponse:
 
 
 async def _database_error(request: Request, exc: Exception) -> JSONResponse:
-    # The kind and MySQL's number only: its message can quote a value.
     cause = getattr(exc, "orig", None)
-    number = cause.args[0] if cause is not None and cause.args else None
-    _log.error(
-        "database unavailable: %s %s",
-        type(exc).__name__,
-        number if isinstance(number, int) else "",
-    )
-    return _error(503, "unavailable")
+    first = cause.args[0] if cause is not None and cause.args else None
+    number = first if isinstance(first, int) else None
+    if number in _BUSY:
+        status, code = 503, "busy"
+    elif (
+        number in _NO_CONNECTION
+        or isinstance(exc, (InterfaceError, PoolTimeoutError))
+        or (isinstance(exc, DBAPIError) and exc.connection_invalidated)
+    ):
+        status, code = 503, "unavailable"
+    else:
+        status, code = 500, "server_error"
+    # Never the message: MySQL's can quote a value. %r keeps the path on one line.
+    _log.error("database error: %s %s at %r", type(exc).__name__, number, request.scope.get("path"))
+    return _error(status, code)
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -158,7 +181,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _invalid_request)  # type: ignore[arg-type]
     app.add_exception_handler(ApiError, _api_error)  # type: ignore[arg-type]
     app.add_exception_handler(AuthError, _auth_error)  # type: ignore[arg-type]
-    for failure in (OperationalError, InterfaceError, PoolTimeoutError):
+    for failure in (DBAPIError, PoolTimeoutError):
         app.add_exception_handler(failure, _database_error)
     # The middleware added last runs first.
     app.add_middleware(RequestChecks, origin=settings.public_origin)
@@ -166,12 +189,12 @@ def create_app(settings: Settings) -> FastAPI:
 
     # Health probes may use HEAD.
     @app.api_route("/api/health", methods=["GET", "HEAD"], dependencies=[public()])
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health() -> Health:
+        return Health(status="ok")
 
     @app.get("/api/site", dependencies=[public()])
-    def site() -> dict[str, str]:
-        return {"public_origin": settings.public_origin}
+    def site() -> Site:
+        return Site(public_origin=settings.public_origin)
 
     app.include_router(routes.router)
     check_guards(app)
