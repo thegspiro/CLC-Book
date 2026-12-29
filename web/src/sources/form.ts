@@ -182,7 +182,7 @@ export function problemsOf({ fields, note }: Content): Map<string, string> {
     if (!isNameField(field) && isLong(valueWords(field, fields)))
       problems.set(field, "This is too long. Put the longer part in your notes.");
   }
-  if (fields.URL !== undefined && !/^https?:\/\/[^\s/]/.test(fields.URL))
+  if (fields.URL !== undefined && !/^https?:\/\/[^\s/?#]\S*$/.test(fields.URL))
     problems.set("URL", "A web address begins with https:// and has no spaces.");
   if ((note ?? "").length > NOTE_LENGTH)
     problems.set("note", "This is too long. Shorten it a little.");

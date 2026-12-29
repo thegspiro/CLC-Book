@@ -627,7 +627,21 @@ dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
-ok "backups from before migrations 0002 and 0003 are restored and brought up to date"
+# From an update that was cut off after the first table of migration 0004.
+sql "DELETE FROM source_versions; DELETE FROM sources; DROP TABLE citation_settings, source_versions;
+    UPDATE alembic_version SET version_num = '0003'"
+must_back_up
+dc stop api >/dev/null 2>&1
+must_restore db-2001-02-03.sql.gz
+up api web
+[ "$(sql 'SELECT version_num FROM alembic_version')" = "$newest" ] || fail "the version after 0003"
+ids_go_on sources source_versions
+dc stop api >/dev/null 2>&1
+must_restore "$good"
+up api web
+contents | diff "$tmp/book" - >&2 || fail "the database is not the same after 0003"
+as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
+ok "backups from before migrations 0002 to 0004, or from amid one, are restored and updated"
 
 # 11, an older backup under a newer version, which here is this one with one more migration
 cat >"$tmp/next/test_only.py" <<END

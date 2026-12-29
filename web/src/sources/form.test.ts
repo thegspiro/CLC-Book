@@ -56,6 +56,16 @@ test("an address gets its beginning, and a DOI loses it", () => {
   expect([...problemsOf(content).keys()]).toEqual(["URL"]);
 });
 
+test.each([
+  ["https://example.org/a?b=c#d", false],
+  ["https://example .org/history", true],
+  ["https://example.org/our history", true],
+  ["https://?a", true],
+])("whether there is a problem with the address %s", (URL, isOne) => {
+  const content = contentOf({ ...emptyForm(), text: { URL } });
+  expect(problemsOf(content).has("URL")).toBe(isOne);
+});
+
 test("a date that nobody touched stays as it was, unless it was kept as words and can be read", () => {
   const before = { issued: { "date-parts": [[1987, 6]], season: 2 } };
   const form = { ...emptyForm(), dates: { issued: "Summer 1987", accessed: "May 2, 2020" } };

@@ -347,7 +347,9 @@ if has_line pieces "$work/now"; then
     ask "$(cat "$AFTER_RESTORE")" || give_up "$why"
 fi
 fresh=$answer
-if has_line sources "$work/now"; then
+# Its table is made after that of the sources. Without it, an update was cut off between the two,
+# so there are no sources yet, and the next start makes the rest.
+if has_line source_versions "$work/now"; then
     ask "$(cat "$AFTER_RESTORE_SOURCES")" || give_up "$why"
     [ "$answer" -le "$fresh" ] || fresh=$answer
 fi

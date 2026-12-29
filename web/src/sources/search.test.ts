@@ -24,6 +24,8 @@ test.each([
   ["courier 1951", "The café that was a chapel"],
   ["photograph", "The café that was a chapel"],
   ["1977", "River News"],
+  ["Roe, Bo", "A History of Rivers"],
+  ["Doe, Ann, and Bo Roe", "A History of Rivers"],
 ])("“%s” finds one", (words, title) => {
   expect(found(words)).toEqual([title]);
 });

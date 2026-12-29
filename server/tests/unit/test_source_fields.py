@@ -228,6 +228,9 @@ def test_addresses(address: str) -> None:
         "//a",
         "https://",
         "x http://a",
+        "https://?a",
+        "https://example .org/history",
+        "https://example.org/our history",
     ],
 )
 def test_an_address_that_is_none_is_refused(address: str) -> None:
