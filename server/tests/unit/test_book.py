@@ -1,6 +1,7 @@
 """From the outline and the texts to what is typeset, and what is found in them before that."""
 
 import copy
+import json
 from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any
@@ -10,8 +11,7 @@ import pytest
 from clcbook.exports import book
 from clcbook.exports.book import PieceNotFound, checks, chosen, first_words, to_blocks
 from clcbook.exports.typesetting import Block, Run
-from clcbook.exports.worker import JobFailed
-from clcbook.models import BookLayout, Piece, PieceKind, Place
+from clcbook.models import BookLayout, Piece, PieceKind, Place, Source
 from clcbook.writing.document import Doc, count_words, textblocks, without_private
 from tests.unit.test_document import (
     CASES,
@@ -46,7 +46,12 @@ def words(*content: Any) -> dict[str, Any]:
     return {"type": "words", "content": [text(c) if isinstance(c, str) else c for c in content]}
 
 
-SOURCE = {"type": "source", "source_id": 12, "locator": None, "prefix": "", "suffix": ""}
+def cite(source_id: int, **more: Any) -> dict[str, Any]:
+    bare = {"type": "source", "source_id": source_id, "locator": None, "prefix": "", "suffix": ""}
+    return bare | more
+
+
+SOURCE = cite(12)
 NEEDED = {"type": "sourceNeeded", "attrs": {"id": "e" * 12, "note": "Ask about the newsletter"}}
 
 
@@ -74,8 +79,7 @@ def plain(runs: list[Run]) -> str:
 
 
 def one(*blocks: dict[str, Any]) -> list[Block]:
-    (made,) = to_blocks([doc(*blocks)])
-    return made
+    return to_blocks(doc(*blocks))
 
 
 # --- the words
@@ -84,7 +88,7 @@ def one(*blocks: dict[str, Any]) -> list[Block]:
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["name"])
 def test_every_word_of_a_text_is_in_its_runs(case: dict[str, Any]) -> None:
     given = copy.deepcopy(case["text"])
-    (made,) = to_blocks([case["text"]])
+    made = to_blocks(case["text"])
     assert case["text"] == given
     found = runs_in(made)
     expected = [
@@ -190,15 +194,9 @@ def test_each_note_stays_at_its_own_place() -> None:
         node("bulletList", node("listItem", noted("b"), noted("c"))),
         node("blockquote", noted("d")),
     )
-    made = to_blocks([first, doc(p()), doc(noted("e"))])
+    made = [to_blocks(text_) for text_ in (first, doc(p()), doc(noted("e")))]
     found = [(runs[0], runs[1]) for blocks in made for runs in runs_in(blocks) if len(runs) == 2]
     assert found == [(run(name), {"t": "note", "runs": [run(f"note {name}")]}) for name in "abcde"]
-
-
-def test_a_source_cannot_be_named_yet() -> None:
-    with pytest.raises(JobFailed) as failed:
-        one(p("a", footnote("See ", SOURCE)))
-    assert failed.value.code == "needs_sources"
 
 
 def test_taking_out_what_is_private_leaves_footnotes_as_they_are() -> None:
@@ -275,9 +273,24 @@ def layout(**more: str) -> BookLayout:
     return BookLayout(id=1, **(values | more))
 
 
+def source(source_id: int, title: str = "A Title", **more: Any) -> Source:
+    values = {"id": source_id, "kind": "book", "fields": {"title": title}, "always_listed": False}
+    return Source(**(values | {"removed_at": None} | more))
+
+
+def given(source_id: int, *, always: bool = False) -> dict[str, Any]:
+    """A source as the formatter takes it."""
+    fields = {"title": "A Title"}
+    return {"id": source_id, "kind": "book", "fields": fields, "always_listed": always}
+
+
+DAY = datetime(2026, 1, 9, tzinfo=UTC).date()
+NONE: book.Library = ("18", [])
+
+
 def test_the_book_that_is_typeset() -> None:
-    day = datetime(2026, 1, 9, tzinfo=UTC).date()
-    whole = book.to_book(chosen(outline(), None), layout(author="A. Writer"), day, whole=True)
+    entries = chosen(outline(), None)
+    whole = book.to_book(entries, layout(author="A. Writer"), DAY, NONE, whole=True)
     assert whole["date"] == "January 9, 2026"
     assert (whole["title"], whole["author"]) == ("The Book", "A. Writer")
     assert whole["title_page"] and whole["contents"]
@@ -287,21 +300,104 @@ def test_the_book_that_is_typeset() -> None:
         ("part", 1, "T2"),
     ]
     assert whole["pieces"][2]["blocks"] == []
-    some = book.to_book(chosen(outline(), [3]), layout(), day, whole=False)
+    some = book.to_book(chosen(outline(), [3]), layout(), DAY, NONE, whole=False)
     assert not some["title_page"] and not some["contents"]
     assert [(e["number"], e["title"]) for e in some["pieces"]] == [(2, "T3")]
+    for made in (whole, some):
+        assert (made["bibliography"], made["bibliography_only"], made["first_page"]) == (
+            [],
+            False,
+            1,
+        )
+
+
+def note_attrs(name: str, *parts: Any) -> dict[str, Any]:
+    attrs: dict[str, Any] = footnote(*parts, note_id=name * 12)["attrs"]
+    return attrs
+
+
+def test_the_formatter_gets_each_piece_with_its_notes_and_every_source() -> None:
+    first = doc(
+        p("x", footnote("only words", note_id="a" * 12)),
+        node("bulletList", node("listItem", p(footnote(cite(1), note_id="b" * 12)))),
+        p(NEEDED, stop(), footnote(SOURCE, note_id="c" * 12)),
+    )
+    pieces = [piece(1, kind="part"), piece(2, text=first), piece(3), piece(4, text=first)]
+    library = ("17", [given(1), given(5)])
+    made = book.to_book(chosen(pieces, [2, 3]), layout(), DAY, library, whole=False)
+    notes = [
+        note_attrs("a", "only words"),
+        note_attrs("b", cite(1)),
+        note_attrs("c", SOURCE),
+    ]
+    assert made["citations"] == {
+        "edition": "17",
+        "sources": library[1],
+        "chapters": [notes, []],
+        "bibliography": False,
+    }
+    whole = book.to_book(chosen(pieces, None), layout(), DAY, library, whole=True)
+    # A part has none, and what is not in a chapter is not in one either.
+    assert [len(each) for each in whole["citations"]["chapters"]] == [0, 3, 0, 3]
+    assert whole["citations"]["bibliography"]
+
+
+def test_the_formatter_is_only_used_where_there_is_something_to_cite() -> None:
+    noted = [piece(1, text=doc(p("x", footnote("words"))))]
+
+    def uses(pieces: list[Piece], library: book.Library, *, whole: bool = True) -> bool:
+        made = book.to_book(chosen(pieces, None), layout(), DAY, library, whole=whole)
+        return "citations" in made
+
+    assert not uses(noted, NONE)
+    assert not uses(noted, ("18", [given(1)]))
+    assert uses(noted, ("18", [given(1), given(2, always=True)]))
+    assert not uses(noted, ("18", [given(1, always=True)]), whole=False)
+    assert uses([piece(1, text=doc(p(footnote(SOURCE))))], NONE, whole=False)
+
+
+def test_whether_there_is_a_bibliography() -> None:
+    cites = [piece(1, text=doc(p(footnote(cite(1), cite(12)))))]
+
+    def is_there(pieces: list[Piece], *sources: Source) -> bool:
+        return bool(book.listed(chosen(pieces, None), list(sources)))
+
+    assert not is_there([piece(1)], source(1), source(2))
+    assert not is_there(cites, source(2))
+    assert is_there(cites, source(2), source(12, removed_at=DAY))
+    assert is_there([piece(1)], source(2, always_listed=True))
+    assert not is_there([piece(1)], source(2, always_listed=True, removed_at=DAY))
 
 
 # --- the checks
 
 
-def found_in(*pieces: Piece, whole: bool = True, **more: str) -> dict[str, Any]:
-    made = checks(chosen(pieces, None), layout(**more), whole=whole)
+def found_in(
+    *pieces: Piece,
+    whole: bool = True,
+    sources: list[Source] | None = None,
+    only: book.Only | None = None,
+    **more: str,
+) -> dict[str, Any]:
+    entries = chosen(pieces, None)
+    made = checks(entries, layout(**more), sources or [], whole=whole, only=only)
     return {check.code: check.model_dump()["places"] for check in made}
 
 
-def place(title: str, excerpt: str, heading: str | None = None, id_: int | None = 1) -> Any:
-    return {"piece_id": id_, "heading_id": heading, "title": title, "excerpt": excerpt}
+def place(
+    title: str,
+    excerpt: str,
+    heading: str | None = None,
+    id_: int | None = 1,
+    source_id: int | None = None,
+) -> Any:
+    return {
+        "piece_id": id_,
+        "heading_id": heading,
+        "source_id": source_id,
+        "title": title,
+        "excerpt": excerpt,
+    }
 
 
 def test_nothing_is_found_in_a_book_that_is_right() -> None:
@@ -328,12 +424,89 @@ def test_each_thing_that_is_found() -> None:
     }
 
 
+def test_a_chapter_with_nothing_but_footnotes_is_written() -> None:
+    assert found_in(piece(1, text=doc(p(footnote("words"))))) == {}
+    assert found_in(piece(1, text=doc(p()))) == {"nothing_written": [place("T1", "")]}
+
+
+def test_sources_that_were_removed_or_are_not_there() -> None:
+    text_ = doc(
+        p("Built in 1901", footnote("See ", cite(1), cite(1), cite(2)), " and "),
+        h(1, A, "Section"),
+        p("lost", footnote(cite(3), unsure=True), ", again", footnote(cite(3), cite(1))),
+        p(footnote(cite(4))),
+    )
+    long, names = "Long " * 40, [{"family": "Doe", "given": "Ann"}, {"literal": "A Club"}]
+    sources = [
+        source(1, "Rivers", removed_at=DAY),
+        source(2, long, removed_at=DAY),
+        source(4, fields={"author": names}, kind="letter", removed_at=DAY),
+    ]
+    assert found_in(piece(1, text=text_), sources=sources) == {
+        "source_removed": [
+            place("T1", "Rivers", source_id=1),
+            place("T1", long[:80], source_id=2),
+            place("T1", "Rivers", A, source_id=1),
+            place("T1", "Ann Doe", A, source_id=4),
+        ],
+        "source_missing": [
+            place("T1", "lost", A, source_id=3),
+            place("T1", "lost, again", A, source_id=3),
+        ],
+        # There are no words of its own to show, so it is those before it.
+        "unsure_note": [place("T1", "lost", A)],
+    }
+
+
+def test_characters_that_only_a_cited_source_has() -> None:
+    fields = {
+        "title": "漢 rivers",
+        "author": [{"family": "字", "given": "Ann"}],
+        "issued": {"literal": "一"},
+        "accessed": {"date-parts": [[2026, 1]], "circa": True},
+    }
+    where = {"type": "page", "value": "丁"}
+    text_ = doc(
+        h(1, A, "Section"),
+        p("x", footnote(cite(1, locator=where, prefix="七", suffix="万"))),
+    )
+    sources = [
+        source(1, fields=fields),
+        source(2, "三"),  # nobody cites it
+        source(3, "上", always_listed=True),
+        source(4, "下", always_listed=True, removed_at=DAY),
+    ]
+    noted = piece(1, text=text_)
+    in_text = place("T1", "漢 字 一 七 丁 万", A)
+    of_source = place("上", "上", id_=None, source_id=3)
+    assert found_in(noted, sources=sources) == {"missing_characters": [in_text, of_source]}
+    # Some chapters are printed without the bibliography.
+    assert found_in(noted, sources=sources, whole=False) == {"missing_characters": [in_text]}
+
+
+def test_the_checks_of_the_bibliography_alone() -> None:
+    text_ = doc(p("漢 ", text("here", private("comeBack")), footnote(cite(1), cite(9), "字")))
+    sources = [source(1, "上"), source(2, "下"), source(3, "A Title", always_listed=True)]
+    found = found_in(
+        piece(1, text=text_, title="丁"),
+        sources=sources,
+        only="bibliography",
+        title="",
+        author="万",
+    )
+    assert found == {
+        "come_back": [place("T1", "here") | {"title": "丁"}],
+        "source_missing": [place("丁", "漢 here", source_id=9)],
+        "missing_characters": [place("上", "上", id_=None, source_id=1)],
+    }
+
+
 def test_the_count_is_of_all_and_the_places_are_50() -> None:
     (check,) = checks(
-        chosen([piece(1, text=doc(*[p("a", NEEDED)] * 70))], None), layout(), whole=True
+        chosen([piece(1, text=doc(*[p("a", NEEDED)] * 70))], None), layout(), [], whole=True
     )
     assert (check.code, check.count, len(check.places)) == ("source_needed", 70, 50)
-    (check,) = checks([], layout(title=""), whole=True)
+    (check,) = checks([], layout(title=""), [], whole=True)
     assert (check.code, check.count) == ("no_title", 1)
 
 
@@ -371,6 +544,20 @@ def test_the_first_chapter_with_50_words_is_shown() -> None:
     shown = book.to_show(pieces)
     assert shown is not None and (shown.piece.id, shown.number) == (3, 2)
     assert book.to_show(pieces[:2]) is None
+
+
+def test_the_notes_of_what_is_shown_are_the_first_ones() -> None:
+    noted = [p("word " * 600, footnote(cite(1), note_id=name * 12)) for name in "abcd"]
+    entry = book.Entry(piece(1, text=doc(node("blockquote", noted[0]), *noted[1:])), 1)
+    made = book.shown_pages(entry, layout(), DAY, ("18", [given(1, always=True)]))
+    # The third stands behind the 1,800th word, and the fourth behind that.
+    assert made["citations"] == {
+        "edition": "18",
+        "sources": [given(1, always=True)],
+        "chapters": [[note_attrs("a", cite(1)), note_attrs("b", cite(1))]],
+        "bibliography": False,
+    }
+    assert len(json.dumps(made["pieces"]).split('"note"')) == 3
 
 
 def test_the_sample() -> None:

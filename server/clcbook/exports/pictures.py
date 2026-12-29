@@ -34,6 +34,8 @@ class Shown(NamedTuple):
     number: int | None
     piece_title: str
     book_title: str
+    # The edition and the state of the sources: see citations_state(). A cited source is printed.
+    citations: tuple[str, int, int] | None
 
 
 class Pictures:
@@ -93,8 +95,7 @@ def _typeset(book: Book, ends_at: float) -> list[bytes]:
         except subprocess.TimeoutExpired:
             raise ApiError(503, "busy") from None
         finally:
-            process.kill()  # does nothing to one that has ended
-            process.wait()
+            typesetting.end_group(process)
         try:
             made = typesetting.result(folder, code)
         except TypesettingError as error:

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from clcbook.config import Settings
 from clcbook.db import make_engine
 from clcbook.exports import jobs
+from clcbook.exports.typesetting import end_group
 from clcbook.locks import WORKER_LOCK
 from clcbook.models import Layout
 from clcbook.startup import schema_problem_on
@@ -171,7 +172,7 @@ class Running:
 
     def wait(self, process: subprocess.Popen[bytes], seconds: float) -> int:
         """The process's exit code. It is killed if it takes longer than this, if the worker is
-        told to stop, or if the job is no longer its own."""
+        told to stop, or if the job is no longer its own. Nothing that it started is left."""
         started = time.monotonic()
         keep_at = started + KEEP_SECONDS
         try:
@@ -186,10 +187,8 @@ class Running:
                     raise JobFailed("took_too_long")
                 if now >= keep_at:
                     keep_at = now + (KEEP_SECONDS if self._kept() else LOOK_SECONDS)
-        except BaseException:
-            process.kill()
-            process.wait()
-            raise
+        finally:
+            end_group(process)
 
     def finish(self, store: Callable[[Session], None]) -> None:
         """Marks the job done, together with what store() writes.
