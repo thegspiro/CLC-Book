@@ -1,5 +1,6 @@
 """The tables. Migrations create them; a test checks that the two agree."""
 
+import builtins
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, ClassVar
@@ -77,6 +78,17 @@ class VersionReason(StrEnum):
     RESTORE = "restore"
     UNSENT = "unsent"
     NAMED = "named"
+
+
+class JobState(StrEnum):
+    WAITING = "waiting"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class Layout(StrEnum):
+    DRAFT = "draft"
 
 
 def _values(enum: type[StrEnum]) -> list[str]:
@@ -278,3 +290,60 @@ class OutlineStep(Base):
     label: Mapped[str] = mapped_column(String(200))
     undo: Mapped[dict[str, Any]] = mapped_column(JSON)
     undone_at: Mapped[datetime | None]
+
+
+class Job(Base):
+    """Something for the worker to do. See clcbook/exports/jobs.py, which alone changes these."""
+
+    __tablename__ = "jobs"
+    __table_args__ = (Index("ix_jobs_state_id", "state", "id"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    state: Mapped[JobState] = mapped_column(Enum(JobState, values_callable=_values))
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+    # Whose it is while it is running, and when that worker last said so.
+    claim: Mapped[bytes | None] = mapped_column(mysql.BINARY(16))
+    seen_at: Mapped[datetime | None]
+    tries: Mapped[int] = mapped_column(default=0, server_default="0")
+    finished_at: Mapped[datetime | None]
+    error: Mapped[str | None] = mapped_column(String(64))
+
+
+class Export(Base):
+    """A PDF that was asked for. What its file is comes with the end of its job."""
+
+    __tablename__ = "exports"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    job_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("jobs.id", ondelete="CASCADE"), unique=True
+    )
+    layout: Mapped[Layout] = mapped_column(Enum(Layout, values_callable=_values))
+    scope: Mapped[dict[str, Any]] = mapped_column(JSON)
+    title: Mapped[str] = mapped_column(String(300))  # the book's, when it was asked for
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+    # In here `bytes` is the column below, the size of the file.
+    sha256: Mapped[builtins.bytes | None] = mapped_column(mysql.BINARY(32))
+    bytes: Mapped[int | None] = mapped_column(BigInteger)
+    pages: Mapped[int | None]
+    notices: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+
+
+class BookLayout(Base):
+    """How the book looks, and what its title page says. One row, with the id 1."""
+
+    __tablename__ = "book_layout"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    look: Mapped[str] = mapped_column(String(40))
+    page_size: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(300))
+    subtitle: Mapped[str] = mapped_column(String(300))
+    author: Mapped[str] = mapped_column(String(300))
+    updated_at: Mapped[datetime]
+    updated_by: Mapped[int | None] = _user_or_null()
