@@ -13,7 +13,7 @@ from tests.integration.test_exports_migration import export
 from tests.integration.test_migrating_hidden import stops_after
 from tests.integration.test_migrations import schema_differences, version_number
 
-BEFORE, THIS = "0005", "0007"
+BEFORE, THIS = "0005", "0006"
 
 
 def add(db: Session, user: User, layout: Layout) -> None:
