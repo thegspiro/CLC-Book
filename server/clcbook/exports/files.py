@@ -1,0 +1,112 @@
+"""Finished files: DATA_DIR/exports/<sha256>.pdf, named by what is in them.
+
+Two exports that came out the same share one file. A file is first copied into a folder that
+backups leave out, so that whatever is under its own name is whole and safely on the drive.
+"""
+
+import hashlib
+import logging
+import os
+import tempfile
+import time
+import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+
+PARTIAL = ".clcbook-partial"  # the same name as in ops/backup/common.sh
+# Copying a file takes seconds. One that has been there for longer was left by a worker that was
+# cut off.
+_LEFT_AFTER_SECONDS = 600
+_CHUNK = 1024 * 1024
+_log = logging.getLogger("clcbook")
+
+# In a file's name, on any system: 255 bytes, and Windows refuses these signs.
+_NAME_BYTES = 255
+_REFUSED = frozenset('<>:"/\\|?*')
+UNTITLED = "Book"
+
+
+def path_of(data_dir: Path, sha256: bytes) -> Path:
+    return data_dir / "exports" / f"{sha256.hex()}.pdf"
+
+
+def _partial(data_dir: Path) -> Path:
+    return data_dir / "exports" / PARTIAL
+
+
+def clear_left_behind(data_dir: Path) -> None:
+    """Removes the copies that a worker which was cut off did not finish."""
+    folder = _partial(data_dir)
+    if not folder.is_dir():
+        return
+    for path in folder.iterdir():
+        if time.time() - path.stat().st_mtime > _LEFT_AFTER_SECONDS:
+            path.unlink(missing_ok=True)
+
+
+class Incoming:
+    """A file that is on the drive, but not yet under its own name."""
+
+    def __init__(self, data_dir: Path, copy: Path, sha256: bytes, size: int) -> None:
+        self._data_dir = data_dir
+        self._copy = copy
+        self.sha256 = sha256
+        self.bytes = size
+
+    def put(self) -> None:
+        """Gives it its name, also where there is an equal file already."""
+        path = path_of(self._data_dir, self.sha256)
+        self._copy.replace(path)
+        folder = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(folder)  # or the name could be lost with the power
+        finally:
+            os.close(folder)
+
+
+@contextmanager
+def incoming(data_dir: Path, source: Path) -> Iterator[Incoming]:
+    """Copies the file in. Unless it is put in its place meanwhile, the copy goes again."""
+    folder = _partial(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(dir=folder, suffix=".pdf")
+    copy = Path(name)
+    try:
+        found, size = hashlib.sha256(), 0
+        with source.open("rb") as given, open(handle, "wb") as taken:
+            while chunk := given.read(_CHUNK):
+                found.update(chunk)
+                size += taken.write(chunk)
+            taken.flush()
+            os.fsync(taken.fileno())
+        yield Incoming(data_dir, copy, found.digest(), size)
+    finally:
+        copy.unlink(missing_ok=True)
+
+
+def remove(data_dir: Path, sha256: bytes) -> None:
+    """If it cannot be removed, it only takes up room, so that stops nothing."""
+    try:
+        path_of(data_dir, sha256).unlink(missing_ok=True)
+    except OSError as error:
+        _log.warning("a file of an export stays: %s %s", type(error).__name__, error.errno)
+
+
+def download_name(title: str, kind: str, day: date) -> str:
+    """`Title, editing draft, 2026-12-29.pdf`, with a title that every system takes."""
+    end = f", {kind}, {day:%Y-%m-%d}.pdf"
+    clean = "".join(
+        " "
+        if char in _REFUSED or unicodedata.category(char) == "Cc"
+        # Marks of direction print nothing, and could show the name in another order.
+        else ""
+        if unicodedata.category(char) in ("Cf", "Cs")
+        else char
+        for char in title
+    )
+    clean = " ".join(clean.split()).lstrip(". ")
+    room = _NAME_BYTES - len(end.encode())
+    clean = clean.encode()[:room].decode(errors="ignore").strip()
+    return (clean or UNTITLED) + end

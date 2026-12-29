@@ -24,6 +24,7 @@ from clcbook.config import Settings
 from clcbook.db import make_engine
 from clcbook.exports import jobs
 from clcbook.locks import WORKER_LOCK
+from clcbook.models import Layout
 from clcbook.startup import schema_problem_on
 
 # Touched for as long as the worker goes round, also while it stands aside. In memory.
@@ -143,9 +144,15 @@ class Running:
     """A job that is being done, and what its handler may do meanwhile."""
 
     def __init__(
-        self, database: _Database, stop: threading.Event, job_id: int, claim: bytes
+        self,
+        database: _Database,
+        stop: threading.Event,
+        job_id: int,
+        claim: bytes,
+        data_dir: Path,
     ) -> None:
         self.job_id = job_id
+        self.data_dir = data_dir  # where finished files go
         self._claim = claim
         self._database = database
         self._stop = stop
@@ -246,9 +253,16 @@ class Running:
             db.commit()
 
 
+def _draft(running: Running) -> None:
+    # Imported here because that module needs the names of this one.
+    from clcbook.exports.draft import make
+
+    make(running)
+
+
 Handlers = Mapping[str, Callable[[Running], None]]
 # What is done for each kind of job.
-HANDLERS: Handlers = {}
+HANDLERS: Handlers = {Layout.DRAFT.value: _draft}
 
 
 def _number(error: BaseException) -> int | None:
@@ -277,7 +291,7 @@ def _place(error: BaseException) -> str:
     return " < ".join(f"{Path(frame.filename).name}:{frame.lineno}" for frame in frames)
 
 
-def _take(database: _Database, stop: threading.Event) -> tuple[Running, str] | None:
+def _take(database: _Database, stop: threading.Event, data_dir: Path) -> tuple[Running, str] | None:
     """The next job and its kind. None if there is none, or the database may not be touched."""
     try:
         with database.session() as db:
@@ -293,7 +307,7 @@ def _take(database: _Database, stop: threading.Event) -> tuple[Running, str] | N
         return None
     job_id, claim, kind = found
     assert claim is not None  # take() has just set it
-    return Running(database, stop, job_id, claim), kind
+    return Running(database, stop, job_id, claim, data_dir), kind
 
 
 def work(settings: Settings, handlers: Handlers, stop: threading.Event, alive: Path) -> None:
@@ -301,7 +315,7 @@ def work(settings: Settings, handlers: Handlers, stop: threading.Event, alive: P
     database = _Database(settings, stop, alive)
     while not stop.is_set():
         database.touch()
-        taken = _take(database, stop)
+        taken = _take(database, stop, settings.data_dir)
         if taken is None:
             stop.wait(LOOK_SECONDS)
             continue

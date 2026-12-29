@@ -28,6 +28,8 @@ from tests.unit.test_document import doc, p
 
 AFTER = Path(__file__).parents[3] / "ops" / "backup" / "after-restore.sql"
 TABLES = ("pieces", "piece_versions", "outline_steps")
+# Those whose ids a page that is still open may name.
+COUNTED = (*TABLES, "jobs", "exports")
 
 
 @pytest.fixture
@@ -199,12 +201,12 @@ def next_ids(engine: Engine) -> dict[str, int]:
             )
         )
         found: dict[str, int] = {name: next_id for name, next_id in rows.all()}
-    return {name: found[name] for name in TABLES}
+    return {name: found[name] for name in COUNTED}
 
 
 # How far the update came before it was cut off, if it was: nothing done, the tables made, all of
 # them made, and one of them raised.
-@pytest.mark.parametrize("cut_off_at", ["0001", "0002", "head", "raised"])
+@pytest.mark.parametrize("cut_off_at", ["0001", "0002", "0003", "head", "raised"])
 def test_a_backup_from_before_the_writing(
     alembic: Alembic, engine: Engine, cut_off_at: str
 ) -> None:
@@ -236,6 +238,20 @@ def test_pieces_that_count_from_1_go_on_so(alembic: Alembic, engine: Engine) -> 
         session.execute(text("ALTER TABLE users AUTO_INCREMENT = 60000000"))
     assert finish(start("migrate")).returncode == 0
     assert next_ids(engine)["pieces"] == 2
+
+
+def test_a_backup_from_before_the_exports(alembic: Alembic, engine: Engine) -> None:
+    """The restore renumbers the pieces, and the update makes the tables of the exports. An id of
+    before then names nothing, and so nobody else's PDF."""
+    alembic.upgrade("0003")
+    with Session(engine) as session:
+        assert add_piece(session) == 1
+        for name in ("users", *TABLES):
+            session.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = 60000000"))
+    assert finish(start("migrate")).returncode == 0
+    ids = next_ids(engine)
+    assert {ids[name] for name in TABLES} == {60_000_000}
+    assert min(ids["jobs"], ids["exports"]) >= 60_000_000
 
 
 def test_a_new_book_counts_from_1(engine: Engine) -> None:
