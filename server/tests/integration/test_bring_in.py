@@ -749,6 +749,30 @@ def test_a_file_with_less_in_it_does_not_lose_the_answers_for_the_whole_one(
     assert given[ids[0]]["suffix"] == "for more"
 
 
+def test_the_only_answer_that_was_taken_back_does_not_return(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    barns = SHORT_BOOK[0]
+    admin.confirm(admin.read(settings, short_file(barns)), 0)
+    second = admin.read(settings, short_file(barns))
+    [answer] = admin.found(second)["answers"]
+    admin.answer(second, ("note", answer["item"], None))
+    for _ in range(2):  # nor with the file after that
+        assert admin.found(admin.read(settings, short_file(barns)))["answers"] == []
+
+
+def test_a_file_that_could_take_no_answer_does_not_lose_it(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    barns, mills, *_ = SHORT_BOOK
+    admin.confirm(admin.read(settings, short_file(barns, cited("Ibid."))), 1)
+    # The same words, and another source: nothing was taken back here.
+    part = admin.read(settings, short_file(mills, cited("Ibid.")))
+    assert admin.found(part)["answers"] == []
+    found = admin.found(admin.read(settings, short_file(barns, cited("Ibid."))))
+    assert [each["item"] for each in found["answers"]] == [found["notes"][1]["id"]]
+
+
 def test_what_two_files_say_against_each_other_is_not_carried_over(
     admin: Importer, db: Session, settings: Settings
 ) -> None:
