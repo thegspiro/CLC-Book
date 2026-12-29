@@ -207,7 +207,11 @@ export function ExportLook() {
   const [news, setNews] = useState<string | null>(null);
   const base = saved ?? layout;
   const chosen = now ?? base;
-  const isDirty = chosen !== null && base !== null && !areSame(chosen, base);
+  // While a save is on its way, what was saved before it may be so no longer.
+  const isDirty =
+    chosen !== null &&
+    base !== null &&
+    (!areSame(chosen, base) || (sent !== null && !areSame(chosen, sent)));
   /** Nothing would be lost by leaving, unless the server refuses it. */
   const isOnItsWay = sent !== null && chosen !== null && areSame(chosen, sent);
   const { go, ask, stay, leave } = useStay(isDirty);

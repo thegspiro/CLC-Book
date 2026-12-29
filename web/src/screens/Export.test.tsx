@@ -720,6 +720,25 @@ test("what is typed after Save stays, and is not saved yet", async () => {
   expect(server.count("PUT /exports/layout")).toBe(1);
 });
 
+test("what is changed back after Save is not saved yet either", async () => {
+  const { settle } = await saving();
+  const field = () => screen.getByLabelText<HTMLInputElement>("Title");
+  const asks = () => {
+    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Leave without saving?" }));
+    const words = dialog.getByText(/is lost when you leave/).textContent;
+    fireEvent.click(dialog.getByRole("button", { name: "Stay here" }));
+    return words;
+  };
+  fireEvent.change(field(), { target: { value: layout.title } });
+  expect(asks()).toContain("since you pressed Save");
+  await settle();
+  expect(title()).toBe("The look of your book");
+  expect(field().value).toBe(layout.title);
+  expect(screen.getByText(/What you changed after that is not saved yet/)).toBeTruthy();
+  expect(asks()).toContain("on this page");
+});
+
 test("whoever has gone on while it is saved is not taken back", async () => {
   const { settle } = await saving();
   fireEvent.click(screen.getByRole("link", { name: "Settings" }));
