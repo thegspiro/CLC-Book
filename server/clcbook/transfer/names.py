@@ -40,8 +40,19 @@ _ORGANIZATION = re.compile(
 )
 
 
+_CHURCH_NAME = re.compile(
+    r"(?:The\s)?(?:[A-Z][\w.'\u2019&-]*\s){0,5}(?:Church(?:es)?|Ministry|Ministries)"
+    r"(?:\s(?:of|in|at)(?:\s[A-Z][\w.'\u2019-]*){1,4})?(?:,?\sInc\.?)?"
+)
+
+
 def is_church(words: str) -> bool:
     return re.search(r"\b(?:church|churches|ministry|ministries)\b", words, re.I) is not None
+
+
+def is_church_name(words: str) -> bool:
+    """Whether it is that name and no more, unlike "A History of Harbor Church"."""
+    return _CHURCH_NAME.fullmatch(words.strip(" .,")) is not None
 
 
 def is_thing(words: str) -> bool:

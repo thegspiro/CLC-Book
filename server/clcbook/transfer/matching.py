@@ -24,8 +24,8 @@ from clcbook.transfer.addresses import addresses_in
 from clcbook.transfer.bible import is_only_bible
 from clcbook.transfer.citation import Reading, Typed, edition_in, read, split, typed
 from clcbook.transfer.dates import dates_in
-from clcbook.transfer.names import words_of
-from clcbook.transfer.own_words import has_page, lowercase_words, sends_to_this_book
+from clcbook.transfer.names import is_church_name, words_of
+from clcbook.transfer.own_words import has_page, is_to_do, lowercase_words, sends_to_this_book
 from clcbook.transfer.places import Place, place_in
 from clcbook.word.model import Book
 from clcbook.writing import document
@@ -72,7 +72,7 @@ def match(book: Book, known: Sequence[Known]) -> tuple[list[Work], list[Proposal
     """A work for every entry of the bibliography, and a proposal for every unsure footnote."""
     shelf = _Shelf(known)
     _read_bibliography(shelf, book)
-    notes = list(_notes(book))
+    notes = list(_notes(book, _titles(shelf)))
     names = _Names(shelf, notes)
     for note in notes:
         for cited in note.cited:
@@ -110,7 +110,7 @@ def _is_thin(reading: Reading) -> bool:
 # --- words that can be compared
 
 _WORD = re.compile(r"[^\W_]+(?:['\u2019][^\W_]+)*|##+|[\u00a7\u00b6]")
-_SMALL = words_of("a an and at by for from in of on or the to with")
+_SMALL = words_of("a an and at by for from in of on or the to via with")
 _ORDINALS = {
     **{"first": "1st", "second": "2nd", "third": "3rd", "fourth": "4th", "fifth": "5th"},
     **{"sixth": "6th", "seventh": "7th", "eighth": "8th", "ninth": "9th", "tenth": "10th"},
@@ -173,6 +173,8 @@ def _alike(one: list[str], other: list[str]) -> bool:
     if 2 * len(set(one) & set(other)) < max(len(one), len(other)):
         return False  # far quicker to see than what follows
     a, b = " ".join(one)[:300], " ".join(other)[:300]
+    if 2 * min(len(a), len(b)) <= 0.92 * (len(a) + len(b)):
+        return False  # nor can these be alike enough
     return SequenceMatcher(None, a, b, autojunk=False).ratio() > 0.92
 
 
@@ -350,6 +352,14 @@ class _Held:
         return _telling(_SUBTITLE.split(self.fields.get("title", ""), maxsplit=1)[0])
 
     @cached_property
+    def title_words(self) -> list[str]:
+        return _compared(self.fields.get("title", ""))
+
+    @cached_property
+    def main(self) -> list[str]:
+        return _compared(_SUBTITLE.split(self.fields.get("title", ""), maxsplit=1)[0])
+
+    @cached_property
     def larger(self) -> list[str]:
         return _telling(self.fields.get("container-title", ""))
 
@@ -374,11 +384,19 @@ class _Person:
         return cls(" ".join(_compared(family)), tuple(given))
 
     def could_be(self, other: _Person) -> bool:
-        """Whether their first names agree, as "J." and "John" do."""
+        """Whether their first names agree, as "J." and "John" do, but not "Jo" and "Joan"."""
+        few, many = sorted((self.given, other.given), key=len)
+        if few and len(few[0]) > 1 and len(few) < len(many) and all(len(a) == 1 for a in many):
+            return False  # "Carol" and "C. J."
         return all(
-            a.startswith(b) or b.startswith(a) or _near(a, b)
+            _is_short_for(a, b) or _is_short_for(b, a) or _near(a, b, 5)
             for a, b in zip(self.given, other.given, strict=False)
         )
+
+
+def _is_short_for(one: str, other: str) -> bool:
+    """Whether it is the first letter of a name, or "Rob" for "Robert"."""
+    return one == other or (len(one) != 2 and other.startswith(one))
 
 
 def _agree(one: Json | None, other: Json | None) -> bool:
@@ -612,8 +630,8 @@ class _Shelf:
             if "title" in fields:
                 pool, fits = _by_title(said, pool)
                 is_certain = is_certain and fits
-                if not pool and len(said.title) > 1:
-                    # The right title under another name.
+                if not pool and len(said.title) > 1 and not said.people[0].given:
+                    # The right title under another last name.
                     pool = [each for each in works if each.title == said.title]
                     is_certain = False
             elif not pool and len(said.people) == 1:
@@ -640,7 +658,8 @@ class _Shelf:
                 is_exact = len(fields.get("issued", {}).get("date-parts", [[]])[0]) > 1
                 if name == "issued" and (is_exact or said.kind in _BY_DATE):
                     pool = [each for each in pool if _agree(fields[name], each.fields.get(name))]
-                pool = agree or pool
+                # Another edition is another book. Another year may be a slip.
+                pool = agree if name == "edition" else agree or pool
         if not pool:
             return None
         cited.is_certain = is_certain and len(pool) == 1
@@ -715,6 +734,8 @@ def _by_title(said: _Held, works: Iterable[_Held]) -> tuple[list[_Held], bool]:
     ):
         if found := [each for each in works if fits(each)]:
             return found, True
+    if is_church_name(said.fields["title"]):
+        return [], False  # it has many talks
     larger = [each for each in works if short == each.larger != []]
     if larger:
         return larger, False
@@ -768,7 +789,36 @@ class _Note:
     locator: Json | None = None
 
 
-def _notes(book: Book) -> Iterator[_Note]:
+def _titles(shelf: _Shelf) -> list[list[str]]:
+    """The titles of the bibliography and the library, the longest first."""
+    every = [title for each in shelf.held + shelf.known for title in (each.title_words, each.main)]
+    return sorted((title for title in every if len(title) > 1), key=len, reverse=True)
+
+
+def _read_with(text: Typed, titles: list[list[str]]) -> Reading | None:
+    """Reads it with a title that is known, where nothing in the words shows one.
+
+    "Ann Lee, Full Moon, Low Tide (...)" could as well be by two people.
+    """
+    reading = read(text)
+    if reading is None or text.italics or re.search(r"[\"\u201c\u201d]", text.words):
+        return reading
+    found = [(part, word.span()) for word in _WORD.finditer(text.words) for part in _parts(word[0])]
+    said = f" {' '.join(part for part, _ in found)} "
+    for title in titles:
+        at = said.find(f" {' '.join(title)} ")
+        if at < 0:
+            continue
+        first = said[: at + 1].count(" ") - 1
+        start, end = found[first][1][0], found[first + len(title) - 1][1][1]
+        # Not a part of a longer name.
+        before, after = text.words[:start].rstrip(), text.words[end:].lstrip("!?")
+        if before[-1:] in ("", ",", ".", ";") and re.match(r"\s?(?:[,.;(]|$)", after):
+            return read(Typed(text.words, ((start, end),))) or reading
+    return reading
+
+
+def _notes(book: Book, titles: list[list[str]]) -> Iterator[_Note]:
     position = 0
     for number, piece in enumerate(book.pieces):
         for node in document.notes(piece.text["content"]):
@@ -785,11 +835,11 @@ def _notes(book: Book) -> Iterator[_Note]:
                 for each in part["content"]
             ]
             note = _Note(attrs["id"], number, position, attrs["unsure"], typed(content))
-            _look(note)
+            _look(note, titles)
             yield note
 
 
-def _look(note: _Note) -> None:
+def _look(note: _Note, titles: list[list[str]]) -> None:
     words = note.text.words
     if not words.strip() or sends_to_this_book(words) or is_only_bible(words):
         note.is_own = True
@@ -797,8 +847,10 @@ def _look(note: _Note) -> None:
     if _IBID.match(words):
         note.is_ibid = True
         return
-    parts = [(at, text, read(text)) for at, text in split(note.text)]
-    whole = read(note.text)
+    if is_to_do(words):
+        return
+    parts = [(at, text, _read_with(text, titles)) for at, text in split(note.text)]
+    whole = _read_with(note.text, titles)
     # "Lee, 45; 47" is one citation, and so is one with a remark after the semicolon.
     several = [_Cited(text, each, at) for at, text, each in parts if each and _is_citing(each)]
     if len(several) > 1 or (several and not whole):

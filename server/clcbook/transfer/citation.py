@@ -23,6 +23,7 @@ from clcbook.transfer.names import (
     SUFFIX,
     THE_AUTHOR,
     is_church,
+    is_church_name,
     is_either_way,
     is_name,
     is_thing,
@@ -30,7 +31,7 @@ from clcbook.transfer.names import (
     names_in,
     words_of,
 )
-from clcbook.transfer.own_words import CITING, lowercase_words
+from clcbook.transfer.own_words import CITING, TO_DO, lowercase_words
 from clcbook.transfer.places import NUMBERS, Place, last_number, place_in
 
 # --- the words, with what was slanted
@@ -211,7 +212,8 @@ _BRACKET = re.compile(r"\(([^()]{0,500})\)")
 _NO_DATE = re.compile(r"\bn\.\s?d\b\.?", re.IGNORECASE)
 _YEAR_AT_END = re.compile(rf"(?:^|[,;:.\s])\s?(c(?:a|irca)?\.?\s|\u00a9\s?|c)?({YEAR})[\s.,;]*$")
 _IMPRINT = re.compile(
-    rf"[\s.,;]{{0,9}}(?:([^:;()\d]{{2,80}}):\s?)?([^:;()\d]{{2,120}}),\s?(c(?:a)?\.?\s?)?({YEAR})\b"
+    rf"[\s.,;]{{0,9}}(?:([^:;()\d]{{2,80}}(?::\s[^:;()\d]{{2,40}})?):\s?)?"
+    rf"([^:;()\d]{{2,120}}),\s?(c(?:a)?\.?\s?)?({YEAR})\b"
 )
 _PUBLISHER = re.compile(r"\b(?:books|press|publish\w{2,4}|inc|co)\b", re.IGNORECASE)
 _MAGAZINE = re.compile(r"\bmagazine\b", re.IGNORECASE)
@@ -234,6 +236,9 @@ _MEDIUM = re.compile(
 # A video only in brackets, as "Friday Evening Video" may be all the name it has.
 _MEDIUM_AT_END = re.compile(
     r"\s(?:\((DVD|CD|VHS|video|recording)\)|(DVD|CD|VHS))\W*$", re.IGNORECASE
+)
+_RANK = re.compile(
+    r"(?:(?:Senior|Lead)\s)?(?:Pastor|Rev|Dr|Jr|Sr|II|III|Ph\.?D|M\.?D|D\.?D|Bishop|President)\.?"
 )
 _CITED_BEFORE = re.compile(r"\b(?:op|loc)\.\s?cit\b\.?", re.IGNORECASE)
 _DAYS = words_of("sunday monday tuesday wednesday thursday friday saturday")
@@ -279,6 +284,19 @@ def _edition(said: str) -> str:
         )
         first = f"{value}{ending}"
     return f"{first} {rest}".strip()
+
+
+def _looks_like_title(words: str) -> bool:
+    """Whether this can be a title, and cannot be names: "The Bridge", "Building on Hope"."""
+    return (
+        words[0].isupper()
+        and (re.match(r"(?:The|An?)\s", words) is not None or not is_name(words))
+        and lowercase_words(words) == 0
+        and re.search(r"[\d(\[]", words) is None
+        and not any(role.search(f"{words} ") for _, role in _ROLES)
+        and not _EDITED.search(words)
+        and not _TRANSLATED.search(words)
+    )
 
 
 def edition_in(words: str) -> tuple[int, int, str] | None:
@@ -356,7 +374,7 @@ class _Reader:
         if self.place is None or self.place.type != "time" or self.kind in _HAS_TIMES:
             return
         larger = self.fields.get("container-title", "")
-        name = larger or self.fields.get("title", "")
+        name = larger or self.fields.get("publisher") or self.fields.get("title", "")
         if len(self.fields.get("issued", {}).get("date-parts", [[]])[0]) < 3 or not is_church(name):
             return
         self.kind = "sermon"
@@ -403,6 +421,8 @@ class _Reader:
     # --- what can stand anywhere
 
     def addresses(self) -> None:
+        # "(Find)" is no part of a source, and is left over.
+        self.left = TO_DO.sub(lambda found: " " * len(found[0]), self.left)
         for address in addresses_in(self.left):
             if address.field not in self.fields:
                 self.put(address.field, address.value)
@@ -470,7 +490,8 @@ class _Reader:
         self.put("title", self.without_edition(main.words))
         if quoted and slanted:
             self.put("container-title", slanted.words)
-        self.author(before)
+        if quoted or not self.piece(before, main.words):
+            self.author(before)
         if quoted and slanted:
             self.article(between, slanted)
         elif quoted:
@@ -480,6 +501,38 @@ class _Reader:
             self.work(slanted)
         self.written_by(last.end)
         self.find_place(last.end)
+
+    def piece(self, before: str, larger: str) -> bool:
+        """ "Ann Lee, Building on Hope, Harbor Church", with only the church in italics."""
+        is_magazine = _MAGAZINE.search(larger) is not None
+        is_weak = is_magazine or is_church_name(larger)
+        lead = _LEAD.match(before) if not self.is_entry else None
+        start = lead.end() if lead else 0
+        people, _, title = before[start:].partition(", ")
+        title = title.strip(" ,.;:")
+        has_name = is_name(people) and not is_thing(people) and not GROUP.search(people)
+        if not has_name:
+            people, title = "", before[start:].strip(" ,.;:")
+        elif len(people.split()) < 2 and is_name(title):
+            return False  # "Lee, Ann"
+        if _SAID.search(before) or _INTERVIEW.search(before) or _RANK.fullmatch(title):
+            return False
+        if len(title.split()) < (1 if is_weak and people else 2):
+            return False
+        if not is_magazine and re.search(r"[.;:]\s", title):
+            return False
+        # In a book it could be more names, or a remark.
+        if not is_weak and (self.is_entry or not people or not _looks_like_title(title)):
+            return False
+        self.fields.pop("title")
+        self.put("title", self.without_edition(title), guess=True)
+        is_part = is_magazine or not is_weak
+        self.put("container-title" if is_part else "publisher", larger)
+        if people:
+            self.put("author", names_in(people, self.is_entry)[0])
+        self.begin = start
+        self.take(start, len(before))
+        return True
 
     def without_edition(self, title: str) -> str:
         """The title of "The Mill Road, 2nd Edition", of which the edition is noted."""
@@ -644,6 +697,10 @@ class _Reader:
         imprint = self.imprint(after)
         if medium and medium[1].lower() not in ("audio", "transcript"):
             self.kind = "other"
+        elif "container-title" in self.fields:
+            self.kind = "magazine" if _MAGAZINE.search(title.words) else "chapter"
+        elif is_church(self.fields.get("publisher", "")) and not imprint:
+            self.kind = "other"
         elif "publisher" in self.fields:
             self.kind = "book"
         else:
@@ -742,6 +799,9 @@ class _Reader:
         if not found or "\0" in found[0] or (only_with_place and not found[1]):
             return False
         place, publisher = (found[1] or "").strip(" .,"), found[2].strip(" .,")
+        place, _, again = place.partition(": ")
+        if again and again not in place:
+            return False  # "Florida: Florida:" is a slip, and any other is not a place
         if not is_name(publisher) or (place and not is_name(place)):
             return False
         self.put("publisher-place", place)
@@ -840,6 +900,9 @@ class _Reader:
     # --- a citation that does not show which words are a title
 
     def untitled(self) -> None:
+        # First, as "Clap your drum" after "Tarn, Peter." looks like a remark.
+        if self.is_entry and not _INTERVIEW.search(self.left) and self.listed():
+            return
         if remark := _REMARK.search(self.left, 0, self.limit):
             self.limit = remark.start() + 1
         lead = _LEAD.match(self.left.lstrip(" .(")) if not self.is_entry else None
@@ -850,8 +913,6 @@ class _Reader:
             return
         if self.letter(start):
             self.take_date_and_archive(start)
-            return
-        if self.is_entry and self.listed():
             return
         if self.printed(start) or self.issue_or_record(start):
             self.find_place(self.done)
@@ -1103,6 +1164,8 @@ class _Reader:
             self.kind = "website" if "URL" in self.fields else "other"
             return
         self.is_clear = False
+        if self.is_entry and (at := name_in_front(self.left[start:end])):
+            chunks = [self.left[start:][:at].strip(" ,"), self.left[start + at : end].strip(" .,")]
         first, *rest = chunks
         suffixed = [each for each in rest if not SUFFIX.fullmatch(each)]
         is_person = is_name(first) and not is_thing(first) and not GROUP.search(first)
@@ -1112,6 +1175,8 @@ class _Reader:
             else:
                 self.put("author", names_in(first)[0])
                 self.put("title", ", ".join(suffixed[:1]))
+                if len(suffixed) > 1 and is_church_name(suffixed[1]):
+                    self.put("publisher", suffixed[1])
         else:
             self.put("title", first)
             if "URL" in self.fields and suffixed:

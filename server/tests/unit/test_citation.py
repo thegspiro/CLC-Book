@@ -643,3 +643,25 @@ def test_a_comma_between_two_names_leaves_the_order_open() -> None:
     assert not note("Marlow, P., |Harbor Lights| (New York: Quill, 2013), 12").is_open
     assert not note("Peter Marlow, |Harbor Lights| (New York: Quill, 2013), 12").is_open
     assert not entry("Marlow, Peter. |Harbor Lights|. New York: Quill, 2013.").is_open
+
+
+@pytest.mark.parametrize(
+    ("place", "said"),
+    [
+        ("Stone Springs, Florida: Florida", "Stone Springs, Florida"),
+        ("Plainfield, N.J.", "Plainfield, N.J"),
+    ],
+)
+def test_an_entry_with_a_title_in_small_letters(place: str, said: str) -> None:
+    words = f"Tarn, Peter. Clap your drum!. 2 ed. {place}: Creek House, 1988."
+    reading = read(Typed(words), is_entry=True)
+    assert reading is not None
+    assert reading.kind == "book"
+    assert reading.fields == {
+        "author": [{"family": "Tarn", "given": "Peter"}],
+        "title": "Clap your drum!",
+        "edition": "2nd",
+        "publisher-place": said,
+        "publisher": "Creek House",
+        "issued": {"date-parts": [[1988]]},
+    }
