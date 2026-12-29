@@ -3,6 +3,7 @@
 import type { Editor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { isInWord } from "../../held";
 import { Runs } from "../../sources/Runs";
 import type { Source } from "../../sources/types";
 import { titleOf } from "../../sources/words";
@@ -259,17 +260,18 @@ export function NotePanel(props: Props) {
             {!several && printed}
           </SourcePart>
         );
-      return several ? (
-        <li key={keys[at]}>
-          <div role="group" aria-label={`Part ${at + 1}`} data-part={at} className="note-part">
+      return (
+        <li key={keys[at]} role={several ? undefined : "none"}>
+          <div
+            role={several ? "group" : undefined}
+            aria-label={several ? `Part ${at + 1}` : undefined}
+            data-part={at}
+            className="note-part"
+          >
             {view}
-            {editable && tools(at)}
+            {several && editable && tools(at)}
           </div>
         </li>
-      ) : (
-        <div key={keys[at]} data-part={at} className="note-part">
-          {view}
-        </div>
       );
     });
     body = (
@@ -294,7 +296,10 @@ export function NotePanel(props: Props) {
             )}
           </div>
         )}
-        {several ? <ol className="note-parts">{views}</ol> : views}
+        {/* One is no list, but it stays what it is when another comes, with all its fields know. */}
+        <ol role={several ? undefined : "none"} className="note-parts">
+          {views}
+        </ol>
         {(several || parts[0]?.type === "words") && printed}
         {editable && (
           <div className="note-actions">
@@ -338,6 +343,7 @@ export function NotePanel(props: Props) {
       onBlur={onChanged}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !(event.target instanceof Element)) return;
+        if (isInWord(event.nativeEvent)) return;
         // In one that this opened it closes only that.
         const over = event.target.closest("dialog");
         if (over !== null && !over.contains(panel.current)) return;

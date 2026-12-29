@@ -45,10 +45,10 @@ import { HeldWords } from "../writing/HeldWords";
 import { CiteDialog } from "../writing/notes/CiteDialog";
 import type { Cited } from "../writing/notes/CiteMenu";
 import { insertSourceNeeded } from "../writing/notes/commands";
-import { NewNote } from "../writing/notes/NewNote";
 import { NoteList } from "../writing/notes/NoteList";
 import { noteIn, NotePanel } from "../writing/notes/NotePanel";
 import { noteAt } from "../writing/notes/numbers";
+import { useNewNote } from "../writing/notes/useNewNote";
 import { useNotes } from "../writing/notes/useNotes";
 import { wordsOf } from "../writing/notes/words";
 import { useOutline } from "../writing/outline";
@@ -64,7 +64,6 @@ import { takeFor } from "../writing/taken";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
 import { addressOf, isField, isIn, typedAhead } from "../writing/typedAhead";
 import type { Heading, OutlineData, PieceText, Shelf } from "../writing/types";
-import { useKeyboard } from "../writing/useKeyboard";
 import {
   NotCopied,
   OfferButtons,
@@ -157,7 +156,6 @@ function WritePiece({ id }: { id: number }) {
   const page = useRef<HTMLDivElement>(null);
   const started = useRef<Element | null>(null);
   const pressed = useRef<Side | null>(null);
-  useKeyboard();
 
   const piece =
     opened.is === "open" ? opened.desk.piece : opened.is === "elsewhere" ? opened.piece : null;
@@ -511,7 +509,9 @@ function WritePiece({ id }: { id: number }) {
   const [noteOf, setNoteOf] = useState<string | null>(null);
   const stripped = [...atCursor, ...ofSection].find((mark) => mark.id === noteOf);
   const toText = () => {
-    editor?.view.focus();
+    // A text that is only read takes the keys too, to go through it.
+    if (editor?.isEditable === false) editor.view.dom.focus({ preventScroll: true });
+    else editor?.view.focus();
   };
   /** Shows the note of a mark that the cursor is at, to write in at once. */
   const openNote = (mark: string, focus = true) => {
@@ -535,6 +535,7 @@ function WritePiece({ id }: { id: number }) {
   };
   /** One of these was pressed: the next after the one the cursor is at. */
   const onMarks = (ids: string[]) => {
+    newNote.end();
     const known = ids.filter((one) => visible.some((mark) => mark.id === one));
     const last = known.findLastIndex(
       (one) => place.marks.includes(one) || one === noteOf || ofSection.some((m) => m.id === one),
@@ -549,20 +550,23 @@ function WritePiece({ id }: { id: number }) {
   };
   /** Open while a source is chosen for a new footnote. */
   const [cites, setCites] = useState(false);
-  /** A footnote in words that is being begun. It has no id before there is a word in it. */
-  const [begins, setBegun] = useState<{ id: string | null; editor: TextEditor } | null>(null);
-  // Not in a text that was read again: no one knows where in it the footnote would come.
-  const begun = begins?.editor === editor ? begins : null;
+  const newNote = useNewNote({
+    ...{ editor, editable, text },
+    isShown: sheet === "details" || (isShown("details") && !isFocus),
+    onLeave: () => {
+      backToText();
+    },
+  });
   const cite = (what: Cited) => {
     if (editor === null || !editable) return;
     stay();
-    setBegun(null);
+    newNote.end();
     if (what === "needed") {
       insertSourceNeeded(editor);
       toText();
     } else if (what === "source") setCites(true);
     else {
-      setBegun({ id: null, editor });
+      newNote.begin();
       if (!isShown("details") || isFocus) setSheet("details");
     }
   };
@@ -570,8 +574,8 @@ function WritePiece({ id }: { id: number }) {
   const backToText = () => {
     flushSync(() => {
       setCites(false);
-      setBegun(null);
-      if (begun !== null) setSheet(null);
+      newNote.end();
+      if (newNote.panel !== null) setSheet(null);
     });
     toText();
     if (editor !== null) showCursor(editor.view);
@@ -586,7 +590,7 @@ function WritePiece({ id }: { id: number }) {
   const noteHere = noteIn(text, place.note);
   const [only] = atCursor;
   const detailsTitle =
-    (begun === null ? noteHere?.title : (noteIn(text, begun.id)?.title ?? "Explanatory note")) ??
+    (newNote.panel === null ? noteHere?.title : newNote.title) ??
     (only === undefined ? headingTitle : atCursor.length === 1 ? titleOf(only) : "Your marks here");
   const markActions = {
     editable,
@@ -651,13 +655,8 @@ function WritePiece({ id }: { id: number }) {
     </>
   );
   const panel =
-    begun !== null && editor !== null ? (
-      <NewNote
-        {...{ editor, editable, text, id: begun.id, onEnd: backToText }}
-        onId={(id) => {
-          setBegun({ id, editor });
-        }}
-      />
+    newNote.panel !== null ? (
+      newNote.panel
     ) : noteHere !== null || atCursor.length > 0 ? (
       <>
         {noteHere !== null && editor !== null && text !== null && place.note !== null && (
@@ -810,6 +809,7 @@ function WritePiece({ id }: { id: number }) {
                 }}
                 onMarks={onMarks}
                 onNote={(note) => {
+                  newNote.end();
                   // The press has selected it already, but not in every browser.
                   const at = editor === null ? null : placeOf(editor.state.doc, note);
                   if (editor !== null && at !== null && noteAt(editor.state)?.attrs.id !== note)
@@ -825,6 +825,7 @@ function WritePiece({ id }: { id: number }) {
                 {...{ printed: notes, current: place.note, tryAgain: notes.tryAgain }}
                 onNumber={(note) => {
                   stay();
+                  newNote.end();
                   jump(note);
                 }}
               />
@@ -911,7 +912,7 @@ function WritePiece({ id }: { id: number }) {
             sheet
             title={detailsTitle}
             onClose={() => {
-              if (begun === null) setSheet(null);
+              if (newNote.panel === null) setSheet(null);
               else backToText();
             }}
           >

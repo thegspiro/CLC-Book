@@ -88,7 +88,7 @@ test("a footnote is put in after the cursor, numbered as it stands, and is one s
   const second = insertFootnote(editor, page("4"));
   select(at("One", true));
   typeIn(editor, "x");
-  const first = insertFootnote(editor, saying("Why"), true);
+  const first = insertFootnote(editor, saying("Why"), { unsure: true });
   expect(reads()).toBe("Onex[*] two. / Three.[*]");
   expect(notesOf(editor.state.doc)).toEqual([
     { pos: 5, number: 1, attrs: { id: first, unsure: true, parts: saying("Why") } },
@@ -480,7 +480,7 @@ test("each is named for a screen reader, with its number as it is now", () => {
   start(line(words("One"), footnote("a", said(words("b"))), needed("c")));
   expect(named()).toEqual(["Footnote 1", "Source needed"]);
   select(1);
-  insertFootnote(editor, page("4"), true);
+  insertFootnote(editor, page("4"), { unsure: true });
   expect(named()).toEqual(["Footnote 1, not checked yet", "Footnote 2", "Source needed"]);
   editor.commands.setContent(editor.getJSON());
   expect(named()).toHaveLength(3);

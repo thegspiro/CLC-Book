@@ -1,3 +1,4 @@
+import { isInWord } from "../held";
 import type { Stored } from "./sent";
 import { useTyped } from "./useTyped";
 
@@ -35,7 +36,8 @@ export function NoteField(props: Props) {
         readOnly={!editable}
         aria-describedby={help === undefined ? undefined : `${id}-help`}
         onKeyDown={(event) => {
-          if (event.key !== "Escape" || onLeave === undefined) return;
+          if (event.key !== "Escape" || onLeave === undefined || isInWord(event.nativeEvent))
+            return;
           event.stopPropagation();
           onLeave();
         }}

@@ -1,3 +1,4 @@
+import { isInWord } from "../held";
 import {
   memo,
   useEffect,
@@ -427,7 +428,7 @@ function Rename(props: {
         }}
         onKeyDown={(event) => {
           // Not while a word is still being put together, as in Japanese.
-          if (event.nativeEvent.isComposing) return;
+          if (isInWord(event.nativeEvent)) return;
           if (event.key !== "Enter" && event.key !== "Escape") return;
           // Or Enter would go on to press the title, which then has the focus.
           event.preventDefault();

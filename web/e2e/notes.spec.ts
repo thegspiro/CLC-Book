@@ -13,6 +13,7 @@ import {
 import { sql } from "./run";
 import { longChapter, notedChapter, smallBook, writeBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
+import { intoText, pressForApp, without } from "./screen";
 import { addSources, mixedSources } from "./sources";
 
 /** Pictures to look at: SHOTS_DIR=somewhere npx playwright test notes */
@@ -77,7 +78,10 @@ const open = async (page: Page, path = "/write/3") => {
   await page.evaluate(() => document.fonts.ready);
 };
 
-test("the list, the number in the text, and the details lead to one another", async ({ page }) => {
+test("the list, the number in the text, and the details lead to one another", async ({
+  page,
+  isMobile,
+}) => {
   await open(page);
   await expect(lines(page)).toHaveCount(4);
   await expect(lines(page).nth(1)).toHaveText(
@@ -88,7 +92,8 @@ test("the list, the number in the text, and the details lead to one another", as
   await expect(details(page).getByRole("textbox", { name: "Page" })).toHaveValue("12");
   await page.getByRole("button", { name: "Footnote 3, go to it in the text" }).click();
   await expect(details(page).getByRole("heading", { name: "Footnote 3" })).toBeVisible();
-  // The letters go there, right after it.
+  // The letters go there, right after it. With a finger the keys come only for a tap.
+  if (isMobile) await intoText(page, isMobile);
   await page.keyboard.type(" Then");
   await expect(text(page)).toContainText(/who wanted to come\.\u2060 Then/);
   await saved(page);
@@ -117,13 +122,14 @@ test("a page that is typed prints, is saved, and is one step to undo", async ({ 
 test("the words of a note are written, looked after, and pasted as one paragraph", async ({
   page,
   context,
+  browserName,
 }) => {
+  test.skip(browserName === "webkit", without.clipboard);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);
   await note(page, "Footnote 2").click();
   const field = details(page).getByRole("textbox", { name: "Words of the footnote" });
-  await field.click();
-  await page.keyboard.press("ControlOrMeta+a");
+  await field.locator("p").click({ clickCount: 3 });
   await page.keyboard.type("One ");
   await page.keyboard.press("ControlOrMeta+i");
   await page.keyboard.type("person");
@@ -145,7 +151,7 @@ test("the words of a note are written, looked after, and pasted as one paragraph
   // Undo in the field is for the field, and in the text for all that was done there.
   await page.keyboard.press("ControlOrMeta+z");
   await expect(lines(page).nth(1)).toHaveText("2. One person alone");
-  await page.keyboard.press("ControlOrMeta+a");
+  await field.locator("p").click({ clickCount: 3 });
   await page.keyboard.press("Backspace");
   await expect(details(page).getByRole("alert")).toContainText("A footnote cannot be empty");
   await page.keyboard.press("Escape");
@@ -202,6 +208,7 @@ test("in two windows the one that only reads has the notes too, and changes noth
   await open(page);
   await note(page, "Footnote 1").click();
   const other = await context.newPage();
+  await other.setViewportSize({ width: 1280, height: 900 });
   await other.goto("/write/3");
   await expect(lines(other).first()).toContainText(HALL);
   await expect(text(other)).toHaveAttribute("contenteditable", "false");
@@ -387,6 +394,7 @@ test("what another device wrote into a note is not lost under the words that wer
   await field.click();
   await page.keyboard.press("End");
   const other = await context.newPage();
+  await other.setViewportSize({ width: 1280, height: 900 });
   await other.goto("/write/3");
   await other.getByRole("button", { name: "Continue here" }).click();
   await expect(text(other)).toHaveAttribute("contenteditable", "true");
@@ -542,7 +550,7 @@ test("a source is cited with the keyboard alone, and the letters go on after it"
 }) => {
   await openPlain(page);
   await goBefore(page, "They met");
-  await page.keyboard.press("Control+Alt+f");
+  await pressForApp(page, "f");
   await expect(page.getByRole("combobox", { name: "Find a source" })).toBeFocused();
   await page.keyboard.type("harb");
   await expect(found(page)).toHaveCount(1);
@@ -558,7 +566,7 @@ test("a source is cited with the keyboard alone, and the letters go on after it"
     /^They met on a Sunday\.\u2060 It rained\.$/,
   );
   // The one that was used last is the first one now, and the note after it counts from it.
-  await page.keyboard.press("Control+Alt+f");
+  await pressForApp(page, "f");
   await expect(found(page).first()).toContainText("A Hall of Our Own");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");

@@ -180,7 +180,7 @@ export function Toolbar(
                 )}
               >
                 <MarkIcon kind={kind} />
-                {name}
+                <span>{name}</span>
               </button>
             );
           })}

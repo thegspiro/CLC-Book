@@ -26,7 +26,12 @@ interface Props {
 export function PlaceField({ value, editable, onChange }: Props) {
   const [type, setType] = useState<LocatorType>(value?.type ?? "page");
   // Such as after undo. While nothing is typed yet, only the field knows what it is to be.
-  if (value !== null && value.type !== type) setType(value.type);
+  // Only when that is new: the text tells of what was done here a moment later.
+  const [known, setKnown] = useState(value);
+  if (known !== value) {
+    setKnown(value);
+    if (value !== null && value.type !== known?.type) setType(value.type);
+  }
   const typed = useTyped(value?.value ?? "", (words, visit) =>
     onChange(words.trim() === "" ? null : { type, value: words }, visit),
   );
@@ -41,7 +46,8 @@ export function PlaceField({ value, editable, onChange }: Props) {
           onChange={(event) => {
             const chosen = event.target.value as LocatorType;
             setType(chosen);
-            if (value !== null) onChange({ ...value, type: chosen });
+            // What is in the field, as the text may tell of it only in a moment.
+            if (typed.value.trim() !== "") onChange({ type: chosen, value: typed.value });
           }}
         >
           {Object.entries(names).map(([kind, name]) => (

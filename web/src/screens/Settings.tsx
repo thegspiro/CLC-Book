@@ -54,35 +54,37 @@ export function ViewingSettings() {
       <Title>Viewing</Title>
       <fieldset className="schemes">
         <legend>Color scheme</legend>
-        {choices.map((choice) => (
-          <label key={choice.scheme} className="scheme">
-            <input
-              type="radio"
-              name="scheme"
-              checked={scheme === choice.scheme}
-              aria-labelledby={`${id}-${choice.scheme}`}
-              aria-describedby={`${id}-${choice.scheme}-about`}
-              onChange={() => {
-                setScheme(choice.scheme);
-              }}
-              // The one already checked reports no change, yet choosing it, by click or by
-              // space bar, means to keep it and stop following the device.
-              onClick={() => {
-                keep(choice.scheme);
-              }}
-              // Chromium sends no click for the space bar on a checked choice.
-              onKeyUp={(event) => {
-                if (event.key === " ") keep(choice.scheme);
-              }}
-            />
-            <Swatch scheme={choice.scheme} />
-            <span className="scheme-name">
-              <span id={`${id}-${choice.scheme}`}>{choice.name}</span>
-              <Icon name="check" />
-            </span>
-            <span id={`${id}-${choice.scheme}-about`}>{choice.about}</span>
-          </label>
-        ))}
+        <div className="scheme-choices">
+          {choices.map((choice) => (
+            <label key={choice.scheme} className="scheme">
+              <input
+                type="radio"
+                name="scheme"
+                checked={scheme === choice.scheme}
+                aria-labelledby={`${id}-${choice.scheme}`}
+                aria-describedby={`${id}-${choice.scheme}-about`}
+                onChange={() => {
+                  setScheme(choice.scheme);
+                }}
+                // The one already checked reports no change, yet choosing it, by click or by
+                // space bar, means to keep it and stop following the device.
+                onClick={() => {
+                  keep(choice.scheme);
+                }}
+                // Chromium sends no click for the space bar on a checked choice.
+                onKeyUp={(event) => {
+                  if (event.key === " ") keep(choice.scheme);
+                }}
+              />
+              <Swatch scheme={choice.scheme} />
+              <span className="scheme-name">
+                <span id={`${id}-${choice.scheme}`}>{choice.name}</span>
+                <Icon name="check" />
+              </span>
+              <span id={`${id}-${choice.scheme}-about`}>{choice.about}</span>
+            </label>
+          ))}
+        </div>
       </fieldset>
       <label className="tick">
         <input

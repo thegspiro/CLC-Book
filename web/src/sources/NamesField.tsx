@@ -60,93 +60,95 @@ export function NamesField({ field, label, names, error, onChange }: Props) {
       aria-describedby={error === null ? undefined : `${id}-error`}
     >
       <legend>{label}</legend>
-      {error !== null && (
-        <p id={`${id}-error`} className="field-error" role="alert">
-          {error}
-        </p>
-      )}
-      {shown.map((name, index) => (
-        <div
-          key={name.id}
-          className="source-name"
-          data-name={name.id}
-          {...(shown.length > 1 && {
-            role: "group",
-            "aria-label": `${label}, ${index + 1} of ${shown.length}`,
-          })}
-        >
-          {name.group ? (
-            <Field
-              label="Name of the church or group"
-              value={name.whole}
-              autoComplete="off"
-              dir="auto"
-              onChange={(whole) => {
-                put({ ...name, whole });
-              }}
-            />
-          ) : (
-            <div className="source-name-parts">
+      <div className="source-name-rows">
+        {error !== null && (
+          <p id={`${id}-error`} className="field-error" role="alert">
+            {error}
+          </p>
+        )}
+        {shown.map((name, index) => (
+          <div
+            key={name.id}
+            className="source-name"
+            data-name={name.id}
+            {...(shown.length > 1 && {
+              role: "group",
+              "aria-label": `${label}, ${index + 1} of ${shown.length}`,
+            })}
+          >
+            {name.group ? (
               <Field
-                label="First name"
-                value={name.first}
+                label="Name of the church or group"
+                value={name.whole}
                 autoComplete="off"
                 dir="auto"
-                onChange={(first) => {
-                  put({ ...name, first });
+                onChange={(whole) => {
+                  put({ ...name, whole });
                 }}
               />
-              <Field
-                label="Last name"
-                value={name.last}
-                autoComplete="off"
-                dir="auto"
-                onChange={(last) => {
-                  put({ ...name, last });
-                }}
-              />
+            ) : (
+              <div className="source-name-parts">
+                <Field
+                  label="First name"
+                  value={name.first}
+                  autoComplete="off"
+                  dir="auto"
+                  onChange={(first) => {
+                    put({ ...name, first });
+                  }}
+                />
+                <Field
+                  label="Last name"
+                  value={name.last}
+                  autoComplete="off"
+                  dir="auto"
+                  onChange={(last) => {
+                    put({ ...name, last });
+                  }}
+                />
+              </div>
+            )}
+            <div className="source-name-tools">
+              <label className="tick">
+                <input
+                  type="checkbox"
+                  checked={name.group}
+                  onChange={(event) => {
+                    put(asGroup(name, event.target.checked));
+                  }}
+                />
+                A church or group
+              </label>
+              {index > 0 && (
+                <button
+                  type="button"
+                  className="link-button"
+                  data-move=""
+                  onClick={() => {
+                    moveUp(index);
+                  }}
+                >
+                  Move up <span className="sr-only">{named(name)}</span>
+                </button>
+              )}
+              {shown.length > 1 && (
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => {
+                    remove(index);
+                  }}
+                >
+                  Remove <span className="sr-only">{named(name)}</span>
+                </button>
+              )}
             </div>
-          )}
-          <div className="source-name-tools">
-            <label className="tick">
-              <input
-                type="checkbox"
-                checked={name.group}
-                onChange={(event) => {
-                  put(asGroup(name, event.target.checked));
-                }}
-              />
-              A church or group
-            </label>
-            {index > 0 && (
-              <button
-                type="button"
-                className="link-button"
-                data-move=""
-                onClick={() => {
-                  moveUp(index);
-                }}
-              >
-                Move up <span className="sr-only">{named(name)}</span>
-              </button>
-            )}
-            {shown.length > 1 && (
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => {
-                  remove(index);
-                }}
-              >
-                Remove <span className="sr-only">{named(name)}</span>
-              </button>
-            )}
           </div>
-        </div>
-      ))}
-      <button type="button" className="link-button" onClick={add}>
-        Add another name <span className="sr-only">under {label}</span>
-      </button>
+        ))}
+        <button type="button" className="link-button" onClick={add}>
+          Add another name <span className="sr-only">under {label}</span>
+        </button>
+      </div>
     </fieldset>
   );
 }

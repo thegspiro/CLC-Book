@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Locator } from "../../../../citations/src/types.ts";
+import { isInWord, useSingleEnter } from "../../held";
 import { useMe } from "../../session";
 import { draftBy, draftsOf, dropDraft, keepDraft, newKey } from "../../sources/drafts";
 import { contentOf, emptyForm } from "../../sources/form";
@@ -65,7 +66,8 @@ export function SourcePicker(props: Props) {
   const { sources, error, busy, reload } = useSources();
   const id = useId();
   const [words, setWords] = useState("");
-  const [at, setAt] = useState(0);
+  /** The one that Enter takes, also if others come before it. Without one it is the first. */
+  const [marked, setMarked] = useState<number | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [place, setPlace] = useState(locator);
   /** While a new source is made: what is kept of it from before. */
@@ -82,11 +84,16 @@ export function SourcePicker(props: Props) {
     return [...last, ...some.filter((source) => !last.includes(source))];
   }, [all, words, used]);
   const shown = found.slice(0, MOST);
+  const at = Math.max(
+    0,
+    shown.findIndex((source) => source.id === marked),
+  );
   const chosen = all.find((source) => source.id === picked);
   const hasPicked = chosen !== undefined;
 
   // The next thing to type in.
   const step = hasPicked ? "place" : making === null ? "find" : "make";
+  useSingleEnter(step);
   const wasAt = useRef(step);
   useEffect(() => {
     if (wasAt.current === step) return;
@@ -98,7 +105,7 @@ export function SourcePicker(props: Props) {
   }, [at]);
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing) return;
+    if (isInWord(event.nativeEvent)) return;
     if (event.key === "Enter") {
       event.preventDefault();
       pick(shown[at]);
@@ -107,7 +114,7 @@ export function SourcePicker(props: Props) {
     const to = { ArrowDown: at + 1, ArrowUp: at - 1 }[event.key];
     if (to === undefined) return;
     event.preventDefault();
-    if (shown.length > 0) setAt((to + shown.length) % shown.length);
+    setMarked(shown[(to + shown.length) % shown.length]?.id ?? null);
   };
   const pick = (source: Source | undefined) => {
     if (source !== undefined) setPicked(source.id);
@@ -187,7 +194,7 @@ export function SourcePicker(props: Props) {
               value={words}
               onChange={(event) => {
                 setWords(event.target.value);
-                setAt(0);
+                setMarked(null);
               }}
               onKeyDown={onKeyDown}
             />
@@ -266,7 +273,7 @@ export function SourcePicker(props: Props) {
               {problem}
             </p>
           )}
-          <div className="actions">
+          <div className="actions source-picker-more">
             <Button
               onClick={() => {
                 setPicked(null);
@@ -274,6 +281,7 @@ export function SourcePicker(props: Props) {
             >
               Choose another
             </Button>
+            <Button onClick={onCancel}>Cancel</Button>
             <Button kind="main" type="submit">
               {done}
             </Button>

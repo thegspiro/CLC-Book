@@ -172,14 +172,13 @@ jobs:
       - run: npm run e2e:webkit -- --project=${{ matrix.screen }}
         env:
           E2E_PYTHON: ${{ github.workspace }}/server/.venv/bin/python
-      # What failed, with a screenshot of each: npx playwright show-report <the folder>
+      # What failed, with a trace of each: npx playwright show-report <the folder>
+      # The report has all of it. test-results would be the same traces again.
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: webkit-${{ matrix.screen }}
-          path: |
-            web/playwright-report
-            web/test-results
+          path: web/playwright-report
           retention-days: 14
 
   stack:

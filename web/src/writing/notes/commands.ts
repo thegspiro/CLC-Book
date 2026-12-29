@@ -10,6 +10,7 @@ import {
   TextSelection,
   type Command,
   type EditorState,
+  type SelectionBookmark,
   type Transaction,
 } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
@@ -50,14 +51,22 @@ function afterPunctuation($pos: ResolvedPos): ResolvedPos {
   return isAfterWords && !goesOn ? doc.resolve(pos + signs.length) : $pos;
 }
 
+export interface Where {
+  /** See changeNote. */
+  visit?: number;
+  /** What was selected when it was asked for. Else it is what is selected now. */
+  at?: SelectionBookmark | null;
+}
+
 /** Puts it after what is selected, which stays, and the cursor after it. */
 function insert(
   editor: Editor,
   name: "footnote" | "sourceNeeded",
   attrs: object,
-  visit?: number,
+  { visit, at = null }: Where = {},
 ): void {
-  const { tr, doc, selection, schema, storedMarks } = editor.state;
+  const { tr, doc, schema, storedMarks } = editor.state;
+  const selection = at?.resolve(doc) ?? editor.state.selection;
   let { $to } = selection;
   // After whole paragraphs that are selected is at the end of the last one.
   if (!$to.parent.isTextblock && $to.nodeBefore?.isLeaf === false)
@@ -69,28 +78,35 @@ function insert(
     $to = before.$to;
   }
   const { isTextblock } = $to.parent;
+  // Many a way to select a word takes the space after it as well.
+  while (
+    isTextblock &&
+    $to.parentOffset > 0 &&
+    $to.pos > selection.from &&
+    /\s/u.test($to.parent.textBetween($to.parentOffset - 1, $to.parentOffset, null, "\ufffc"))
+  )
+    $to = doc.resolve($to.pos - 1);
   if (isTextblock) $to = afterPunctuation($to);
   // As bold, or as marked, as the words it stands in, so that these go on after it.
   const node = schema.node(name, attrs, undefined, isTextblock ? (storedMarks ?? $to.marks()) : []);
   tr.insert($to.pos, isTextblock ? node : schema.node("paragraph", null, node));
   const after = $to.pos + (isTextblock ? 1 : 2);
-  send(editor, tr.setSelection(TextSelection.create(tr.doc, after)).scrollIntoView(), visit);
+  // Whoever has gone on to another place in the text meanwhile stays there.
+  if (selection.eq(editor.state.selection))
+    tr.setSelection(TextSelection.create(tr.doc, after)).scrollIntoView();
+  send(editor, tr, visit);
 }
 
-/**
- * Its id, or null if there is nothing in the parts, or more than a note may hold. For `visit` see
- * changeNote.
- */
+/** Its id, or null if there is nothing in the parts, or more than a note may hold. */
 export function insertFootnote(
   editor: Editor,
   parts: readonly Part[],
-  unsure = false,
-  visit?: number,
+  { unsure = false, ...where }: Where & { unsure?: boolean } = {},
 ): string | null {
   const clean = cleanParts(parts);
   if (clean === null) return null;
   const id = newId();
-  insert(editor, "footnote", { id, unsure, parts: clean }, visit);
+  insert(editor, "footnote", { id, unsure, parts: clean }, where);
   return id;
 }
 

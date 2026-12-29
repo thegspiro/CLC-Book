@@ -35,6 +35,11 @@ fieldset {
   padding: 0;
 }
 
+/*
+ * No fieldset is a grid itself, but only something in it: Safari then leaves the legend as wide as
+ * it was when the window gets narrower, and the page scrolls sideways.
+ */
+
 p {
   text-wrap: pretty;
 }
@@ -539,10 +544,13 @@ form {
 }
 
 .schemes {
-  display: grid;
-  gap: 0.875rem;
   min-width: 0;
   border: 0;
+}
+
+.scheme-choices {
+  display: grid;
+  gap: 0.875rem;
 }
 
 .schemes legend {
@@ -2660,8 +2668,8 @@ a.chapter-title:hover {
 .side-sheet {
   width: min(34rem, 100vw);
   max-width: 100vw;
-  max-height: 85vh;
-  max-height: 85dvh;
+  max-height: min(85vh, calc(100vh - var(--keyboard, 0px)));
+  max-height: min(85dvh, calc(100dvh - var(--keyboard, 0px)));
   margin: auto auto 0;
   padding: 0.5rem 1.25rem calc(1.5rem + env(safe-area-inset-bottom));
   background: var(--bg);
@@ -2761,6 +2769,7 @@ a.chapter-title:hover {
 
 .tools-below .toolbar-marks {
   flex: 1 0 100%;
+  padding-inline: 0.25rem;
 }
 
 .tools-below .toolbar-marks .tool {
@@ -2827,11 +2836,51 @@ a.chapter-title:hover {
   }
 }
 
+/* With a finger there is Undo in the bar too, and all of it is one row only like this. */
+@media (any-pointer: coarse) and (48rem <= width < 90rem) {
+  .tools .toolbar-marks .tool-mark {
+    flex-direction: column;
+    gap: 0.0625rem;
+    justify-content: center;
+    min-width: 2.75rem;
+    font-size: 0.75rem;
+    line-height: 1;
+    white-space: nowrap;
+  }
+}
+
 .tools-below {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
+}
+
+/* The names stand under their signs, so that the views have room beside them. */
+@media (22.5rem <= width < 27rem) {
+  .tools-below .toolbar-marks {
+    flex: 0 1 auto;
+    gap: 0.125rem;
+    padding-inline: 0.375rem 0;
+  }
+
+  .tools-below .toolbar-marks .tool {
+    min-width: 2.75rem;
+    padding: 0 0.125rem;
+    font-size: 0.6875rem;
+  }
+
+  .tools-below .toolbar-marks .tool-mark {
+    flex-direction: column;
+    gap: 0.0625rem;
+    justify-content: center;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .tools-below .toolbar-marks ~ .views {
+    margin-inline-end: 0.375rem;
+  }
 }
 
 @media (width < 48rem) {
@@ -2851,6 +2900,12 @@ a.chapter-title:hover {
 
   .app:has(.toolbar-marks) .mark-strip {
     bottom: calc(6.5625rem + var(--keyboard, 0px));
+  }
+}
+
+@media (22.5rem <= width < 27rem) {
+  .app:has(.toolbar-marks) .mark-strip {
+    bottom: calc(3.5rem + var(--keyboard, 0px));
   }
 }
 
@@ -3343,6 +3398,10 @@ a.chapter-title:hover {
 
 dialog {
   width: min(30rem, calc(100vw - 2.5rem));
+  /* Safari leaves the window as high as it is when its keys cover the lower part. */
+  max-height: calc(100vh - 2rem - var(--keyboard, 0px));
+  max-height: calc(100dvh - 2rem - var(--keyboard, 0px));
+  inset-block-end: var(--keyboard, 0);
   padding: 1.75rem;
   background: var(--page);
   border: var(--outline);
@@ -3391,12 +3450,8 @@ dialog::backdrop {
 }
 
 @media (width >= 60rem) {
-  .schemes {
+  .scheme-choices {
     grid-template-columns: repeat(3, 1fr);
-  }
-
-  .schemes legend {
-    grid-column: 1 / -1;
   }
 
   .scheme {
@@ -4008,11 +4063,14 @@ html:has(.sources ~ .float) {
 }
 
 .source-edition {
-  display: grid;
-  gap: 0.25rem;
   max-width: 42rem;
   margin-top: 1rem;
   border: 0;
+}
+
+.source-edition-rows {
+  display: grid;
+  gap: 0.25rem;
 }
 
 .source-edition legend,
@@ -4104,11 +4162,14 @@ html:has(.sources ~ .float) {
 }
 
 .source-names {
+  min-width: 0;
+  border: 0;
+}
+
+.source-name-rows {
   display: grid;
   justify-items: start;
   gap: 0.25rem;
-  min-width: 0;
-  border: 0;
 }
 
 .source-name {
@@ -5116,7 +5177,7 @@ a.check-place:hover .check-place-name {
   list-style: none;
 }
 
-.note-parts > li {
+.note-parts > li:not([role="none"]) {
   padding-bottom: 0.75rem;
   border-bottom: var(--hairline);
 }
@@ -5241,6 +5302,10 @@ a.check-place:hover .check-place-name {
 .source-picker :is(li, .source-picked) > span {
   color: var(--mut);
   font-size: 0.9375rem;
+}
+
+.source-picker .actions > .button {
+  padding-inline: 0.8rem;
 }
 
 .source-picker-more {

@@ -9,7 +9,7 @@ import { SourcePicker } from "./SourcePicker";
 
 /** The place cannot be known any more, so nothing is put anywhere. */
 const ELSEWHERE =
-  "This text was opened in another place, or again here, so the footnote was not put in. Close this, put the cursor where it goes, and cite again. The source is the first in the list then.";
+  "This text was opened in another place, or again here, so the footnote was not put in. Press Cancel, and Continue here if that is shown. Then put the cursor where it goes, and cite again. The source comes first in the list.";
 
 interface Props {
   editor: Editor;
