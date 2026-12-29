@@ -147,6 +147,9 @@ const asMap = (found: Found) =>
 
 // --- checking what was found
 
+/** The window is wide enough for the list of steps beside one of them. */
+const WIDE = "(width >= 64rem)";
+
 type Left = ReturnType<typeof leftIn>;
 interface Step {
   path: string;
@@ -302,6 +305,7 @@ function Checking(props: {
   const { answers, waiting, error, refused, isOver } = decided;
   const book = useMemo(() => bookOf(found, answers, sources), [found, answers, sources]);
   const [news, setNews] = useState<News | null>(null);
+  const [asks, setAsks] = useState(false);
   const [said, setSaid] = useState("");
 
   const isIn = session.status === "in" && session.expired === undefined;
@@ -368,17 +372,39 @@ function Checking(props: {
     // The answer says it already, and asking again might not be possible.
     show({ ...now, state: "brought_in", brought_in_at: now.brought_in_at ?? now.created_at });
   };
-  const bring = <BringIn book={book} onBringIn={bringIn} />;
-  const at = steps.find(({ path }) => path === step);
   const isFailing = error !== null && !isEnded(error) && waiting > 0;
+  const isWide = useMedia(WIDE);
+  const state = <Kept waiting={waiting} isFailing={isFailing} />;
+  const bring = (
+    <Button
+      kind="main"
+      onClick={() => {
+        setAsks(true);
+      }}
+    >
+      Bring it in
+    </Button>
+  );
+  const at = steps.find(({ path }) => path === step);
   return (
-    <Layout menu account state={<Kept waiting={waiting} isFailing={isFailing} />}>
+    // The bar of a phone or a tablet has no room for it, so it stands at the top of the step.
+    <Layout menu account state={isWide && state}>
       {at === undefined ? (
         <Overview {...{ importing, now, book, stayed }}>{bring}</Overview>
       ) : (
-        <OneStep key={at.path} {...{ at, desk }}>
+        <OneStep key={at.path} {...{ at, desk, isWide, state }}>
           {bring}
         </OneStep>
+      )}
+      {/* Not beside its button, which moves when a tablet is turned. */}
+      {asks && (
+        <BringIn
+          book={book}
+          onBringIn={bringIn}
+          onClose={() => {
+            setAsks(false);
+          }}
+        />
       )}
       <p className="sr-only" role="status">
         {said}
@@ -522,11 +548,15 @@ function Overview(props: {
   );
 }
 
-/** The window is wide enough for the list of steps beside one of them. */
-const WIDE = "(width >= 64rem)";
-
-function OneStep({ at, desk, children }: { at: Step; desk: Desk; children: ReactNode }) {
-  const isWide = useMedia(WIDE);
+function OneStep(props: {
+  at: Step;
+  desk: Desk;
+  isWide: boolean;
+  /** Whether the answers are saved. */
+  state: ReactNode;
+  children: ReactNode;
+}) {
+  const { at, desk, isWide, state, children } = props;
   const { book } = desk;
   const left = leftIn(book);
   const next = steps[steps.indexOf(at) + 1];
@@ -553,10 +583,13 @@ function OneStep({ at, desk, children }: { at: Step; desk: Desk; children: React
       )}
       <div className="import-step">
         {!isWide && (
-          <Link to="/import" className="link link-tall source-back">
-            <Icon name="right" />
-            What was found
-          </Link>
+          <div className="import-top">
+            <Link to="/import" className="link link-tall source-back">
+              <Icon name="right" />
+              What was found
+            </Link>
+            {state}
+          </div>
         )}
         <Title>{at.name}</Title>
         <p className="import-about-step">{at.about}</p>

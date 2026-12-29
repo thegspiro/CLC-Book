@@ -209,12 +209,10 @@ const folder = process.env.SHOTS_DIR ?? "";
 for (const scheme of ["light", "dark", "contrast"])
   test(`every step in ${scheme}, at three widths`, async ({ page, setupUrl, book }) => {
     test.setTimeout(150_000);
-    await page.addInitScript((chosen) => {
-      if (location.protocol === "about:") return;
-      const viewing = JSON.stringify({ scheme: chosen, followDevice: false });
-      localStorage.setItem("clc.viewing.last", viewing);
-    }, scheme);
     const looks = async (name: string) => {
+      await page.evaluate((chosen) => {
+        document.documentElement.dataset.scheme = chosen;
+      }, scheme);
       for (const width of [390, 820, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         const at = `${name} at ${width}`;

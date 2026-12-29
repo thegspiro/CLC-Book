@@ -143,7 +143,6 @@ export function Paged(props: {
       <div className="import-end" data-place={END} tabIndex={-1} role="group" aria-label="Go on">
         {all !== undefined && can.length > 1 && (
           <Button
-            kind="main"
             onClick={() => {
               const isTurned = more > 0;
               all.give(can, () => {

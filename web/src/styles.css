@@ -5439,6 +5439,14 @@ dialog:has(> .source-making) {
   max-width: 42rem;
 }
 
+.import-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 1.25rem;
+}
+
 .import-side {
   display: grid;
   align-content: start;
@@ -5550,10 +5558,6 @@ dialog:has(> .source-making) {
 .import-its > * {
   min-width: 0;
   max-width: 100%;
-}
-
-.import-row:last-child {
-  border-bottom: var(--hairline);
 }
 
 .import-row h2,
@@ -5844,6 +5848,14 @@ dialog:has(> .import-form) {
   display: grid;
   gap: 1rem;
   min-width: 0;
+}
+
+.import-pick {
+  display: grid;
+}
+
+.import-pick > ul {
+  margin-top: 0;
 }
 
 .import-form-end {

@@ -248,7 +248,7 @@ function One(props: {
 
 /** What it says is for screen readers too, so it is one sentence. */
 function sentence(notes: readonly SeenNote[]): string {
-  if (notes.length === 0) return "No footnote means it";
+  if (notes.length === 0) return "No footnote cites it";
   const confirmed = notes.filter(({ answer }) => answer !== null).length;
   if (confirmed === 0) return footnotes(notes.length);
   if (confirmed === notes.length)

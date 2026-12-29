@@ -110,6 +110,17 @@ test("a contributor sees the look, and no way to change it", async () => {
   expect(checks.getByText(/The person who runs the book can change it/)).toBeTruthy();
 });
 
+test("the way to the Word file that comes in is there for whoever may bring it in", async () => {
+  serve({});
+  await open();
+  const name = { name: "Bring in a Word file" };
+  expect(screen.getByRole("link", name).getAttribute("href")).toBe("/import");
+  cleanup();
+  serve({ who: contributor });
+  await open();
+  expect(screen.queryByRole("link", name)).toBeNull();
+});
+
 test("a contributor has no page for changing it", async () => {
   serve({ who: contributor });
   await open("/export/layout", "There is no page here");

@@ -416,7 +416,7 @@ test("two that are the same become one, with the footnotes of both", async () =>
   row(/^Barns/).getByText("The same as “Weirs”");
   row(/^Weirs/).getByText(/^3 footnotes/);
   fireEvent.click(row(/^Barns/).getByRole("button", { name: /^Take back/ }));
-  row(/^Weirs/).getByText("No footnote means it");
+  row(/^Weirs/).getByText("No footnote cites it");
 });
 
 test("a source that is left out lets go of the footnotes that were confirmed for it", async () => {

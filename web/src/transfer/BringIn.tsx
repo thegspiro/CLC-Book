@@ -41,85 +41,67 @@ export function openIn(book: Book): string[] {
   ];
 }
 
-export function BringIn(props: { book: Book; onBringIn: () => Promise<void> }) {
-  const { book, onBringIn } = props;
-  const [asks, setAsks] = useState(false);
-  const { busy, error, run, clear } = useAction();
+/** Asks before the book is brought in, and says what is still open. */
+export function BringIn(props: {
+  book: Book;
+  onBringIn: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const { book, onBringIn, onClose } = props;
+  const { busy, error, run } = useAction();
   const open = openIn(book);
   const isTooLong = book.found.doubts.some(({ kind }) => kind === "long_note");
+  const close = () => {
+    if (!busy) onClose();
+  };
   return (
-    <>
-      <Button
-        kind="main"
-        busy={busy}
-        onClick={() => {
-          clear();
-          setAsks(true);
-        }}
-      >
-        Bring it in
-      </Button>
-      {asks && (
-        <Dialog
-          title="Bring it in?"
-          onClose={() => {
-            if (!busy) setAsks(false);
+    <Dialog title="Bring it in?" onClose={close}>
+      <p>
+        {`${piecesIn(book.found)} go to the end of your outline. You can take them out again.`.replace(
+          /^./,
+          (first) => first.toUpperCase(),
+        )}
+      </p>
+      {open.length === 0 ? (
+        <p>You have looked at everything.</p>
+      ) : (
+        <>
+          <p>None of this has to be done first:</p>
+          <ul className="import-open">
+            {open.map((words) => (
+              <li key={words}>{words}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {isTooLong && (
+        <p className="import-attention">
+          A footnote is too long for the book. See Also found, or this will not work.
+        </p>
+      )}
+      {error !== null && (
+        <Notice tone="error">
+          <p>
+            {error === "offline" || error === "unavailable"
+              ? "The server did not answer. Press Bring it in again. If the book is in already, it is not put in twice."
+              : importMessage(error)}
+          </p>
+        </Notice>
+      )}
+      <div className="actions">
+        <Button onClick={close}>Not yet</Button>
+        <Button
+          kind="main"
+          data-focus=""
+          busy={busy}
+          onClick={() => {
+            void run(onBringIn);
           }}
         >
-          <p>
-            {`${piecesIn(book.found)} go to the end of your outline. You can take them out again.`.replace(
-              /^./,
-              (first) => first.toUpperCase(),
-            )}
-          </p>
-          {open.length === 0 ? (
-            <p>You have looked at everything.</p>
-          ) : (
-            <>
-              <p>None of this has to be done first:</p>
-              <ul className="import-open">
-                {open.map((words) => (
-                  <li key={words}>{words}</li>
-                ))}
-              </ul>
-            </>
-          )}
-          {isTooLong && (
-            <p className="import-attention">
-              A footnote is too long for the book. See Also found, or this will not work.
-            </p>
-          )}
-          {error !== null && (
-            <Notice tone="error">
-              <p>
-                {error === "offline" || error === "unavailable"
-                  ? "The server did not answer. Press Bring it in again. If the book is in already, it is not put in twice."
-                  : importMessage(error)}
-              </p>
-            </Notice>
-          )}
-          <div className="actions">
-            <Button
-              onClick={() => {
-                if (!busy) setAsks(false);
-              }}
-            >
-              Not yet
-            </Button>
-            <Button
-              kind="main"
-              data-focus=""
-              busy={busy}
-              onClick={() => {
-                void run(onBringIn);
-              }}
-            >
-              Bring it in
-            </Button>
-          </div>
-        </Dialog>
-      )}
-    </>
+          Bring it in
+        </Button>
+      </div>
+    </Dialog>
   );
 }
 
