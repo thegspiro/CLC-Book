@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { messageFor } from "../messages";
 import { codeOf, useSession } from "../session";
@@ -48,6 +48,11 @@ export function usePages(looks: readonly string[], size: string, visit: number) 
   const [answered, setAnswered] = useState<{ of: string; pages: ReadonlySet<string> }>({
     ...{ of, pages: new Set() },
   });
+  // As it is when the answer comes: it may be one of an earlier visit, with that visit's `of`.
+  const latest = useRef(of);
+  useLayoutEffect(() => {
+    latest.current = of;
+  });
   const done = answered.of === of ? answered.pages : new Set<string>();
   // First of all the first pages, as these are what is compared.
   const order = [1, 2].flatMap((n) => looks.map((look) => `${look} ${n}`));
@@ -58,9 +63,8 @@ export function usePages(looks: readonly string[], size: string, visit: number) 
     mayAsk: (look: string, n: number) => done.has(`${look} ${n}`) || next === `${look} ${n}`,
     /** `at` is the visit for which it was asked for. */
     answer: (look: string, n: number, at: number) => {
+      if (`${size} ${at}` !== latest.current) return;
       setAnswered((before) => {
-        const about = `${size} ${at}`;
-        if (about !== of) return before;
         const pages = before.of === of ? before.pages : [];
         return { of, pages: new Set([...pages, `${look} ${n}`]) };
       });
@@ -96,7 +100,8 @@ function LookPage({ look, pages, n }: { look: string; pages: Pages; n: 1 | 2 }) 
   }
   const tries = useRef(0);
   const stop = useRef<AbortController>(undefined);
-  useEffect(() => {
+  // Before anything else can happen: an answer for the visit before must not fail this one.
+  useLayoutEffect(() => {
     tries.current = 0;
     return () => {
       stop.current?.abort();

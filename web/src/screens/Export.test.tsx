@@ -649,6 +649,39 @@ test("while the server is busy a page is asked for again by itself, a few times"
   expect(server.count(route)).toBe(5);
 });
 
+test("a late answer from an earlier visit does not hold up the pages of this one", async () => {
+  const server = serve({});
+  await open("/export/layout", "The look of your book");
+  const firsts = ["Plain and open", "Old style", "Clean and modern"].map(
+    (name) => `first page in ${name}`,
+  );
+  for (const which of firsts) fireEvent.load(await page(which));
+  const route = "GET /exports/pages/open/6x9/2";
+  let answer: (value: object) => void = () => undefined;
+  server.routes[route] = () => new Promise<object>((resolve) => (answer = resolve));
+  const second = await page("second page in Plain and open");
+  const before = second.getAttribute("src");
+  fireEvent.error(second);
+  await waitFor(() => {
+    expect(server.count(route)).toBe(1);
+  });
+  see(false);
+  see(true);
+  const [one = "", two = "", three = ""] = firsts;
+  fireEvent.load(await page(one));
+  await act(async () => {
+    answer({ error: "typesetting_failed", status: 500 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  fireEvent.load(await page(two));
+  fireEvent.load(await page(three));
+  const again = await page("second page in Plain and open");
+  expect(again.getAttribute("src")).not.toBe(before);
+  fireEvent.load(again);
+  fireEvent.load(await page("second page in Old style"));
+  expect(await page("second page in Clean and modern")).toBeTruthy();
+});
+
 /** The form, with a save whose answer waits. */
 async function saving() {
   let answer: (value: object) => void = () => undefined;
