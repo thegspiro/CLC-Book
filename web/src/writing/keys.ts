@@ -11,6 +11,7 @@ import {
   toggleList,
   toggleQuote,
 } from "./commands";
+import { deleteNote } from "./notes/commands";
 
 /**
  * Words turn into nothing else while they are typed: "1. " stays "1. ", and quotes stay straight.
@@ -23,6 +24,8 @@ export const Keys = Extension.create({
     const { editor } = this;
     const run = (command: typeof backspace) => () =>
       command(editor.state, editor.view.dispatch, editor.view);
+    /** What the key does beside what is no letter. */
+    const beside = (by: 1 | -1) => () => run(pastStop(by))() || run(deleteNote(by))();
     return {
       "Mod-b": () => editor.commands.toggleMark("bold"),
       "Mod-i": () => editor.commands.toggleMark("italic"),
@@ -36,19 +39,19 @@ export const Keys = Extension.create({
       Enter: () => enter(editor),
       Tab: run(indent(1)),
       "Shift-Tab": run(indent(-1)),
-      Backspace: () => run(pastStop(-1))() || run(backspace)(),
-      "Shift-Backspace": () => run(pastStop(-1))() || run(backspace)(),
-      Delete: () => run(pastStop(1))() || run(forwardDelete)(),
+      Backspace: () => beside(-1)() || run(backspace)(),
+      "Shift-Backspace": () => beside(-1)() || run(backspace)(),
+      Delete: () => beside(1)() || run(forwardDelete)(),
       // The same for a whole word or line. With something selected Shift-Delete cuts it.
       ...Object.fromEntries(
         ["Mod", "Alt", "Mod-Shift", "Alt-Shift", "Mod-Alt"].flatMap((held) => [
-          [`${held}-Backspace`, run(pastStop(-1))],
-          [`${held}-Delete`, run(pastStop(1))],
+          [`${held}-Backspace`, beside(-1)],
+          [`${held}-Delete`, beside(1)],
         ]),
       ),
       "Shift-Delete": run(pastStop(1)),
       // A Mac has letters for them too.
-      ...(isApple && { "Ctrl-h": run(pastStop(-1)), "Ctrl-d": run(pastStop(1)) }),
+      ...(isApple && { "Ctrl-h": beside(-1), "Ctrl-d": beside(1) }),
     };
   },
 });

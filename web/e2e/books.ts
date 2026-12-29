@@ -1,4 +1,13 @@
-import { block, everyKind, heading, line, words } from "../src/writing/sampleText";
+import {
+  block,
+  cited,
+  everyKind,
+  footnote,
+  heading,
+  line,
+  needed,
+  words,
+} from "../src/writing/sampleText";
 import { sql } from "./run";
 
 /** Made-up books, straight into the tables, since writing one by hand takes too long. */
@@ -170,7 +179,7 @@ export const markedBook: Piece[] = smallBook.map((piece) => {
 });
 
 /** 20,000 words in one chapter, with a section every thousand. */
-export const longChapter: Piece[] = [
+const longText = (notes: (section: number, at: number) => object[]): Piece[] => [
   {
     ...{ id: 1, kind: "chapter", title: "All of it", status: "drafting" },
     text: block(
@@ -178,13 +187,22 @@ export const longChapter: Piece[] = [
       ...Array.from({ length: 20 }, (_, section) => [
         heading(1, `Part ${section + 1}`, `part${section}`),
         ...Array.from({ length: 12 }, (_, at) =>
-          line(words(`Line ${at}. ${"They carried the chairs in and out again. ".repeat(10)}`)),
+          line(
+            words(`Line ${at}. ${"They carried the chairs in and out again. ".repeat(10)}`),
+            ...notes(section, at),
+          ),
         ),
       ]).flat(),
     ),
     words: 20_000,
   },
 ];
+export const longChapter = longText(() => []);
+/** The same with 60 footnotes, and 20 places that need one. */
+export const notedChapter = longText((section, at) => [
+  ...(at % 4 === 0 ? [footnote(`note${section}x${at}`, cited(1 + at, `${section + 1}`))] : []),
+  ...(at === 5 ? [needed(`need${section}`, "Ask who counted them")] : []),
+]);
 
 /** 25 chapters with four sections each. */
 export const longBook: Piece[] = Array.from({ length: 25 }, (_, chapter) => ({

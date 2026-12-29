@@ -12,6 +12,8 @@ import { Keys } from "./keys";
 import { isKind, privateKinds, type PrivateKind } from "./kinds";
 import { markIcon, MarkLook } from "./markLook";
 import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, NOTED, noteOf } from "./notes";
+import { Notes } from "./notes/commands";
+import { Footnote, SourceNeeded } from "./notes/nodes";
 import { Repair } from "./repair";
 import { statuses } from "./words";
 
@@ -224,7 +226,7 @@ const Stop = Node.create({
 const nodesAndMarks: Extensions = [
   ...[Doc, Text, Paragraph, Heading, Blockquote],
   ...[list("bulletList", "ul"), list("orderedList", "ol"), ListItem],
-  ...[SceneBreak, HardBreak, Stop],
+  ...[SceneBreak, HardBreak, Stop, Footnote, SourceNeeded],
   ...[style("bold", "strong"), style("italic", "em")],
   ...privateKinds.map(privateMark),
 ];
@@ -234,6 +236,7 @@ export const schema = getSchema(nodesAndMarks);
 export const extensions: Extensions = [
   ...nodesAndMarks,
   Keys,
+  Notes,
   Repair,
   MarkLook,
   Cursor,

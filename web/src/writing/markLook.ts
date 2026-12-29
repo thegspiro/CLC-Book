@@ -13,6 +13,7 @@ import { isApple } from "../keyNames";
 import { kinds, privateKinds, type PrivateKind } from "./kinds";
 import { isWhole, kindOf, markedLines, sectionMarks, type MarkedLine } from "./marking";
 import { NOTED } from "./notes";
+import { withNewIds } from "./notes/clipboard";
 import { placeAt } from "./reading";
 import { allTaken, cuts, cutWith, noteTaken, setPasted, take } from "./taken";
 
@@ -181,7 +182,8 @@ export function rewritten(slice: Slice, change: Change): Slice {
           .filter((mark) => kindOf(mark) === null || !gone(mark.attrs.id as string))
           .map((mark) => (kindOf(mark) === null ? mark : mark.type.create(noted(mark.attrs)))),
       );
-      if (isStop) own = own.type.create(noted(own.attrs), null, own.marks);
+      if (isStop || node.type.name === "sourceNeeded")
+        own = own.type.create(noted(own.attrs), null, own.marks);
       if (node.type.name === "heading") {
         const marks = sectionMarks(node)
           .filter(({ id }) => !gone(id))
@@ -210,11 +212,12 @@ function notesIn(content: Fragment): Map<string, string> {
   return notes;
 }
 
-/** Those of its sections too. */
+/** Those of its sections, and of the sources that are needed, too. */
 function allNotesIn(content: Fragment): Map<string, string> {
   const notes = notesIn(content);
   content.descendants((node) => {
-    if (node.type.name === "heading") notes.set(node.attrs.id as string, node.attrs.note as string);
+    if (node.type.name === "heading" || node.type.name === "sourceNeeded")
+      notes.set(node.attrs.id as string, node.attrs.note as string);
   });
   return notes;
 }
@@ -356,7 +359,7 @@ function moving() {
     transformCopied: (slice: Slice) => {
       const was = how;
       how = "copy";
-      const own = was === "copy" ? rewritten(slice, { gone: everything }) : slice;
+      const own = was === "copy" ? withNewIds(rewritten(slice, { gone: everything })) : slice;
       return withoutNotes(own, was === "cut");
     },
     transformPasted: (slice: Slice, view: EditorView) => {

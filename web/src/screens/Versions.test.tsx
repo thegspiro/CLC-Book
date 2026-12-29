@@ -4,10 +4,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import "../screens/Versions"; // or they would be loaded while the clock of the tests stands still
 import "../screens/Write";
+import { cafe, rivers } from "../sources/sample";
 import { fakeServer, kept, me, setWidth } from "../testing";
 import { restores } from "../writing/restores";
 import { sample } from "../writing/sample";
-import { block, heading, line, words } from "../writing/sampleText";
+import { block, cited, footnote, heading, line, words } from "../writing/sampleText";
 import type { PieceText, Version, VersionText } from "../writing/types";
 import { unsaved } from "../writing/unsaved";
 
@@ -72,6 +73,7 @@ function open(path = "/write/11/versions", more: object = {}, who: object = me) 
   const server = fakeServer({
     "GET /me": who,
     "GET /outline": sample(),
+    "GET /sources": { edition: "18", sources: [] },
     "GET /pieces/11": hall,
     "GET /pieces/11/versions": all,
     ...texts,
@@ -124,6 +126,23 @@ test("lists the versions by day, with who, how many words, and why each was kept
   expect(button("2 more between 2 PM and 3 PM").getAttribute("aria-expanded")).toBe("true");
   expect(document.title).toBe("Earlier versions, CLC Book");
   expect(link(/^Back to 1\. A rented hall/).getAttribute("href")).toBe("/write/11");
+});
+
+test("a footnote that was changed is told with what it cites, and its number is in the text", async () => {
+  const text = (source_id: number) =>
+    block("doc", line(words("They met."), footnote("a", cited(source_id, "12"))));
+  open("/write/11/versions?version=5&with=now", {
+    "GET /pieces/11": { ...hall, text: text(rivers.id) },
+    "GET /versions/5": { ...all[4], piece_id: 11, title: "A rented hall", text: text(cafe.id) },
+    "GET /sources": { edition: "18", sources: [rivers, cafe] },
+  });
+  const said = await screen.findByText(/^Footnote 1 was/);
+  await waitFor(() => {
+    expect(said.textContent).toBe(
+      "Footnote 1 was “Šimek, Zoë, The café that was a chapel, p. 12”, and is “Doe, Ann, and Bo Roe, A History of Rivers, p. 12” now.",
+    );
+  });
+  expect(document.querySelector(".compared sup")?.textContent).toBe(" Footnote 1");
 });
 
 test("a text with no versions yet says when there will be some", async () => {

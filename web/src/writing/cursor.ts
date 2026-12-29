@@ -36,7 +36,7 @@ export function showCursor(view: EditorView): void {
 /** A scene break at the start is selected, and a letter would take its place. */
 function toLine(view: EditorView): void {
   const { selection, tr } = view.state;
-  if (!(selection instanceof NodeSelection)) return;
+  if (!(selection instanceof NodeSelection) || selection.node.isInline) return;
   const { $from } = selection;
   const line = Selection.findFrom($from, 1, true) ?? Selection.findFrom($from, -1, true);
   if (line !== null) view.dispatch(tr.setSelection(line));

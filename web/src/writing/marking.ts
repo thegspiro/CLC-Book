@@ -10,6 +10,7 @@ import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/st
 import { newId } from "./ids";
 import { isKind, type PrivateKind } from "./kinds";
 import { MARK_NOTE_LENGTH, noteOf } from "./notes";
+import { isNote } from "./notes/numbers";
 import { positionOf } from "./reading";
 import { inVisit } from "./visits";
 
@@ -43,9 +44,9 @@ export const kindOf = (mark: Mark): PrivateKind | null =>
 const of = (node: Node | null | undefined, kind: PrivateKind) =>
   node?.marks.find((mark) => mark.type.name === kind);
 
-/** Whether there is anything but stops in it, and all of that has this mark. */
+/** Whether there is anything but stops and footnotes in it, and all of that has this mark. */
 export function isWhole(line: Node, kind: PrivateKind): boolean {
-  const words = line.children.filter((node) => !isStop(node));
+  const words = line.children.filter((node) => !isStop(node) && !isNote(node));
   return words.length > 0 && words.every((node) => of(node, kind) !== undefined);
 }
 

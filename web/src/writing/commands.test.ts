@@ -5,9 +5,15 @@ import { toClipboard } from "../testing";
 import * as all from "./commands";
 import { makeEditor } from "./makeEditor";
 import * as marking from "./marking";
+import * as notes from "./notes/commands";
+import { allNotes } from "./notes/numbers";
+import { checkNotes } from "./notes/shape";
 import { headingsOf } from "./reading";
 import { everyKind } from "./sampleText";
 
+const parts = (text: string) => [
+  { type: "words" as const, content: [{ type: "text" as const, text }] },
+];
 const by = (command: Command) => (editor: Editor) =>
   command(editor.state, editor.view.dispatch, editor.view);
 let clipboard = "";
@@ -51,7 +57,22 @@ const things: Record<string, (editor: Editor) => boolean> = {
     marking.markSection(editor, headingsOf(editor.state.doc).at(-1)?.id ?? "", "like"),
   markNote: (editor) =>
     marking.setNote(editor, lastMark(editor), `${editor.state.doc.nodeSize}`, 2),
+  footnote: (editor) =>
+    notes.insertFootnote(editor, [
+      { type: "source", source_id: 2, locator: null, prefix: "", suffix: "" },
+    ]) !== null,
+  needed: (editor) => notes.insertSourceNeeded(editor) !== "",
+  changed: (editor) => notes.changeNote(editor, oneNote(editor), { unsure: true }),
+  found: (editor) => notes.changeNote(editor, oneNote(editor), { parts: parts("Found.") }),
+  noted: (editor) => notes.changeNote(editor, oneNote(editor), { note: "Ask" }, 3),
+  removed: (editor) => notes.removeNote(editor, oneNote(editor)),
+  noteBack: by(notes.deleteNote(-1)),
+  noteOn: by(notes.deleteNote(1)),
   unmark: (editor) => marking.removeMark(editor, lastMark(editor)),
+};
+const oneNote = (editor: Editor) => {
+  const all = allNotes(editor.state.doc);
+  return (all[editor.state.selection.from % (all.length || 1)]?.node.attrs.id ?? "") as string;
 };
 const lastMark = (editor: Editor) => marking.marksOf(editor.state.doc).at(-1)?.id ?? "";
 
@@ -75,6 +96,9 @@ test("nothing that is done, wherever the cursor is, fails or makes what is not a
     expect(() => {
       things[name]?.(editor);
       editor.state.doc.check();
+      checkNotes(editor.getJSON());
+      const ids = allNotes(editor.state.doc).map(({ node }) => node.attrs.id as string);
+      if (new Set(ids).size < ids.length) throw new Error("two notes with one id");
     }, where).not.toThrow();
   }
 }, 30_000);

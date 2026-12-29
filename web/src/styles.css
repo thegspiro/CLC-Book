@@ -4608,3 +4608,98 @@ a.check-place:hover .check-place-name {
     display: none;
   }
 }
+
+/* Footnotes in the text. Their numbers are counted here, and never stored. */
+
+.text {
+  counter-reset: footnote;
+}
+
+/* Text and no box, or a line could be broken between it and the word before. It takes no height. */
+.note-number,
+.source-needed {
+  position: relative;
+  color: var(--pri);
+  font: 650 0.65em/0 var(--sans);
+  vertical-align: 0.6em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.note-number {
+  counter-increment: footnote;
+  padding-inline: 0.15em;
+}
+
+/* The first sign is no space, and keeps it at the word. */
+.note-number::before {
+  content: "\2060" counter(footnote);
+}
+
+.note-unsure::before {
+  content: "\2060" counter(footnote) "?";
+}
+
+.source-needed {
+  margin-inline: 0.2em;
+  padding: 0.05em 0.3em;
+  border: 1.5px solid;
+  border-radius: 0.3em;
+  color: var(--acc);
+}
+
+.source-needed::before {
+  content: "\2060?";
+}
+
+.view-focus .source-needed {
+  color: var(--mut);
+}
+
+.text :is(.note-number, .source-needed).ProseMirror-selectednode {
+  background: var(--sel);
+  outline: 2px solid var(--pri);
+  outline-offset: 1px;
+  border-radius: 0.3em;
+}
+
+/* Large enough for a finger, over the lines around it. */
+@media (pointer: coarse) {
+  .note-number::after,
+  .source-needed::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 2.75rem;
+    height: 2.75rem;
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* In a comparison */
+.note-sign {
+  color: var(--pri);
+  font: 650 0.65em/0 var(--sans);
+  vertical-align: 0.6em;
+}
+
+@media print {
+  .source-needed,
+  .note-sign-needed {
+    display: none !important;
+  }
+
+  .note-number {
+    color: var(--ink);
+  }
+
+  .note-unsure::before {
+    content: "\2060" counter(footnote);
+  }
+
+  .text .note-number.ProseMirror-selectednode {
+    background: none;
+    outline: none;
+  }
+}

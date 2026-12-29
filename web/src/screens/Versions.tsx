@@ -22,6 +22,8 @@ import { displaced, type Displaced } from "../writing/displaced";
 import { same } from "../writing/drafts";
 import { Editor } from "../writing/Editor";
 import { kinds } from "../writing/kinds";
+import { useSources } from "../sources/SourcesProvider";
+import { lineFor } from "../sources/words";
 import { NameDialog } from "../writing/NameDialog";
 import { useOutline } from "../writing/outline";
 import { may } from "../writing/places";
@@ -281,6 +283,17 @@ function PieceVersions({ id }: { id: number }) {
     [chosen, other],
   );
 
+  const { sources } = useSources();
+  /** For what footnotes cite. Before the sources are read, or without a connection, it is null. */
+  const nameOf = useMemo(() => {
+    const all = new Map(sources?.map((one) => [one.id, one]));
+    return (source: number) => {
+      const one = all.get(source);
+      if (one === undefined) return null;
+      const { who, what } = lineFor(one);
+      return [who, what].filter((words) => words !== "").join(", ");
+    };
+  }, [sources]);
   /** With the text now, or with the other version, the earlier one first. */
   const compared = useMemo((): {
     comparison: Comparison;
@@ -292,7 +305,7 @@ function PieceVersions({ id }: { id: number }) {
     if (shown.other.is === "now") {
       const part = version.from_title === null ? null : "old";
       return {
-        comparison: compare(version.text, shown.other.text, part),
+        comparison: compare(version.text, shown.other.text, part, nameOf),
         first: version,
         last: null,
       };
@@ -300,8 +313,8 @@ function PieceVersions({ id }: { id: number }) {
     const [first, last] = inOrder(version, shown.other.version);
     const isPart = (one: Version) => one.from_title !== null;
     const part = isPart(first) === isPart(last) ? null : isPart(first) ? "old" : "now";
-    return { comparison: compare(first.text, last.text, part), first, last };
-  }, [shown]);
+    return { comparison: compare(first.text, last.text, part, nameOf), first, last };
+  }, [shown, nameOf]);
 
   const isTrash = listed?.piece.place === "trash";
   const isPresent =
@@ -447,7 +460,7 @@ function PieceVersions({ id }: { id: number }) {
       });
   };
   const copy = async (one: VersionText) => {
-    const isCopied = await copyWords(one.text);
+    const isCopied = await copyWords(one.text, nameOf);
     setSaid(
       isCopied
         ? { news: "Copied. You can paste them anywhere." }
@@ -836,9 +849,11 @@ const nothing = () => undefined;
 function notesOf(text: Doc) {
   const all: { of: string; note: string }[] = [];
   const known = new Set<string>();
-  for (const { heading, marks, text: words } of linesOf(text)) {
+  for (const { heading, marks, footnotes, text: words } of linesOf(text)) {
     if (heading !== null && heading.note !== "")
       all.push({ of: `${titled(words)}:`, note: heading.note });
+    for (const { number, words } of footnotes)
+      if (number === null && words !== "") all.push({ of: "Source needed:", note: words });
     for (const { id, kind, note } of marks) {
       if (note !== "" && !known.has(id)) all.push({ of: `${kinds[kind].name}:`, note });
       known.add(id);
