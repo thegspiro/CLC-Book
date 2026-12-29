@@ -485,6 +485,15 @@ test("left while it is restored: what came of it is said on the page that is the
   await expect(page.locator(".words-removed", { hasText: "cold" })).toHaveCount(1);
   // It stays there too, and what else stays while the page scrolls is below it.
   await expect(said).toBeVisible();
+  /** How far the notice, the buttons under it, and then the change are from covering each other. */
+  const gaps = () =>
+    page.evaluate(() => {
+      const box = (which: string) => document.querySelector(which)?.getBoundingClientRect();
+      const [notice, steps, change] = [".called-off", ".change-steps", ".change-now"].map(box);
+      if (notice === undefined || steps === undefined || change === undefined) return -1;
+      if (notice.bottom <= 60 || change.top >= window.innerHeight) return -1;
+      return Math.min(steps.top - notice.bottom + 1, change.top - steps.bottom);
+    });
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => {
@@ -492,15 +501,21 @@ test("left while it is restored: what came of it is said on the page that is the
     });
     await page.keyboard.press("Alt+ArrowUp");
     await expect(page.locator(".change-now")).toBeFocused();
-    const [notice = 0, steps = 0, stepsEnd = 0, change = 0] = await page.evaluate(() => {
-      const box = (which: string) => document.querySelector(which)?.getBoundingClientRect();
-      const steps = box(".change-steps");
-      return [box(".called-off")?.bottom, steps?.top, steps?.bottom, box(".change-now")?.top];
-    });
-    expect(notice).toBeGreaterThan(60);
-    expect(steps).toBeGreaterThanOrEqual(notice - 1);
-    expect(change).toBeGreaterThanOrEqual(stepsEnd);
+    await expect.poll(gaps).toBeGreaterThanOrEqual(0);
   }
+  // Nor does the change go under them when a tablet or a phone is turned.
+  for (const [wide, high] of [
+    [1180, 820],
+    [844, 390],
+  ] as const)
+    for (const key of ["Alt+ArrowUp", "Alt+ArrowDown"]) {
+      await page.setViewportSize({ width: high, height: wide });
+      await page.keyboard.press(key);
+      await expect.poll(gaps).toBeGreaterThanOrEqual(0);
+      await page.setViewportSize({ width: wide, height: high });
+      await page.waitForTimeout(300);
+      expect(await gaps(), `${key}, turned to ${wide}`).toBeGreaterThanOrEqual(0);
+    }
 });
 
 for (const [width, height] of [

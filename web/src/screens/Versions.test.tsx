@@ -299,7 +299,13 @@ test("words that cannot be saved now stop a restore, and nothing is changed", as
 });
 
 test("sections that would be in the book twice, or not at all, are named before a restore", async () => {
-  const moved = block("doc", heading(1, "The roof", "theroof"), p("It leaked."), p("Still."));
+  const moved = block(
+    "doc",
+    heading(1, "The roof", "theroof"),
+    p("It leaked."),
+    p("Still."),
+    heading(1, "Breaking ground", "ground"),
+  );
   const server = open("/write/11/versions?version=5", {
     "GET /versions/5": { ...texts["GET /versions/5"], text: moved },
     "GET /pieces/11": { ...hall, text: block("doc", heading(1, "Only here", "onlyhere"), p("x")) },
@@ -311,6 +317,8 @@ test("sections that would be in the book twice, or not at all, are named before 
   const dialog = await press();
   expect(dialog.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
     "“The roof”, now in “3. The new building”",
+    // Known only by its title, which may be a chance.
+    "“Breaking ground”, which may be “2. Breaking ground” now",
     "“Only here”",
   ]);
   expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Leave it as it is" }));

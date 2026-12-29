@@ -42,6 +42,7 @@ saved=    # the copy of the database as it was, once there is one
 touched=  # whether the database has been changed
 copied=0  # how many uploaded files were copied back
 settled=
+unkept=   # the number that could not be kept for the next restore, if so
 locked=
 partial=$BACKUPS/partial/before-restore.partial
 to_see_more="What was reported is shown above."
@@ -205,11 +206,16 @@ nobody_else || give_up "$why"
 
 # The number from the earlier restores. It goes into SQL, so it has to be one.
 used=0
-if [ -e "$BACKUPS/$HIGHEST" ]; then
+if [ -d "$BACKUPS/$HIGHEST" ]; then
+    give_up "$BACKUP_PATH/$HIGHEST is a folder, and should be a file that holds one number. Look for its name in docs/restore.md, under \"If something looks different\"."
+elif [ -e "$BACKUPS/$HIGHEST" ]; then
     if ! used=$(cat "$BACKUPS/$HIGHEST" 2>"$work/highest.err"); then
         explain "$work/highest.err"
         give_up "$why"
     fi
+    # Without what an editor may leave around it, such as a Windows line end.
+    used=${used#"${used%%[![:space:]]*}"}
+    used=${used%"${used##*[![:space:]]}"}
     case $used in
     '' | *[!0-9]* | ???????????*)
         give_up "The file $BACKUP_PATH/$HIGHEST is damaged: it should hold one number and nothing else. Look for its name in docs/restore.md, under \"If something looks different\"."
@@ -218,8 +224,9 @@ if [ -e "$BACKUPS/$HIGHEST" ]; then
 fi
 
 # new_number SQL: puts in $fresh a number that is at least this, and a leap above every id and
-# every text's number in the database, and keeps it for the next restore before it is used. The
-# tables may be of any version, half there, or gone.
+# every text's number in the database, and keeps it for the next restore before it is used. If it
+# cannot be kept, that is said, and the book comes back all the same. The tables may be of any
+# version, half there, or gone.
 new_number() {
     ask "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()
         AND table_name = 'pieces' AND column_name = 'revision'" || return 1
@@ -234,12 +241,22 @@ new_number() {
         why="The next number for the texts would be $fresh, which is too high. Check the date and time of the server, and the number in the file $BACKUP_PATH/$HIGHEST."
         return 1
     fi
+    was_unkept=$unkept
+    unkept=
     if ! { mkdir -p "$BACKUPS/partial" && printf '%s\n' "$fresh" >"$partial"; } \
         2>"$work/highest.err"; then
         explain "$work/highest.err"
-        return 1
+        unkept=$fresh
+    elif ! publish "$partial" "$BACKUPS/$HIGHEST"; then
+        unkept=$fresh
     fi
-    publish "$partial" "$BACKUPS/$HIGHEST"
+    # Said at once, in case this restore is cut off, and again at its end.
+    [ -z "$unkept" ] || [ -n "$was_unkept" ] || say_unkept
+}
+say_unkept() {
+    complain "The number $unkept could not be kept in $BACKUP_PATH/$HIGHEST. $why"
+    complain "The restore goes on. But this number keeps pages from before it from writing over newer words."
+    complain "Reload every page of the book that is still open, on every device, before you write anything new."
 }
 
 # --- A copy of how it is now ---
@@ -420,6 +437,11 @@ else
     [ "$unsolved" -le 20 ] || echo "  - and $((unsolved - 20)) more, all named further up"
     echo "Nothing is lost: their copies are still in $BACKUP_PATH/files. Once this is put right,"
     echo "restore the same backup again before you write anything new, or copy them by hand."
+fi
+if [ -n "$unkept" ]; then
+    echo
+    complain "The number $unkept could not be kept in $BACKUP_PATH/$HIGHEST."
+    complain "Reload every page of the book that is still open, on every device, before you write anything new."
 fi
 echo
 echo "ONE STEP IS LEFT. The book stays closed until you run:"

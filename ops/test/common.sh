@@ -48,7 +48,7 @@ cleanup() {
     fi
     docker image rm "$project-server" "$project-web" "$project-backup" "$project-server-next" \
         "$project-backup-next" >/dev/null 2>&1 || true
-    docker volume rm "${project}_small" "${project}_tiny" >/dev/null 2>&1 || true
+    docker volume rm "${project}_small" "${project}_tiny" "${project}_full" >/dev/null 2>&1 || true
     as_root 'find /t -mindepth 1 -delete' >/dev/null 2>&1 || true
     rm -rf "$tmp"
     exit "$status"

@@ -141,7 +141,11 @@ While the repository is public, GitHub asks nothing. If it asks for a `Username`
 
 **`The file ... highest-number is damaged`.** That file in the backup folder holds one number, which keeps pages from before a restore from writing over newer words. Nothing was changed. Delete the file, and do the restore again. This one time, reload every page of the book that is still open, on every device, before you write anything new.
 
-**`The next number for the texts would be ..., which is too high`.** Most likely the server's clock is wrong. Type `date` to see what it says, set it right, and do the restore again.
+**`... highest-number is a folder`.** The same file, but something made a folder in its place. Nothing was changed. Move that folder out of the backup folder, and go on as for a damaged file, above.
+
+**`The number ... could not be kept`.** The restore goes on, and your book comes back. But the platform could not write that same file, because the backup folder is full or closed to it. The line says which. Before you write anything new, reload every page of the book that is still open, on every device. If a page holds words that are not in the backup, copy them out of it first. Then make room, or do what the line says, so that the next nightly backup can be saved.
+
+**`The next number for the texts would be ..., which is too high`.** Most likely the server's clock is wrong. Type `date` to see what it says, set it right, and do the restore again. If the clock is right, the number in the file `highest-number` in the backup folder is too high, for example because somebody changed it. Delete that file, do the restore again, and reload every page of the book that is still open, on every device, before you write anything new.
 
 **`There are no backups in ...`** The backup folder is empty, or its drive is not connected. Check `BACKUP_PATH` in `.env`, and look into that folder: it should hold a folder named `daily`.
 

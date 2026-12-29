@@ -17,18 +17,20 @@ const one = block("doc", heading(1, "The first gathering", "thefirstgath"), p("O
 
 test("a section that is in another chapter by now would be in the book twice", () => {
   expect(displaced(11, both, one, sample())).toEqual({
-    twice: [{ title: "The roof", where: "3. The new building" }],
+    twice: [{ title: "The roof", where: "3. The new building", sure: true }],
     gone: [],
   });
   // It is here too already, so a restore changes nothing about that.
   expect(displaced(11, both, both, sample())).toEqual({ twice: [], gone: [] });
 });
 
-test("one that became a chapter of its own is known by its title", () => {
+test("one that became a chapter of its own is known only by its title, which is not sure", () => {
   const book = sample();
   book.loose.push(piece(31, "Cut", []));
   const cut = block("doc", heading(1, "Cut", "cut000000000"), p("x"));
-  expect(displaced(11, cut, one, book).twice).toEqual([{ title: "Cut", where: "Cut" }]);
+  expect(displaced(11, cut, one, book).twice).toEqual([
+    { title: "Cut", where: "Cut", sure: false },
+  ]);
 });
 
 test("a section that is only in the text now would leave the book, and is named without its topics", () => {
