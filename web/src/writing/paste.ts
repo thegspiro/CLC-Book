@@ -46,17 +46,29 @@ const lineOf = (parts: Part[]) =>
  */
 const STYLE = "data-pasted-style";
 
-/** A tag, also with a > in one of its values. One that this misses is read as it is. */
-const TAG = /<[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
-const VALUE_OR_STYLE = /("[^"]*"|'[^']*')|([\s/])style(?=\s*=)/gi;
+const TAG = /<[a-z][^\s/>]*/gi;
+/** What is before the name of an attribute, the name, and its value, as a browser reads them. */
+const ATTRIBUTE = /([\s/]*)([^\s/>][^\s/>=]*)(\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/y;
 
-const withoutStyles = (html: string) =>
-  html.replace(TAG, (tag) =>
-    tag.replace(
-      VALUE_OR_STYLE,
-      (_, value?: string, before?: string) => value ?? `${before ?? ""}${STYLE}`,
-    ),
-  );
+/** One that this misses, such as after a quote in a comment, is read all the same. */
+function withoutStyles(html: string): string {
+  let result = "";
+  let done = 0;
+  TAG.lastIndex = 0;
+  while (TAG.test(html)) {
+    ATTRIBUTE.lastIndex = TAG.lastIndex;
+    for (let found = ATTRIBUTE.exec(html); found !== null; found = ATTRIBUTE.exec(html)) {
+      TAG.lastIndex = ATTRIBUTE.lastIndex;
+      const [, before = "", name = "", value] = found;
+      // Without a value it may be the end of a page's styles, after a quote that is open there.
+      if (name.toLowerCase() !== "style" || value === undefined) continue;
+      const at = found.index + before.length;
+      result += html.slice(done, at) + STYLE;
+      done = at + name.length;
+    }
+  }
+  return result + html.slice(done);
+}
 
 const styleOf = (element: Element) =>
   element.getAttribute(STYLE) ?? element.getAttribute("style") ?? "";
@@ -310,7 +322,10 @@ function written(blocks: Block[], highest: number): string {
 }
 
 export function cleanHtml(html: string): string {
-  const page = new DOMParser().parseFromString(withoutStyles(html), "text/html");
+  const parse = (html: string) => new DOMParser().parseFromString(html, "text/html");
+  let page = parse(withoutStyles(html));
+  // Then what looked like a tag was words.
+  if (page.body.textContent.includes(STYLE)) page = parse(html);
   const reader = new Reader();
   const plain: Look = { bold: false, italic: false };
   reader.read(page.body, plain);

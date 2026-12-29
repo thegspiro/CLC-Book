@@ -54,7 +54,13 @@ async function stop(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const ended = new Promise((resolve) => child.once("exit", resolve));
   child.kill();
+  // As Docker does. A server ends only once every connection to it has.
+  const late = setTimeout(() => {
+    process.stdout.write(`${child.spawnargs.join(" ")} did not end in 10 s\n`);
+    child.kill("SIGKILL");
+  }, 10_000);
   await ended;
+  clearTimeout(late);
 }
 
 /** A fingerprint reader that always says yes. Returns its id. */

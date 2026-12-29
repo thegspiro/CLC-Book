@@ -35,6 +35,11 @@ fieldset {
   padding: 0;
 }
 
+/* Safari leaves it as wide as it was when the window gets narrower, unless the limit changes. */
+legend {
+  max-width: calc(100vw - 2.5rem);
+}
+
 p {
   text-wrap: pretty;
 }

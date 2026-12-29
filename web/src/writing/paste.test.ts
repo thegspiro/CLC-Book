@@ -126,13 +126,28 @@ style='font-style:italic'>two</p><p/style=font-weight:700>and style="x" &lt;p st
     expect(cleanHtml(odd)).toBe(
       '<p><strong>One</strong></p><p><em>two</em></p><p><strong>and style="x" &lt;p style=y&gt;</strong></p>',
     );
+    // Quotes with no other half, as a browser reads them.
+    const broken = `<p title="a"b" style="font-weight:bold">One</p><p title=it's style="font-weight:bold">
+two "</p><p " = style='font-weight:bold'>three</p><br/><p title= style="x" style="font-weight:bold">four</p>`;
+    expect(cleanHtml(broken)).toBe(
+      '<p><strong>One</strong></p><p><strong>two "</strong></p><p>three</p><p><strong>four</strong></p>',
+    );
     const styled = parse.mock.results.map(({ value }) =>
       (value as Document).querySelectorAll("[style]"),
     );
-    expect(styled.map(({ length }) => length)).toEqual([0, 0]);
+    expect(styled.map(({ length }) => length)).toEqual([0, 0, 0]);
   } finally {
     parse.mockRestore();
   }
+});
+
+test("a quote that is open in the styles of a page takes no words", () => {
+  const page = `<style><b a="</style><p style="font-weight:bold">One</p><p>two</p>`;
+  expect(cleanHtml(page)).toBe("<p><strong>One</strong></p><p>two</p>");
+  const other = `<style><b a=""</style><p style="font-weight:bold">One</p><p>two</p>`;
+  expect(cleanHtml(other)).toBe("<p><strong>One</strong></p><p>two</p>");
+  // Nor does it change any.
+  expect(cleanHtml(`<title><b a="</title><p>One" style="two"</p>`)).toBe('<p>One" style="two"</p>');
 });
 
 test("a quote that never ends takes no long time", () => {
@@ -140,5 +155,7 @@ test("a quote that never ends takes no long time", () => {
   cleanHtml(`<p title='it>word</p>`.repeat(20_001));
   cleanHtml('<p a="'.repeat(20_001));
   cleanHtml("<p ".repeat(50_000));
+  cleanHtml("<p a = ".repeat(50_000));
+  cleanHtml(`<p ${"/ ".repeat(50_000)}`);
   expect(performance.now() - start).toBeLessThan(5_000);
 });
