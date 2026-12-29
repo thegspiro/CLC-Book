@@ -12,7 +12,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc",
-    "test": "node --test \"src/**/*.test.ts\""
+    "test": "node --test --test-reporter=spec \"src/**/*.test.ts\""
   },
   "dependencies": {
     "citeproc": "2.5.0"

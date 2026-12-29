@@ -3,33 +3,33 @@ import type { Run } from "./types.ts";
 
 type Look = Omit<Run, "text">;
 
-// citeproc reads some characters in a source as markup: "<i>" in a title, "|" in a page. Each is
-// given to it as a character that Unicode keeps out of texts, and put back afterwards.
-const MARKUP = "<>|\\";
-// In an address citeproc would also make curly quotation marks of straight ones.
-const EXACT = `${MARKUP}'"`;
-const FIRST_STAND_IN = 0xfdd0;
+// citeproc reads some characters in a source as its own: "<i>" in a title, "|" in a page, "$&" and
+// "%%" anywhere. Each is given to it as a character for private use, and put back afterwards.
+const SPECIAL = /[<>|\\$%]/g;
+// It also gives words capital letters, and so would change "</i>" into "</I>".
+const TAG = /<[^<>]*>/g;
+// In an address it would make curly quotation marks of straight ones.
+const SPECIAL_IN_ADDRESS = /[<>|\\$%'"]/g;
+const PRIVATE = 0xe700;
+const ASCII = /[\x20-\x7e]/g;
 
-function standIns(text: string, characters: string): string {
-  return Array.from(text, (character) => {
-    const at = characters.indexOf(character);
-    return at < 0 ? character : String.fromCharCode(FIRST_STAND_IN + at);
-  }).join("");
+function hidden(character: string): string {
+  return String.fromCharCode(PRIVATE + character.charCodeAt(0));
 }
 
 /** Text for citeproc that prints as typed, with the quotation marks of good printing. */
 export function guarded(text: string): string {
-  return standIns(text, MARKUP);
+  return text.replace(TAG, (tag) => tag.replace(ASCII, hidden)).replace(SPECIAL, hidden);
 }
 
 /** Text for citeproc that prints exactly as typed, for addresses. */
 export function guardedExactly(text: string): string {
-  return standIns(text, EXACT);
+  return text.replace(SPECIAL_IN_ADDRESS, hidden);
 }
 
 function unguarded(text: string): string {
-  return text.replace(/[\uFDD0-\uFDD5]/g, (stand) =>
-    EXACT.charAt(stand.charCodeAt(0) - FIRST_STAND_IN),
+  return text.replace(/[\ue720-\ue77e]/g, (character) =>
+    String.fromCharCode(character.charCodeAt(0) - PRIVATE),
   );
 }
 

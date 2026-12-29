@@ -48,7 +48,8 @@ function exists(year: number, month = 1, day = 1): boolean {
 
 function readSide(words: string): Side | null {
   const iso = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(words);
-  if (iso) {
+  // 1998-99 is a range.
+  if (iso && Number(iso[2]) <= 12) {
     const side = { year: Number(iso[1]), month: Number(iso[2]) };
     return iso[3] === undefined ? side : { ...side, day: Number(iso[3]) };
   }

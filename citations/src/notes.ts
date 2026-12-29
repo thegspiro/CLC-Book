@@ -1,5 +1,6 @@
 // The parts of a footnote put together as one text. citeproc writes only the citations in it.
 import type { Citation, CitationItem } from "citeproc";
+import type { Item } from "./item.ts";
 import { fromTagged, guarded, joined, plain } from "./runs.ts";
 import type { Footnote, FormattedNote, LocatorType, Run, SourcePart, WordsPart } from "./types.ts";
 
@@ -14,7 +15,7 @@ const LABELS: Record<LocatorType, string> = {
 
 type Piece =
   | { words: Run[] }
-  | { citation: number } // sources that follow each other, by the number of their citation
+  | { citation: number; first: Item } // sources that follow each other, by the number of their citation
   | { missing: number };
 
 export interface PlannedNote {
@@ -45,10 +46,17 @@ function citationItem(part: SourcePart, id: string): CitationItem {
   return item;
 }
 
+/** At the start of a note: "Letter to Ann Doe", which the style writes small in a short form. */
+export function started(runs: Run[], item: Item): Run[] {
+  const [first, ...rest] = runs;
+  if (!first || typeof item.genre !== "string" || !first.text.startsWith(item.genre)) return runs;
+  return [{ ...first, text: first.text.charAt(0).toUpperCase() + first.text.slice(1) }, ...rest];
+}
+
 /** What to ask of citeproc for these notes, and where its answers go. */
 export function planned(
   notes: Footnote[],
-  itemId: (source: number) => string | undefined,
+  itemOf: (source: number) => Item | undefined,
 ): { plans: PlannedNote[]; citations: Citation[] } {
   const citations: Citation[] = [];
   const plans = notes.map((note, at): PlannedNote => {
@@ -64,16 +72,16 @@ export function planned(
         else pieces.push({ words });
         continue;
       }
-      const id = itemId(part.source_id);
-      if (id === undefined) {
+      const item = itemOf(part.source_id);
+      if (item === undefined) {
         pieces.push({ missing: part.source_id });
       } else if (last && "citation" in last) {
-        citations[last.citation]?.citationItems.push(citationItem(part, id));
+        citations[last.citation]?.citationItems.push(citationItem(part, item.id));
       } else {
-        pieces.push({ citation: citations.length });
+        pieces.push({ citation: citations.length, first: item });
         citations.push({
           citationID: `c${citations.length}`,
-          citationItems: [citationItem(part, id)],
+          citationItems: [citationItem(part, item.id)],
           properties: { noteIndex: at + 1 },
         });
       }
@@ -133,6 +141,7 @@ export function finished(plan: PlannedNote, cited: Map<number, string>): Formatt
       next = [{ text: "[source missing]" }];
     } else {
       next = fromTagged(cited.get(piece.citation) ?? "");
+      if (last === undefined) next = started(next, piece.first);
     }
     if (last && !("words" in last) && !("words" in piece)) {
       runs = [...runs, { text: "; " }, ...next];

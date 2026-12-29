@@ -1,10 +1,10 @@
 // Footnotes and the bibliography in the Chicago style. The browser and the server both run this,
 // so that the screen and the printed book say the same.
-import { adapted, entries, FORMAT, makeEngine } from "./engine.ts";
+import { adapted, entries, FORMAT, learn, makeEngine } from "./engine.ts";
 import type { Engine, Style } from "./engine.ts";
 import { cannotBeLookedUp, toItem } from "./item.ts";
 import type { Item } from "./item.ts";
-import { ended, finished, planned } from "./notes.ts";
+import { ended, finished, planned, started } from "./notes.ts";
 import { fromTagged } from "./runs.ts";
 import type {
   Edition,
@@ -40,7 +40,8 @@ class Previews {
     // Another source between the two, as the 17th edition shortens more when there is none.
     const between = `b${this.#count}`;
     this.#items.clear();
-    this.#items.set(id, toItem(source, id));
+    const item = toItem(source, id);
+    this.#items.set(id, item);
     this.#items.set(between, { id: between, type: "book", title: "Between" });
     const notes = this.#engine.rebuildProcessorState(
       [id, between, id].map((cited, at) => ({
@@ -53,8 +54,8 @@ class Previews {
     );
     const entry = entries(this.#engine).find(([of]) => of === id)?.[1] ?? "";
     return {
-      full: ended(fromTagged(notes[0]?.[2] ?? "")),
-      later: ended(fromTagged(notes[2]?.[2] ?? "")),
+      full: ended(started(fromTagged(notes[0]?.[2] ?? ""), item)),
+      later: ended(started(fromTagged(notes[2]?.[2] ?? ""), item)),
       entry: fromTagged(entry),
       left_out: !source.always_listed && cannotBeLookedUp(source, this.#edition),
     };
@@ -89,14 +90,12 @@ class Chapters {
     for (const [id, content] of now) this.#known.set(id, content);
     // All of them from the start. The engine tells apart two people of one name by their given
     // names, and would otherwise do so only from the second call on.
-    this.#engine.updateUncitedItems([...now.keys()]);
+    learn(this.#engine, [...now.keys()]);
   }
 
   format(notes: Footnote[], sources: Source[]): FormattedNote[] {
     this.#learn(sources);
-    const { plans, citations } = planned(notes, (id) =>
-      this.#items.has(String(id)) ? String(id) : undefined,
-    );
+    const { plans, citations } = planned(notes, (id) => this.#items.get(String(id)));
     const written = this.#engine.rebuildProcessorState(citations, FORMAT, [...this.#items.keys()]);
     const cited = new Map(written.map(([, , text], at) => [at, text]));
     return plans.map((plan) => finished(plan, cited));
@@ -118,7 +117,10 @@ function bibliography(
   );
   const engine = makeEngine(style, locale, items);
   // By number, so that two entries that sort alike are in the same order everywhere.
-  engine.updateItems([...items.keys()].sort((a, b) => Number(a) - Number(b)));
+  learn(
+    engine,
+    [...items.keys()].sort((a, b) => Number(a) - Number(b)),
+  );
   return entries(engine).map(([id, text]) => ({ id: Number(id), runs: fromTagged(text) }));
 }
 

@@ -86,7 +86,7 @@ function giveTitle(item: Item, source: Source): void {
 
   const interviewer = source.fields.interviewer?.find((name) => toName(name) !== null);
   if (interviewer) {
-    item.title = exactly(`interview by ${nameWords(interviewer)}`);
+    item.title = exactly(`Interview by ${nameWords(interviewer)}`);
     delete item.interviewer;
     return;
   }
@@ -99,8 +99,7 @@ function giveTitle(item: Item, source: Source): void {
   const host = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(typed(source, "URL"))?.[1];
   const recipient = source.fields.recipient?.find((name) => toName(name) !== null);
   const rest = TEXT_FIELDS.map((field) => typed(source, field)).find((text) => text !== "");
-  const title = host ?? (recipient ? nameWords(recipient) : rest);
-  if (title !== undefined) item.title = exactly(title);
+  item.title = exactly(host ?? (recipient ? nameWords(recipient) : rest) ?? "[untitled]");
 }
 
 function nameWords(name: Name): string {

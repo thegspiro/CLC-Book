@@ -21,9 +21,19 @@ declare module "citeproc" {
     retrieveLocale: (language: string) => XmlNode;
     retrieveItem: (id: string) => object;
   }
+  interface Disambiguation {
+    names: number[];
+    givens: number[][];
+  }
+  type ShortForm = (
+    this: Engine,
+    item: { id: string },
+    disambig?: object | null,
+    ...rest: unknown[]
+  ) => string;
   export interface Engine {
+    registry: { registry: Record<string, { disambig: Disambiguation }> };
     setOutputFormat(name: string): void;
-    updateItems(ids: string[]): void;
     updateUncitedItems(ids: string[]): void;
     rebuildProcessorState(
       citations: Citation[],
@@ -38,6 +48,8 @@ declare module "citeproc" {
   const CSL: {
     Engine: new (system: System, style: XmlNode, language: string, force: boolean) => Engine;
     Output: { Formats: Record<string, OutputFormat> };
+    getAmbiguousCite: ShortForm;
+    cloneAmbigConfig: (config: Disambiguation) => Disambiguation;
     parseXml: (xml: string) => XmlNode;
     debug: (message: string) => void;
   };
