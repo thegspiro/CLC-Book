@@ -266,11 +266,13 @@ function Unsaved(props: { drafts: Draft[]; sources: Source[]; isLost: boolean })
           const source = sources.find((one) => one.id === id);
           const content = contentOf(form, source?.fields);
           const what =
-            source === undefined
+            id === null
               ? "A new source"
-              : source.removed
-                ? "Changes to a source that was removed"
-                : "Changes to a source in the list";
+              : source === undefined
+                ? "Changes to a source that is no longer there"
+                : source.removed
+                  ? "Changes to a source that was removed"
+                  : "Changes to a source in the list";
           return (
             <li key={key}>
               <Link

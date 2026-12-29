@@ -86,8 +86,9 @@ export function sourcesModel(start: Source[] = some) {
     routes[`PUT /sources/${id}`] = (body) => {
       const { revision, ...content } = body as Content & { revision: number };
       const before = find(id);
-      if (before?.removed) return refusal(409, "source_removed");
-      if (before?.revision !== revision) return refusal(409, "source_changed");
+      if (before === undefined) return refusal(404, "not_found");
+      if (before.removed) return refusal(409, "source_removed");
+      if (before.revision !== revision) return refusal(409, "source_changed");
       return save(id, content);
     };
     routes[`GET /sources/${id}/versions`] = () => now.versions.get(id) ?? [];

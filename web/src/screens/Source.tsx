@@ -68,11 +68,19 @@ export function AddSource() {
 /** /sources/:sourceId */
 export function SourcePage() {
   const { sourceId = "" } = useParams();
-  const { role } = useMe();
+  const { user_key, role } = useMe();
   const { sources, error, busy, reload } = useSources();
+  // Which one was found to be gone with unsaved words. Its form then stays, also while the list
+  // is read again, and when the words are discarded, as that can be undone.
+  const [gone, setGone] = useState<string | null>(null);
   const source = sources?.find(({ id }) => `${id}` === sourceId);
   if (source === undefined) {
-    if (error === null && sources !== null && !busy) return <NotFound />;
+    if (gone === sourceId) return <Gone key={sourceId} sourceId={Number(sourceId)} />;
+    if (error === null && sources !== null && !busy) {
+      const hasWords = draftsOf(user_key).some(({ source }) => `${source}` === sourceId);
+      if (role === "reviewer" || !hasWords) return <NotFound />;
+      setGone(sourceId);
+    }
     return (
       <Layout menu account>
         <div className="source">
@@ -100,6 +108,36 @@ export function SourcePage() {
     <Layout menu account>
       {/* Another source has another form. */}
       <One key={source.id} source={source} mayChange={role !== "reviewer"} />
+    </Layout>
+  );
+}
+
+/**
+ * No source has this number any more, as after an older backup was put back. What someone has
+ * typed for it and not saved is then all that there is of it.
+ */
+function Gone({ sourceId }: { sourceId: number }) {
+  const navigate = useNavigate();
+  const inAddress = useDraftInAddress();
+  return (
+    <Layout menu account>
+      <div className="source">
+        {back}
+        <Title>This source is no longer there</Title>
+        <Notice tone="attention">
+          <p>
+            It is not in the list, nor among those that were removed. What you typed for it is still
+            here. Saving adds it again.
+          </p>
+        </Notice>
+        <NewSource
+          {...inAddress}
+          insteadOf={sourceId}
+          onMade={(source) => {
+            void navigate(`/sources/${source.id}`, { replace: true });
+          }}
+        />
+      </div>
     </Layout>
   );
 }

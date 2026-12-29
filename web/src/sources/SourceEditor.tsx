@@ -47,6 +47,8 @@ const askSomeone =
 interface Props {
   /** Null for a new one. */
   source: Source | null;
+  /** For a new one: the id of the source that is no longer there, whose unsaved words it takes. */
+  insteadOf?: number;
   /** The key of the unsaved words to go on with, if there are any. */
   draft?: string | null;
   /** Told under which key what is typed is kept, and null when there is nothing unsaved. */
@@ -57,13 +59,16 @@ interface Props {
 }
 
 /** A form for another source, on a page or in a dialog. `onMade` is told once it is saved. */
-export function NewSource(props: Pick<Props, "draft" | "onDraft" | "onMade">) {
+export function NewSource(props: Pick<Props, "insteadOf" | "draft" | "onDraft" | "onMade">) {
   return <SourceEditor source={null} {...props} />;
 }
 
+/** The source for which what is typed is kept, or null for one that never was there. */
+const idOf = ({ source, insteadOf }: Props) => source?.id ?? insteadOf ?? null;
+
 export function SourceEditor(props: Props) {
   const { user_key } = useMe();
-  const { found, own } = useDraft(user_key, props.source?.id ?? null, props.draft ?? null);
+  const { found, own } = useDraft(user_key, idOf(props), props.draft ?? null);
   if (found === null)
     return (
       <p className="loading" role="status">
@@ -89,7 +94,8 @@ interface EditorProps extends Props {
   own: (key: string) => void;
 }
 
-function Editor({ source, begun, isElsewhere, own, onDraft, onMade, children }: EditorProps) {
+function Editor(props: EditorProps) {
+  const { source, begun, isElsewhere, own, onDraft, onMade, children } = props;
   const { user_key, role } = useMe();
   const { state, hold } = useSession();
   const { edition, make, save, reload } = useSources();
@@ -168,7 +174,7 @@ function Editor({ source, begun, isElsewhere, own, onDraft, onMade, children }: 
     put({
       form,
       key: typed?.key ?? newKey(),
-      source: source?.id ?? null,
+      source: idOf(props),
       revision: typed?.revision ?? source?.revision ?? null,
       at: Date.now(),
       same: isSame(contentOf(form, source?.fields), saved.content),
@@ -224,6 +230,8 @@ function Editor({ source, begun, isElsewhere, own, onDraft, onMade, children }: 
     try {
       answer = await save(id, revision, content);
     } catch (cause) {
+      // The page then shows what is typed as a new source, once it knows that this one is gone.
+      if (isCode(cause, "not_found")) await reload();
       const isOther = isCode(cause, "source_changed");
       if (!isOther && !isCode(cause, "source_removed")) throw cause;
       const now = (await reload())?.find((one) => one.id === id);
@@ -281,7 +289,7 @@ function Editor({ source, begun, isElsewhere, own, onDraft, onMade, children }: 
     else
       void send(
         typed ?? {
-          ...{ form, key: newKey(), source: source?.id ?? null },
+          ...{ form, key: newKey(), source: idOf(props) },
           ...{ revision: source?.revision ?? null, at: Date.now(), same: true },
         },
       );

@@ -220,3 +220,46 @@ for (const [width, height] of [
       }
     }
   });
+
+test("unsaved words for a source that a restored backup lacks are added again", async ({
+  page,
+  setupUrl,
+}) => {
+  await setUp(page, setupUrl);
+  const [id] = await addSources(page);
+  // As the list is after the backup, with an answer to the save that fits.
+  let isGone = false;
+  await page.route("**/api/sources", async (route) => {
+    if (!isGone || route.request().method() !== "GET") return route.fallback();
+    try {
+      const all = (await (await route.fetch()).json()) as { sources: { id: number }[] };
+      const sources = all.sources.filter((one) => one.id !== id);
+      await route.fulfill({ json: { ...all, sources } });
+    } catch {
+      // The page was left before the answer came.
+    }
+  });
+  await page.route(`**/api/sources/${id}`, (route) =>
+    route.fulfill({ status: 404, json: { error: "not_found" } }),
+  );
+  await page.goto(`/sources/${id}`);
+  await page.getByLabel("Title of the book").fill("Mud");
+  isGone = true;
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saving adds it again")).toBeVisible();
+  await page.getByRole("link", { name: "All sources" }).click();
+  await page.getByRole("region", { name: "Not saved yet" }).getByRole("link").click();
+  await expect(page.getByLabel("Title of the book")).toHaveValue("Mud");
+  for (const width of [390, 820, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await axeViolations(page)).toEqual([]);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    if (process.env.SHOTS_DIR)
+      await page.screenshot({ path: `${process.env.SHOTS_DIR}/sources-gone-light-${width}.png` });
+  }
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("All changes saved")).toBeVisible();
+  await page.getByRole("link", { name: "All sources" }).click();
+  await expect(page.getByRole("table").getByRole("link", { name: "Mud" })).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Not saved yet" })).toHaveCount(0);
+});

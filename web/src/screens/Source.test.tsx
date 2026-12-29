@@ -660,3 +660,136 @@ test("a source with a new number from a restored backup, but no change, says so"
   click("Earlier versions");
   await screen.findByText("It has not been changed yet.");
 });
+
+/** As after a backup was put back that was made before the source was. */
+const forget = (now: { sources: Source[] }, id: number) => {
+  now.sources = now.sources.filter((one) => one.id !== id);
+};
+const isAddedAgain = async (now: { sources: Source[] }, words: string) => {
+  await waitFor(() => {
+    expect(location.pathname).toBe(`/sources/${now.sources.at(-1)?.id}`);
+  });
+  await isSaved();
+  expect(now.sources.filter(({ fields }) => fields.title === words)).toHaveLength(1);
+  expect(draftsOf("a")).toEqual([]);
+};
+
+test("a source that is gone when it is saved is offered as a new one, with all that was typed", async () => {
+  const { now, server } = await open(rivers.id);
+  type(title, "Mud");
+  forget(now, rivers.id);
+  click("Save");
+  await showed("Saving adds it again");
+  await waitFor(() => {
+    expect(value(title)).toBe("Mud");
+  });
+  expect(server.count("POST /sources")).toBe(0);
+  click("Save");
+  await isAddedAgain(now, "Mud");
+  expect(now.sources.at(-1)?.fields.publisher).toBe(rivers.fields.publisher);
+  expect(server.count("POST /sources")).toBe(1);
+});
+
+test("unsaved words for a source that is gone are opened from the list, discarded, brought back, and saved once", async () => {
+  const { now, server, routes, reload } = await open(rivers.id);
+  type(title, "Mud");
+  forget(now, rivers.id);
+  click(/^Sign out/);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stay here" }));
+  fireEvent.click(screen.getByRole("link", { name: "All sources" }));
+  await screen.findByText(/Changes to a source that is no longer there/);
+  fireEvent.click(screen.getByRole("link", { name: "Mud" }));
+  await showed("Saving adds it again");
+  await waitFor(() => {
+    expect(value(title)).toBe("Mud");
+  });
+  await reload();
+  expect(value(title)).toBe("Mud");
+  click("Discard changes");
+  expect(draftsOf("a")).toEqual([]);
+  click("Bring mine back");
+  expect(value(title)).toBe("Mud");
+  type(title, "Clay");
+  // It is added, but nobody hears of it.
+  const real = routes["POST /sources"] as (body: unknown) => object;
+  server.routes["POST /sources"] = (body) => {
+    real(body);
+    throw new Error("the connection is gone");
+  };
+  click("Save");
+  await showed("cannot be reached");
+  server.routes["POST /sources"] = real;
+  click("Save");
+  await isAddedAgain(now, "Clay");
+});
+
+test("a source that is gone and has no unsaved words is not found", async () => {
+  history.replaceState(null, "", "/sources/987");
+  fakeServer({ "GET /me": me, ...sourcesModel(some).routes });
+  render(<App origin={site.public_origin} site={site} />);
+  await screen.findByRole("heading", { level: 1, name: /not here|not found|no page/i });
+});
+
+test("what is typed while a new source is being saved is kept, and is on its page", async () => {
+  const { server, now, routes } = await open("new", []);
+  const real = routes["POST /sources"] as (body: unknown) => object;
+  let answer: () => void = () => undefined;
+  server.routes["POST /sources"] = (body) =>
+    new Promise((resolve) => {
+      answer = () => {
+        const made = real(body);
+        Object.assign(server.routes, routes);
+        resolve(made);
+      };
+    });
+  type(title, "Mud");
+  click("Save");
+  await waitFor(() => {
+    expect(server.count("POST /sources")).toBe(1);
+  });
+  type(title, "Mud and Clay");
+  answer();
+  await waitFor(() => {
+    expect(location.pathname).toBe(`/sources/${now.sources[0]?.id}`);
+  });
+  await waitFor(() => {
+    expect(value(title)).toBe("Mud and Clay");
+  });
+  expect(now.sources[0]?.fields.title).toBe("Mud");
+  expect(screen.getByText("Not saved yet")).toBeTruthy();
+  expect(draftsOf("a")).toHaveLength(1);
+  click("Save");
+  await isSaved();
+  expect(now.sources.map(({ fields }) => fields.title)).toEqual(["Mud and Clay"]);
+  expect(draftsOf("a")).toEqual([]);
+});
+
+test("a source that is added again may get the number it had", async () => {
+  const { now, server } = await open(rivers.id);
+  type(title, "Mud");
+  forget(now, rivers.id);
+  click("Save");
+  await showed("Saving adds it again");
+  const quick = server.routes["GET /sources"] as (body: unknown) => object;
+  server.routes["GET /sources"] = (body) =>
+    new Promise((resolve) => {
+      setTimeout(() => {
+        resolve(quick(body));
+      }, 20);
+    });
+  const field = await screen.findByLabelText(title);
+  const reads = server.count("GET /sources");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+  expect(field.isConnected).toBe(true); // the list is read again, and the form stays
+  expect(server.count("GET /sources")).toBeLessThanOrEqual(reads + 1);
+  server.routes["POST /sources"] = (body) => {
+    const { kind, fields, note, always_listed } = body as Source;
+    const made = { ...rivers, kind, fields, note, always_listed, revision: 1 };
+    now.sources.push(made);
+    return made;
+  };
+  click("Save");
+  await isAddedAgain(now, "Mud");
+  expect(value(title)).toBe("Mud");
+  expect(screen.queryByText("This source is no longer there")).toBeNull();
+});
