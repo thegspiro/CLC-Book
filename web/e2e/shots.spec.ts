@@ -606,7 +606,15 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       );
       const pdf = {
         ...{ layout: "draft", created_at: "2026-12-29T10:00:00Z", by: "Another Person" },
-        ...{ title: "", pieces: null, pages: null, bytes: null, notices: [], may_delete: true },
+        ...{
+          title: "",
+          pieces: null,
+          only: null,
+          pages: null,
+          bytes: null,
+          notices: [],
+          may_delete: true,
+        },
       };
       await page.route(/\/api\/exports$/, (route) =>
         route.fulfill({
@@ -628,6 +636,47 @@ for (const scheme of ["Light", "Dark", "High contrast"])
         .last()
         .click();
       await shot("delete", false);
+      await page.getByRole("button", { name: "Keep it" }).click();
+
+      const beside = { piece_id: 3, heading_id: null, title: "A rented hall" };
+      await page.route("**/api/exports/checks", (route) =>
+        route.fulfill({
+          json: {
+            checks: [
+              {
+                ...{ code: "source_removed", count: 2 },
+                places: [
+                  { ...beside, excerpt: "her brother spent the first hour tuning it." },
+                  { ...one, excerpt: "It cost more than they had" },
+                ],
+              },
+              { code: "source_missing", count: 1, places: [one] },
+              { code: "missing_characters", count: 1, places },
+            ],
+          },
+        }),
+      );
+      await page.route(/\/api\/exports$/, (route) =>
+        route.request().method() === "POST"
+          ? route.fulfill({ status: 409, json: { error: "no_bibliography" } })
+          : route.fulfill({
+              json: {
+                stalled: false,
+                exports: [
+                  { ...pdf, id: 3, state: "failed", error: "citations_failed" },
+                  { ...pdf, id: 2, state: "failed", error: "took_too_long", only: "bibliography" },
+                  { ...pdf, id: 1, state: "done", error: null, pages: 9, bytes: 84_000 },
+                ].map((each) => (each.id === 1 ? { ...each, only: "bibliography" } : each)),
+              },
+            }),
+      );
+      await page.goto("/export");
+      await page.getByRole("radio", { name: "Only the bibliography" }).check();
+      await page.waitForTimeout(600);
+      await review.click();
+      await page.getByRole("button", { name: "Make PDF" }).click();
+      await expect(page.getByText(/There is no bibliography yet/)).toBeVisible();
+      await shot("bibliography");
       await page.unroute(/\/api\/exports$/);
       await page.unroute("**/api/exports/checks");
 

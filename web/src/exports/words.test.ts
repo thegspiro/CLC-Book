@@ -41,6 +41,14 @@ test("every other check has a line of its own", () => {
     "1 chapter or page with nothing written in it",
   ]);
   expect(lines(check("no_title", 1, []))).toEqual(["The book has no title yet"]);
+  expect(lines(check("source_removed", 1), check("source_missing", 1))).toEqual([
+    "1 footnote cites a source that was removed from your list. It still prints.",
+    "1 footnote cites a source that is not there. It prints as [source missing].",
+  ]);
+  expect(lines(check("source_removed", 2), check("source_missing", 1200))).toEqual([
+    "2 footnotes cite a source that was removed from your list. They still print.",
+    "1,200 footnotes cite a source that is not there. They print as [source missing].",
+  ]);
   // One that this page does not know yet is still said.
   expect(lines(check("something_new", 4))).toEqual(["4 places to look at"]);
 });
@@ -61,6 +69,8 @@ test("a place is named as it is in the outline", () => {
   expect(placeName(book, place(11, "", "findingahome"))).toBe("1. A rented hall, Finding a home");
   expect(placeName(null, place(11))).toBe("A rented hall");
   expect(placeName(book, place(null))).toBe("The title page");
+  // The title of the book is not looked at then, only what the sources are called.
+  expect(placeName(book, place(null), "bibliography")).toBe("The bibliography");
 });
 
 test("words that were cut off have three dots, and no half word", () => {
@@ -68,7 +78,8 @@ test("words that were cut off have three dots, and no half word", () => {
   const long = `${"word ".repeat(15)}cutof`;
   expect(long).toHaveLength(80);
   expect(excerptOf(long, "re_edit")).toBe(`${"word ".repeat(15).trim()}…`);
-  expect(excerptOf(long, "source_needed")).toBe(`…${"word ".repeat(14)}cutof`);
+  for (const code of ["source_needed", "source_removed", "source_missing"])
+    expect(excerptOf(long, code)).toBe(`…${"word ".repeat(14)}cutof`);
 });
 
 test("names and sizes", () => {
@@ -78,8 +89,9 @@ test("names and sizes", () => {
   expect(listed(["a", "b"])).toBe("a and b");
   expect(listed(["a", "b", "c"])).toBe("a, b, and c");
   expect(listed(["a", "b", "c", "d", "e"])).toBe("a, b, c, and 2 more");
-  expect(contentsOf(null)).toBe("The whole book");
-  expect(contentsOf([{ id: 1, title: " " }])).toBe("Untitled");
+  expect(contentsOf({ pieces: null, only: null })).toBe("The whole book");
+  expect(contentsOf({ pieces: [{ id: 1, title: " " }], only: null })).toBe("Untitled");
+  expect(contentsOf({ pieces: null, only: "bibliography" })).toBe("The bibliography");
 });
 
 const quiet = { waiting: [], offers: [], isUnread: false, replacing: [] };

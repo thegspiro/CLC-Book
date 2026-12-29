@@ -1,5 +1,8 @@
 /** What the server says about PDFs: see server/clcbook/exports/routes.py. */
 
+/** What can be made of the whole book instead of all of it. */
+export type Only = "bibliography";
+
 export interface Pdf {
   id: number;
   layout: "draft";
@@ -9,8 +12,9 @@ export interface Pdf {
   by: string | null;
   /** The book's, when it was asked for. */
   title: string;
-  /** Null for the whole book. */
+  /** Null for the whole book, and for what `only` names. */
   pieces: { id: number; title: string }[] | null;
+  only: Only | null;
   pages: number | null;
   bytes: number | null;
   notices: string[];
@@ -24,7 +28,7 @@ export interface PdfList {
 }
 
 export interface CheckPlace {
-  /** Null for the title page. */
+  /** Null for the title page, and for the bibliography when only that is made. */
   piece_id: number | null;
   heading_id: string | null;
   title: string;
@@ -54,3 +58,9 @@ export interface BookLayout extends BookLook {
 
 /** The pieces a PDF is made of. Null is the whole book. */
 export type Scope = readonly number[] | null;
+
+/** What the server is asked for. `only` goes with the whole book, and is left out without it. */
+export const askedFor = (scope: Scope, only: Only | null) => ({
+  piece_ids: scope,
+  ...(only === null ? {} : { only }),
+});
