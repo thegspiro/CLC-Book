@@ -3,6 +3,7 @@
 import type { Editor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { useEffect, useRef, useState } from "react";
+import type { Stored } from "../sent";
 import { changeNote, insertFootnote, removeNote } from "./commands";
 import { FULL, GONE, noteIn } from "./NotePanel";
 import { NoteWords, type Words } from "./NoteWords";
@@ -37,8 +38,9 @@ export function NewNote({ editor, editable, text, id, onId, onEnd }: Props) {
     };
   }, [editor]);
 
-  const write = (words: Words, visit: number) => {
-    const { id } = latest.current;
+  const write = (words: Words, visit: number): Stored => {
+    // It may have been undone since, as a whole. What is written then is another one.
+    const id = noteIn(editor.state.doc, latest.current.id) === null ? null : latest.current.id;
     const isNone = words.every(({ text }) => text.trim() === "");
     const parts = [{ type: "words" as const, content: words }];
     const to = (id: string | null) => {
@@ -54,7 +56,9 @@ export function NewNote({ editor, editable, text, id, onId, onEnd }: Props) {
       isDone = made !== null;
       if (made !== null) to(made);
     } else if (isDone && id !== null) isDone = changeNote(editor, id, { parts }, visit);
-    setProblem(isDone ? null : editor.isEditable && editable ? FULL : GONE);
+    const isGone = !editor.isEditable || !editable;
+    setProblem(isDone ? null : isGone ? GONE : FULL);
+    return isDone || (isGone && "later");
   };
 
   const [part] = noteIn(text, id)?.footnote?.parts ?? [];

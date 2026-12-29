@@ -9,6 +9,7 @@ import { kinds, type PrivateKind } from "./kinds";
 import type { MarkPlace } from "./marking";
 import { MARK_NOTE_LENGTH } from "./notes";
 import { NoteField } from "./NoteField";
+import type { Stored } from "./sent";
 import type { View } from "./views";
 import { count, counted } from "./words";
 
@@ -37,7 +38,7 @@ export const spoken = (marks: MarkPlace[]) =>
 
 interface Actions {
   editable: boolean;
-  onNote: (id: string, words: string, visit: number) => void;
+  onNote: (id: string, words: string, visit: number) => Stored;
   onRemove: (id: string) => void;
   /** Back to the text. */
   onLeave: () => void;
@@ -63,9 +64,7 @@ function MarkNote({
         rows={4}
         limit={MARK_NOTE_LENGTH}
         mark={id}
-        onChange={(words, visit) => {
-          onNote(id, words, visit);
-        }}
+        onChange={(words, visit) => onNote(id, words, visit)}
         onLeave={onLeave}
       />
       {editable && (

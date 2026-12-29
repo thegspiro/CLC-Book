@@ -36,12 +36,23 @@ export function Sources() {
   return may(role, "work in a chapter") ? <WithClaims /> : <List />;
 }
 
+/** The sources wait for the claims so long, and no longer. */
+const CLAIMS_MS = 1_000;
+
 function WithClaims() {
   const book = useBookNotes();
+  const [isLate, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setLate(true);
+    }, CLAIMS_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
   // With the sources at once, or those would move down when the claims come.
-  return (
-    <List claims={<Needed book={book} />} waits={book.notes === null && book.error === null} />
-  );
+  const waits = book.notes === null && book.error === null && !isLate;
+  return <List claims={<Needed book={book} />} waits={waits} />;
 }
 
 function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }) {

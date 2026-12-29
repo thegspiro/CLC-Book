@@ -227,7 +227,7 @@ test("a source that is needed has a note, and becomes a footnote in its place", 
   select(at("One", true));
   const id = insertSourceNeeded(editor);
   expect(changeNote(editor, id, { note: `Ask\0 ${"a".repeat(3_000)}` })).toBe(true);
-  expect((notes()[0] as NeededAttrs).note).toHaveLength(1_999);
+  expect((notes()[0] as NeededAttrs).note).toHaveLength(2_000);
   changeNote(editor, id, { note: "Ask" });
   editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 4)));
   changeNote(editor, id, { parts: page("4") });

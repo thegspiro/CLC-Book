@@ -2,7 +2,7 @@
 
 import type { Editor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Runs } from "../../sources/Runs";
 import type { Source } from "../../sources/types";
 import { titleOf } from "../../sources/words";
@@ -10,6 +10,7 @@ import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Icon } from "../../ui/Icon";
 import { NoteField } from "../NoteField";
+import type { Stored } from "../sent";
 import { claimAt } from "./claim";
 import { changeNote, removeNote } from "./commands";
 import { NeededPanel } from "./NeededPanel";
@@ -52,6 +53,10 @@ interface Props {
 
 const MOST_PARTS = 20;
 
+const FIELDS = "input, textarea, [role=textbox]";
+/** The field the cursor was in when the details of a note went, for those that take their place. */
+let hadCursor: { id: string; field: number } | null = null;
+
 /** Give another note another key. */
 export function NotePanel(props: Props) {
   const { editor, editable, text, id, notes, onChanged, onRemoved, onLeave } = props;
@@ -61,6 +66,20 @@ export function NotePanel(props: Props) {
   /** Where words are added that are in the text only once there are some. */
   const [adding, setAdding] = useState<number | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  // When the text is read again they are made anew, and the next key belongs in the same field. In
+  // the text it would print what is meant only for the person.
+  useLayoutEffect(() => {
+    const element = panel.current;
+    const fields = () => [...(element?.querySelectorAll<HTMLElement>(FIELDS) ?? [])];
+    if (hadCursor?.id === id) fields()[hadCursor.field]?.focus();
+    hadCursor = null;
+    return () => {
+      const field = fields().findIndex((one) => one === document.activeElement);
+      if (field === -1) return;
+      hadCursor = { id, field };
+      setTimeout(() => (hadCursor = null));
+    };
+  }, [id]);
   // Where the focus goes after a change, as what had it may be gone.
   const [wanted, setWanted] = useState<string | null>(null);
   useEffect(() => {
@@ -70,22 +89,26 @@ export function NotePanel(props: Props) {
     setWanted(null);
   }, [wanted]);
 
+  /** One for each part, which goes with it when it is moved, and with all that its fields know. */
+  const [keys, setKeys] = useState<readonly number[]>([]);
+  const nextKey = (all: readonly number[]) => Math.max(-1, ...all) + 1;
   const note = noteIn(text, id);
   if (note === null) return null;
 
   /** The text may be ahead of what the panel shows, so what is there now is what is changed. */
-  const change = (make: (parts: Part[]) => Part[], visit?: number): boolean => {
+  const change = (make: (parts: Part[]) => Part[], visit?: number): Stored => {
     const now = noteIn(editor.state.doc, id);
     const parts = make([...(now?.footnote?.parts ?? [])]);
     const isDone = editor.isEditable && now !== null && changeNote(editor, id, { parts }, visit);
-    setProblem(isDone ? null : now === null || !editor.isEditable ? GONE : FULL);
+    const isGone = now === null || !editor.isEditable;
+    setProblem(isDone ? null : isGone ? GONE : FULL);
     if (visit === undefined) onChanged();
-    return isDone;
+    return isDone || (isGone && "later");
   };
   const put = (at: number, part: Part | null, visit?: number) =>
     change((parts) => parts.toSpliced(at, 1, ...(part === null ? [] : [part])), visit);
   /** Of a source, only what is new. What else is in it may have changed since it was drawn. */
-  const putIn = (at: number, more: Partial<SourceIn>, visit?: number) => {
+  const putIn = (at: number, more: Partial<SourceIn>, visit?: number) =>
     change(
       (parts) =>
         parts.map((one, index) =>
@@ -93,7 +116,6 @@ export function NotePanel(props: Props) {
         ),
       visit,
     );
-  };
   const remove = () => {
     removeNote(editor, id);
     onChanged();
@@ -151,6 +173,7 @@ export function NotePanel(props: Props) {
         onNote={(words, visit) => {
           const isDone = editor.isEditable && changeNote(editor, id, { note: words }, visit);
           setProblem(isDone ? null : GONE);
+          return isDone || "later";
         }}
         onChoose={() => {
           onChanged(); // the last letters of the note, which is shown there
@@ -162,6 +185,11 @@ export function NotePanel(props: Props) {
   } else {
     const isAdding = adding === parts.length;
     const shown: Part[] = isAdding ? [...parts, { type: "words", content: [] }] : parts;
+    if (keys.length !== shown.length) {
+      const all = keys.slice(0, shown.length);
+      while (all.length < shown.length) all.push(nextKey([...keys, ...all]));
+      setKeys(all);
+    }
     const line = notes.lines.find((one) => one.id === id);
     const hasRoom = parts.length < MOST_PARTS;
     const tools = (at: number) => (
@@ -169,10 +197,12 @@ export function NotePanel(props: Props) {
         {...{ at, isLast: at >= parts.length - 1, isNew: at >= parts.length }}
         onMove={(to) => {
           setAdding(null);
-          change((parts) => {
+          const isDone = change((parts) => {
             const [part] = parts.splice(at, 1);
             return part === undefined ? parts : parts.toSpliced(to, 0, part);
           });
+          if (isDone === true)
+            setKeys(keys.toSpliced(at, 1).toSpliced(to, 0, keys[at] ?? nextKey(keys)));
           // The same button again, unless it cannot go further that way.
           const isEnd = to === (to < at ? 0 : parts.length - 1);
           const way = to < at === isEnd ? "down" : "up";
@@ -180,7 +210,7 @@ export function NotePanel(props: Props) {
         }}
         onTakeOut={() => {
           setAdding(null);
-          if (at < parts.length) put(at, null);
+          if (at >= parts.length || put(at, null) === true) setKeys(keys.toSpliced(at, 1));
           setWanted(`[data-part="${Math.max(0, at - 1)}"] :is(input, [role=textbox])`);
         }}
       />
@@ -212,8 +242,8 @@ export function NotePanel(props: Props) {
                 // The one that is new is taken out again when nothing is left in it.
                 const isNone = content.every(({ text }) => text.trim() === "");
                 const count = noteIn(editor.state.doc, id)?.footnote?.parts.length ?? 0;
-                if (!isNone) put(at, { type: "words", content }, visit);
-                else if (at < count) put(at, null, visit);
+                if (!isNone) return put(at, { type: "words", content }, visit);
+                return at >= count || put(at, null, visit);
               }}
             />
           </>
@@ -221,9 +251,7 @@ export function NotePanel(props: Props) {
           <SourcePart
             {...{ part, editable }}
             sources={notes.sources}
-            onChange={(more, visit) => {
-              putIn(at, more, visit);
-            }}
+            onChange={(more, visit) => putIn(at, more, visit)}
             onChoose={() => {
               setChoosing(at);
             }}
@@ -232,14 +260,14 @@ export function NotePanel(props: Props) {
           </SourcePart>
         );
       return several ? (
-        <li key={at}>
+        <li key={keys[at]}>
           <div role="group" aria-label={`Part ${at + 1}`} data-part={at} className="note-part">
             {view}
             {editable && tools(at)}
           </div>
         </li>
       ) : (
-        <div key={at} data-part={at} className="note-part">
+        <div key={keys[at]} data-part={at} className="note-part">
           {view}
         </div>
       );
@@ -310,8 +338,10 @@ export function NotePanel(props: Props) {
       onBlur={onChanged}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !(event.target instanceof Element)) return;
-        // There it closes what is over the page.
-        if (event.target.closest("dialog") !== null) return;
+        // In one that this opened it closes only that.
+        const over = event.target.closest("dialog");
+        if (over !== null && !over.contains(panel.current)) return;
+        event.preventDefault(); // or the text would still be behind a sheet
         event.stopPropagation();
         onLeave();
       }}
@@ -330,7 +360,7 @@ export function NotePanel(props: Props) {
 export const GONE =
   "This is not in the text any more, or the text is open in another place now. What you typed here last is not in it.";
 export const FULL =
-  "There is no room for all of this in one footnote, so what you typed here last is not in it. Make it shorter.";
+  "There is no room for all of this in one footnote, so what you typed or pasted last was not put in. What is there stays as it was.";
 
 function PartTools(props: {
   at: number;
@@ -386,7 +416,7 @@ function SourcePart(props: {
   part: SourceIn;
   sources: Source[] | null;
   editable: boolean;
-  onChange: (more: Partial<SourceIn>, visit?: number) => void;
+  onChange: (more: Partial<SourceIn>, visit?: number) => Stored;
   onChoose: () => void;
   children: ReactNode;
 }) {
@@ -398,9 +428,7 @@ function SourcePart(props: {
   const beside = (label: string, field: "prefix" | "suffix", value: string) => (
     <NoteField
       {...{ label, value, editable, rows: 1, limit: BESIDE_LENGTH }}
-      onChange={(words, visit) => {
-        onChange({ [field]: words }, visit);
-      }}
+      onChange={(words, visit) => onChange({ [field]: words }, visit)}
     />
   );
   return (
@@ -430,9 +458,7 @@ function SourcePart(props: {
       <PlaceField
         value={locator}
         editable={editable}
-        onChange={(place, visit) => {
-          onChange({ locator: place }, visit);
-        }}
+        onChange={(place, visit) => onChange({ locator: place }, visit)}
       />
       {hasBeside && (
         <>

@@ -370,6 +370,139 @@ test("a key takes no longer with 60 notes in a long chapter that are listed", as
   expect(times.with).toBeLessThan((times.without ?? 0) + 10);
 });
 
+// --- a field, and what comes into it from elsewhere
+
+const stored = async (page: Page) =>
+  JSON.stringify(
+    ((await (await page.request.get("/api/pieces/3")).json()) as { text: object }).text,
+  );
+
+test("what another device wrote into a note is not lost under the words that were there", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await note(page, "Source needed").click();
+  const field = details(page).getByLabel("What you suspect, and where to look");
+  await field.click();
+  await page.keyboard.press("End");
+  const other = await context.newPage();
+  await other.goto("/write/3");
+  await other.getByRole("button", { name: "Continue here" }).click();
+  await expect(text(other)).toHaveAttribute("contenteditable", "true");
+  await note(other, "Source needed").click();
+  const written = "All of this was written on the tablet.";
+  await details(other).getByLabel("What you suspect, and where to look").fill(written);
+  await saved(other);
+  await other.goto("/sources");
+  await other.close();
+  await page.bringToFront();
+  await page.keyboard.type("x");
+  await expect(field).toHaveValue(written, { timeout: 15_000 });
+  // What is typed next is still private, so it may not go into the text.
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" Yes.");
+  await expect(field).toHaveValue(`${written} Yes.`);
+  await page.waitForTimeout(300);
+  await saved(page);
+  expect(await stored(page)).toContain(`"${written} Yes."`);
+});
+
+test("the Undo button reaches the field that the cursor is in", async ({ page, browser }) => {
+  const problems: string[] = [];
+  const context = await browser.newContext({
+    ...{ storageState: await page.context().storageState(), hasTouch: true, isMobile: true },
+    ...{ baseURL: new URL(page.url()).origin, viewport: { width: 1280, height: 900 } },
+  });
+  watchFor(context, problems);
+  const tablet = await context.newPage();
+  await open(tablet);
+  const undo = tablet.getByRole("button", { name: "Undo", exact: true });
+  await note(tablet, "Footnote 1").tap();
+  const place = details(tablet).getByRole("textbox", { name: "Page" });
+  await place.tap();
+  await tablet.keyboard.press("Control+End");
+  await tablet.keyboard.type("345", { delay: 60 });
+  await expect(lines(tablet).first()).toHaveText(`1. ${HALL}, 12345.`);
+  await undo.tap();
+  await expect(place).toHaveValue("12");
+  await expect(place).toBeFocused();
+  await tablet.keyboard.press("Control+End");
+  await tablet.keyboard.type("6");
+  await expect(lines(tablet).first()).toHaveText(`1. ${HALL}, 126.`);
+  await note(tablet, "Footnote 2").tap();
+  const field = details(tablet).getByRole("textbox", { name: "Words of the footnote" });
+  await field.tap();
+  await tablet.keyboard.press("Control+End");
+  await tablet.keyboard.type(" More.", { delay: 60 });
+  await expect(lines(tablet).nth(1)).toContainText("households. More.");
+  await undo.tap();
+  await expect(field).toHaveText("A family could be one person. The list counted households.");
+  await tablet.keyboard.press("Control+End");
+  await tablet.keyboard.type(" So.");
+  await expect(lines(tablet).nth(1)).toHaveText(/households\. So\.$/);
+  // What was undone is not in the field's own steps any more.
+  await saved(tablet);
+  await context.close();
+  expect(problems).toEqual([]);
+});
+
+test("words that a footnote has no room for are not put in, and never seem to be", async ({
+  page,
+}) => {
+  await open(page);
+  await note(page, "Footnote 3").click();
+  const words = details(page).getByRole("textbox", { name: "Words of the footnote, part 2" });
+  await words.click();
+  await page.keyboard.press("End");
+  await page.evaluate(() => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", " long words".repeat(1_000));
+    document.activeElement?.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(details(page).getByRole("alert")).toContainText("There is no room for all of this");
+  await expect(words).toHaveText("But see");
+  await page.keyboard.type(" also");
+  await expect(words).toHaveText("But see also");
+  await expect(details(page).getByRole("alert")).toHaveCount(0);
+  await details(page).getByRole("textbox", { name: "Page" }).first().fill("9");
+  await text(page).locator("p").last().click();
+  await note(page, "Footnote 3").click();
+  await expect(words).toHaveText("But see also");
+  await expect(lines(page).nth(2)).toContainText("But see also");
+});
+
+test("Escape in the words of a note closes the sheet over the page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await note(page, "Footnote 2").click();
+  await page.getByRole("dialog").getByRole("textbox", { name: "Words of the footnote" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(text(page)).toBeFocused();
+});
+
+test("a link to a claim that is gone says so", async ({ page }) => {
+  await open(page, "/write/3#gone00000000");
+  await expect(page.getByText(/is not in the text any more/)).toBeVisible();
+});
+
+test("the kind of place moves with its source", async ({ page }) => {
+  await open(page);
+  await note(page, "Footnote 1").click();
+  await details(page).getByRole("button", { name: "Add a source" }).click();
+  await page.getByRole("option", { name: /Lantern/ }).click();
+  await page.getByRole("button", { name: "Put it in the footnote" }).click();
+  const kinds = details(page).getByRole("combobox", { name: "Kind of place" });
+  await kinds.nth(1).selectOption("time");
+  await details(page).getByRole("button", { name: "Move part 2 up" }).click();
+  await expect(kinds.first()).toHaveValue("time");
+  await expect(kinds.nth(1)).toHaveValue("page");
+});
+
 // --- Cite
 
 const found = (page: Page) => page.getByRole("listbox", { name: "Sources" }).getByRole("option");

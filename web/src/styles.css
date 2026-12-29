@@ -4977,6 +4977,10 @@ a.check-place:hover .check-place-name {
   font: 600 0.9375rem var(--sans);
 }
 
+.note-list-plain {
+  display: none;
+}
+
 .note-list-wait {
   display: grid;
   justify-items: start;
@@ -5319,5 +5323,9 @@ dialog:has(> .source-making) {
 
   .note-list :is(.note-list-unsure, .note-list-wait) {
     display: none;
+  }
+
+  .note-list-plain {
+    display: block;
   }
 }
