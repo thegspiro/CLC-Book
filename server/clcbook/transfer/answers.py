@@ -248,7 +248,12 @@ def carry_over(db: Session, sent: Import, found: Saved, now: datetime) -> None:
         old = saved.load(blob)
         given, taken_back = _given_and_taken_back(db, import_id)
         for key, value in carried(old, given, found, made).items():
-            if key not in settled:
+            if key in settled:
+                continue
+            # Each file is free of circles, but several together may not be. The newer links stay.
+            if "same_as" in value and key[1] in chain(answers, value["same_as"]):
+                settled.add(key)
+            else:
                 answers[key] = value
         there = in_both(old, found, made)
         settled |= answers.keys() | carried(old, taken_back, found, made).keys()

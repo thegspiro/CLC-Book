@@ -718,13 +718,15 @@ SHORT_BOOK = (
 )
 
 
-def short_file(*notes: str) -> io.BytesIO:
-    """A chapter with these footnotes, and one entry of a bibliography."""
+def short_file(*notes: str, listed: bool = True) -> io.BytesIO:
+    """A chapter with these footnotes, and one entry of a bibliography unless it is not listed."""
     line = "".join(run(f" word {number}") + note_ref(number) for number in range(1, len(notes) + 1))
     entry = cited("Smith, John. _Barns of the North_. Dunmere: Mill Press, 1950.").replace(
         "<w:pPr>", '<w:pPr><w:pStyle w:val="BibliographyText"/>'
     )
-    body = par("One", "Heading1") + par(line) + par("Bibliography", "PlainTitle") + entry
+    body = par("One", "Heading1") + par(line)
+    if listed:
+        body += par("Bibliography", "PlainTitle") + entry
     return word_file(body, dict(enumerate(notes, 1)))
 
 
@@ -819,6 +821,35 @@ def test_the_last_choice_counts_also_where_it_cannot_be_kept(
     admin.answer(second, ("note", notes[1]["id"], value))
     third = admin.read(settings, short_file(barns, cited("Ibid."), mills))
     assert admin.found(third)["answers"] == []  # not the one from before it
+
+
+def test_what_three_files_say_is_never_a_circle(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    barns, mills, _, wells = SHORT_BOOK
+
+    def read(*notes: str) -> tuple[int, list[str]]:
+        import_id = admin.read(settings, short_file(*notes, listed=False))
+        found = admin.found(import_id)
+        return import_id, [note["proposal"]["work"] for note in found["notes"]]
+
+    def same(*notes: str) -> None:
+        part, (one, other) = read(*notes)
+        admin.answer(part, ("work", one, {"same_as": other}))
+
+    # Older than the rest: what would close the circle is left out, and does not fall back to it.
+    alone, [key] = read(barns)
+    admin.answer(alone, ("work", key, {"kind": "book", "fields": {"title": "Old"}}))
+    same(barns, mills)
+    same(wells, barns)
+    same(mills, wells)
+    whole, works = read(barns, mills, wells)
+    given = {each["item"]: each["value"] for each in admin.found(whole)["answers"]}
+    assert given == {works[1]: {"same_as": works[2]}, works[2]: {"same_as": works[0]}}
+    for number in range(3):
+        admin.confirm(whole, number)
+    admin.bring(whole)
+    assert admin.library().keys() == {"Barns of the North"}
 
 
 def test_what_two_files_say_against_each_other_is_not_carried_over(
