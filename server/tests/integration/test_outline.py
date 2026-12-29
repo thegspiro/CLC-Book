@@ -643,6 +643,35 @@ def test_notes_go_through_every_change_of_the_outline_as_they_are(admin: Writer)
     assert texts(admin.db) == start
 
 
+def test_the_notes_of_a_heading_stay_before_those_that_follow(admin: Writer) -> None:
+    def noted(level: int, heading_id: str, title: str, number: int) -> Json:
+        made = h(level, heading_id, title)
+        made["content"].append(footnote(title, note_id=str(number) * 12))
+        return made
+
+    def order_of(*piece_ids: int) -> list[str]:
+        now = everything(admin.db)
+        return [n["id"][0] for key in piece_ids for n in footnotes(now[key].text or EMPTY)]
+
+    church = [h(1, C, "Church"), p("The church.")]
+    one = admin.chapter("One", p("a"), noted(1, A, "Mill", 1), *church)
+    split(admin, one, A)
+    (made,) = everything(admin.db).keys() - {one}
+    assert written(admin.db, made) == doc(p(footnote("Mill", note_id="1" * 12)), *church)
+
+    line = p("b", footnote("x", note_id="3" * 12))
+    two = admin.chapter("Two", p("a"), noted(1, A, "Mill", 1), noted(2, B, "Wheel", 2), line)
+    before = everything(admin.db).keys()
+    admin.ask("POST", "/trash", {"item": item(two, A)})
+    (cut,) = everything(admin.db).keys() - before
+    assert order_of(cut) == ["1", "2", "3"]
+    admin.ask("POST", "/put-back", {"item": item(cut)})
+    assert order_of(two) == ["1", "2", "3"]
+    reshape(admin, item(two, A), into="loose")
+    (loose,) = [e["id"] for e in admin.outline()["loose"]]
+    assert order_of(two, loose) == ["1", "2", "3"]
+
+
 def test_joined_chapters_have_no_two_notes_with_one_id(admin: Writer) -> None:
     admin.chapter("One", p("a", footnote("x"), needs()))
     two = admin.chapter("Two", p("b", footnote("y"), needs()))

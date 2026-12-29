@@ -477,14 +477,24 @@ def needed(doc: Doc) -> list[Needed]:
     """
     found: list[Needed] = []
     for section_id, line in _lines(doc):
-        before = ""  # only the end of it, so that many places do not mean reading it many times
+        # All kept as the line is read, so that many places do not mean reading it many times.
+        opening: str | None = None
+        excerpt: str | None = None  # until there are more words
+        before = ""  # only the end of it
         for node in line:
-            if node["type"] == "sourceNeeded":
-                attrs = node["attrs"]
-                excerpt = _last_sentence(before) or plain_text(line, " ").strip()[:EXCERPT_LENGTH]
-                found.append(Needed(attrs["id"], attrs["note"], excerpt, section_id))
-            else:
-                before = (before + plain_text([node], " "))[-2 * EXCERPT_LENGTH :]
+            if node["type"] != "sourceNeeded":
+                if node["type"] not in _NO_WORDS:
+                    before = (before + plain_text([node], " "))[-2 * EXCERPT_LENGTH :]
+                    excerpt = None
+                continue
+            if excerpt is None:
+                excerpt = _last_sentence(before)
+            if excerpt == "":
+                if opening is None:
+                    opening = plain_text(line, " ").strip()[:EXCERPT_LENGTH]
+                excerpt = opening
+            attrs = node["attrs"]
+            found.append(Needed(attrs["id"], attrs["note"], excerpt, section_id))
     return found
 
 

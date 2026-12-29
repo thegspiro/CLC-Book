@@ -837,6 +837,17 @@ def test_a_text_of_300_footnotes_is_quick() -> None:
     assert min(taken) < 0.2
 
 
+@pytest.mark.parametrize("before", ["", "It was so. " * 20])
+def test_many_places_that_need_a_source_in_a_row_are_quick(before: str) -> None:
+    marks_ = [needs(f"m{n:011d}") for n in range(5_000)]
+    line = [before] if before else []
+    for made in (doc(p(*line, *marks_, "After")), doc(p(*line, "  ", *marks_, *["b "] * 5_000))):
+        start = time.perf_counter()
+        found = needed(made)
+        assert time.perf_counter() - start < 0.2
+        assert len(found) == 5_000 and len({one.excerpt for one in found}) == 1
+
+
 # --- random texts
 
 
