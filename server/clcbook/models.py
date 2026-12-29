@@ -428,7 +428,7 @@ class Import(Base):
 
 
 class ImportAnswer(Base):
-    """What a person decided about one thing that was found."""
+    """What a person decided about one thing that was found, or took back: transfer/answers.py."""
 
     __tablename__ = "import_answers"
     __table_args__ = _TABLE

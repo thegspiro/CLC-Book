@@ -773,6 +773,54 @@ def test_a_file_that_could_take_no_answer_does_not_lose_it(
     assert [each["item"] for each in found["answers"]] == [found["notes"][1]["id"]]
 
 
+def test_own_words_that_were_taken_back_do_not_return_where_another_source_is_meant(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    barns, mills, *_ = SHORT_BOOK
+    first = admin.read(settings, short_file(barns, cited("Ibid.")))
+    admin.answer(first, ("note", admin.found(first)["notes"][1]["id"], {"as": "words"}))
+    second = admin.read(settings, short_file(mills, cited("Ibid.")))
+    [answer] = admin.found(second)["answers"]
+    admin.answer(second, ("note", answer["item"], None))
+    admin.answer(second, ("note", answer["item"], None))  # twice is once
+    assert admin.found(second)["answers"] == []
+    third = admin.read(settings, short_file(barns, cited("Ibid.")))
+    assert admin.found(third)["answers"] == []
+    admin.answer(third, ("note", admin.found(third)["notes"][1]["id"], {"as": "words"}))
+    assert len(admin.found(third)["answers"]) == 1  # and it can be given again
+
+
+def test_a_part_without_the_chosen_source_does_not_lose_the_choice(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    barns, mills, *_ = SHORT_BOOK
+    whole = (barns, cited("Ibid."), mills)
+    first = admin.read(settings, short_file(*whole))
+    notes = admin.found(first)["notes"]
+    other = notes[2]["proposal"]["work"]
+    assert notes[1]["proposal"]["work"] != other
+    value = {"as": "source", "work": other, "locator": None, "suffix": ""}
+    admin.answer(first, ("note", notes[1]["id"], value))
+    part = admin.read(settings, short_file(*whole[:2]))
+    assert admin.found(part)["answers"] == []
+    [answer] = admin.found(admin.read(settings, short_file(*whole)))["answers"]
+    assert answer["value"] == value
+
+
+def test_the_last_choice_counts_also_where_it_cannot_be_kept(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    barns, mills, _, wells = SHORT_BOOK
+    first = admin.read(settings, short_file(barns, cited("Ibid.")))
+    admin.confirm(first, 1)
+    second = admin.read(settings, short_file(barns, cited("Ibid."), wells))
+    notes = admin.found(second)["notes"]
+    value = {"as": "source", "work": notes[2]["proposal"]["work"], "locator": None, "suffix": ""}
+    admin.answer(second, ("note", notes[1]["id"], value))
+    third = admin.read(settings, short_file(barns, cited("Ibid."), mills))
+    assert admin.found(third)["answers"] == []  # not the one from before it
+
+
 def test_what_two_files_say_against_each_other_is_not_carried_over(
     admin: Importer, db: Session, settings: Settings
 ) -> None:

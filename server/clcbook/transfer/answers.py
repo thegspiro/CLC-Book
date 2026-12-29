@@ -40,13 +40,32 @@ def _bad() -> NoReturn:
     raise ApiError(422, "bad_answer")
 
 
+# How the row of an answer says that it was taken back, with what the answer was. The next file must
+# not take the answer from a file before this one then.
+_TAKEN_BACK = "taken_back"
+
+
 def stored(db: Session, import_id: int, *, newest: bool = False) -> Answers:
     """With `newest`, those that are there now, and not when this transaction began to read."""
+    given, _ = _given_and_taken_back(db, import_id, newest=newest)
+    return given
+
+
+def _given_and_taken_back(
+    db: Session, import_id: int, *, newest: bool = False
+) -> tuple[Answers, Answers]:
     rows = select(ImportAnswer).where(ImportAnswer.import_id == import_id)
     rows = rows.order_by(ImportAnswer.kind, ImportAnswer.item)
     if newest:
         rows = rows.with_for_update().execution_options(populate_existing=True)
-    return {(row.kind, row.item): row.value for row in db.scalars(rows)}
+    given: Answers = {}
+    taken_back: Answers = {}
+    for row in db.scalars(rows):
+        if _TAKEN_BACK in row.value:
+            taken_back[row.kind, row.item] = row.value[_TAKEN_BACK]
+        else:
+            given[row.kind, row.item] = row.value
+    return given, taken_back
 
 
 # --- the works
@@ -191,14 +210,14 @@ def put(
         answer = checker.check(answers, kind, item, value)
         row = db.get(ImportAnswer, (import_id, kind, item))
         if answer is None:
-            answers.pop((kind, item), None)
-            if row is not None:
-                db.delete(row)
+            if (was := answers.pop((kind, item), None)) is None or row is None:
+                continue
+            value = {_TAKEN_BACK: was}
         else:
-            answers[kind, item] = answer
+            answers[kind, item] = value = answer
             row = row or ImportAnswer(import_id=import_id, kind=kind, item=item)
-            row.value, row.updated_at, row.updated_by = answer, now, user_id
-            db.add(row)
+        row.value, row.updated_at, row.updated_by = value, now, user_id
+        db.add(row)
         db.flush()  # the same item may come twice
     return answers
 
@@ -214,23 +233,26 @@ def _is_in_library(db: Session, source_id: int) -> bool:
 def carry_over(db: Session, sent: Import, found: Saved, now: datetime) -> None:
     """Gives the new import the answers of the earlier ones, where the words are the same.
 
-    The last one counts, also where an answer was taken back in it. What it does not speak of can
-    be in one before it: the last may have been a single chapter, or another file by mistake.
+    The last one that speaks of a thing counts, also where an answer was taken back in it. What it
+    does not speak of can be in one before it: the last may have been a single chapter, or another
+    file by mistake.
     """
-    # Also one without any answer: the only one may have been taken back in it.
-    others = select(Import.id).where(Import.id != sent.id, Import.found.is_not(None))
+    others = select(ImportAnswer.import_id).where(ImportAnswer.import_id != sent.id).distinct()
     made = {key: source_id for key, source_id in db.execute(select(Source.made_key, Source.id))}
     answers: Answers = {}
     settled: set[tuple[str, str]] = set()
-    for import_id in db.scalars(others.order_by(Import.id.desc())).all():
+    for import_id in db.scalars(others.order_by(ImportAnswer.import_id.desc())).all():
         blob = db.scalar(select(Import.found).where(Import.id == import_id))
         if blob is None:
             continue
         old = saved.load(blob)
-        for key, value in carried(old, stored(db, import_id), found, made).items():
+        given, taken_back = _given_and_taken_back(db, import_id)
+        for key, value in carried(old, given, found, made).items():
             if key not in settled:
-                answers.setdefault(key, value)
-        settled |= in_both(old, found, made)
+                answers[key] = value
+        there = in_both(old, found, made)
+        settled |= answers.keys() | carried(old, taken_back, found, made).keys()
+        settled |= {there[key] for key in (*given, *taken_back) if key in there}
         if len(settled) == len(found.works) + len(footnotes_of(found)):
             break
     for (kind, item), value in answers.items():
@@ -248,25 +270,27 @@ def carry_over(db: Session, sent: Import, found: Saved, now: datetime) -> None:
         )
 
 
-def in_both(old: Saved, new: Saved, made: Mapping[str, int]) -> set[tuple[str, str]]:
-    """The kind and item of what the new file has as the old one had it. So if no answer on it
-    is carried over, none was given, or it was taken back.
+def in_both(
+    old: Saved, new: Saved, made: Mapping[str, int]
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """What the new file has as the old one had it: kind and item there, and what they are here.
 
-    A footnote that means another source or place in the new file is not among them. The old file
-    may have had no answer on it only because it could not take the one from before.
+    A footnote is not among them if it is found to mean another source or place now. What was
+    decided about it in a file before the old one may be right again.
     """
     before, after = footnotes_of(old), footnotes_of(new)
     count_before, count_after = (Counter(words for _, words in each) for each in (before, after))
     same = _same_works(old, new, made)
     was, now = _proposed(old), _proposed(new)
-    there = _in_turn(before)
-    result = {("work", key) for key in same.values()}
-    for (words, turn), note_id in _in_turn(after).items():
+    there = _in_turn(after)
+    result = {("work", key): ("work", other) for key, other in same.items()}
+    for (words, turn), note_id in _in_turn(before).items():
         if count_before[words] != count_after[words]:
             continue
-        work, locator = was.get(there[words, turn], _NOTHING)
-        if (same.get(work or ""), locator) == now.get(note_id, _NOTHING):
-            result.add(("note", note_id))
+        other = there[words, turn]
+        work, locator = was.get(note_id, _NOTHING)
+        if (same.get(work or ""), locator) == now.get(other, _NOTHING):
+            result["note", note_id] = ("note", other)
     return result
 
 
