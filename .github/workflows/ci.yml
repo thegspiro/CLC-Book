@@ -49,6 +49,13 @@ jobs:
         with:
           version: "0.11.32"
           python-version: "3.14"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"  # as in the server image
+          cache: npm
+          cache-dependency-path: citations/package-lock.json
+      - run: npm ci --omit=dev  # a PDF with citations is made with it
+        working-directory: citations
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync pytest tests/integration -v
 
