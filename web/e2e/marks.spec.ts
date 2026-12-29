@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { block, heading, line, words } from "../src/writing/sampleText";
 import { markedBook, writeBook, writtenBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
+import { intoText, isPhone, pressForApp, toChapter, without } from "./screen";
 
 type Dom = HTMLElement & { editor: Editor };
 
@@ -28,13 +29,20 @@ const inEditor = (page: Page) =>
 const cursor = (page: Page) =>
   text(page).evaluate((dom) => (dom as Dom).editor.state.selection.from);
 
-test.beforeEach(async ({ page, setupUrl, stack }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
+test.beforeEach(async ({ page, setupUrl, stack, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
   await setUp(page, setupUrl);
   await writeBook(stack.database, markedBook);
 });
 
-test("another view keeps the cursor, the scroll, and the panels", async ({ page, stack }) => {
+test("another view keeps the cursor, the scroll, and the panels", async ({
+  page,
+  stack,
+  browserName,
+  isMobile,
+}) => {
+  test.skip(isPhone(page), without.sides);
+  test.skip(browserName === "webkit" && isMobile, without.wheel);
   const long = Array.from({ length: 60 }, (_, at) =>
     line(words(`Line ${at}. ${"They carried the chairs in and out again. ".repeat(6)}`)),
   );
@@ -57,14 +65,8 @@ test("another view keeps the cursor, the scroll, and the panels", async ({ page,
   const at = await down(page, "Line 30.");
   const side = await chapters(page).evaluate((one) => one.scrollTop);
   expect(side).toBe(40);
-  for (const key of [
-    "Control+Alt+9",
-    "Control+Alt+0",
-    "Escape",
-    "Control+Alt+7",
-    "Control+Alt+0",
-  ]) {
-    await page.keyboard.press(key);
+  for (const key of ["9", "0", "Escape", "7", "0"]) {
+    await (key === "Escape" ? page.keyboard.press(key) : pressForApp(page, key));
     await page.waitForTimeout(50);
     // Its lines may be divided at other places, but the one with the cursor stays.
     expect(Math.abs((await down(page, "Line 30.")) - at), key).toBeLessThan(40);
@@ -78,7 +80,7 @@ test("another view keeps the cursor, the scroll, and the panels", async ({ page,
   expect(Math.abs((await down(page, "Line 30.")) - at)).toBeLessThan(2);
   expect(await chapters(page).evaluate((one) => one.scrollTop)).toBe(side);
   await button(page, "Editing").click();
-  await page.keyboard.press("Control+Alt+0");
+  await pressForApp(page, "0");
   await page.reload();
   // The device remembers Editing, and not Focus.
   await expect(button(page, "Editing")).toHaveAttribute("aria-pressed", "true");
@@ -86,7 +88,9 @@ test("another view keeps the cursor, the scroll, and the panels", async ({ page,
 
 test("back after two weeks: what to come back to, here and in another chapter", async ({
   page,
+  isMobile,
 }) => {
+  test.skip(isPhone(page), without.sides);
   await openPiece(page, "/write/4");
   const list = chapters(page).getByRole("region", { name: "Come back to" });
   await expect(list.getByRole("link")).toHaveText([
@@ -104,7 +108,7 @@ test("back after two weeks: what to come back to, here and in another chapter", 
   await expect(details(page).getByRole("heading", { name: "Come back here" })).toBeVisible();
   await expect(details(page).getByLabel("What is left to do")).toHaveValue(/second winter/);
   await expect(text(page).locator(".stop-box")).toBeInViewport();
-  await expect(text(page)).toBeFocused();
+  await intoText(page, isMobile);
   expect(await stored(page, 4)).toContain("Dug by hand.");
   // The cursor is where the writing stopped.
   await page.keyboard.type(" They burned the chairs.");
@@ -125,6 +129,7 @@ test("back after two weeks: what to come back to, here and in another chapter", 
 });
 
 test("the counts are those of the outline, and of the server's own reading", async ({ page }) => {
+  test.skip(isPhone(page), without.sides);
   await openPiece(page);
   await button(page, "Editing").click();
   const list = chapters(page).getByRole("region", { name: "Your marks" });
@@ -135,9 +140,9 @@ test("the counts are those of the outline, and of the server's own reading", asy
     "Source needed0",
   ]);
   await words_(page, "four houses").click();
-  await page.keyboard.press("Control+Alt+4");
+  await pressForApp(page, "4");
   await expect(list.getByRole("button", { name: /Re-edit/ })).toHaveText("Re-edit5");
-  await page.keyboard.press("Control+Alt+6");
+  await pressForApp(page, "6");
   await page.keyboard.press("Escape");
   await expect(list.getByRole("button", { name: /Come back/ })).toHaveText("Come back to6");
   await saved(page);
@@ -168,7 +173,7 @@ test("Stop here in Focus: a note, saved, and the writing goes on", async ({ page
   expect(text_).toContain("Which street?");
   expect(text_).toContain(" None had a porch.");
   // A second one, without a note: writing on closes it.
-  await page.keyboard.press("Control+Alt+6");
+  await pressForApp(page, "6");
   await expect(note).toBeFocused();
   await text(page).focus();
   await page.keyboard.type(" Not one.");
@@ -196,7 +201,10 @@ test("in Focus trouble with saving is said, and the way to sign in comes", async
 test("copied words leave their mark behind, and cut ones take it to another chapter", async ({
   page,
   context,
+  browserName,
 }) => {
+  test.skip(browserName === "webkit", without.clipboard);
+  test.skip(isPhone(page), without.sides);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openPiece(page);
   await button(page, "Editing").click();
@@ -253,11 +261,13 @@ test("copied words leave their mark behind, and cut ones take it to another chap
 test("in another browser a cut has its marks, and says that the notes are missing", async ({
   page,
   context,
+  browserName,
 }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  if (browserName !== "webkit")
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openPiece(page);
-  await text(page).click();
-  await page.keyboard.press("ControlOrMeta+a");
+  // Not with keys: Ctrl+A is the beginning of the line for the text on what Apple makes.
+  await text(page).evaluate((dom) => (dom as Dom).editor.chain().focus().selectAll().run());
   await page.keyboard.press("ControlOrMeta+x");
   await saved(page);
   await page.evaluate(() => {
@@ -278,6 +288,7 @@ for (const late of [0, 1_200])
   test(`letters typed on the way to a mark in another chapter land there, ${late} ms`, async ({
     page,
   }) => {
+    test.skip(isPhone(page), without.keys);
     await openPiece(page, "/write/4");
     const list = chapters(page).getByRole("region", { name: "Come back to" });
     const link = list.getByRole("link", { name: /second winter/ });
@@ -320,7 +331,8 @@ test("marked words written anew, letter by letter, stay marked", async ({ page }
   await page.keyboard.press("Backspace");
   await page.keyboard.type("bread and jam");
   await expect(mark).toHaveText("stopped by for bread and jam");
-  await expect(details(page).getByRole("heading", { name: "Re-edit" })).toBeVisible();
+  if (!isPhone(page))
+    await expect(details(page).getByRole("heading", { name: "Re-edit" })).toBeVisible();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.type(" again");
@@ -331,13 +343,12 @@ test("marked words written anew, letter by letter, stay marked", async ({ page }
 
 test("the first Backspace where the writing stopped does not take the stop away", async ({
   page,
+  isMobile,
 }) => {
   await openPiece(page, "/write/4");
-  await chapters(page)
-    .getByRole("link", { name: /second winter/ })
-    .click();
+  await toChapter(page, /second winter/);
   await expect(text(page).locator(".stop-box")).toBeVisible();
-  await expect(text(page)).toBeFocused();
+  await intoText(page, isMobile);
   for (const key of ["Backspace", "Delete", "ControlOrMeta+Backspace"]) {
     await page.keyboard.press(key);
     await expect(text(page).locator(".stop-box")).toHaveText(/second winter/);
@@ -372,6 +383,7 @@ test("on paper nothing is left of the room for the names", async ({ page }) => {
 });
 
 test("only the title and the text are printed, and no note from anywhere", async ({ page }) => {
+  test.skip(isPhone(page), without.sides);
   /** All words and boxes that would be on paper, but for the text itself. */
   const others = () =>
     page.evaluate(() => {
@@ -423,6 +435,7 @@ test("only the title and the text are printed, and no note from anywhere", async
 });
 
 test("the server reads the marks of a text as the page does", async ({ page }) => {
+  test.skip(isPhone(page), without.sides);
   await openPiece(page);
   const answer = await page.request.get("/api/outline/marks");
   const { pieces } = (await answer.json()) as { pieces: { id: number; marks: object[] }[] };
@@ -465,7 +478,11 @@ test("marked words dragged to another place stay marked", async ({ page }) => {
   await saved(page);
 });
 
-test("a mark cannot be seen where it is not for the view, and never on paper", async ({ page }) => {
+test("a mark cannot be seen where it is not for the view, and never on paper", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName === "webkit", without.devtools);
   await openPiece(page);
   const reEdit = words_(page, "came to hear it");
   const line_ = () => reEdit.evaluate((one) => getComputedStyle(one).textDecorationLine);
@@ -509,12 +526,13 @@ test("a mark cannot be seen where it is not for the view, and never on paper", a
 });
 
 test("a first mark moves nothing in Writing", async ({ page, stack }) => {
+  test.skip(isPhone(page), without.sides);
   await writeBook(stack.database, [{ ...writtenBook[2], id: 91 } as (typeof writtenBook)[0]]);
   await openPiece(page, "/write/91");
   const at = () => down(page, "Nobody expected");
   const before = await at();
   await text(page).getByText("Nobody expected").click();
-  await page.keyboard.press("Control+Alt+5");
+  await pressForApp(page, "5");
   await expect(details(page).getByRole("heading", { name: "Come back" })).toBeVisible();
   expect(await at()).toBe(before);
   await text(page).getByText("The first gathering").click();
@@ -523,7 +541,12 @@ test("a first mark moves nothing in Writing", async ({ page, stack }) => {
   expect(await at()).toBe(before);
 });
 
-test("typing in 20,000 words with 300 marks stays under 50 ms a key", async ({ page, stack }) => {
+test("typing in 20,000 words with 300 marks stays under 50 ms a key", async ({
+  page,
+  stack,
+  browserName,
+}) => {
+  test.skip(browserName === "webkit", without.speed);
   test.setTimeout(120_000);
   const kinds = ["comeBack", "reEdit", "like"];
   let number = 0;
@@ -625,6 +648,7 @@ for (const [name, first] of Object.entries(beginnings))
     page,
     stack,
   }) => {
+    test.skip(isPhone(page), without.sides);
     test.setTimeout(90_000);
     const content = [
       ...first,
@@ -680,7 +704,7 @@ for (const [name, first] of Object.entries(beginnings))
     }
   });
 
-test("Shift+Tab from the note over the page in Focus", async ({ page, stack }) => {
+test("Shift+Tab from the note over the page in Focus", async ({ page, stack, isMobile }) => {
   const doc = block("doc", line(wholly("First words.")), line(words("Last.")));
   await writeBook(stack.database, [
     { id: 90, kind: "chapter", title: "All of it", text: doc, words: 3 },
@@ -688,7 +712,11 @@ test("Shift+Tab from the note over the page in Focus", async ({ page, stack }) =
   await openPiece(page, "/write/90");
   await button(page, "Focus").click();
   await text(page).locator(".mark-label-comeBack").click();
-  await expect(page.getByRole("region", { name: "Come back" }).getByRole("textbox")).toBeFocused();
+  const note = page.getByRole("region", { name: "Come back" }).getByRole("textbox");
+  await expect(note).toBeVisible();
+  // With a finger it is only shown, or the keyboard would cover the words that were tapped.
+  if (isMobile) await note.click();
+  await expect(note).toBeFocused();
   await backToText(page);
   await page.keyboard.type("Q");
   expect(await allWords(page)).toBe("QFirst words.|Last.");

@@ -5,6 +5,15 @@ import type { PieceText, Version } from "../src/writing/types";
 import { longChapter, smallBook, writeBook, type Piece } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
 import { sql } from "./run";
+import {
+  againToVersion,
+  backFromVersion,
+  deviceHere,
+  isPhone,
+  toChapter,
+  toVersions,
+  without,
+} from "./screen";
 
 /** Earlier versions, against the real server and its database. */
 
@@ -108,9 +117,9 @@ const some: Made[] = [
 ];
 
 test.use({ timezoneId: "UTC" });
-test.beforeEach(async ({ page, setupUrl, stack }) => {
+test.beforeEach(async ({ page, setupUrl, stack, isMobile }) => {
   test.setTimeout(90_000);
-  await page.setViewportSize({ width: 1280, height: 900 });
+  if (!isMobile) await page.setViewportSize({ width: 1280, height: 900 });
   await setUp(page, setupUrl);
   await writeBook(stack.database, book);
   await writeVersions(stack.database, some);
@@ -138,7 +147,7 @@ test("from the writing screen to last week's text, what changed, and back again"
 }) => {
   await page.goto("/write/3");
   await expect(text(page)).toContainText("On a cold Sunday");
-  await page.getByRole("link", { name: "Earlier versions" }).click();
+  await toVersions(page);
   await expect(page.getByRole("heading", { level: 1, name: "Earlier versions" })).toBeVisible();
   await expect(page.getByText("Unsent words from Safari on iPad")).toBeVisible();
   await expect(page.getByRole("button", { name: "8 more between 12 PM and 1 PM" })).toBeVisible();
@@ -173,7 +182,7 @@ test("restoring: words typed a moment ago are in the version before it, which le
   await text(page).focus();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" One last thing.");
-  await page.getByRole("link", { name: "Earlier versions" }).click();
+  await toVersions(page);
   await page.getByRole("link", { name: /Before the March review/ }).click();
   await page.getByRole("button", { name: "Restore this version" }).click();
   await expect(
@@ -232,13 +241,20 @@ test("a question before a restore goes with the version it is about, when someon
   });
   const back = async (name: string) => {
     await page.goto("/write/3/versions?version=69");
+    // A phone has the list on a page of its own, in between.
+    if (isPhone(page)) await page.getByRole("link", { name: "All earlier versions" }).click();
     await page.getByRole("link", { name: /Before the March review/ }).click();
     await expect(page).toHaveURL(/version=70$/);
     await page.getByRole("button", { name: "Restore this version" }).click();
     await expect(page.getByRole("dialog", { name })).toBeVisible();
     await page.goBack();
-    await expect(page).toHaveURL(/version=69$/);
-    await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
+    if (isPhone(page)) {
+      await expect(page).toHaveURL(/versions$/);
+      await expect(page.getByRole("link", { name: /Before the March review/ })).toBeVisible();
+    } else {
+      await expect(page).toHaveURL(/version=69$/);
+      await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
+    }
     await expect(page.getByRole("dialog")).toHaveCount(0);
     // Nor is it there again on the way forward.
     await page.goForward();
@@ -273,7 +289,7 @@ test("restoring without a connection loses nothing, and works when it is back", 
   await text(page).focus();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" Typed on the train.");
-  await page.getByRole("link", { name: "Earlier versions" }).click();
+  await toVersions(page);
   await expect(page.getByText(/have not been sent yet/)).toBeVisible();
   // What is compared with is the text of this window, and not only what the server has.
   await page.getByRole("link", { name: /Before the March review/ }).click();
@@ -310,7 +326,7 @@ test("restoring what is open on another device asks, and its late words become a
   await page.goto("/write/3/versions?version=70&with=now");
   await page.getByRole("button", { name: "Restore this version" }).click();
   const dialog = page.getByRole("dialog", { name: "This text is open elsewhere" });
-  await expect(dialog).toContainText("Chrome on Linux");
+  await expect(dialog).toContainText(await deviceHere(page));
   expect(await axeViolations(page)).toEqual([]);
   await page.keyboard.press("Escape");
   expect(await stored(page)).toEqual(now);
@@ -370,7 +386,7 @@ async function writesOn(page: Page) {
   expect(unsent).toHaveLength(1); // the one that was there from the start
 }
 const ways: [string, (page: Page) => Promise<unknown>][] = [
-  ["the link back", (page) => page.getByRole("link", { name: /^Back to/ }).click()],
+  ["the link back", backFromVersion],
   ["the Back button", (page) => page.goBack()],
   [
     "the chapter list",
@@ -378,10 +394,7 @@ const ways: [string, (page: Page) => Promise<unknown>][] = [
       await page.goBack();
       await page.getByRole("link", { name: "Breaking ground" }).click();
       await expect(text(page)).toHaveAttribute("contenteditable", "true");
-      await page
-        .getByRole("navigation", { name: "Chapters" })
-        .getByRole("link", { name: /A rented hall/ })
-        .click();
+      await toChapter(page, /A rented hall/);
     },
   ],
 ];
@@ -395,7 +408,7 @@ for (const [way, go] of ways)
       await page.getByRole("menuitem", { name: "Earlier versions" }).click();
     } else {
       await expect(text(page)).toHaveAttribute("contenteditable", "true");
-      await page.getByRole("link", { name: "Earlier versions" }).click();
+      await toVersions(page);
     }
     await page.getByRole("link", { name: /Before the March review/ }).click();
     const restore = await heldRestore(page);
@@ -423,10 +436,10 @@ for (const visits of [2, 3])
     await restore.start();
     for (let count = 0; count < visits; count++) {
       if (count > 0) {
-        await page.goBack();
+        await againToVersion(page);
         await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
       }
-      await page.getByRole("link", { name: /^Back to/ }).click();
+      await backFromVersion(page);
       await expect(
         page.getByText("An earlier version of this is being restored. It opens when that is done."),
       ).toBeVisible();
@@ -454,12 +467,12 @@ test("there and back again while the chapter opens: it is not taken for another 
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     await route.continue();
   });
-  await page.getByRole("link", { name: /^Back to/ }).click();
+  await backFromVersion(page);
   await expect(page).toHaveURL(/\/write\/3$/);
   await page.waitForTimeout(300);
-  await page.goBack();
+  await againToVersion(page);
   await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
-  await page.getByRole("link", { name: /^Back to/ }).click();
+  await backFromVersion(page);
   await expect(text(page)).toHaveAttribute("contenteditable", "true");
   await expect(page.getByRole("button", { name: "Continue here" })).toHaveCount(0);
 });
@@ -617,14 +630,20 @@ test("a name is given and taken away, and the text now is kept with one", async 
   await page.getByRole("menuitem", { name: "Name this version" }).click();
   await page.keyboard.type("Before moving the piano");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("link", { name: /Before moving the piano/ })).toBeVisible();
+  const named = page.getByRole("link", { name: /Before moving the piano/ });
+  if (!isPhone(page)) await expect(named).toBeVisible();
   await page.goto("/write/3/versions");
+  await expect(named).toBeVisible();
   await page.getByRole("button", { name: "Name the text as it is now" }).click();
   await page.keyboard.type("Good enough");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("link", { name: /Good enough/ })).toBeVisible();
   const [first] = await versionsOf(page);
-  expect(first).toMatchObject({ name: "Good enough", reason: "named", device: "Chrome on Linux" });
+  expect(first).toMatchObject({
+    name: "Good enough",
+    reason: "named",
+    device: await deviceHere(page),
+  });
 });
 
 test("a chapter that went into another keeps its versions, as loose pieces", async ({ page }) => {
@@ -669,7 +688,9 @@ function rewritten(doc: { content: object[] }) {
 test("two texts of 20,000 words are compared within a second, from the click", async ({
   page,
   stack,
+  browserName,
 }) => {
+  test.skip(browserName === "webkit", without.speed);
   const [piece] = longChapter;
   const long = piece?.text as { content: object[] };
   const other = rewritten(long);
@@ -776,6 +797,7 @@ test("of a version only the title and the text are printed, and of a comparison 
 test("after midnight the days have their new names, and the focus and the place stay", async ({
   page,
 }) => {
+  test.skip(isPhone(page), without.sides);
   const late = new Date();
   late.setUTCHours(23, 59, 0, 0);
   await page.clock.install({ time: late });

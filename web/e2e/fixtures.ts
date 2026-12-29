@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,8 @@ interface Stack {
   /** As for an update, or when the power goes. */
   stopServer(): Promise<void>;
   startServer(): Promise<void>;
+  /** Signs in Test Admin without a passkey. Returns the name and value of the cookie. */
+  newSession(): Promise<[string, string]>;
   /** The process that makes the PDFs, for when it is not there. */
   stopWorker(): Promise<void>;
   startWorker(): void;
@@ -52,7 +54,13 @@ async function stop(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const ended = new Promise((resolve) => child.once("exit", resolve));
   child.kill();
+  // As Docker does. A server ends only once every connection to it has.
+  const late = setTimeout(() => {
+    process.stdout.write(`${child.spawnargs.join(" ")} did not end in 10 s\n`);
+    child.kill("SIGKILL");
+  }, 10_000);
   await ended;
+  clearTimeout(late);
 }
 
 /** A fingerprint reader that always says yes. Returns its id. */
@@ -80,13 +88,33 @@ interface Fixtures {
   watch: undefined;
 }
 
+interface Options {
+  /**
+   * Whether the browser has a stand-in for a passkey, as only Chromium does. Without one a test
+   * begins signed in, and the site has a certificate of its own: WebKit takes a cookie that is
+   * for safe connections only from https, also from this computer.
+   */
+  passkeys: boolean;
+}
+
+/** A certificate that is good for nothing but these tests. */
+async function certificate(folder: string): Promise<{ key: string; cert: string }> {
+  const [key, cert] = [join(folder, "key.pem"), join(folder, "cert.pem")];
+  await run("openssl", [
+    ...["req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "2", "-subj", "/CN=localhost"],
+    ...["-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert],
+  ]);
+  return { key: await readFile(key, "utf8"), cert: await readFile(cert, "utf8") };
+}
+
 /** Each worker has its own database, server, and site, so that no test meets another's account. */
-export const test = base.extend<Fixtures, { stack: Stack }>({
+export const test = base.extend<Fixtures, Options & { stack: Stack }>({
+  passkeys: [true, { option: true, scope: "worker" }],
   stack: [
-    async ({}, use, worker) => {
+    async ({ passkeys }, use, worker) => {
       const database = `clcbook_${worker.workerIndex}`;
       const [apiPort, webPort] = [await freePort(), await freePort()];
-      const origin = `http://localhost:${webPort}`;
+      const origin = `${passkeys ? "http" : "https"}://localhost:${webPort}`;
       const data = await mkdtemp(join(tmpdir(), "clcbook-e2e-"));
       const env = {
         ...process.env,
@@ -148,6 +176,7 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
             host: "localhost",
             port: webPort,
             strictPort: true,
+            ...(passkeys ? {} : { https: await certificate(data) }),
             proxy: { "/api": { target } },
           },
         });
@@ -156,6 +185,12 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
             origin,
             database,
             ...{ setupLink, startServer, stopServer, startWorker, stopWorker },
+            async newSession() {
+              const file = fileURLToPath(new URL("session.py", import.meta.url));
+              const path = { ...env, PYTHONPATH: server };
+              const [name = "", token = ""] = (await run(python, [file], { env: path })).split(" ");
+              return [name, token];
+            },
             async newAdmin() {
               await startServer(); // if the test before ended without it
               startWorker();
@@ -186,11 +221,22 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
   baseURL: async ({ stack }, use) => {
     await use(stack.origin);
   },
-  setupUrl: async ({ stack }, use) => {
-    await use(await stack.newAdmin());
+  setupUrl: async ({ stack, passkeys, context }, use) => {
+    const link = await stack.newAdmin();
+    if (passkeys) {
+      await use(link);
+      return;
+    }
+    const [name, value] = await stack.newSession();
+    await context.addCookies([{ name, value, url: stack.origin, secure: true, httpOnly: true }]);
+    await use(`${stack.origin}/outline`);
   },
   newDevice: [
-    async ({ page }, use) => {
+    async ({ page, passkeys }, use) => {
+      if (!passkeys) {
+        await use(() => Promise.reject(new Error("There are no passkeys here. Skip this test.")));
+        return;
+      }
       const cdp = await page.context().newCDPSession(page);
       let current: string | undefined;
       const newDevice = async () => {
@@ -219,21 +265,30 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
 });
 export { expect };
 
+/** Of index.html, where Chrome needs it for the keys on the screen. Safari does not know it. */
+const FOR_CHROME = 'Viewport argument key "interactive-widget" not recognized and ignored.';
+
 const code = (page: Page) => page.locator(".code");
 
 /** Collects every error on every page of a browser, as a second window or a phone is. */
 export function watchFor(context: BrowserContext, problems: string[]): void {
+  const isWebKit = context.browser()?.browserType().name() === "webkit";
   context.on("weberror", (error) => problems.push(String(error.error())));
   context.on("console", (message) => {
     // A refusal by the server, such as 401 when signed out, is logged by the browser.
+    if (isWebKit && message.text() === FOR_CHROME) return;
     if (message.type() === "error" && !message.text().startsWith("Failed to load resource"))
       problems.push(message.text());
   });
 }
 
-/** From a setup link to the outline. Returns the recovery code. */
+/** From a setup link to the outline. Returns the recovery code, if there were passkeys for it. */
 export async function setUp(page: Page, setupUrl: string): Promise<string> {
   await page.goto(setupUrl);
+  if (new URL(setupUrl).pathname === "/outline") {
+    await expect(page.getByRole("heading", { name: "Outline", exact: true })).toBeVisible();
+    return "";
+  }
   await page.getByRole("button", { name: "Create passkey" }).click();
   return saveCode(page);
 }
@@ -256,12 +311,28 @@ export async function setUpAndSignOut(page: Page, setupUrl: string): Promise<str
   return shown;
 }
 
-/** How many pixels the content is wider than the page, without the room kept for a scrollbar. */
-export function overflow(page: Page): Promise<number> {
-  return page.evaluate(() => {
+/**
+ * How many pixels the content is wider than the page, without the room kept for a scrollbar.
+ * Prints what is too wide.
+ */
+export async function overflow(page: Page): Promise<number> {
+  const { over, wide } = await page.evaluate(() => {
     const html = document.documentElement;
-    return html.scrollWidth - Math.round(html.getBoundingClientRect().width);
+    const { width } = html.getBoundingClientRect();
+    const all = [...document.querySelectorAll("*")].filter(
+      (one) => one.getBoundingClientRect().right > width + 1 || one.scrollWidth > width + 1,
+    );
+    return {
+      over: html.scrollWidth - Math.round(width),
+      wide: all.map((one) => {
+        const { left, right } = one.getBoundingClientRect();
+        const name = `${one.localName}.${one.getAttribute("class") ?? ""}`;
+        return `${name} ${Math.round(left)} to ${Math.round(right)}, inside ${one.scrollWidth}`;
+      }),
+    };
   });
+  if (over > 0) process.stdout.write(`${over} pixels too wide: ${wide.join("; ") || "nothing"}\n`);
+  return over;
 }
 
 export async function axeViolations(page: Page): Promise<string[]> {
