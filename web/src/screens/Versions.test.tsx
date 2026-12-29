@@ -546,38 +546,41 @@ test("the text now gets a name only when the last words are in it", async () => 
   expect(server.count("POST /pieces/11/versions")).toBe(1);
 });
 
-test("back and forth while the chapter opens: only the last visit has it, and is asked for", async () => {
-  const answers: (() => void)[] = [];
-  const server = open("/write/11/versions?version=5", {
-    "POST /pieces/11/editing": () =>
-      new Promise<object>((resolve) => {
-        answers.push(() => {
-          resolve({ token: `t${answers.length}`, piece: hall });
-        });
-      }),
-  });
-  for (let count = 0; count < 3; count++) {
-    await title("Tuesday, December 22, 2:30 PM");
-    fireEvent.click(link(/^Back to/));
-    await screen.findByText("Opening the page");
-    await settle(100);
-    if (count === 2) break;
-    act(() => {
-      history.back();
+test.each([2, 3])(
+  "back and forth while the chapter opens, %i visits: only the last one has it",
+  async (visits) => {
+    const answers: (() => void)[] = [];
+    const server = open("/write/11/versions?version=5", {
+      "POST /pieces/11/editing": () =>
+        new Promise<object>((resolve) => {
+          answers.push(() => {
+            resolve({ token: `t${answers.length}`, piece: hall });
+          });
+        }),
     });
+    for (let count = 0; count < visits; count++) {
+      await title("Tuesday, December 22, 2:30 PM");
+      fireEvent.click(link(/^Back to/));
+      await screen.findByText("Opening the page");
+      await settle(100);
+      if (count === visits - 1) break;
+      act(() => {
+        history.back();
+      });
+      await settle(100);
+    }
+    expect(answers).toHaveLength(1);
+    answers[0]?.();
     await settle(100);
-  }
-  expect(answers).toHaveLength(1);
-  answers[0]?.();
-  await settle(100);
-  // The first one was let go of, and the second never asked.
-  expect(server.count("POST /pieces/11/editing/leave")).toBe(1);
-  expect(answers).toHaveLength(2);
-  answers[1]?.();
-  const text = await screen.findByRole("textbox", { name: /^Text of/ });
-  expect(text.getAttribute("contenteditable")).toBe("true");
-  expect(server.count("POST /pieces/11/editing")).toBe(2);
-});
+    // The first one was let go of, and one between them never asked.
+    expect(server.count("POST /pieces/11/editing/leave")).toBe(1);
+    expect(answers).toHaveLength(2);
+    answers[1]?.();
+    const text = await screen.findByRole("textbox", { name: /^Text of/ });
+    expect(text.getAttribute("contenteditable")).toBe("true");
+    expect(server.count("POST /pieces/11/editing")).toBe(2);
+  },
+);
 
 test("a chapter that waits for a restore says so, and a second restore says why it cannot be", async () => {
   let answer: (what: object) => void = () => undefined;
