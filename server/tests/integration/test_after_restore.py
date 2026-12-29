@@ -1,8 +1,8 @@
 """Pages and drafts from before a restore, when the book has gone on without them.
 
 A restore is done here as ops/backup/restore.sh does it: a number above all that are there, the
-rows of the backup, and then after-restore.sql, which is read from there. ops/test/restore.sh tests
-the script itself, and with it how the number is found.
+rows of the backup, and then after-restore.sql and after-restore-sources.sql, which are read from
+there. ops/test/restore.sh tests the script itself, and with it how the number is found.
 """
 
 import random
@@ -24,11 +24,16 @@ from clcbook.models import Base, Piece, PieceVersion, Role
 from tests.integration.conftest import Alembic, make_user
 from tests.integration.test_cli import finish, start
 from tests.integration.test_outline import Json, book_text
+from tests.integration.test_sources import OTHER_KEY, Person, change
 from tests.integration.test_texts import Author, stored
 from tests.unit.test_document import doc, p
 
-AFTER = Path(__file__).parents[3] / "ops" / "backup" / "after-restore.sql"
-TABLES = ("pieces", "piece_versions", "outline_steps")
+OPS = Path(__file__).parents[3] / "ops" / "backup"
+AFTER = (OPS / "after-restore.sql", OPS / "after-restore-sources.sql")
+SOURCE_TABLES = ("sources", "source_versions")
+TABLES = ("pieces", "piece_versions", "outline_steps", *SOURCE_TABLES)
+# Those whose ids a page that is still open may name.
+COUNTED = (*TABLES, "jobs", "exports")
 LEAP = 1_000_000  # as in restore.sh
 
 
@@ -65,7 +70,9 @@ def back_up(db: Session) -> Backup:
 
 
 def highest(backup: Backup) -> int:
-    revisions = [row["revision"] for row in backup.rows["pieces"]]
+    revisions = [
+        row["revision"] for rows in backup.rows.values() for row in rows if "revision" in row
+    ]
     return max(0, *revisions, *(next_id or 1 for next_id in backup.next_ids.values()))
 
 
@@ -84,9 +91,10 @@ def restore(db: Session, backup: Backup, clock: int | None = None) -> None:
         db.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = {backup.next_ids[name]}"))
     db.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
     db.execute(text(f"SET @fresh = {fresh}"))
-    for statement in AFTER.read_text().split(";"):
-        if statement.strip():
-            db.execute(text(statement))
+    for script in AFTER:
+        for statement in script.read_text().split(";"):
+            if statement.strip():
+                db.execute(text(statement))
     for name in TABLES:
         db.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = {fresh}"))
     db.commit()
@@ -189,6 +197,73 @@ def test_a_clock_that_is_behind(admin: Author) -> None:
     assert ahead < min(found) and max(found) < 2**31 - 100_000_000
 
 
+# --- sources
+
+
+def test_a_source_changed_since_the_backup_is_not_written_over(app: FastAPI, db: Session) -> None:
+    laptop, tablet = Person(app, db, Role.ADMIN), Person(app, db, Role.CONTRIBUTOR)
+    made = laptop.add()
+    backup = back_up(db)
+    seen = laptop.save(made, note="after the backup")
+    restore(db, backup)
+    (back,) = tablet.sources()
+    assert back == made | {"revision": back["revision"]}
+    now = tablet.save(back, note="from the tablet")
+    # The number of the second state would have been given out again, for the words of the tablet.
+    for old in (made, seen):
+        body = change(old, note="from the laptop")
+        laptop.refused("source_changed", "PUT", f"/{made['id']}", body)
+    assert laptop.sources() == [now]
+
+
+def test_earlier_versions_of_a_source_stay_in_order(app: FastAPI, db: Session) -> None:
+    admin = Person(app, db, Role.ADMIN)
+    one, other = admin.add(), admin.add(OTHER_KEY)
+    now = admin.save(admin.save(one, note="2"), note="3")
+    backup = back_up(db)
+    for _ in range(2):
+        restore(db, backup, 70_000_000)  # a clock that stands
+        first, second = admin.sources()
+        assert (first["note"], second["note"]) == (now["note"], other["note"])
+        assert min(first["revision"], second["revision"]) > now["revision"]
+        admin.save(admin.save(first, note="4"), note="5")
+        kept = admin.versions(first)
+        assert [version["note"] for version in kept] == ["4", "3", "2", one["note"]]
+        assert kept[1]["created_at"] == now["updated_at"]
+
+
+def test_another_source_never_gets_the_number_of_one_that_is_gone(
+    app: FastAPI, db: Session
+) -> None:
+    admin = Person(app, db, Role.ADMIN)
+    backup = back_up(db)
+    gone = admin.add()
+    restore(db, backup)
+    assert admin.add(OTHER_KEY)["id"] > gone["id"]
+    admin.refused("not_found", "PUT", f"/{gone['id']}", change(gone, note="new"))
+
+
+@pytest.mark.parametrize("table", SOURCE_TABLES)
+def test_a_clock_that_is_behind_for_sources(app: FastAPI, db: Session, table: str) -> None:
+    """Also when only a version has the highest number, as after a change by hand."""
+    admin = Person(app, db, Role.ADMIN)
+    made = admin.save(admin.add(), note="new")
+    ahead = 2_000_000_000
+    db.execute(text(f"UPDATE {table} SET revision = {ahead}"))
+    db.commit()
+    backup = back_up(db)
+    found = set()
+    for _ in range(3):
+        restore(db, backup)
+        found.add(admin.sources()[0]["revision"])
+    assert len(found) == 3
+    assert ahead < min(found) and max(found) < 2**31 - 100_000_000
+    assert admin.save(admin.sources()[0], note="newer")["id"] == made["id"]
+
+
+# --- what the update makes after the restore
+
+
 def add_piece(db: Session) -> int:
     piece = Piece(kind="chapter", place="body", position=0, title="", updated_at=datetime.now(UTC))
     db.add(piece)
@@ -207,12 +282,12 @@ def next_ids(engine: Engine) -> dict[str, int]:
             )
         )
         found: dict[str, int] = {name: next_id for name, next_id in rows.all()}
-    return {name: found[name] for name in TABLES}
+    return {name: found[name] for name in COUNTED}
 
 
 # How far the update came before it was cut off, if it was: nothing done, the tables made, all of
 # them made, and one of them raised.
-@pytest.mark.parametrize("cut_off_at", ["0001", "0002", "head", "raised"])
+@pytest.mark.parametrize("cut_off_at", ["0001", "0002", "0003", "0004", "head", "raised"])
 def test_a_backup_from_before_the_writing(
     alembic: Alembic, engine: Engine, cut_off_at: str
 ) -> None:
@@ -237,6 +312,36 @@ def test_a_backup_from_before_the_writing(
     assert next_ids(engine) == ids | {"pieces": ids["pieces"] + 1}
 
 
+@pytest.mark.parametrize("cut_off_at", ["before", "0003", "0004", "head", "raised"])
+@pytest.mark.parametrize("made_at", ["0002", "0003"])
+def test_a_backup_from_before_the_sources(
+    alembic: Alembic, engine: Engine, made_at: str, cut_off_at: str
+) -> None:
+    """It has pieces, whose next ids the restore made high. The update must do so for the rest."""
+    alembic.upgrade(made_at)
+    with Session(engine) as session:
+        session.add(make_user())
+        assert add_piece(session) == 1
+        for table in ("users", "pieces", "piece_versions", "outline_steps"):
+            session.execute(text(f"ALTER TABLE {table} AUTO_INCREMENT = 60000000"))
+    if cut_off_at != "before":
+        alembic.upgrade("head" if cut_off_at == "raised" else cut_off_at)
+    if cut_off_at == "raised":
+        with engine.connect() as connection:
+            connection.execute(text("ALTER TABLE sources AUTO_INCREMENT = 60000005"))
+    for _ in range(2):  # once is enough
+        assert finish(start("migrate")).returncode == 0
+        ids = next_ids(engine)
+        assert {name: ids[name] for name in TABLES if name not in SOURCE_TABLES} == {
+            "pieces": 60_000_000,
+            "piece_versions": 60_000_000,
+            "outline_steps": 60_000_000,
+        }
+        assert min(ids[name] for name in SOURCE_TABLES) >= 60_000_000
+        if cut_off_at == "raised":
+            assert ids["sources"] == 60_000_005
+
+
 def test_pieces_that_count_from_1_go_on_so(alembic: Alembic, engine: Engine) -> None:
     alembic.upgrade("head")
     with Session(engine) as session:
@@ -244,6 +349,20 @@ def test_pieces_that_count_from_1_go_on_so(alembic: Alembic, engine: Engine) -> 
         session.execute(text("ALTER TABLE users AUTO_INCREMENT = 60000000"))
     assert finish(start("migrate")).returncode == 0
     assert next_ids(engine)["pieces"] == 2
+
+
+def test_a_backup_from_before_the_exports(alembic: Alembic, engine: Engine) -> None:
+    """The restore renumbers what the backup has, and the update makes the tables of the exports.
+    An id of before then names nothing, and so nobody else's PDF."""
+    alembic.upgrade("0004")
+    with Session(engine) as session:
+        assert add_piece(session) == 1
+        for name in ("users", *TABLES):
+            session.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = 60000000"))
+    assert finish(start("migrate")).returncode == 0
+    ids = next_ids(engine)
+    assert {ids[name] for name in TABLES} == {60_000_000}
+    assert min(ids["jobs"], ids["exports"]) >= 60_000_000
 
 
 def test_a_new_book_counts_from_1(engine: Engine) -> None:

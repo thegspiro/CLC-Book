@@ -43,8 +43,9 @@ export function useComeBack(keep: () => Promise<boolean>): (me: Me) => void {
 
 /** Over a page whose session has ended, and which stays as it is behind this. */
 export function SignInAgain() {
-  const { state, askToSignIn } = useSession();
-  const comeBack = useComeBack(useDesks().keep);
+  const { state, askToSignIn, needsSave } = useSession();
+  const desks = useDesks();
+  const comeBack = useComeBack(desks.keep);
   const { busy, error, signIn } = useSignIn(comeBack);
   const [shown, setShown] = useState(false);
   const expired = state.status === "in" ? state.expired : undefined;
@@ -86,8 +87,9 @@ export function SignInAgain() {
   return (
     <Dialog calm title="Sign in to go on" onClose={later}>
       <p>
-        You were signed out. This page stays as it is, and what is not saved yet is saved as soon as
-        you are back.
+        {needsSave()
+          ? `You were signed out. What you changed on this page is still here, but it is not saved. To save it, press Save when you are back.${desks.isAtRisk() ? " What you wrote in a chapter is then saved by itself." : ""}`
+          : "You were signed out. This page stays as it is, and what is not saved yet is saved as soon as you are back."}
       </p>
       {!passkeysWork() && (
         <Notice tone="attention">

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSession } from "../session";
 import { isAllSaved } from "../writing/useDesks";
 import { isField } from "../writing/typedAhead";
 import { Button } from "./Button";
@@ -50,8 +51,12 @@ function useNewerBuild(): string | null {
 }
 
 /** Whether nobody writes, nothing waits to be saved, and nothing else is over the page. */
-function usePause(on: boolean): [boolean, () => void] {
+function usePause(on: boolean, isSaved: () => boolean): [boolean, () => void] {
   const [isPause, setIsPause] = useState(false);
+  const latest = useRef(isSaved);
+  useEffect(() => {
+    latest.current = isSaved;
+  });
   useEffect(() => {
     if (!on) return;
     let last = Date.now();
@@ -59,7 +64,7 @@ function usePause(on: boolean): [boolean, () => void] {
       const isCovered = [...document.querySelectorAll("dialog[open], .float")].some(
         (one) => one.closest(".newer") === null,
       );
-      setIsPause(!isCovered && Date.now() - last >= PAUSE_MS && isAllSaved());
+      setIsPause(!isCovered && Date.now() - last >= PAUSE_MS && latest.current());
     };
     const wrote = (event: Event) => {
       if (event.type === "keydown" && !isField(event.target)) return;
@@ -93,7 +98,10 @@ export function NewerSite({
 }) {
   const newer = useNewerBuild();
   const [closed, setClosed] = useState<string | null>(null);
-  const [isPause, end] = usePause(newer !== null && newer !== closed);
+  const { holdsUnsaved } = useSession();
+  // Not only in the chapters: how the book looks and the sources are saved with a button.
+  const isSaved = () => isAllSaved() && !holdsUnsaved();
+  const [isPause, end] = usePause(newer !== null && newer !== closed, isSaved);
   if (!isPause) return null;
   return (
     <section className="newer" aria-label="Newer version">
@@ -101,7 +109,7 @@ export function NewerSite({
         <div className="actions">
           <Button
             onClick={() => {
-              if (isAllSaved()) reload();
+              if (isSaved()) reload();
               else end();
             }}
           >

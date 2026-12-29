@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { SessionProvider, useSession } from "../session";
 import { NewerSite } from "./NewerSite";
 
 const words = "A newer version of the site is ready.";
@@ -36,7 +38,7 @@ afterEach(() => {
 
 test("it is asked for slowly, and when the page is shown again, but not for every such time", async () => {
   answer = () => Response.json({ build: "old" });
-  render(<NewerSite reload={reload} />);
+  render(<NewerSite reload={reload} />, { wrapper: SessionProvider });
   await settle(29 * MINUTE);
   expect(asked).toHaveBeenCalledTimes(0); // it has only just been loaded
   await settle(MINUTE);
@@ -53,7 +55,7 @@ test("it is asked for slowly, and when the page is shown again, but not for ever
 
 test("it is said in a pause, when everything is saved, and nothing is loaded by itself", async () => {
   saved.isAll = false;
-  render(<NewerSite reload={reload} />);
+  render(<NewerSite reload={reload} />, { wrapper: SessionProvider });
   await settle(2 * MINUTE);
   shownAgain();
   await settle(MINUTE);
@@ -79,8 +81,34 @@ test("it is said in a pause, when everything is saved, and nothing is loaded by 
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
+test("not while another screen has changes that are saved with a button", async () => {
+  let isChanged = true;
+  function Look() {
+    const { hold } = useSession();
+    useEffect(() => hold(() => isChanged, { byHand: true }), [hold]);
+    return null;
+  }
+  render(
+    <SessionProvider>
+      <Look />
+      <NewerSite reload={reload} />
+    </SessionProvider>,
+  );
+  await settle(MINUTE);
+  shownAgain();
+  await settle(30_000);
+  expect(screen.queryByText(words)).toBeNull();
+  isChanged = false;
+  await settle(1_000);
+  expect(screen.getByText(words)).toBeDefined();
+  // Changed again, just before the press.
+  isChanged = true;
+  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(reload).not.toHaveBeenCalled();
+});
+
 test("once closed it is not said again of the same version", async () => {
-  render(<NewerSite reload={reload} />);
+  render(<NewerSite reload={reload} />, { wrapper: SessionProvider });
   const look = async () => {
     await settle(2 * MINUTE);
     shownAgain();
@@ -97,7 +125,7 @@ test("once closed it is not said again of the same version", async () => {
 
 test("not over another notice or a question", async () => {
   document.body.insertAdjacentHTML("beforeend", '<dialog open id="other"></dialog>');
-  render(<NewerSite reload={reload} />);
+  render(<NewerSite reload={reload} />, { wrapper: SessionProvider });
   await settle(30 * MINUTE);
   await settle(MINUTE);
   expect(screen.queryByText(words)).toBeNull();
@@ -115,7 +143,7 @@ test.each([
   ["an error", () => Response.json({ build: "new" }, { status: 503 })],
 ])("an answer that says nothing changes nothing: %s", async (_, given) => {
   answer = given;
-  render(<NewerSite reload={reload} />);
+  render(<NewerSite reload={reload} />, { wrapper: SessionProvider });
   await settle(30 * MINUTE);
   await settle(MINUTE);
   expect(asked).toHaveBeenCalledTimes(1);
@@ -124,7 +152,7 @@ test.each([
 
 test("a page that has no id, as while it is developed, never asks", async () => {
   document.querySelector("meta[name=build]")?.remove();
-  render(<NewerSite reload={reload} />);
+  render(<NewerSite reload={reload} />, { wrapper: SessionProvider });
   await settle(2 * MINUTE);
   shownAgain();
   await settle(60 * MINUTE);

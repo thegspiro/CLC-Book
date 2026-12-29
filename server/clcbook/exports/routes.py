@@ -1,0 +1,355 @@
+"""PDFs of the book, and how it looks, over HTTP.
+
+All of these are plain functions, which run in a thread: reading the whole book and typesetting
+a few pages must not hold up anyone else.
+"""
+
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path as FilePath
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Path, Request, Response
+from fastapi.responses import FileResponse
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.dialects.mysql import insert
+from sqlalchemy.orm import Session
+
+from clcbook.auth.passkeys import clean_label
+from clcbook.db import DbSession
+from clcbook.errors import ApiError
+from clcbook.exports import files, jobs
+from clcbook.exports.book import (
+    LAYOUT_ID,
+    Check,
+    Entry,
+    PieceNotFound,
+    checks,
+    chosen,
+    read_layout,
+    read_pieces,
+    sample_pages,
+    shown_pages,
+    to_show,
+)
+from clcbook.exports.looks import LOOKS, PAGE_SIZES
+from clcbook.exports.pictures import Pictures, Shown
+from clcbook.exports.worker import JobFailed
+from clcbook.models import BookLayout, Export, Job, JobState, Layout, Role, User
+from clcbook.writing.headings import TITLE_LENGTH
+from clcbook.writing.routes import Admin, PathId, PieceId, Writer
+
+router = APIRouter(prefix="/api/exports")
+
+MOST_UNFINISHED = 10
+# One that has waited so long while nothing is being made waits for a worker that is not there.
+STALLED_AFTER = timedelta(seconds=60)
+_UNFINISHED = (JobState.WAITING, JobState.RUNNING)
+_KINDS = {Layout.DRAFT: "editing draft"}  # in the names of files
+
+
+class _Request(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
+PieceIds = Annotated[list[PieceId], Field(min_length=1)]
+
+
+class NewExport(_Request):
+    """Without a list of pieces it is the whole book, which has to be said."""
+
+    layout: Literal["draft"]
+    piece_ids: PieceIds | None
+
+
+class WhatToCheck(_Request):
+    piece_ids: PieceIds | None
+
+
+def _look(name: str) -> str:
+    if name not in LOOKS:
+        raise ValueError("no such look")
+    return name
+
+
+def _page_size(name: str) -> str:
+    if name not in PAGE_SIZES:
+        raise ValueError("no such page size")
+    return name
+
+
+class LayoutBody(_Request):
+    look: Annotated[str, AfterValidator(_look)]
+    page_size: Annotated[str, AfterValidator(_page_size)]
+    title: str
+    subtitle: str
+    author: str
+
+
+class ChosenPiece(BaseModel):
+    """`title` is what it was when the PDF was asked for."""
+
+    id: int
+    title: str
+
+
+class ExportOut(BaseModel):
+    """`title` is the book's when it was asked for. `pieces` is null for the whole book."""
+
+    id: int
+    layout: Layout
+    state: JobState
+    error: str | None
+    created_at: datetime
+    by: str | None
+    title: str
+    pieces: list[ChosenPiece] | None
+    pages: int | None
+    bytes: int | None
+    notices: list[str]
+    may_delete: bool
+
+
+class ExportsOut(BaseModel):
+    """`stalled`: one waits, and the worker does not seem to run."""
+
+    exports: list[ExportOut]
+    stalled: bool
+
+
+class ChecksOut(BaseModel):
+    checks: list[Check]
+
+
+class LayoutOut(BaseModel):
+    look: str
+    page_size: str
+    title: str
+    subtitle: str
+    author: str
+    looks: list[str]
+    page_sizes: list[str]
+
+
+def _may_delete(export: Export, user: User) -> bool:
+    return user.role == Role.ADMIN or export.created_by == user.id
+
+
+def _view(export: Export, job: Job, by: str | None, user: User) -> ExportOut:
+    return ExportOut(
+        id=export.id,
+        layout=export.layout,
+        state=job.state,
+        error=job.error,
+        created_at=export.created_at,
+        by=by,
+        title=export.title,
+        pieces=export.scope["pieces"],
+        pages=export.pages,
+        bytes=export.bytes,
+        notices=export.notices or [],
+        may_delete=_may_delete(export, user),
+    )
+
+
+def _data_dir(request: Request) -> FilePath:
+    found: FilePath = request.app.state.settings.data_dir
+    return found
+
+
+def _chosen(db: Session, piece_ids: list[int] | None, *, with_texts: bool) -> list[Entry]:
+    try:
+        return chosen(read_pieces(db, with_texts=with_texts), piece_ids)
+    except PieceNotFound:
+        raise ApiError(404, "not_found") from None
+
+
+# --- how the book looks
+
+
+def _layout_view(layout: BookLayout | LayoutBody) -> LayoutOut:
+    return LayoutOut(
+        look=layout.look,
+        page_size=layout.page_size,
+        title=layout.title,
+        subtitle=layout.subtitle,
+        author=layout.author,
+        looks=list(LOOKS),
+        page_sizes=list(PAGE_SIZES),
+    )
+
+
+def _title(title: str) -> str:
+    """As every other title, but it may be empty."""
+    try:
+        return clean_label(title, TITLE_LENGTH) if title.strip() else ""
+    except ValueError:
+        raise ApiError(422, "bad_title") from None
+
+
+@router.get("/layout")
+def get_layout(db: DbSession, user: Writer) -> LayoutOut:
+    return _layout_view(read_layout(db))
+
+
+@router.put("/layout")
+def save_layout(body: LayoutBody, db: DbSession, user: Admin) -> LayoutOut:
+    values: dict[str, Any] = {
+        "look": body.look,
+        "page_size": body.page_size,
+        "title": _title(body.title),
+        "subtitle": _title(body.subtitle),
+        "author": _title(body.author),
+    }
+    row = values | {"updated_at": datetime.now(UTC), "updated_by": user.id}
+    # Two may save the first one at the same moment.
+    db.execute(insert(BookLayout).values(id=LAYOUT_ID, **row).on_duplicate_key_update(**row))
+    return _layout_view(LayoutBody(**values))
+
+
+@router.get("/pages/{look}/{page_size}/{n}", response_class=Response)
+def get_page(
+    look: str,
+    page_size: str,
+    n: Annotated[int, Path(ge=1, le=2)],
+    request: Request,
+    db: DbSession,
+    user: Writer,
+) -> Response:
+    """A picture of how the first pages of the book would look."""
+    if look not in LOOKS or page_size not in PAGE_SIZES:
+        raise ApiError(404, "not_found")
+    pictures: Pictures = request.app.state.pictures
+    layout = read_layout(db)
+    entry = to_show(read_pieces(db, with_texts=False))
+    shown = Shown(
+        look=look,
+        page_size=page_size,
+        piece_id=entry.piece.id if entry else None,
+        revision=entry.piece.revision if entry else 0,
+        number=entry.number if entry else None,
+        piece_title=entry.piece.title if entry else "",
+        book_title=layout.title,
+    )
+    found = pictures.find(shown)
+    if found is None:
+        today = date.today()  # it is not printed on these
+        try:
+            book = shown_pages(entry, layout, today) if entry else sample_pages(layout, today)
+        except JobFailed as error:
+            raise ApiError(409, error.code) from None
+        book["look"], book["page_size"] = look, page_size
+        db.commit()  # gives the connection back, which others need meanwhile
+        found = pictures.make(shown, book)
+    if n > len(found):
+        raise ApiError(404, "not_found")
+    return Response(found[n - 1], media_type="image/png")
+
+
+# --- PDFs
+
+
+@router.get("")
+def list_exports(db: DbSession, user: Writer) -> ExportsOut:
+    now = datetime.now(UTC)
+    rows = db.execute(
+        select(Export, Job, User.display_name)
+        .join(Job, Export.job_id == Job.id)
+        .outerjoin(User, Export.created_by == User.id)
+        .order_by(Export.id.desc())
+    ).all()
+    waited = any(
+        job.state in _UNFINISHED and job.created_at <= now - STALLED_AFTER for _, job, _ in rows
+    )
+    working = any(
+        job.state == JobState.RUNNING and job.seen_at and job.seen_at >= now - jobs.UNSEEN
+        for _, job, _ in rows
+    )
+    return ExportsOut(
+        exports=[_view(export, job, by, user) for export, job, by in rows],
+        stalled=waited and not working,
+    )
+
+
+@router.post("", status_code=201)
+def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
+    now, user_id = datetime.now(UTC), user.id
+    # One at a time from here on, or two could both be the tenth. The row is the one that a change
+    # of the outline holds too (writing/pieces.py), and each has it for a moment only. What is
+    # read after it is new, because the transaction before is ended first.
+    db.commit()
+    db.execute(text("SELECT version_num FROM alembic_version FOR UPDATE")).all()
+    unfinished = select(func.count()).select_from(Export).join(Job, Export.job_id == Job.id)
+    if (db.scalar(unfinished.where(Job.state.in_(_UNFINISHED))) or 0) >= MOST_UNFINISHED:
+        raise ApiError(409, "too_many_exports")
+    entries = _chosen(db, body.piece_ids, with_texts=False)
+    pieces = [{"id": entry.piece.id, "title": entry.piece.title} for entry in entries]
+    layout = Layout(body.layout)
+    job = jobs.add(db, layout.value, user_id, now)
+    export = Export(
+        job_id=job.id,
+        layout=layout,
+        scope={"pieces": None if body.piece_ids is None else pieces},
+        title=read_layout(db).title,
+        created_at=now,
+        created_by=user_id,
+    )
+    db.add(export)
+    db.flush()
+    return _view(export, job, user.display_name, user)
+
+
+@router.post("/checks")
+def check_book(body: WhatToCheck, db: DbSession, user: Writer) -> ChecksOut:
+    """What to look at before a PDF is made. It changes nothing."""
+    entries = _chosen(db, body.piece_ids, with_texts=True)
+    return ChecksOut(checks=checks(entries, read_layout(db), whole=body.piece_ids is None))
+
+
+@router.get("/{export_id}/file", response_class=FileResponse)
+def get_file(export_id: PathId, request: Request, db: DbSession, user: Writer) -> FileResponse:
+    row = db.execute(
+        select(Export, Job.finished_at)
+        .join(Job, Export.job_id == Job.id)
+        .where(Export.id == export_id)
+    ).one_or_none()
+    if row is None:
+        raise ApiError(404, "not_found")
+    export, finished_at = row
+    if export.sha256 is None or finished_at is None:  # it is not made yet, or never was
+        raise ApiError(404, "not_found")
+    path = files.path_of(_data_dir(request), export.sha256)
+    if not path.is_file():
+        raise ApiError(404, "file_gone")
+    # FileResponse opens the file itself, by its path. If the export is deleted in the moment
+    # before that, the answer is a 500. That is accepted: the next one is the right 404.
+    day = finished_at.astimezone().date()  # in the time zone of TZ
+    name = files.download_name(export.title, _KINDS[export.layout], day)
+    return FileResponse(path, media_type="application/pdf", filename=name)
+
+
+@router.delete("/{export_id}", status_code=204)
+def delete_export(export_id: PathId, request: Request, db: DbSession, user: Writer) -> None:
+    export = db.get(Export, export_id)
+    if export is None:
+        raise ApiError(404, "not_found")
+    if not _may_delete(export, user):
+        raise ApiError(403, "not_allowed")
+    job_id = export.job_id
+    # First the job and then the exports, as the worker does when it stores a file. It may just be
+    # doing so, and then this waits, and reads what it stored.
+    db.commit()
+    db.execute(select(Job.id).where(Job.id == job_id).with_for_update()).all()
+    # All rows, not only this one: none may take up an equal file until this one is gone.
+    held = db.execute(select(Export.id, Export.sha256).with_for_update()).all()
+    sha256 = next((found for held_id, found in held if held_id == export_id), None)
+    # The export goes with its job. If that is being done, the worker notices and drops it.
+    db.execute(delete(Job).where(Job.id == job_id))
+    if sha256 is not None and not any(
+        found == sha256 for held_id, found in held if held_id != export_id
+    ):
+        # Before the commit, which is at the end of the request, because the rows are held only
+        # until then: afterward the worker could take up an equal file just as it goes. If the
+        # commit fails, the export stays in the list without its file. The download then says
+        # file_gone, and it can be deleted again.
+        files.remove(_data_dir(request), sha256)

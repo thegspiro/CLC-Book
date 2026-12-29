@@ -11,9 +11,11 @@ dependencies = [
     "alembic==1.20.1",
     "cryptography==51.0.1",
     "fastapi==0.169.1",
+    "fonttools==4.69.1",
     "pydantic-settings==2.16.4",
     "pymysql==1.2.4",
     "sqlalchemy==2.1.10",
+    "typst==0.15.2",
     "uvicorn==0.58.0",
     "webauthn==3.1.0",
 ]
@@ -23,6 +25,7 @@ dev = [
     "cbor2==6.3.0",
     "httpx==0.29.0",
     "mypy==2.5.0",
+    "pypdf==7.4.2",
     "pytest==9.2.0",
     "ruff==0.17.8",
     "testcontainers==4.16.0",
@@ -54,3 +57,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["clcbook", "tests"]
+
+[[tool.mypy.overrides]]
+module = "fontTools.*"  # says nothing of its types
+ignore_missing_imports = true

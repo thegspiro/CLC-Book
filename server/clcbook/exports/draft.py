@@ -1,0 +1,68 @@
+"""The editing draft: from the job to the finished PDF."""
+
+import errno
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from clcbook.exports import files, typesetting
+from clcbook.exports.book import PieceNotFound, chosen, read_layout, read_pieces, to_book
+from clcbook.exports.typesetting import Book, TypesettingError
+from clcbook.exports.worker import JobFailed, Running
+from clcbook.models import Export
+
+MOST_SECONDS = 600.0
+
+
+def make(running: Running) -> None:
+    with _failures(), tempfile.TemporaryDirectory(prefix="clcbook-") as name:
+        files.clear_left_behind(running.data_dir)
+        with running.reading() as db:
+            book = _read(db, running.job_id)
+        folder = Path(name)
+        process = typesetting.start(folder, book, "draft")
+        made = typesetting.result(folder, running.wait(process, MOST_SECONDS))
+        # If the job is no longer this one's, as when somebody deleted the export, store() is not
+        # called, and the copy goes at the end of this block.
+        with files.incoming(running.data_dir, folder / "book.pdf") as file:
+
+            def store(db: Session) -> None:
+                export = db.scalars(select(Export).where(Export.job_id == running.job_id)).one()
+                export.sha256, export.bytes = file.sha256, file.bytes
+                export.pages, export.notices = made.pages, made.notices
+                # From here on this holds the row, and whoever deletes an export with an equal
+                # file waits for it, or was done before. So the file is there when this is stored.
+                db.flush()
+                file.put()
+
+            running.finish(store)
+
+
+def _read(db: Session, job_id: int) -> Book:
+    scope = db.scalars(select(Export.scope).where(Export.job_id == job_id)).one()
+    whole = scope["pieces"] is None
+    piece_ids = None if whole else [piece["id"] for piece in scope["pieces"]]
+    try:
+        entries = chosen(read_pieces(db, with_texts=True), piece_ids)
+    except PieceNotFound:  # it went into the trash, or into another, after it was chosen
+        raise JobFailed("pieces_gone") from None
+    # The day in the time zone of TZ, as for every date that is printed.
+    return to_book(entries, read_layout(db), date.today(), whole=whole)
+
+
+@contextmanager
+def _failures() -> Iterator[None]:
+    """What went wrong, as the codes that the screen has words for."""
+    try:
+        yield
+    except TypesettingError as error:
+        raise JobFailed(error.code) from None
+    except OSError as error:
+        if error.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise JobFailed("no_room") from None
+        raise

@@ -10,7 +10,7 @@ x-logging: &logging
     max-size: 10m
     max-file: "3"
 
-# Shared by migrate and api: one image, run without any rights it does not need.
+# Shared by migrate, api and worker: one image, run without any rights it does not need.
 x-server: &server
   image: ${COMPOSE_PROJECT_NAME}-server
   user: "${APP_UID:?set APP_UID to the number of the user that owns the folders}:${APP_GID:?set APP_GID to the number of the group that owns the folders}"
@@ -172,6 +172,38 @@ services:
       start_interval: 3s
     stop_grace_period: 30s
 
+  # Makes the PDFs. It steps aside by itself for a restore: server/clcbook/exports/worker.py.
+  worker:
+    <<: *server
+    pull_policy: never  # built by api
+    command: ["clcbook", "work", "--check-folders"]
+    restart: unless-stopped
+    # A very long PDF can take gigabytes. If memory runs out, Linux ends what makes it before
+    # MySQL, and the PDF is then reported as not made.
+    oom_score_adj: 500
+    environment: *server-settings
+    volumes:
+      - type: bind
+        source: "${DATA_PATH:?set DATA_PATH to the folder for uploaded files}"
+        target: /data
+        bind:
+          create_host_path: false
+    networks:
+      - db
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "clcbook", "work", "--health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 6m
+      start_interval: 3s
+    stop_grace_period: 30s
+
   web:
     image: ${COMPOSE_PROJECT_NAME}-web
     build:
@@ -251,7 +283,7 @@ services:
           create_host_path: false
 
 networks:
-  # Only migrate, api, backup and restore share a network with the database.
+  # Only migrate, api, worker, backup and restore share a network with the database.
   db:
     internal: true
   # web to api.

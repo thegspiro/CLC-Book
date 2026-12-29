@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
@@ -30,6 +31,8 @@ from tests.factories import make_settings
 from tests.soft_passkey import SoftPasskey
 
 ALEMBIC_INI = Path(__file__).parents[2] / "alembic.ini"
+# The newest migration. Its number can change until it is released.
+HEAD = ScriptDirectory.from_config(Config(ALEMBIC_INI)).get_current_head()
 DATABASE = "clcbook"
 PASSWORD = "not-a-real-password"
 

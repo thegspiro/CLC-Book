@@ -69,9 +69,30 @@ async function call<T>(
   if (response.status === 204) return undefined as T;
   const answer = await read(response);
   if (response.ok && answer !== undefined) return answer as T;
+  throw refusal(response, answer);
+}
+
+function refusal({ status }: Response, answer: unknown): ApiError {
   const named = typeof answer === "object" && answer !== null && "error" in answer;
-  const code = named && typeof answer.error === "string" ? answer.error : codeFor(response.status);
-  throw new ApiError(response.status, code);
+  return new ApiError(
+    status,
+    named && typeof answer.error === "string" ? answer.error : codeFor(status),
+  );
+}
+
+/**
+ * Whether the browser could load this file by itself, which for a picture or a download does not
+ * tell why it failed. Fails as every request does. No more than the first byte is asked for.
+ */
+async function find(path: string, signal: AbortSignal): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, { signal, headers: { Range: "bytes=0-0" } });
+  } catch {
+    throw new ApiError(0, "offline");
+  }
+  if (!response.ok) throw refusal(response, await read(response));
+  await response.body?.cancel().catch(() => undefined);
 }
 
 // The requests still on their way. A signed-in answer renews the session cookie.
@@ -79,6 +100,15 @@ const running = new Set<Promise<unknown>>();
 
 // How long signing out waits for them. Leaving matters more than an answer that never comes.
 const SIGN_OUT_WAIT_MS = 4000;
+
+async function track<T>(request: Promise<T>): Promise<T> {
+  running.add(request);
+  try {
+    return await request;
+  } finally {
+    running.delete(request);
+  }
+}
 
 /**
  * Signing out is sent only when every other answer is in, or has had time to be, so that none
@@ -95,13 +125,7 @@ async function send<T>(
       Promise.allSettled(running),
       new Promise((resolve) => setTimeout(resolve, SIGN_OUT_WAIT_MS)),
     ]);
-  const request = call<T>(method, path, body, options);
-  running.add(request);
-  try {
-    return await request;
-  } finally {
-    running.delete(request);
-  }
+  return track(call<T>(method, path, body, options));
 }
 
 const get = <T>(path: string) => send<T>("GET", path);
@@ -109,6 +133,7 @@ const get = <T>(path: string) => send<T>("GET", path);
 /** For reading, and for signing in and out. Whatever else changes something needs apiFor. */
 export const api = {
   get,
+  find: (path: string, signal: AbortSignal) => track(find(path, signal)),
   post: <T>(path: `/auth/${string}` | `/setup/${string}`, body?: object) =>
     send<T>("POST", path, body),
 };

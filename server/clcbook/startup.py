@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import traceback
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,12 @@ _REFUSED = frozenset({1044, 1045, 1049})
 # No book has so many people. After a restore the next ids are at least this, whatever the clock
 # says: see LEAP in ops/backup/restore.sh.
 _HIGH_ID = 1_000_000
+# The tables that the first backups did not have, and whose ids a page can hold.
+_MADE_LATER = (
+    *("pieces", "piece_versions", "outline_steps"),
+    *("sources", "source_versions"),
+    *("jobs", "exports"),
+)
 
 OTHER_VERSION = (
     "The database was last changed by another version of the server. Run the version that "
@@ -133,27 +140,39 @@ def restore_problem(connection: Connection) -> str | None:
     )
 
 
+@cache
+def _revisions() -> tuple[frozenset[str], frozenset[str]]:
+    """The newest migrations and all of them. Read once, as the worker asks every 2 seconds."""
+    scripts = ScriptDirectory.from_config(_config())
+    known = frozenset(script.revision for script in scripts.walk_revisions())
+    return frozenset(scripts.get_heads()), known
+
+
 def schema_problem(engine: Engine) -> str | None:
     """Why this code must not use the database as it stands."""
-    scripts = ScriptDirectory.from_config(_config())
     with engine.connect() as connection:
-        unfinished = restore_problem(connection)
-        if unfinished is not None:
-            return unfinished
-        current = set(MigrationContext.configure(connection).get_current_heads())
-    if current == set(scripts.get_heads()):
+        return schema_problem_on(connection)
+
+
+def schema_problem_on(connection: Connection) -> str | None:
+    """The same, on a connection that is already open, as one that holds a lock."""
+    unfinished = restore_problem(connection)
+    if unfinished is not None:
+        return unfinished
+    heads, known = _revisions()
+    current = set(MigrationContext.configure(connection).get_current_heads())
+    if current == heads:
         return None
-    known = {script.revision for script in scripts.walk_revisions()}
     return NOT_UP_TO_DATE if current <= known else OTHER_VERSION
 
 
-def _ids_after_accounts(engine: Engine) -> None:
-    """After a restore from before the writing part, the pieces do not count from 1.
+def _ids_after_restore(engine: Engine) -> None:
+    """After a restore of an older backup, the tables made since do not count from 1.
 
-    The book may have been written in since that backup. A page that is still open there must not
-    find another piece under the id of its own. For any later backup, ops/backup/restore.sh sees
-    to that, which gives every table it finds a high next id. So a high one of the users, and
-    writing tables that have never given one out, are how such a book is known. It is not asked
+    The book may have been worked in since that backup. A page that is still open there must not
+    find another piece, or another source, under the id of its own. ops/backup/restore.sh sees to
+    that for the tables that the backup has: it gives each a high next id. So a high one of the
+    users, and a table that has never given one out, are how such a book is known. It is not asked
     which migrations this run applied: the one that made the tables may have been cut off here.
     """
     with engine.connect() as connection:
@@ -171,7 +190,7 @@ def _ids_after_accounts(engine: Engine) -> None:
         # The clock may be wrong now. The users' next id is above every id of before the restore,
         # which ops/backup/restore.sh made sure of while the tables were still there.
         fresh = max(seconds, next_ids["users"])
-        for table in ("pieces", "piece_versions", "outline_steps"):
+        for table in _MADE_LATER:
             if next_ids[table] == 1:
                 connection.execute(text(f"ALTER TABLE {table} AUTO_INCREMENT = {fresh}"))
 
@@ -186,7 +205,7 @@ def upgrade(engine: Engine) -> None:
         config = _config()
         config.attributes["applied"] = applied
         command.upgrade(config, "head")
-        _ids_after_accounts(engine)
+        _ids_after_restore(engine)
     except StartupError:
         raise
     except Exception as error:

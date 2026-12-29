@@ -56,6 +56,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+# The newest migration, by the name of its file.
+for file in "$root"/server/migrations/versions/[0-9]*.py; do
+    head=${file##*/}
+done
+# shellcheck disable=SC2034  # used by the scripts
+head=${head%%_*}
+
 passed=0
 ok() {
     passed=$((passed + 1))

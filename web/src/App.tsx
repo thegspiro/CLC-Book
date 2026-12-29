@@ -1,3 +1,4 @@
+import "./leaving"; // before everything that listens to the same
 import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { api } from "./api";
@@ -9,6 +10,8 @@ import { Outdated } from "./screens/Outdated";
 import { Outline } from "./screens/Outline";
 import { Problem } from "./screens/Problem";
 import { RecoveryCode } from "./screens/RecoveryCode";
+import { AddSource, SourcePage } from "./screens/Source";
+import { Sources } from "./screens/Sources";
 import { SignInWithCode } from "./screens/SignInWithCode";
 import { PasskeySettings } from "./screens/PasskeySettings";
 import { RecoverySettings, Settings, ViewingSettings } from "./screens/Settings";
@@ -17,11 +20,13 @@ import { SignIn } from "./screens/SignIn";
 import { SignInAgain, WordsOfSomeoneElse } from "./screens/SignInAgain";
 import { WrongAddress } from "./screens/WrongAddress";
 import { codeOf, SessionProvider, useSession } from "./session";
+import { SourcesProvider } from "./sources/SourcesProvider";
 import { Layout } from "./ui/Layout";
 import { NewerSite } from "./ui/NewerSite";
 import { useOnce } from "./useOnce";
 import { ViewingProvider } from "./viewing/viewing";
 import { OutlineProvider } from "./writing/outline";
+import { may } from "./writing/places";
 import { typedAhead } from "./writing/typedAhead"; // from the first, as Write comes later
 import { DesksProvider } from "./writing/useDesks";
 
@@ -32,6 +37,12 @@ const outdated = () => ({ default: Outdated });
 const Write = lazy(() => loadWrite().then(({ Write }) => ({ default: Write }), outdated));
 const Versions = lazy(() =>
   import("./screens/Versions").then(({ Versions }) => ({ default: Versions }), outdated),
+);
+const Export = lazy(() =>
+  import("./screens/Export").then(({ Export }) => ({ default: Export }), outdated),
+);
+const ExportLook = lazy(() =>
+  import("./screens/Export").then(({ ExportLook }) => ({ default: ExportLook }), outdated),
 );
 
 interface Site {
@@ -125,37 +136,62 @@ function Pages() {
         <BackupsProvider key={state.me.user_key}>
           <OutlineProvider>
             <DesksProvider>
-              <Routes>
-                <Route path="/" element={<LastPiece />} />
-                <Route path="/outline" element={<Outline />} />
-                <Route path="/write" element={<LastPiece />} />
-                <Route
-                  path="/write/:pieceId"
-                  element={
-                    <Suspense fallback={<Loading />}>
-                      <Write />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  path="/write/:pieceId/versions"
-                  element={
-                    <Suspense fallback={<Loading />}>
-                      <Versions />
-                    </Suspense>
-                  }
-                />
-                <Route path="/recover" element={<Navigate to="/" replace />} />
-                <Route path="/settings" element={<Settings />}>
-                  <Route index element={<ViewingSettings />} />
-                  <Route path="passkeys" element={<PasskeySettings />} />
-                  <Route path="recovery-code" element={<RecoverySettings />} />
-                  {state.me.role === "admin" && (
-                    <Route path="backups" element={<BackupSettings />} />
+              <SourcesProvider>
+                <Routes>
+                  <Route path="/" element={<LastPiece />} />
+                  <Route path="/outline" element={<Outline />} />
+                  <Route path="/write" element={<LastPiece />} />
+                  <Route
+                    path="/write/:pieceId"
+                    element={
+                      <Suspense fallback={<Loading />}>
+                        <Write />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/write/:pieceId/versions"
+                    element={
+                      <Suspense fallback={<Loading />}>
+                        <Versions />
+                      </Suspense>
+                    }
+                  />
+                  <Route path="/sources" element={<Sources />} />
+                  <Route path="/sources/new" element={<AddSource />} />
+                  <Route path="/sources/:sourceId" element={<SourcePage />} />
+                  {may(state.me.role, "work in a chapter") && (
+                    <Route
+                      path="/export"
+                      element={
+                        <Suspense fallback={<Loading />}>
+                          <Export />
+                        </Suspense>
+                      }
+                    />
                   )}
-                </Route>
-                <Route path="*" element={<NotFound />} />
-              </Routes>
+                  {state.me.role === "admin" && (
+                    <Route
+                      path="/export/layout"
+                      element={
+                        <Suspense fallback={<Loading />}>
+                          <ExportLook />
+                        </Suspense>
+                      }
+                    />
+                  )}
+                  <Route path="/recover" element={<Navigate to="/" replace />} />
+                  <Route path="/settings" element={<Settings />}>
+                    <Route index element={<ViewingSettings />} />
+                    <Route path="passkeys" element={<PasskeySettings />} />
+                    <Route path="recovery-code" element={<RecoverySettings />} />
+                    {state.me.role === "admin" && (
+                      <Route path="backups" element={<BackupSettings />} />
+                    )}
+                  </Route>
+                  <Route path="*" element={<NotFound />} />
+                </Routes>
+              </SourcesProvider>
               <SignInAgain />
               <NewerSite />
             </DesksProvider>
