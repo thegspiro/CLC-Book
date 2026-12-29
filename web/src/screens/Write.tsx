@@ -313,9 +313,7 @@ function WritePiece({ id }: { id: number }) {
     });
     window.scrollTo(0, 0);
     if (at <= 1) return;
-    const { node } = made.view.domAtPos(made.state.selection.head);
-    const target = node instanceof Element ? node : node.parentElement;
-    target?.scrollIntoView({ block: asked === null ? "center" : "start" });
+    elementAt(made)?.scrollIntoView({ block: asked === null ? "center" : "start" });
   };
   const arrived = useRef(arrive);
   useLayoutEffect(() => {
@@ -854,9 +852,16 @@ function WritePiece({ id }: { id: number }) {
 function toMark(editor: TextEditor, at: number) {
   const { doc, tr } = editor.state;
   editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
-  const { node } = editor.view.domAtPos(editor.state.selection.head);
-  const target = node instanceof Element ? node : node.parentElement;
-  target?.scrollIntoView({ block: "center" });
+  elementAt(editor)?.scrollIntoView({ block: "center" });
+}
+
+/** What the cursor is at: the sign before it, as of a footnote, or else its paragraph. */
+function elementAt({ view, state }: TextEditor): Element | null {
+  const { head } = state.selection;
+  const sign = head > 0 ? view.nodeDOM(head - 1) : null;
+  if (sign instanceof Element) return sign;
+  const { node } = view.domAtPos(head);
+  return node instanceof Element ? node : node.parentElement;
 }
 
 interface Stuck {

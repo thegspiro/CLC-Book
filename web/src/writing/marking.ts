@@ -10,7 +10,7 @@ import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/st
 import { newId } from "./ids";
 import { isKind, type PrivateKind } from "./kinds";
 import { MARK_NOTE_LENGTH, noteOf } from "./notes";
-import { isNote } from "./notes/numbers";
+import { allNotes, isNote } from "./notes/numbers";
 import { positionOf } from "./reading";
 import { inVisit } from "./visits";
 
@@ -163,10 +163,13 @@ function spotsOf(doc: Node, id: string): Spot[] {
   return found;
 }
 
-/** Where the cursor goes to be at a mark, or null if it is not there. */
+/** Where the cursor goes to be at a mark, or after a note, or null if it is not there. */
 export function placeOf(doc: Node, id: string): number | null {
   const [first] = spotsOf(doc, id);
-  if (first === undefined) return null;
+  if (first === undefined) {
+    const note = allNotes(doc).find(({ node }) => node.attrs.id === id);
+    return note === undefined ? null : note.pos + 1;
+  }
   return first.on === "words" ? first.pos : first.pos + 1;
 }
 

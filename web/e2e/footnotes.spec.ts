@@ -160,6 +160,21 @@ test("a press on a number selects it, and what is typed then comes after it", as
   await saved(page);
 });
 
+test("a link to a note brings it into the window, also in a long paragraph", async ({ page }) => {
+  const more = Array.from({ length: 30 }, () => long).join(" ");
+  const far = block("doc", line(words(more), footnote("far", cited(1)), words(` ${more}`)));
+  await page.route("**/api/pieces/3/editing", async (route) => {
+    const response = await route.fetch();
+    const answer = (await response.json()) as { piece: object };
+    await route.fulfill({ json: { ...answer, piece: { ...answer.piece, text: far } } });
+  });
+  await page.setViewportSize({ width: 390, height: 600 });
+  await open(page, "/write/3#far000000000");
+  await expect(text(page).getByRole("img", { name: "Footnote 1" })).toBeInViewport();
+  await page.keyboard.type("x");
+  expect((await reads(page))[0]).toContain("morning.[*]x");
+});
+
 test("cut here and pasted into another chapter, a footnote is there whole, and numbered", async ({
   page,
   context,
