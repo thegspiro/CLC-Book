@@ -21,7 +21,7 @@ MOST_FOUND = 12_000_000
 
 def make(running: Running) -> None:
     # Imported here because only this needs it, and it is of no use to the server.
-    from clcbook.transfer import matching  # type: ignore[attr-defined]  # comes with Task 2
+    from clcbook.transfer import matching  # comes with Task 2
 
     with _failures():
         files.clear_left_behind(running.data_dir)
