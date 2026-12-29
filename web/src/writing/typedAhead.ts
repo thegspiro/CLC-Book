@@ -20,6 +20,7 @@
  *  a link or Back to another chapter     an older away is called off, a new one begins. "/" and
  *                                        "/write" are the last chapter as it is at that moment
  *  the same link again                   away goes on with its letters
+ *  Back to another chapter               also takes the focus from the text that is about to go
  *  a link or Back to another page        an older away is called off, and nothing is held
  *  a link to the chapter on the screen,  away is called off, and own goes on as it was
  *  a key or a press in its text, "Stay
@@ -222,6 +223,16 @@ window.addEventListener("focusin", onFocus, { capture: true });
 window.addEventListener("pointerdown", onPress, { capture: true });
 window.addEventListener("popstate", () => {
   goingTo(location.pathname);
+  // The address has changed, and the page follows in a moment. Until then its text, which still
+  // has the focus, would get the letters for the next one.
+  const active = document.activeElement;
+  if (
+    own !== null &&
+    away?.isListening === true &&
+    active instanceof HTMLElement &&
+    isField(active)
+  )
+    active.blur();
 });
 
 /** The chapter on the screen begins to listen, anew or once more. */
