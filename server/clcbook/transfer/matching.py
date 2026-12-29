@@ -199,6 +199,9 @@ _FOR_KIND = {
     "sermon": frozenset(["sermon"]),
 }
 _ACCESSED_BEFORE = re.compile(r"\b(?:accessed|retrieved|viewed|visited)\b(?: on)?[:,]? ?$", re.I)
+# What says that the place is still to be checked, or to be filled in: "45 (?)", or "p. ____".
+_UNSURE = re.compile(r"\s?(\(\?+\))")
+_BLANK = re.compile(r"(?<!^)_{2,}")
 _NO_DATE = re.compile(r"\bn\. ?d\b\.?", re.IGNORECASE)
 
 
@@ -215,6 +218,10 @@ def left_over(words: str, kind: str, fields: Json, place: Place | None) -> str:
 
     if place:
         settle(place.start, place.end, True)
+        if unsure := _UNSURE.match(left, place.end):
+            settle(*unsure.span(1), False)
+    for blank in _BLANK.finditer(left):
+        settle(*blank.span(), False)
     for address in addresses_in(left):
         mine = fields.get(address.field, "")
         settle(address.start, address.end, _address(mine) == _address(address.value))

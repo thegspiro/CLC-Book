@@ -371,6 +371,18 @@ def test_every_entry_has_a_work() -> None:
     assert [work.sure for work in works] == [True, False, True]
 
 
+def test_a_place_that_its_writer_was_not_sure_of_is_never_matched() -> None:
+    for words, lost in (
+        ("Oren, |The Mill Road|, 47 (?).", "(?)"),
+        ("Oren, |The Mill Road|, ____.", "____"),
+        ("Ibid., 47 (?)", "(?)"),
+        ("Oren, |The Mill Road|, 47.", ""),
+    ):
+        _, found = matched(FULL, words)
+        group = "probable" if lost else "matched"
+        assert (found[1].group, found[1].left_over) == (group, lost), words
+
+
 def test_left_over() -> None:
     fields: Json = {
         "title": "The Mill Road",
