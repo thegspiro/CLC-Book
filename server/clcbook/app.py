@@ -21,6 +21,7 @@ from clcbook.auth.transactions import AuthError
 from clcbook.config import Settings
 from clcbook.db import make_engine
 from clcbook.errors import ApiError
+from clcbook.sources import routes as sources
 from clcbook.writing import routes as writing
 
 MAX_BODY_BYTES = 1024 * 1024
@@ -218,6 +219,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(backups.router)
     app.include_router(writing.router)
     app.include_router(writing.texts_router)
+    app.include_router(sources.router)
     check_guards(app)
     return app
 

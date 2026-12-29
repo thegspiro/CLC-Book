@@ -8,6 +8,8 @@ test_name=restore
 # shellcheck source=ops/test/common.sh
 . "$(dirname -- "$0")/common.sh"
 
+newest=sources # the revision of the last migration
+
 # Stand-ins that the backup containers find before the real programs: a clock that can be set,
 # and a mysqldump that writes down how it was started and can be held up half-way.
 mkdir "$tmp/bin" "$tmp/say" "$tmp/state" "$tmp/tests" "$tmp/next"
@@ -151,7 +153,8 @@ contents() {
 }
 # The bytes of every text in the book, as MySQL gives them out.
 texts() {
-    for column in pieces.text piece_versions.text outline_steps.undo; do
+    for column in pieces.text piece_versions.text outline_steps.undo \
+        sources.fields source_versions.fields; do
         echo "$column"
         sql "SELECT id, HEX(CAST(\`${column#*.}\` AS CHAR CHARACTER SET utf8mb4))
             FROM ${column%.*} ORDER BY id"
@@ -267,6 +270,16 @@ sql "SET NAMES utf8mb4;
         SELECT id, revision, title, text, words, NOW(6), 'writing' FROM pieces WHERE text IS NOT NULL;
     INSERT INTO outline_steps (at, user_id, label, \`undo\`)
         SELECT NOW(6), 1, 'Moved a chapter', JSON_OBJECT('text', text) FROM pieces WHERE id = 2"
+# A source with an earlier version, and the edition.
+sql "SET NAMES utf8mb4;
+    INSERT INTO sources (id, made_key, kind, fields, note, always_listed, revision, created_at,
+        updated_at, updated_by) VALUES (1, 'aaaaaaaaaaaa', 'book',
+        JSON_OBJECT('title', 'Ἐν ἀρχῇ 😀 <i>בְּרֵאשִׁית</i> \\\\ \' \" &',
+            'issued', JSON_OBJECT('date-parts', JSON_ARRAY(JSON_ARRAY(1987, 6)))),
+        CONCAT('a note 😀', CHAR(13, 10), 'λόγος'), 1, 2, NOW(6), NOW(6), 1);
+    INSERT INTO source_versions (source_id, revision, kind, fields, note, always_listed, created_at,
+        created_by) SELECT id, 1, 'other', fields, note, 0, created_at, 1 FROM sources;
+    INSERT INTO citation_settings VALUES (1, '17', NOW(6), 1)"
 must_back_up
 good=$(find "$backups/daily" -name '*.gz' -printf '%f\n')
 contents >"$tmp/book"
@@ -289,6 +302,8 @@ grep -q "nothing to save first" "$tmp/restore.out" || fail "$(cat "$tmp/restore.
 up
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 texts | cmp "$tmp/texts" - >&2 || fail "the texts are not the same, byte for byte"
+[ "$(sql "SELECT revision, fields->>'\$.issued.\"date-parts\"[0][0]' FROM sources")" = "2	1987" ] ||
+    fail "the source is not back"
 files "$data" | diff "$tmp/files" - >&2 || fail "the files are not the same"
 if person me 2>"$tmp/me"; then fail "a session came back to life"; fi
 grep -q '^401' "$tmp/me" || fail "$(cat "$tmp/me")"
@@ -309,7 +324,7 @@ head -n 60 "$tmp/dump.sql" | damaged short.sql.gz
 refused short.sql.gz "the line that ends every complete copy is missing"
 printf 'hello\n-- Dump completed on 2026-01-01\n' | damaged other.sql.gz
 refused other.sql.gz "not a copy of the book"
-sed "s/^INSERT INTO \`alembic_version\` VALUES ('0003')/INSERT INTO \`alembic_version\` VALUES ('9999')/" \
+sed "s/^INSERT INTO \`alembic_version\` VALUES ('$newest')/INSERT INTO \`alembic_version\` VALUES ('9999')/" \
     "$tmp/dump.sql" | damaged newer.sql.gz
 refused newer.sql.gz "made by a newer version"
 # As when root copies one with plain cp. It must not pass for a damaged file.
@@ -517,8 +532,9 @@ contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 ok "when MySQL cannot start, the backups can still be listed, and an empty one takes its place"
 
 # 10, a backup from before migration 0003, as the version of that time left it: the draft of a
-# piece that is hidden in a hidden one, and a step that does not say what went where
-[ "$(sql 'SELECT version_num FROM alembic_version')" = 0003 ] || fail "the version"
+# piece that is hidden in a hidden one, and a step that does not say what went where. It has none of
+# the tables made since.
+[ "$(sql 'SELECT version_num FROM alembic_version')" = "$newest" ] || fail "the version"
 sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}';
     INSERT INTO pieces (id, kind, place, position, title, note, text, came_from, updated_at) VALUES
         (11, 'chapter', 'body', 1, 'One', '', JSON_ARRAY_APPEND(@text, '\$.content', JSON_OBJECT(
@@ -534,6 +550,7 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
+    DROP TABLE citation_settings, source_versions, sources;
     UPDATE alembic_version SET version_num = '0002'"
 # A day long past here and in 11: on the day of $good, this backup would take its place.
 clock "2001-02-03 12:00"
@@ -543,7 +560,8 @@ must_restore db-2001-02-03.sql.gz
 [ "$(sql 'SELECT version_num FROM alembic_version')" = 0002 ] || fail "the old version"
 up api web
 dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration did not run"
-[ "$(sql 'SELECT version_num FROM alembic_version')" = 0003 ] || fail "the version after"
+[ "$(sql 'SELECT version_num FROM alembic_version')" = "$newest" ] || fail "the version after"
+[ "$(sql 'SELECT COUNT(*) FROM sources')" = 0 ] || fail "the tables made since"
 [ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
     "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
 [ "$(sql "SELECT \`undo\`->'\$.went' FROM outline_steps WHERE id = 99")" = "[]" ] || fail "the step"
@@ -556,14 +574,14 @@ as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 ok "a backup from before migration 0003 is restored and brought up to date"
 
 # 11, an older backup under a newer version, which here is this one with one more migration
-cat >"$tmp/next/0004_test_only.py" <<'END'
+cat >"$tmp/next/test_only.py" <<END
 """Test only: one more."""
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0004"
-down_revision = "0003"
+revision = "test_only"
+down_revision = "$newest"
 branch_labels = None
 depends_on = None
 
@@ -576,7 +594,7 @@ def upgrade() -> None:
 def downgrade() -> None: ...
 END
 # shellcheck disable=SC2016  # Docker fills them in
-printf 'ARG BASE\nFROM $BASE\nARG TO\nCOPY --chmod=644 0004_test_only.py $TO\n' >"$tmp/next/Dockerfile"
+printf 'ARG BASE\nFROM $BASE\nARG TO\nCOPY --chmod=644 test_only.py $TO\n' >"$tmp/next/Dockerfile"
 newer() { docker build -q -t "$1-next" --build-arg "BASE=$1" --build-arg "TO=$2" "$tmp/next" >/dev/null; }
 newer "$project-server" /app/migrations/versions/
 newer "$project-backup" /usr/local/share/clcbook/migrations/
@@ -599,8 +617,8 @@ if timeout 60 docker compose --progress quiet --env-file "$tmp/env" -p "$project
     --no-deps api >"$tmp/serve.out" 2>&1; then fail "the server accepts an old database"; fi
 grep -q "not up to date" "$tmp/serve.out" || fail "$(cat "$tmp/serve.out")"
 up api web
-dc logs --no-color migrate | grep -q "Ran migration 0004" || fail "the migration did not run"
-[ "$(sql 'SELECT version_num FROM alembic_version')" = 0004 ] || fail "the version"
+dc logs --no-color migrate | grep -q "Ran migration test_only" || fail "the migration did not run"
+[ "$(sql 'SELECT version_num FROM alembic_version')" = test_only ] || fail "the version"
 [ "$(sql 'SELECT COUNT(*) FROM chapters_test')" = 0 ] || fail "newer rows are left behind"
 [ "$(sql 'SELECT motto FROM users')" = new ] || fail "the new column"
 [ "$(person sign-in)" = 'Ἀθηνᾶ 😀 שָׁלוֹם' ] || fail "the passkey does not sign in"

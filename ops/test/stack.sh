@@ -291,6 +291,7 @@ fi
 ok "web cannot reach the database"
 
 # 15
+version=$(sql "SELECT version_num FROM alembic_version")
 sql "UPDATE alembic_version SET version_num = '9999'" || fail "change the version"
 dc restart api >/dev/null 2>&1 || fail "restart api"
 said() {
@@ -301,7 +302,7 @@ wait_for 60 said || fail "api does not say why it stops"
 if dc run --rm -T migrate >"$tmp/migrate.out" 2>&1; then fail "migrate accepts it"; fi
 grep -q "another version of the server" "$tmp/migrate.out" || fail "what migrate says"
 if grep -q Traceback "$tmp/migrate.out"; then fail "migrate shows a traceback"; fi
-sql "UPDATE alembic_version SET version_num = '0003'" || fail "put the version back"
+sql "UPDATE alembic_version SET version_num = '$version'" || fail "put the version back"
 dc up -d --wait --wait-timeout 300 || fail "recovery"
 ok "a database at the wrong migration stops the server with a plain message"
 
