@@ -423,6 +423,7 @@ def typed_words(parts: list[Node]) -> list[Node]:
         words = "".join(node["text"] for node in part["content"])
         if _needs_space(before, words):
             found.append({"type": "text", "text": " "})
+            before += " "
         found += part["content"]
         before += words
     return found

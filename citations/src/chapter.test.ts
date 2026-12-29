@@ -140,6 +140,9 @@ void test("words that were added to words have a space before them, where one be
   assert.deepEqual(chapter([note(words("One", "italic"), words("two", "italic"))]), [
     "*One* *two*",
   ]);
+  assert.deepEqual(chapter([note(words("He said."), words('"'), words('Come in."'))]), [
+    'He said. "Come in."',
+  ]);
   assert.equal(later(cite(3), words("One."), words("Two.")), "Roe, *Boats*. One. Two.");
 });
 

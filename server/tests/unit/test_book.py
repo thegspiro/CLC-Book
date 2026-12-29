@@ -182,6 +182,7 @@ def test_words_that_were_added_to_a_note_have_a_space_before_them() -> None:
     for first, other, space in ADDED_WORDS:
         assert said(first, other) == f"{first}{space}{other}"
     assert said("Exactly  as typed .Here") == "Exactly  as typed .Here"
+    assert said("He said.", '"', 'Come in."') == 'He said. "Come in."'
 
 
 def test_each_note_stays_at_its_own_place() -> None:
