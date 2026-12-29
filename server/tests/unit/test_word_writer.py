@@ -482,3 +482,10 @@ def test_all_of_an_item_comes_back_to_it() -> None:
     inner = items("orderedList", [para("b"), para("c")])
     first = items("orderedList", [para("a"), inner, para("d")], [para()], [para("e")])
     assert shape(back(chapter(first)).pieces[0].text) == shape(doc(first))
+
+
+def test_the_credits_come_back_whatever_their_page_is_called() -> None:
+    shown = shot(Spot(0), caption=[text("Barn")], credit="Jane Roe")
+    result = back(chapter(para("a"), pictures=[shown]), Credits("With thanks"))
+    assert outline(result) == [("body", "One")]
+    assert result.pieces[0].pictures[0].credit == "Jane Roe"

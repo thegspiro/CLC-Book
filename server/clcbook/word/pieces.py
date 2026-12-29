@@ -86,6 +86,28 @@ def _is_quote(line: Line) -> bool:
     return line.indent >= _QUOTE_INDENT and "list" not in "".join(line.style.names[:1])
 
 
+def _captions_in_row(lines: list[Line]) -> list[int]:
+    """How many captions stand in a row from each line on, for the pictures before them.
+
+    One that is above a picture which has none below it belongs to that picture.
+    """
+    result: list[int] = []
+    count = 0
+    after: Line | None = None
+    is_awaited = False  # whether the line after is a picture that has no caption below it
+    for line in reversed(lines):
+        if is_caption(line) and not has_picture(line):
+            count = 0 if is_awaited else count + 1
+            is_awaited = False
+        else:
+            count = 0
+            is_awaited = has_picture(line) and is_blank(line.atoms)
+            is_awaited = is_awaited and (after is None or not is_caption(after))
+        result.append(count)
+        after = line
+    return result[::-1]
+
+
 @dataclass
 class _Open:
     """A list that the next item may go into."""
@@ -121,10 +143,7 @@ class Maker:
         if part.head is not None:
             self._title(part.head)
         above: Line | None = None  # a caption that waits for the picture below it
-        in_row = [0]  # how many captions stand in a row, from each line on
-        for line in reversed(lines):
-            in_row.append(in_row[-1] + 1 if is_caption(line) and not has_picture(line) else 0)
-        in_row.reverse()
+        in_row = _captions_in_row(lines)
         for position, line in enumerate(lines):
             if is_caption(line):
                 below = lines[position + 1] if position + 1 < len(lines) else None
@@ -360,6 +379,7 @@ class Maker:
                 if kind == "orderedList" and line.list_id in self._numbered:
                     self._doubt("list_restarts", words_in(nodes), Spot(self._count))
             self._lists.append(_Open(level, opened, line.text_left))
+        self._lists[-1].text_left = line.text_left  # each item may be set in on its own
         if kind == "orderedList":
             self._numbered.add(line.list_id)
         paragraph = {"type": "paragraph"} | self._content(nodes)

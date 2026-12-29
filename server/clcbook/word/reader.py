@@ -79,7 +79,7 @@ def read(file: BinaryIO) -> Book:
             _report(book, part.head.atoms if part.head else [])
             continue
         if shown and not any(map(has_picture, shown)):
-            if may_be_credits(part) and all(is_credit(line, captions) for line in shown):
+            if may_be_credits(part, shown) and all(is_credit(line, captions) for line in shown):
                 credited += credits_in(shown, captions)
                 _leave_out(book, "credits", part, shown)
                 continue

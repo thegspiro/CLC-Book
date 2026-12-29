@@ -174,8 +174,13 @@ def caption_marks(lines: Iterable[Line]) -> set[str]:
     }
 
 
-def may_be_credits(part: Part) -> bool:
-    """A chapter may begin with a reference to a picture too, so the title has to say it."""
+def may_be_credits(part: Part, lines: list[Line]) -> bool:
+    """A chapter may begin with a reference to a picture too, so the title has to say it.
+
+    Or the style of the lines, which writer.py gives them under any title.
+    """
+    if all("picture credit" in line.style.names for line in lines):
+        return True
     if part.head is None or is_numbered(part.head):
         return False
     return _CREDITS.search(part.title) is not None

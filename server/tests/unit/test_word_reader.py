@@ -712,3 +712,26 @@ def test_as_many_captions_as_pictures_go_to_them_in_order() -> None:
     )
     named = [shown.caption[0]["text"] for shown in result.pieces[0].pictures]
     assert (named, shape(result.pieces[0].text), result.doubts) == (["Barn", "Mill"], ["a"], [])
+
+
+def test_a_shared_caption_and_then_one_above_its_picture() -> None:
+    result = book(
+        par("One", CHAPTER)
+        + par(picture() + picture())
+        + par("Barns", "Caption")
+        + par("Mill", "Caption")
+        + par(picture())
+        + par("a")
+    )
+    named = ["".join(node["text"] for node in shown.caption) for shown in result.pieces[0].pictures]
+    assert named == ["", "Barns", "Mill"]
+    assert [doubt.kind for doubt in result.doubts] == ["shared_caption"]
+
+
+def test_an_item_goes_on_as_far_in_as_its_own_words() -> None:
+    def numbered(words: str, left: int) -> str:
+        list_of_it = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr>'
+        return par(words, "", f'{list_of_it}<w:ind w:left="{left}" w:hanging="360"/>')
+
+    piece = chapter(numbered("a", 1440) + numbered("b", 720) + par("more of b", "ListText"))
+    assert shape(piece.text) == [("orderedList", ("listItem", "a"), ("listItem", "b", "more of b"))]
