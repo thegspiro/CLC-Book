@@ -2,15 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { codeOf, useSession } from "../session";
+import { codeOf, useMe, useSession } from "../session";
 import type { Pdf, PdfList } from "./types";
 
 const AGAIN_MS = 2_000;
+/** While nothing makes them, which only someone at the server can change. */
+const STALLED_MS = 15_000;
 
 export const isUnfinished = ({ state }: Pdf) => state === "waiting" || state === "running";
 
 export function useExports() {
   const { state: session, signedOut } = useSession();
+  const { display_name } = useMe();
   const [pdfs, setPdfs] = useState<readonly Pdf[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** How many answers in a row said that nothing makes them. One alone can come between two. */
@@ -21,6 +24,8 @@ export function useExports() {
   /** The last time it was asked, or changed here. An older answer does not count. */
   const turn = useRef(0);
   const latest = useRef<readonly Pdf[]>([]);
+  /** Those asked for on this page. Of the others only the name of the person is known. */
+  const own = useRef(new Set<number>());
 
   const show = (now: readonly Pdf[]) => {
     latest.current = now;
@@ -28,16 +33,17 @@ export function useExports() {
   };
   const tell = (now: readonly Pdf[]) => {
     const waited = new Set(latest.current.filter(isUnfinished).map(({ id }) => id));
-    const ended = now.filter((one) => waited.has(one.id) && !isUnfinished(one));
+    const isMine = ({ id, by }: Pdf) => own.current.has(id) || by === display_name;
+    const ended = now.filter((one) => waited.has(one.id) && !isUnfinished(one) && isMine(one));
     if (ended.some(({ state }) => state === "failed"))
       setSaid("A PDF could not be made. Under Your PDFs it says why.");
     else if (ended.length > 0) setSaid("Your PDF is ready. It is under Your PDFs, below.");
   };
   const ask = async () => {
-    const own = ++turn.current;
+    const mine = ++turn.current;
     try {
       const answer = await api.get<PdfList>("/exports");
-      if (own !== turn.current) return;
+      if (mine !== turn.current) return;
       tell(answer.exports);
       show(answer.exports);
       setStalls((before) => (answer.stalled ? before + 1 : 0));
@@ -45,7 +51,7 @@ export function useExports() {
     } catch (cause) {
       const code = codeOf(cause);
       if (code === "not_signed_in") signedOut(true);
-      else if (own === turn.current) setError(code);
+      else if (mine === turn.current) setError(code);
     } finally {
       setAnswers((before) => before + 1);
     }
@@ -71,22 +77,25 @@ export function useExports() {
   }, [isHere]);
   // Only as long as one is being made: every answer renews the session, and an unused one ends.
   const isWaiting = isHere && pdfs?.some(isUnfinished) === true;
+  const isStalled = stalls > 1 && pdfs?.some(isUnfinished) === true;
   useEffect(() => {
     if (!isWaiting) return;
-    const timer = setTimeout(() => void latestAsk.current(), AGAIN_MS);
+    const wait = isStalled ? STALLED_MS : AGAIN_MS;
+    const timer = setTimeout(() => void latestAsk.current(), wait);
     return () => {
       clearTimeout(timer);
     };
-  }, [isWaiting, answers]);
+  }, [isWaiting, isStalled, answers]);
 
   return {
     pdfs,
     error,
     said,
-    isStalled: stalls > 1 && pdfs?.some(isUnfinished) === true,
+    isStalled,
     ask,
     add: (made: Pdf) => {
       turn.current += 1;
+      own.current.add(made.id);
       setSaid("Your PDF is being made. It comes under Your PDFs, below.");
       show([made, ...latest.current.filter(({ id }) => id !== made.id)]);
       setAnswers((before) => before + 1);

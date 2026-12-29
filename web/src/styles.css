@@ -3625,6 +3625,7 @@ dialog::backdrop {
   justify-self: start;
 }
 
+.look-form > [role="status"]:empty,
 .export-choice > [role="status"]:empty {
   display: none;
 }

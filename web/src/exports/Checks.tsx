@@ -29,7 +29,11 @@ export function Checks(props: { scope: Scope; outline: OutlineData | null; now: 
     <section className="export-part" aria-labelledby={id}>
       <h2 id={id}>Before you print</h2>
       {isNothing ? (
-        <p className="quiet">Choose at least one chapter, and what is in it is looked through.</p>
+        <p className="quiet">
+          {outline === null
+            ? "What you choose is looked through."
+            : "Choose at least one chapter, and what is in it is looked through."}
+        </p>
       ) : error !== null ? (
         <ul className="checks">
           <li className="check">

@@ -523,17 +523,26 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await page.unroute(/\/api\/exports$/);
       await page.unroute("**/api/exports/checks");
 
-      const isWhole = () =>
-        page
-          .locator(".look-page img")
-          .evaluateAll((all) =>
-            all.every((image) => image instanceof HTMLImageElement && image.naturalWidth > 0),
-          );
+      /** They come one after another. */
+      const areThere = (pages: number) =>
+        expect
+          .poll(
+            () =>
+              page
+                .locator(".look-page img")
+                .evaluateAll(
+                  (all) =>
+                    all.filter((one) => one instanceof HTMLImageElement && one.naturalWidth > 0)
+                      .length,
+                ),
+            { timeout: 60_000 },
+          )
+          .toBe(pages);
       await sql(`USE ${stack.database}; DELETE FROM pieces;`);
       await writeBook(stack.database, longChapter);
       await page.goto("/export/layout");
       await page.getByAltText("The first page in Old style").waitFor();
-      await expect.poll(isWhole, { timeout: 60_000 }).toBe(true);
+      await areThere(6);
       await shot("look");
       await sql(`USE ${stack.database}; DELETE FROM pieces;`);
       await writeBook(stack.database, markedBook); // its first chapter fits on one page
@@ -544,8 +553,10 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       );
       await page.getByLabel("Title", { exact: true }).fill("A Hall of Our Own");
       await page.getByRole("radio", { name: "5.5 × 8.5 inches" }).check();
-      await expect(page.getByRole("button", { name: /^Try again/ })).toHaveCount(2);
-      await expect.poll(isWhole, { timeout: 60_000 }).toBe(true);
+      await expect(page.getByRole("button", { name: /^Try again/ })).toHaveCount(2, {
+        timeout: 60_000,
+      });
+      await areThere(2); // the first of the other two looks
       await shot("look-problem");
       await page.getByRole("link", { name: "Settings" }).click();
       await shot("look-leave", false);

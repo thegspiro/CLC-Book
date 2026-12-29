@@ -33,13 +33,18 @@ interface Group {
 }
 
 /** What can be chosen, as it stands in the book. What is set aside is never printed. */
-function groupsOf(outline: OutlineData): Group[] {
+export function groupsOf(outline: OutlineData): Group[] {
   const groups: Group[] = [{ name: "Before the chapters", pieces: outline.front }];
+  /** The chapters without a part that stand together, if the last entry was one of them. */
+  let open: Piece[] | null = null;
   for (const entry of outline.body) {
-    const last = groups.at(-1);
-    if (isPart(entry)) groups.push({ name: titled(entry.title), pieces: entry.chapters });
-    else if (last?.name === "Chapters") last.pieces.push(entry);
-    else groups.push({ name: "Chapters", pieces: [entry] });
+    if (isPart(entry)) {
+      groups.push({ name: titled(entry.title), pieces: entry.chapters });
+      open = null;
+    } else if (open === null) {
+      open = [entry];
+      groups.push({ name: "Chapters", pieces: open });
+    } else open.push(entry);
   }
   groups.push({ name: "After the chapters", pieces: outline.back });
   groups.push({ name: "Loose pieces", pieces: outline.loose });

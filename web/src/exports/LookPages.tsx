@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api, ApiError } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api } from "../api";
 import { messageFor } from "../messages";
 import { codeOf, useSession } from "../session";
 import { lookName } from "./words";
@@ -22,71 +22,154 @@ export function useVisit(): number {
   return visit;
 }
 
+/** So long a page size stays chosen before its pages are asked for. */
+const CALM_MS = 300;
+/** While the server is busy, a page is asked for again so often, and after so long. */
+const MOST_TRIES = 4;
+const BUSY_MS = 3_000;
+
+/**
+ * Whose turn it is. The server makes one page at a time anyway, and what it was asked for it makes
+ * to the end. So each is asked for when the one before has come or has failed, and of a size that
+ * is no longer chosen there is never more than one on its way.
+ */
+export function usePages(looks: readonly string[], size: string, visit: number) {
+  const [calm, setCalm] = useState(size);
+  useEffect(() => {
+    if (calm === size) return;
+    const timer = setTimeout(() => {
+      setCalm(size);
+    }, CALM_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [calm, size]);
+  const of = `${size} ${visit}`;
+  const [answered, setAnswered] = useState<{ of: string; pages: ReadonlySet<string> }>({
+    ...{ of, pages: new Set() },
+  });
+  const done = answered.of === of ? answered.pages : new Set<string>();
+  // First of all the first pages, as these are what is compared.
+  const order = [1, 2].flatMap((n) => looks.map((look) => `${look} ${n}`));
+  const next = calm === size ? order.find((page) => !done.has(page)) : undefined;
+  return {
+    size,
+    visit,
+    mayAsk: (look: string, n: number) => done.has(`${look} ${n}`) || next === `${look} ${n}`,
+    /** `at` is the visit for which it was asked for. */
+    answer: (look: string, n: number, at: number) => {
+      setAnswered((before) => {
+        const about = `${size} ${at}`;
+        if (about !== of) return before;
+        const pages = before.of === of ? before.pages : [];
+        return { of, pages: new Set([...pages, `${look} ${n}`]) };
+      });
+    },
+  };
+}
+type Pages = ReturnType<typeof usePages>;
+
 /** The first two pages of the book in this look. */
-export function LookPages(props: { look: string; size: string; visit: number }) {
-  const { look, size } = props;
+export function LookPages({ look, pages }: { look: string; pages: Pages }) {
   return (
-    <div className="look-pages" data-size={size}>
+    <div className="look-pages" data-size={pages.size}>
       {([1, 2] as const).map((n) => (
-        <LookPage key={`${size} ${n}`} n={n} name={lookName(look)} {...props} />
+        <LookPage key={`${pages.size} ${n}`} {...{ look, pages, n }} />
       ))}
     </div>
   );
 }
 
-interface Failed {
-  visit: number;
-  /** Null until it is known why. */
-  code: string | null;
-}
-
-function LookPage(props: { look: string; size: string; visit: number; n: 1 | 2; name: string }) {
-  const { look, size, visit, n, name } = props;
+function LookPage({ look, pages, n }: { look: string; pages: Pages; n: 1 | 2 }) {
+  const { size, visit } = pages;
   const { signedOut } = useSession();
-  const [failure, setFailure] = useState<Failed | null>(null);
-  const [tries, setTries] = useState(0);
-  const failed = failure?.visit === visit ? failure : null;
+  /** The visit for which it was asked for. Until its turn, the picture there is stays. */
+  const [asked, setAsked] = useState<number | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  /** Between a picture that failed and the next one. */
+  const [isWaiting, setWaiting] = useState(false);
+  const [round, setRound] = useState(0);
+  if (asked !== visit && pages.mayAsk(look, n)) {
+    setAsked(visit);
+    setFailure(null);
+    setWaiting(false);
+  }
+  const tries = useRef(0);
+  const stop = useRef<AbortController>(undefined);
+  useEffect(() => {
+    tries.current = 0;
+    return () => {
+      stop.current?.abort();
+    };
+  }, [asked]);
   const path = `/exports/pages/${look}/${size}/${n}`;
-  const which = `The ${n === 1 ? "first" : "second"} page in ${name}`;
+  const which = `The ${n === 1 ? "first" : "second"} page in ${lookName(look)}`;
 
-  // A picture does not tell why it failed, so the server is asked once more.
-  const findOut = async () => {
-    setFailure({ visit, code: null });
-    try {
-      await api.get(path);
-    } catch (cause) {
-      const code = codeOf(cause);
-      if (code === "not_signed_in") signedOut(true);
-      // It is there now, and only is no JSON.
-      const isThere = cause instanceof ApiError && cause.status === 200;
-      if (isThere && tries === 0) again();
-      else setFailure({ visit, code });
-    }
-  };
   const again = () => {
     setFailure(null);
-    setTries((before) => before + 1);
+    setWaiting(false);
+    setRound((before) => before + 1);
+  };
+  // A picture does not tell why it failed, so the server is asked once more.
+  const findOut = async (at: number) => {
+    stop.current?.abort();
+    const { signal } = (stop.current = new AbortController());
+    setWaiting(true);
+    let code: string | null = null;
+    try {
+      await api.find(path, signal);
+    } catch (cause) {
+      code = codeOf(cause);
+    }
+    if (signal.aborted) return;
+    if (code === "not_signed_in") signedOut(true);
+    const isHopeful = code === null || code === "busy";
+    if (isHopeful && tries.current < MOST_TRIES) {
+      tries.current += 1;
+      if (code === null) {
+        again(); // it is there now
+        return;
+      }
+      const timer = setTimeout(again, BUSY_MS);
+      signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+      });
+    } else {
+      setWaiting(false);
+      setFailure(code ?? "server_error");
+    }
+    pages.answer(look, n, at);
   };
 
   return (
     <div className="look-page">
-      {failed === null ? (
+      {failure === null ? (
         <>
           <span aria-hidden="true">One moment</span>
-          <img
-            src={`/api${path}?at=${visit}.${tries}`}
-            alt={which}
-            onError={() => void findOut()}
-          />
+          {asked !== null && !isWaiting && (
+            <img
+              src={`/api${path}?at=${asked}.${round}`}
+              alt={which}
+              onLoad={() => {
+                pages.answer(look, n, asked);
+              }}
+              onError={() => void findOut(asked)}
+            />
+          )}
         </>
-      ) : failed.code === null ? (
-        <span>One moment</span>
-      ) : n === 2 && failed.code === "not_found" ? (
+      ) : n === 2 && failure === "not_found" ? (
         <span className="look-none">There is no second page</span>
       ) : (
         <>
-          <span role="status">{`This page cannot be shown. ${wordsFor(failed.code)}`}</span>
-          <button type="button" className="link-button" onClick={again}>
+          <span role="status">{`This page cannot be shown. ${wordsFor(failure)}`}</span>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => {
+              tries.current = 0;
+              again();
+            }}
+          >
             Try again<span className="sr-only">{` ${which}`}</span>
           </button>
         </>
