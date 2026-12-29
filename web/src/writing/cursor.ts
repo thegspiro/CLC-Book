@@ -1,0 +1,115 @@
+/**
+ * The cursor when the text takes the focus. Left to itself the browser puts it at the start, and
+ * nowhere at all if the first thing there is the label of a mark, which cannot be written in. So
+ * the editor puts it where it was, or else at the first line.
+ */
+
+import { Extension } from "@tiptap/core";
+import { NodeSelection, Plugin, Selection } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
+
+/** Whether letters have a place to go. What is selected in a label is left alone. */
+function hasPlace(view: EditorView): boolean {
+  const selection = document.getSelection();
+  if (selection === null) return false;
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  if (focusNode === null || !view.dom.contains(focusNode)) return false;
+  if (anchorNode !== focusNode || anchorOffset !== focusOffset) return true;
+  const around = focusNode instanceof Element ? focusNode : focusNode.parentElement;
+  return around?.closest("[contenteditable]") === view.dom;
+}
+
+/** A scene break at the start is selected, and a letter would take its place. */
+function toLine(view: EditorView): void {
+  const { selection, tr } = view.state;
+  if (!(selection instanceof NodeSelection)) return;
+  const { $from } = selection;
+  const line = Selection.findFrom($from, 1, true) ?? Selection.findFrom($from, -1, true);
+  if (line !== null) view.dispatch(tr.setSelection(line));
+}
+
+/**
+ * For a moment after the focus came, the editor takes a cursor at the start of the text for one
+ * that the browser put there, and puts it back. Once a key is pressed, the person went there. The
+ * editor has no other way to be told.
+ */
+function goesByKey(view: EditorView): void {
+  const { input } = view as unknown as { input: { lastFocus: number } };
+  input.lastFocus = 0;
+}
+
+function cursorOnFocus(): Plugin {
+  // The focus moves in the same task as the press of the mouse or key that moves it.
+  let isPressed = false;
+  let isTab = false;
+  /** Whether only the window lost the focus. Its selection is as it was. */
+  let isAway = false;
+  let page: EditorView | null = null;
+  const put = () => {
+    if (page?.editable === true && page.hasFocus() && !hasPlace(page)) page.focus();
+  };
+  const onMouseDown = () => {
+    isPressed = true;
+    setTimeout(() => (isPressed = false));
+  };
+  const onMouseUp = () => {
+    isPressed = false;
+    setTimeout(put);
+  };
+  const onKeyDown = ({ key }: KeyboardEvent) => {
+    isPressed = false;
+    if (page?.hasFocus() === true) goesByKey(page);
+    if (key !== "Tab") return;
+    isTab = true;
+    setTimeout(() => (isTab = false));
+  };
+  return new Plugin({
+    view: (view) => {
+      page = view;
+      document.addEventListener("mousedown", onMouseDown, true);
+      document.addEventListener("mouseup", onMouseUp, true);
+      document.addEventListener("keydown", onKeyDown, true);
+      return {
+        destroy: () => {
+          page = null;
+          document.removeEventListener("mousedown", onMouseDown, true);
+          document.removeEventListener("mouseup", onMouseUp, true);
+          document.removeEventListener("keydown", onKeyDown, true);
+        },
+      };
+    },
+    props: {
+      handleDOMEvents: {
+        blur: (view) => {
+          isAway = view.hasFocus();
+          return false;
+        },
+        focus: (view) => {
+          const isBack = isAway;
+          isAway = false;
+          // With the mouse, the cursor goes where it is pressed.
+          if (isPressed || isBack || !view.editable) return false;
+          toLine(view);
+          view.focus();
+          // Not with the others, which may be on their way to another place in the text.
+          if (isTab) view.dispatch(view.state.tr.scrollIntoView());
+          setTimeout(put);
+          return false;
+        },
+        mousedown: (view, { button }) => {
+          if (button !== 0 || !view.editable || view.hasFocus()) return false;
+          view.dom.focus({ preventScroll: true });
+          // With no place at all, the editor takes the press for one on what is selected.
+          const selection = document.getSelection();
+          if (selection?.focusNode === null) selection.collapse(view.dom, 0);
+          return false;
+        },
+      },
+    },
+  });
+}
+
+export const Cursor = Extension.create({
+  name: "cursor",
+  addProseMirrorPlugins: () => [cursorOnFocus()],
+});

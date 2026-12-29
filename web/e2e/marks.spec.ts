@@ -262,7 +262,7 @@ test("in another browser a cut has its marks, and says that the notes are missin
   await text(page).click();
   await page.keyboard.press("ControlOrMeta+v");
   await expect(
-    page.getByText("The private notes stayed in the browser where you cut this."),
+    page.getByText("The private notes stayed in the browser where you cut or copied this."),
   ).toBeVisible();
   await saved(page);
   expect(await stored(page, 4)).toContain("again2000000");
@@ -523,6 +523,219 @@ test("typing in 20,000 words with 300 marks stays under 50 ms a key", async ({ p
     );
     expect(times.length).toBeGreaterThan(200);
     expect(at(0.95)).toBeLessThan(50);
+  }
+});
+
+// --- the text takes the focus
+
+const bothKinds = ["reEdit", "comeBack"];
+const wholly = (text: string) => ({
+  ...words(text),
+  marks: bothKinds.map((type) => ({ type, attrs: { id: type.padEnd(12, "0"), note: "" } })),
+});
+const placeToStop = (id: string) => ({
+  type: "stop",
+  attrs: { id: id.padEnd(12, "0"), note: "" },
+});
+const beginnings: Record<string, object[]> = {
+  "a marked paragraph": [line(wholly("First words."))],
+  "a marked section": [
+    heading(1, "First words.", "first", {
+      marks: bothKinds.map((kind) => ({ kind, id: kind.padEnd(12, "0"), note: "" })),
+    }),
+  ],
+  "a marked line of a list": [block("bulletList", block("listItem", line(wholly("First words."))))],
+  "a place to come back to": [line(placeToStop("begin"))],
+  "an empty paragraph": [line()],
+  "a scene break": [{ type: "sceneBreak" }],
+};
+const title = (page: Page) => page.getByRole("textbox", { name: /^Title of/ });
+const allWords = (page: Page) =>
+  text(page).evaluate((dom) => {
+    const { doc } = (dom as Dom).editor.state;
+    return doc.textBetween(0, doc.content.size, "|", "·");
+  });
+/** Presses Shift+Tab, as often as it takes, until the text has the focus. */
+async function backToText(page: Page) {
+  for (let at = 0; at < 12; at++) {
+    await page.keyboard.press("Shift+Tab");
+    if (await text(page).evaluate((dom) => document.activeElement === dom)) return;
+  }
+  throw new Error("the text never had the focus");
+}
+
+for (const [name, first] of Object.entries(beginnings))
+  test(`Tab into a text that begins with ${name}: letters go where the cursor was`, async ({
+    page,
+    stack,
+  }) => {
+    test.setTimeout(90_000);
+    const content = [
+      ...first,
+      line(words("Middle words.")),
+      line(words("Last."), placeToStop("end")),
+    ];
+    await writeBook(stack.database, [
+      { id: 90, kind: "chapter", title: "All of it", text: block("doc", ...content), words: 5 },
+    ]);
+    await openPiece(page, "/write/90");
+    const before = await allWords(page);
+    /** Where the cursor is to be, and what the text says with a letter there. */
+    const put = async (where: string) => {
+      // On what comes first, which may be no line.
+      if (where === "start") await title(page).press("Enter");
+      return text(page).evaluate((dom, where) => {
+        const { editor } = dom as Dom;
+        const { doc } = editor.state;
+        let at = where === "end" ? doc.content.size - 1 : -1;
+        doc.descendants((node, pos) => {
+          if (where === "start" && at === -1 && node.isTextblock) at = pos + 1;
+          if (where === "middle" && node.text === "Middle words.") at = pos + 6;
+        });
+        if (where !== "start") editor.commands.setTextSelection(at);
+        const [left, right] = [
+          doc.textBetween(0, at, "|", "·"),
+          doc.textBetween(at, doc.content.size, "|", "·"),
+        ];
+        const isAfterBreak = left !== "" && doc.resolve(at).parentOffset === 0;
+        return `${left}${isAfterBreak && !left.endsWith("|") ? "|" : ""}Q${right}`;
+      }, where);
+    };
+    const typed = async (what: string, expected: string) => {
+      await expect(text(page), what).toBeFocused();
+      await page.keyboard.type("Q");
+      expect(await allWords(page), what).toBe(expected);
+      await page.keyboard.press("ControlOrMeta+z");
+      expect(await allWords(page), what).toBe(before);
+    };
+    for (const view of ["Writing", "Editing", "Focus"]) {
+      await button(page, view).click();
+      for (const where of ["start", "middle", "end"]) {
+        const expected = await put(where);
+        await title(page).click();
+        await page.keyboard.press("Tab");
+        await typed(`${view}, ${where}, Tab`, expected);
+        if (view === "Focus") continue; // nothing comes after the text there
+        await put(where);
+        await details(page).getByRole("textbox").first().focus();
+        await backToText(page);
+        await typed(`${view}, ${where}, Shift+Tab`, expected);
+      }
+    }
+  });
+
+test("Shift+Tab from the note over the page in Focus", async ({ page, stack }) => {
+  const doc = block("doc", line(wholly("First words.")), line(words("Last.")));
+  await writeBook(stack.database, [
+    { id: 90, kind: "chapter", title: "All of it", text: doc, words: 3 },
+  ]);
+  await openPiece(page, "/write/90");
+  await button(page, "Focus").click();
+  await text(page).locator(".mark-label-comeBack").click();
+  await expect(page.getByRole("region", { name: "Come back" }).getByRole("textbox")).toBeFocused();
+  await backToText(page);
+  await page.keyboard.type("Q");
+  expect(await allWords(page)).toBe("QFirst words.|Last.");
+});
+
+test("Tab, and at once Home: the letters go there", async ({ page, stack }) => {
+  for (const [id, first] of [words("First words."), wholly("First words.")].entries()) {
+    const doc = block("doc", line(first), line(words("Last.")));
+    await writeBook(stack.database, [
+      { id: 90 + id, kind: "chapter", title: "All of it", text: doc, words: 3 },
+    ]);
+    await openPiece(page, `/write/${90 + id}`);
+    await text(page).getByText("First words.").click();
+    await page.keyboard.press("End");
+    await title(page).click();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Home");
+    await page.keyboard.type("Q");
+    await expect.poll(() => allWords(page)).toBe("QFirst words.|Last.");
+  }
+});
+
+test("Tab into a long text shows the place where the cursor was", async ({ page, stack }) => {
+  const long = Array.from({ length: 60 }, (_, at) =>
+    line(words(`Line ${at}. ${"They carried the chairs in and out again. ".repeat(6)}`)),
+  );
+  for (const [id, first] of [line(words("First.")), line(wholly("First."))].entries()) {
+    await writeBook(stack.database, [
+      {
+        ...{ id: 90 + id, kind: "chapter", title: "All of it", words: 3000 },
+        text: block("doc", first, ...long),
+      },
+    ]);
+    await openPiece(page, `/write/${90 + id}`);
+    await text(page).locator("p", { hasText: "Line 40." }).click();
+    await title(page).click();
+    await expect(text(page).locator("p", { hasText: "Line 40." })).not.toBeInViewport();
+    await page.keyboard.press("Tab");
+    await expect(text(page).locator("p", { hasText: "Line 40." })).toBeInViewport();
+    await page.keyboard.type("Q");
+    await expect(text(page).locator("p", { hasText: "Line 40." })).toContainText("Q");
+  }
+});
+
+test("a click or a drag into a text with labels goes where the pointer is", async ({
+  page,
+  stack,
+}) => {
+  const doc = block(
+    "doc",
+    line(wholly("First words.")),
+    line(words("Middle words.")),
+    line(words("Last."), placeToStop("end")),
+  );
+  await writeBook(stack.database, [
+    { id: 90, kind: "chapter", title: "All of it", text: doc, words: 5 },
+  ]);
+  await openPiece(page, "/write/90");
+  const chosen = () =>
+    text(page).evaluate((dom) => {
+      const { doc, selection } = (dom as Dom).editor.state;
+      return doc.textBetween(selection.from, selection.to, "|", "·");
+    });
+  /** The edge of one letter in a line. */
+  const point = async (given: string, letter: number) => {
+    const { x, y } = await text(page).evaluate(
+      (dom, [given, letter]) => {
+        const walk = document.createTreeWalker(dom, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) if (walk.currentNode.textContent === given) break;
+        const range = document.createRange();
+        range.setStart(walk.currentNode, letter);
+        range.setEnd(walk.currentNode, letter + 1);
+        const box = range.getBoundingClientRect();
+        return { x: box.x + 1, y: box.y + box.height / 2 };
+      },
+      [given, letter] as const,
+    );
+    return [x, y] as const;
+  };
+  const drags: [from: [string, number], to: [string, number], chosen: string][] = [
+    [["First words.", 0], ["Middle words.", 6], "First words.|Middle"],
+    [["Middle words.", 6], ["First words.", 6], "words.|Middle"],
+    [["First words.", 0], ["First words.", 5], "First"],
+  ];
+  for (const view of ["Writing", "Editing", "Focus"]) {
+    await button(page, view).click();
+    // The cursor was at the end, and must not hold anything there.
+    await text(page).evaluate((dom) => (dom as Dom).editor.commands.setTextSelection(30));
+    await title(page).click();
+    await page.mouse.click(...(await point("Middle words.", 7)));
+    await page.keyboard.type("Q");
+    expect(await allWords(page), view).toBe("First words.|Middle Qwords.|Last.·");
+    await page.keyboard.press("ControlOrMeta+z");
+    for (const [from, to, result] of drags) {
+      await title(page).click();
+      await page.mouse.move(...(await point(...from)));
+      await page.mouse.down();
+      await page.mouse.move(...(await point(...to)), { steps: 5 });
+      await page.mouse.up();
+      expect(await chosen(), `${view}, ${result}`).toBe(result);
+    }
+    await page.mouse.dblclick(...(await point("Middle words.", 9)));
+    expect(await chosen(), view).toBe("words");
   }
 });
 
