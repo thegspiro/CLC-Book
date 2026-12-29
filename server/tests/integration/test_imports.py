@@ -299,6 +299,24 @@ def test_what_is_refused(admin: Sender, db: Session, settings: Settings) -> None
     assert job_count(db) == 0
 
 
+def test_going_on_with_a_file_that_differs_earlier_is_refused(admin: Sender) -> None:
+    whole = bytes(range(200))
+    import_id = admin.begin(len(whole))
+    admin.put(import_id, 0, whole[:150])
+
+    def go_on(before: str, status: int = 200) -> Any:
+        path = f"/{import_id}/file?at=100&before={before}"
+        return admin.call("PUT", path, status, content=whole[100:])
+
+    # Another state of the same file: only what is not sent again is different.
+    changed = b"x" + whole[1:100]
+    assert go_on(hashlib.sha256(changed).hexdigest(), 409) == {"error": "other_file"}
+    for wrong in ("", "abc", "G" * 64):
+        assert go_on(wrong, 422) == {"error": "invalid_request"}
+    assert admin.current()["received"] == 150
+    assert go_on(hashlib.sha256(whole[:100]).hexdigest()) == {"received": 200}
+
+
 def test_a_piece_that_says_it_is_json_is_taken_as_it_is(admin: Sender) -> None:
     import_id = admin.begin(3)
     json = {"Content-Type": "application/json"}

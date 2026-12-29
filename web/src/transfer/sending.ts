@@ -31,6 +31,11 @@ const passes = (error: unknown) =>
   (error.status === 0 || error.status === 429 || error.status >= 500) &&
   error.code !== "no_room";
 
+async function sumOf(bytes: Blob): Promise<string> {
+  const sum = await crypto.subtle.digest("SHA-256", await bytes.arrayBuffer());
+  return [...new Uint8Array(sum)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export class Sending extends Telling<Progress> {
   readonly #server: ImportServer;
   /** Null if all of it is there already, and only the server does not know that yet. */
@@ -38,19 +43,22 @@ export class Sending extends Telling<Progress> {
   readonly id: number;
   readonly bytes: number;
   readonly #stop = new AbortController();
+  /** The file was chosen a second time, and the server has not said yet that it is the same. */
+  #isUnproven: boolean;
   #tries = 0;
   #running = false;
   #wake: (() => void) | null = null;
 
   /**
    * `isAgain` is for a file that was chosen a second time. Then the last piece that is there is
-   * sent once more, for the server to see whether it is the same file.
+   * sent once more, with the sum of all before it, for the server to see whether it is the same.
    */
   constructor(server: ImportServer, sent: Import, file: Blob | null, isAgain: boolean) {
     const from = isAgain ? Math.max(0, sent.received - PIECE) : sent.received;
     super({ received: from, is: "sending", error: null });
     this.#server = server;
     this.#file = file;
+    this.#isUnproven = isAgain;
     this.id = sent.id;
     this.bytes = sent.bytes;
   }
@@ -78,6 +86,7 @@ export class Sending extends Telling<Progress> {
       try {
         const now = await this.#put(received);
         this.#tries = 0;
+        this.#isUnproven = false;
         // With an empty piece at the end, the server is asked to finish.
         isEnd = now >= this.bytes;
         this.#say(isEnd ? "done" : "sending", null, now);
@@ -90,14 +99,16 @@ export class Sending extends Telling<Progress> {
 
   async #put(at: number): Promise<number> {
     let bytes = new Uint8Array();
+    let before: string | undefined;
     if (this.#file !== null) {
       try {
         bytes = new Uint8Array(await this.#file.slice(at, at + PIECE).arrayBuffer());
+        if (this.#isUnproven && at > 0) before = await sumOf(this.#file.slice(0, at));
       } catch {
         throw new ApiError(422, "file_changed");
       }
     }
-    return this.#server.put(this.id, at, bytes, this.#stop.signal);
+    return this.#server.put(this.id, at, bytes, this.#stop.signal, before);
   }
 
   /** Whether to go on. */

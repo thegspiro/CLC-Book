@@ -136,11 +136,14 @@ def put_file(
     request: Request,
     db: DbSession,
     user: Admin,
+    before: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
 ) -> ReceivedOut:
     """A piece of the file. One that was sent before may be sent again.
 
     With the last one the worker gets its job. If the server stopped just before that, everything
     is here and an empty piece at the end does it.
+
+    `before` goes with the first piece of a file that was chosen again: files.append.
     """
     if len(chunk) > MOST_AT_ONCE:
         raise ApiError(413, "too_large")
@@ -153,7 +156,7 @@ def put_file(
         return ReceivedOut(received=found.bytes)
     data_dir = _data_dir(request)
     with _room():
-        received = files.append(data_dir, import_id, at, chunk)
+        received = files.append(data_dir, import_id, at, chunk, before)
         if received == found.bytes:
             # If this is not stored, everything is still here, and the same piece does it again.
             found.sha256 = files.keep(data_dir, import_id)

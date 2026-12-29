@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import { ApiError } from "../api";
 import { isSameFile, lookAt, PIECE, Sending } from "./sending";
@@ -16,11 +17,13 @@ function serve(start = 0, fail: (turn: number) => Error | "lost" | null = () => 
   kept.set(all.subarray(0, start));
   const now = { received: start, state: "sending" as Import["state"], turn: 0, id: 7 };
   const at: number[] = [];
+  const checked: (string | undefined)[] = [];
   const server = {
     current: () => Promise.resolve(sent({ ...now, bytes: SIZE })),
-    put: (_: number, from: number, bytes: Uint8Array) => {
+    put: (_: number, from: number, bytes: Uint8Array, __: AbortSignal, before?: string) => {
       const failure = fail(++now.turn);
       at.push(from);
+      checked.push(before);
       if (failure !== null && failure !== "lost") return Promise.reject(failure);
       if (from > now.received) return Promise.reject(new ApiError(409, "wrong_place"));
       const old = kept.subarray(from, Math.min(now.received, from + bytes.length));
@@ -32,7 +35,7 @@ function serve(start = 0, fail: (turn: number) => Error | "lost" | null = () => 
       return failure === "lost" ? Promise.reject(offline) : Promise.resolve(now.received);
     },
   } as unknown as ImportServer;
-  return { server, kept, now, at };
+  return { server, kept, now, at, checked };
 }
 const begin = (server: ImportServer, what: Blob | null, received = 0, isAgain = false) =>
   new Sending(server, sent({ bytes: SIZE, received, state: "sending" }), what, isAgain);
@@ -89,12 +92,17 @@ test("asks where to go on when the server has less than was thought", async () =
 });
 
 test("a file that was chosen again begins with the last piece that is there", async () => {
-  const { server, at, kept } = serve(PIECE + 5);
+  const { server, at, kept, checked } = serve(PIECE + 5, (turn) => (turn === 1 ? offline : null));
   const sending = begin(server, file(), PIECE + 5, true);
   sending.go();
+  await end(sending, "waiting");
+  window.dispatchEvent(new Event("online"));
   await end(sending);
-  expect(at[0]).toBe(5);
+  expect(at.slice(0, 2)).toEqual([5, 5]);
   expect(kept).toEqual(all);
+  // What stands before it is compared by its sum, until the server has answered once.
+  const sum = createHash("sha256").update(all.subarray(0, 5)).digest("hex");
+  expect(checked).toEqual([sum, sum, undefined, undefined]);
 });
 
 test("another file is noticed, and nothing more of it is sent", async () => {

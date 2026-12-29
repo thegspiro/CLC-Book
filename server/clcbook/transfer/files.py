@@ -74,17 +74,29 @@ def received(data_dir: Path, import_id: int) -> int:
         return 0
 
 
-def append(data_dir: Path, import_id: int, at: int, chunk: bytes) -> int:
+def _sum_of_start(path: Path, size: int) -> str:
+    found = hashlib.sha256()
+    with path.open("rb") as file:
+        while size > 0 and (some := file.read(min(size, 1_000_000))):
+            found.update(some)
+            size -= len(some)
+    return found.hexdigest()
+
+
+def append(data_dir: Path, import_id: int, at: int, chunk: bytes, before: str | None = None) -> int:
     """Adds what is not there yet of a piece that begins at `at`. How many bytes are there now.
 
     What is there already has to be the same, or two files would be mixed into one: after a break
-    somebody may have chosen another.
+    somebody may have chosen another. `before` is the sha256 of all that stands before the piece in
+    the file that was chosen. Without it only the piece itself is compared.
     """
     size = received(data_dir, import_id)
     if at > size:
         raise ApiError(409, "wrong_place")
     path = _sending(data_dir, import_id)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if before is not None and at > 0 and _sum_of_start(path, at) != before:
+        raise ApiError(409, "other_file")
     with path.open("ab+", buffering=0) as file:
         file.seek(at)
         there = file.read(len(chunk))

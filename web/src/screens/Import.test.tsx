@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../App";
@@ -117,8 +118,10 @@ test.each([
 
 test("after a reload the same file is asked for, and another is not mixed with it", async () => {
   const begun = sent({ state: "sending", received: 1_500_000 });
+  const start = new Uint8Array(await word(2_500_000).slice(0, 500_000).arrayBuffer());
+  const sum = createHash("sha256").update(start).digest("hex");
   const server = serve(begun, undefined, {
-    "PUT /imports/7/file?at=500000": () => {
+    [`PUT /imports/7/file?at=500000&before=${sum}`]: () => {
       server.model.now = sent({ state: "reading" });
       return { received: 2_500_000 };
     },

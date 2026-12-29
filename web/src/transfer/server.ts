@@ -11,7 +11,14 @@ export const importServer = (user: string) => {
   return {
     current: async () => (await api.get<{ import: Import | null }>("/imports/current")).import,
     begin: (file_name: string, bytes: number) => own.post<Import>("/imports", { file_name, bytes }),
-    put: async (id: number, at: number, bytes: Uint8Array<ArrayBuffer>, stop: AbortSignal) => {
+    /** `before` is the sha256 of all that stands before the piece, for the server to compare. */
+    put: async (
+      id: number,
+      at: number,
+      bytes: Uint8Array<ArrayBuffer>,
+      stop: AbortSignal,
+      before?: string,
+    ) => {
       const either = new AbortController();
       const abort = () => {
         either.abort();
@@ -19,7 +26,8 @@ export const importServer = (user: string) => {
       const timer = setTimeout(abort, PIECE_MS);
       stop.addEventListener("abort", abort);
       const { signal } = either;
-      const path = `/imports/${id}/file?at=${at}`;
+      const sum = before === undefined ? "" : `&before=${before}`;
+      const path = `/imports/${id}/file?at=${at}${sum}`;
       try {
         return (await own.putBytes<{ received: number }>(path, bytes, { signal })).received;
       } finally {
