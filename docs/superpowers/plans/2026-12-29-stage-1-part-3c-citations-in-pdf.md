@@ -33,7 +33,7 @@
 - **Pictures for choosing a look** show cited notes too. They are made anew when the edition or any source changes.
 - **The chapter shown for a look is cut first,** and only the notes in what is left are formatted. As it is the beginning of the chapter, they come out the same.
 - **Codes:** `citations_failed` (a job, and a page picture), `no_bibliography` (409 when asked for, and a job if the last source went meanwhile). `needs_sources` goes.
-- **New checks:** `source_removed` and `source_missing`, each with its places.
+- **New checks:** `source_removed` and `source_missing`, each with its places. A place names its source in `source_id`, so that one without a piece leads to the source and not to the title page.
 
 ### Task 1: The server and the templates
 
@@ -46,16 +46,16 @@
 - Checks with `only` look at the title of the book not at all, and at `missing_characters` in the entries only.
 - `Text` gains optional `sc`, `sup`, `sub`. `Book` gains `citations: {"edition", "sources", "chapters"}` as given to the process, and `bibliography: list[list[Run]]`, `bibliography_only: bool`, `first_page: int` as given to the templates.
 
-- [ ] **Step 1:** Failing tests: a note with words, a source, a locator, prefix and suffix prints as `format_book` gives it, with its italics and small caps; the second citation in a chapter is short, and the first in the next chapter full; notes inside quotes and lists keep their order; `sourceNeeded` between notes shifts nothing; one removed source still prints and is checked; an id that is not there prints `[source missing]` and is checked; the bibliography has its entries in the formatter's order, including one that is only always listed; none for some chapters or without entries; the contents name the page on which it begins; alone, its first page has that same number and `pages` counts its own pages; missing characters in a cited title; a chapter that has only footnotes is not `nothing_written`; the formatter failing, and taking too long, gives `citations_failed`, and no Node process is left; page pictures change after a source is saved.
-- [ ] **Step 2:** Run them, and see them fail.
-- [ ] **Step 3:** Implement. `typesetting.start()` starts a new session, and both places that kill the process kill its group. PATH is the only thing added to its environment. The check of missing characters reads every string in the fields of the cited sources, not the formatted notes, so that it stays quick.
-- [ ] **Step 4:** Tests pass; ruff, format, mypy clean. Typeset a made-up book of 200,000 words with 1,500 cited notes and 300 sources, and write down the time and the memory.
-- [ ] **Step 5:** Look at the pages of all three looks: notes, small caps, long addresses in entries, the bibliography's first and second page. Commit.
+- [x] **Step 1:** Failing tests: a note with words, a source, a locator, prefix and suffix prints as `format_book` gives it, with its italics and small caps; the second citation in a chapter is short, and the first in the next chapter full; notes inside quotes and lists keep their order; `sourceNeeded` between notes shifts nothing; one removed source still prints and is checked; an id that is not there prints `[source missing]` and is checked; the bibliography has its entries in the formatter's order, including one that is only always listed; none for some chapters or without entries; the contents name the page on which it begins; alone, its first page has that same number and `pages` counts its own pages; missing characters in a cited title; a chapter that has only footnotes is not `nothing_written`; the formatter failing, and taking too long, gives `citations_failed`, and no Node process is left; page pictures change after a source is saved.
+- [x] **Step 2:** Run them, and see them fail.
+- [x] **Step 3:** Implement. `typesetting.start()` starts a new session, and both places that kill the process kill its group. PATH is the only thing added to its environment. The check of missing characters reads every string in the fields of the cited sources, not the formatted notes, so that it stays quick.
+- [x] **Step 4:** Tests pass; ruff, format, mypy clean. Typeset a made-up book of 200,000 words with 1,500 cited notes and 300 sources, and write down the time and the memory.
+- [x] **Step 5:** Look at the pages of all three looks: notes, small caps, long addresses in entries, the bibliography's first and second page. Commit.
 
 ### Task 2: The Export screen
 
 **Files:** Modify `web/src/exports/{WhatToInclude.tsx,Checks.tsx,Past.tsx,types.ts,words.ts,useChecks.ts,useExports.ts}`, `web/src/screens/Export.tsx`, `web/src/messages.ts`, tests beside each, `web/e2e/export.spec.ts`, `docs/install.md` where it says what a PDF holds.
 
-- [ ] **Step 1:** Failing tests: a third choice, "Only the bibliography", is sent as `only`, is kept while the person goes away and back, and shows as "The bibliography" among the past PDFs; its checks are read with `only`; `no_bibliography`: "There is no bibliography yet. It lists the sources that footnotes cite, and those marked to be listed always."; `citations_failed`: "The footnotes could not be put into words. Try again. If it happens again, look for a source with something unusual in it."; the two new checks, which lead to the footnote's chapter; unsaved words are asked about as for the whole book.
-- [ ] **Step 2:** See them fail, implement, and see them pass. In the browser: a chapter with a cited note, stored as the footnote's agreed shape, comes out in the PDF with its bibliography.
-- [ ] **Step 3:** Lint, format, types, build; look at the screen at 390, 820 and 1280 in all three schemes. Commit.
+- [x] **Step 1:** Failing tests: a third choice, "Only the bibliography", is sent as `only`, is kept while the person goes away and back, and shows as "The bibliography" among the past PDFs; its checks are read with `only`; `no_bibliography`: "There is no bibliography yet. It lists the sources that footnotes cite, and those marked to be listed always."; `citations_failed`: "The footnotes could not be put into words. Try again. If it happens again, look for a source with something unusual in it."; the two new checks, which lead to the footnote's chapter; unsaved words are asked about as for the whole book.
+- [x] **Step 2:** See them fail, implement, and see them pass. In the browser: a chapter with a cited note, stored as the footnote's agreed shape, comes out in the PDF with its bibliography.
+- [x] **Step 3:** Lint, format, types, build; look at the screen at 390, 820 and 1280 in all three schemes. Commit.
