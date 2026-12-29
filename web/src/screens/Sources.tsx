@@ -422,30 +422,32 @@ function ChooseEdition() {
   return (
     <fieldset className="source-edition" aria-busy={busy}>
       <legend>Edition of the Chicago Manual</legend>
-      <p id="edition-about" className="quiet">
-        The 17th names the city of a book’s publisher, and the 18th no longer does.
-      </p>
-      <div className="source-edition-choices">
-        {editions.map((one) => (
-          <label key={one.edition} className="tick">
-            <input
-              type="radio"
-              name="edition"
-              aria-describedby="edition-about"
-              checked={(chosen ?? edition) === one.edition}
-              onChange={() => {
-                choose(one.edition);
-              }}
-            />
-            {one.label}
-          </label>
-        ))}
+      <div className="source-edition-rows">
+        <p id="edition-about" className="quiet">
+          The 17th names the city of a book’s publisher, and the 18th no longer does.
+        </p>
+        <div className="source-edition-choices">
+          {editions.map((one) => (
+            <label key={one.edition} className="tick">
+              <input
+                type="radio"
+                name="edition"
+                aria-describedby="edition-about"
+                checked={(chosen ?? edition) === one.edition}
+                onChange={() => {
+                  choose(one.edition);
+                }}
+              />
+              {one.label}
+            </label>
+          ))}
+        </div>
+        {error !== null && (
+          <Notice tone="error">
+            <p>The edition was not changed. {messageFor(error)}</p>
+          </Notice>
+        )}
       </div>
-      {error !== null && (
-        <Notice tone="error">
-          <p>The edition was not changed. {messageFor(error)}</p>
-        </Notice>
-      )}
     </fieldset>
   );
 }

@@ -40,9 +40,42 @@ const lineOf = (parts: Part[]) =>
     })
     .join("");
 
+/**
+ * What a style is called while it is read. Safari holds also what is only parsed to the rules of
+ * the page for styles, and complains of each one, of which Word has thousands.
+ */
+const STYLE = "data-pasted-style";
+
+const TAG = /<[a-z][^\s/>]*/gi;
+/** What is before the name of an attribute, the name, and its value, as a browser reads them. */
+const ATTRIBUTE = /([\s/]*)([^\s/>][^\s/>=]*)(\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/y;
+
+/** One that this misses, such as after a quote in a comment, is read all the same. */
+function withoutStyles(html: string): string {
+  let result = "";
+  let done = 0;
+  TAG.lastIndex = 0;
+  while (TAG.test(html)) {
+    ATTRIBUTE.lastIndex = TAG.lastIndex;
+    for (let found = ATTRIBUTE.exec(html); found !== null; found = ATTRIBUTE.exec(html)) {
+      TAG.lastIndex = ATTRIBUTE.lastIndex;
+      const [, before = "", name = "", value] = found;
+      // Without a value it may be the end of a page's styles, after a quote that is open there.
+      if (name.toLowerCase() !== "style" || value === undefined) continue;
+      const at = found.index + before.length;
+      result += html.slice(done, at) + STYLE;
+      done = at + name.length;
+    }
+  }
+  return result + html.slice(done);
+}
+
+const styleOf = (element: Element) =>
+  element.getAttribute(STYLE) ?? element.getAttribute("style") ?? "";
+
 /** One property of an element's own style, as it was written. */
 function styled(element: Element, name: string): string {
-  const style = element.getAttribute("style") ?? "";
+  const style = styleOf(element);
   const found = new RegExp(`(?:^|;)\\s*${name}\\s*:([^;]*)`, "i").exec(style);
   return found?.[1]?.trim().toLowerCase() ?? "";
 }
@@ -63,7 +96,8 @@ function lookOf(element: Element, around: Look): Look {
 function wordItem(element: Element): { depth: number; kind: Kind } | null {
   const level = /\blevel(\d)/.exec(styled(element, "mso-list"));
   if (level === null) return null;
-  const marker = [...element.querySelectorAll("[style]")].find(isMarker)?.textContent ?? "";
+  const marker =
+    [...element.querySelectorAll(`[${STYLE}], [style]`)].find(isMarker)?.textContent ?? "";
   const isNumber = /^\s*\(?([0-9]+|[a-z]{1,5})[.)]/i.test(marker);
   return { depth: Number(level[1]), kind: isNumber ? "ol" : "ul" };
 }
@@ -75,7 +109,9 @@ const isComment = (element: Element) =>
   /^comment(-list)?$/.test(styled(element, "mso-element"));
 
 /** Word draws a line above these, which is no scene break. */
-const NOTES = '[style*="footnote-list" i], [style*="endnote-list" i]';
+const isInNotes = (element: Element | null): boolean =>
+  element !== null &&
+  (/(foot|end)note-list/i.test(styleOf(element)) || isInNotes(element.parentElement));
 
 class Reader {
   readonly blocks: Block[] = [];
@@ -113,7 +149,7 @@ class Reader {
     this.hasBlocks = true;
     const level = /^h([1-6])$/.exec(tag);
     if (tag === "hr") {
-      if (element.closest(NOTES) === null) this.blocks.push({ type: "hr" });
+      if (!isInNotes(element)) this.blocks.push({ type: "hr" });
     } else if (tag === "ul" || tag === "ol" || tag === "menu") this.list(element, look);
     else if (level !== null)
       this.within({ heading: Number(level[1]) }, () => {
@@ -286,7 +322,10 @@ function written(blocks: Block[], highest: number): string {
 }
 
 export function cleanHtml(html: string): string {
-  const page = new DOMParser().parseFromString(html, "text/html");
+  const parse = (html: string) => new DOMParser().parseFromString(html, "text/html");
+  let page = parse(withoutStyles(html));
+  // Then what looked like a tag was words.
+  if (page.body.textContent.includes(STYLE)) page = parse(html);
   const reader = new Reader();
   const plain: Look = { bold: false, italic: false };
   reader.read(page.body, plain);
