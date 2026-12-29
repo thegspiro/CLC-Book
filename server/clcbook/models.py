@@ -420,7 +420,7 @@ class Import(Base):
     created_at: Mapped[datetime]
     created_by: Mapped[int | None] = _user_or_null()
     brought_in_at: Mapped[datetime | None]
-    pieces: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))  # what it became
+    pieces: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))  # see transfer/bring_in.py
     discarded_at: Mapped[datetime | None]
 
 

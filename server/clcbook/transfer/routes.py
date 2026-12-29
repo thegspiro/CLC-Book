@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path as FilePath
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import FileResponse
@@ -13,11 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.exports import jobs
 from clcbook.models import Import
-from clcbook.transfer import WORD_IMPORT, files, saved, store
+from clcbook.transfer import WORD_IMPORT, answers, bring_in, files, saved, store, view
 from clcbook.writing.routes import Admin, PathId
 
 router = APIRouter(prefix="/api/imports")
@@ -25,6 +26,7 @@ router = APIRouter(prefix="/api/imports")
 MOST_BYTES = 100_000_000
 # Below the limits of nginx and of clcbook/app.py, which stay as they are.
 MOST_AT_ONCE = 1_000_000
+MOST_ANSWERS = 100
 
 
 class NewImport(BaseModel):
@@ -178,3 +180,72 @@ def get_picture(
     if not path.is_file():
         raise ApiError(404, "file_gone")
     return FileResponse(path, media_type=content_type)
+
+
+@router.get("/{import_id}/found")
+def get_found(import_id: PathId, request: Request, db: DbSession, user: Admin) -> view.FoundOut:
+    """What was found, with what was answered so far."""
+    found = db.get(Import, import_id)
+    if found is None:
+        raise ApiError(404, "not_found")
+    given = answers.stored(db, import_id)
+    return view.found_view(store.read(db, found), given, _data_dir(request))
+
+
+class NewAnswer(BaseModel):
+    """What the value may be is in answers.py. Null takes the answer back."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    kind: str
+    item: str
+    value: Any
+
+
+class NewAnswers(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    answers: Annotated[list[NewAnswer], Field(max_length=MOST_ANSWERS)]
+
+
+class AnswersOut(BaseModel):
+    answers: list[view.AnswerOut]
+
+
+@router.put("/{import_id}/answers")
+def put_answers(import_id: PathId, body: NewAnswers, db: DbSession, user: Admin) -> AnswersOut:
+    """Stores all of these or none. The answer is every one that there is now."""
+    given = [(each.kind, each.item, each.value) for each in body.answers]
+    now_there = answers.put(db, import_id, given, user.id, datetime.now(UTC))
+    return AnswersOut(answers=view.answers_view(now_there))
+
+
+class BroughtIn(BaseModel):
+    id: int
+    title: str
+
+
+class BroughtInOut(BaseModel):
+    pieces: list[BroughtIn]
+
+
+@router.post("/{import_id}/bring-in")
+def bring_it_in(import_id: PathId, request: Request, db: DbSession, user: Admin) -> BroughtInOut:
+    pieces = bring_in.bring_in(db, user, import_id, datetime.now(UTC), client_ip(request))
+    return BroughtInOut(pieces=[BroughtIn(**piece) for piece in pieces])
+
+
+class Stayed(BroughtIn):
+    in_trash: bool  # somebody had put it there before
+
+
+class TakenOutOut(BaseModel):
+    """The pieces that were left as they are, because they were changed since."""
+
+    stayed: list[Stayed]
+
+
+@router.post("/{import_id}/take-out")
+def take_it_out(import_id: PathId, request: Request, db: DbSession, user: Admin) -> TakenOutOut:
+    stayed = bring_in.take_out(db, user, import_id, datetime.now(UTC), client_ip(request))
+    return TakenOutOut(stayed=[Stayed(**piece) for piece in stayed])

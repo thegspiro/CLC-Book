@@ -394,7 +394,8 @@ def test_a_file_is_read(
         )
     db.commit()
     before = everything(db)
-    import_id = admin.send(made_up())
+    content = made_up()  # once, as the time is in it
+    import_id = admin.send(content)
     read_all()
     assert (admin.current()["state"], admin.current()["error"]) == ("ready", None)
     found = found_in(db, import_id)
@@ -405,7 +406,7 @@ def test_a_file_is_read(
         [("book", {"title": "Kept"})]
     ]
     assert found.pictures == [f"{hashlib.sha256(png()).hexdigest()}.png"]
-    kept = hashlib.sha256(made_up()).hexdigest()
+    kept = hashlib.sha256(content).hexdigest()
     assert stored(settings) == {f"imports/{kept}.docx", f"pictures/{found.pictures[0]}"}
     assert everything(db) == before == {}
 
@@ -609,6 +610,26 @@ def test_the_log_has_nothing_of_the_book(
     assert (admin.current()["state"], admin.current()["error"]) == ("failed", "server_error")
     assert "ValueError" in caplog.text
     assert "words of the book" not in caplog.text and "made-up.docx" not in caplog.text
+
+
+def test_the_next_file_is_read_with_the_answers_of_the_last(
+    admin: Sender, read_all: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one test here with the real matching. More of this is in test_bring_in.py."""
+    monkeypatch.delitem(sys.modules, "clcbook.transfer.matching")
+    monkeypatch.delattr(transfer, "matching")
+    first = admin.send(made_up())
+    read_all()
+    [note] = admin.call("GET", f"/{first}/found")["notes"]
+    answer = {"kind": "note", "value": {"as": "words"}}
+    body = {"answers": [answer | {"item": note["id"]}]}
+    assert admin.call("PUT", f"/{first}/answers", json=body) == body
+    admin.call("POST", f"/{first}/discard", 204)
+    second = admin.send(made_up())
+    read_all()
+    found = admin.call("GET", f"/{second}/found")
+    assert found["answers"] == [answer | {"item": found["notes"][0]["id"]}]
+    assert len(admin.call("POST", f"/{second}/bring-in")["pieces"]) == 1
 
 
 def test_the_limits_agree() -> None:

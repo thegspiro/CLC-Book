@@ -7,10 +7,12 @@ Word file that is being sent has the number of its import, and never the name th
 
 import hashlib
 import os
+import struct
 import tempfile
 import time
 from contextlib import suppress
 from pathlib import Path
+from typing import BinaryIO
 
 from clcbook.errors import ApiError
 from clcbook.exports.files import PARTIAL
@@ -118,6 +120,46 @@ def drop(data_dir: Path, import_id: int) -> None:
 
 
 # --- pictures
+
+
+def pixels(data_dir: Path, name: str) -> tuple[int, int] | None:
+    """How wide and high it is. None if it is gone, damaged, or of a kind that is not shown.
+
+    Only the first bytes are read, and of a JPEG those that say how long each of its parts is.
+    """
+    try:
+        with picture_path(data_dir, name).open("rb") as file:
+            kind = shown_type(name)
+            if kind == "image/png":
+                width, height = struct.unpack(">16xII", file.read(24))
+            elif kind == "image/gif":
+                width, height = struct.unpack("<6xHH", file.read(10))
+            elif kind == "image/jpeg":
+                height, width = _in_jpeg(file)
+            else:
+                return None
+    except OSError, struct.error:
+        return None
+    return (width, height) if width and height else None
+
+
+# The parts of a JPEG that begin with its size. The three left out are tables.
+_JPEG_SIZES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+
+
+def _in_jpeg(file: BinaryIO) -> tuple[int, int]:
+    file.seek(2)
+    while True:
+        sign, kind, length = struct.unpack(">BBH", file.read(4))
+        if sign != 0xFF or length < 2:
+            return 0, 0
+        if kind == 0xFF:  # one sign more than is needed may stand before a part
+            file.seek(-3, os.SEEK_CUR)
+        elif kind in _JPEG_SIZES:
+            height, width = struct.unpack(">xHH", file.read(5))
+            return height, width
+        else:
+            file.seek(length - 2, os.SEEK_CUR)
 
 
 def clear_left_behind(data_dir: Path) -> None:

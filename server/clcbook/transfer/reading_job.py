@@ -4,13 +4,14 @@ import errno
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Import, Source
-from clcbook.transfer import files, saved
+from clcbook.transfer import answers, files, saved
 from clcbook.word import reader
 from clcbook.word.model import WordError
 
@@ -44,12 +45,15 @@ def make(running: Running) -> None:
             for picture in piece.pictures
         ]
         works, proposals = matching.match(book, known)
-        found = saved.dump(book, list(map(asdict, works)), list(map(asdict, proposals)), pictures)
+        whole = saved.Saved(book, list(map(asdict, works)), list(map(asdict, proposals)), pictures)
+        found = saved.dump(whole.book, whole.works, whole.proposals, whole.pictures)
         if len(found) > MOST_FOUND:
             raise JobFailed("too_big")
 
         def store(db: Session) -> None:
-            _of_job(db, running.job_id).found = found
+            sent = _of_job(db, running.job_id)
+            sent.found = found
+            answers.carry_over(db, sent, whole, datetime.now(UTC))
 
         running.finish(store)
 

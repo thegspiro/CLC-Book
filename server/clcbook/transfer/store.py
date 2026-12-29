@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from clcbook.errors import ApiError
 from clcbook.models import Import, Job, JobState
+from clcbook.transfer import saved
 
 State = Literal["sending", "reading", "ready", "failed", "brought_in"]
 
@@ -38,6 +39,16 @@ def hold(db: Session, import_id: int) -> Import:
     if found is None:
         raise ApiError(404, "not_found")
     return found
+
+
+def read(db: Session, found: Import) -> saved.Saved:
+    """What was found in it."""
+    if found.discarded_at is not None:
+        raise ApiError(404, "not_found")
+    blob = db.scalar(select(Import.found).where(Import.id == found.id))
+    if blob is None:
+        raise ApiError(409, "not_ready")
+    return saved.load(blob)
 
 
 def add(db: Session, file_name: str, size: int, user_id: int, now: datetime) -> Import:
