@@ -2836,6 +2836,19 @@ a.chapter-title:hover {
   }
 }
 
+/* With a finger there is Undo in the bar too, and all of it is one row only like this. */
+@media (any-pointer: coarse) and (48rem <= width < 90rem) {
+  .tools .toolbar-marks .tool-mark {
+    flex-direction: column;
+    gap: 0.0625rem;
+    justify-content: center;
+    min-width: 2.75rem;
+    font-size: 0.75rem;
+    line-height: 1;
+    white-space: nowrap;
+  }
+}
+
 .tools-below {
   display: flex;
   flex-wrap: wrap;

@@ -13,12 +13,18 @@ page.onmessage = ({ data }) => {
   const { ask, edition, notes } = data;
   sources = data.sources ?? sources;
   const all = sources;
-  loadFormatter(edition)
-    .then((formatter) => {
-      page.postMessage({ ask, made: formatter.chapter(notes, all) });
-    })
-    .catch((error: unknown) => {
-      page.postMessage({ ask, made: null, why: String(error) });
-    });
+  loadFormatter(edition).then(
+    (formatter) => {
+      try {
+        page.postMessage({ ask, made: formatter.chapter(notes, all) });
+      } catch (error) {
+        page.postMessage({ ask, made: null, why: String(error) });
+      }
+    },
+    // As with no connection, which is no fault of anything here.
+    () => {
+      page.postMessage({ ask, made: null });
+    },
+  );
 };
 page.postMessage({ ask: 0, made: null });

@@ -16,6 +16,7 @@ export interface Answer {
   ask: number;
   /** Null if it could not be done. */
   made: FormattedNote[] | null;
+  /** Only if something is wrong with it, and not if it could not be fetched. */
   why?: string;
 }
 

@@ -12,6 +12,7 @@ import {
 } from "../src/writing/sampleText";
 import { smallBook, writeBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
+import { intoText, without } from "./screen";
 
 /** Pictures to look at: SHOTS_DIR=somewhere npx playwright test footnotes */
 const folder = process.env.SHOTS_DIR ?? "";
@@ -178,11 +179,19 @@ test("a link to a note brings it into the window, also in a long paragraph", asy
 test("cut here and pasted into another chapter, a footnote is there whole, and numbered", async ({
   page,
   context,
+  browserName,
+  isMobile,
 }) => {
+  test.skip(browserName === "webkit", without.clipboard);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);
   await expect(page.getByText("[source missing], 12.")).toBeVisible();
-  await text(page).getByText("By spring there").click({ clickCount: 3 });
+  await text(page).evaluate((dom) => {
+    const { commands, state } = (dom as Dom).editor;
+    const from = state.doc.child(0).nodeSize + state.doc.child(1).nodeSize + 1;
+    commands.focus();
+    commands.setTextSelection({ from, to: from + state.doc.child(2).content.size });
+  });
   await page.keyboard.press("ControlOrMeta+x");
   const plain = await page.evaluate(() => navigator.clipboard.readText());
   expect(plain).toBe(
@@ -191,6 +200,7 @@ test("cut here and pasted into another chapter, a footnote is there whole, and n
   await expect(text(page).getByRole("img")).toHaveCount(1);
   await saved(page);
   await open(page, "/write/4");
+  await intoText(page, isMobile);
   await page.keyboard.press("ControlOrMeta+v");
   await expect(text(page).getByRole("img")).toHaveCount(3);
   await expect(text(page).getByRole("img", { name: "Footnote 1", exact: true })).toBeVisible();
@@ -448,10 +458,14 @@ test("words that come without a key are put after a selected note", async ({ pag
 test("what is drawn for a number is in no text, no copy and no search", async ({
   page,
   context,
+  browserName,
 }) => {
+  test.skip(browserName === "webkit", without.clipboard);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openPlaces(page);
-  await page.keyboard.press("ControlOrMeta+a");
+  await text(page).evaluate((dom) => {
+    (dom as Dom).editor.chain().focus().selectAll().run();
+  });
   await page.keyboard.press("ControlOrMeta+c");
   const copied = await page.evaluate(async () => {
     const [item] = await navigator.clipboard.read();

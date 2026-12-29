@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { block, cited, footnote, heading, line, needed, words } from "../src/writing/sampleText";
 import { smallBook, writeBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
+import { intoText } from "./screen";
 import { addSources, mixedSources } from "./sources";
 
 /** Pictures to look at: SHOTS_DIR=somewhere npx playwright test claims */
@@ -105,7 +106,10 @@ test("Remove says first where the source is cited, and it can be undone", async 
   await expect(page.getByRole("link", { name: "A Hall of Our Own" })).toBeFocused();
 });
 
-test("Editing counts the claims, and leads to them in other chapters", async ({ page }) => {
+test("Editing counts the claims, and leads to them in other chapters", async ({
+  page,
+  isMobile,
+}) => {
   await page.goto("/write/3");
   await expect(text(page)).toHaveAttribute("contenteditable", "true");
   await page.getByRole("button", { name: "Editing", exact: true }).click();
@@ -118,8 +122,7 @@ test("Editing counts the claims, and leads to them in other chapters", async ({ 
   await expect(page).toHaveURL(/\/write\/6/);
   await expect(page.getByRole("img", { name: "Source needed" }).first()).toBeInViewport();
   // It is shown a moment before it can be written in.
-  await expect(text(page)).toHaveAttribute("contenteditable", "true");
-  await expect(text(page)).toBeFocused();
+  await intoText(page, isMobile);
   await page.keyboard.press("Backspace");
   await page.keyboard.press("Backspace");
   await expect(row).toHaveText("Source needed6");
