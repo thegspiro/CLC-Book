@@ -10,7 +10,7 @@ Words in capitals, such as `SERVER-IP`, stand for something of your own. Put you
 - About 10 GB of free room for the program, and more for your pictures. On Unraid the program goes into Docker's own storage, which has a fixed size. [Step 1a](#1a-unraid) says how to look at it.
 - Memory: see [How much memory it takes](#how-much-memory-it-takes).
 - Your domain at Cloudflare, and a Cloudflare tunnel.
-- The GitHub account that can see the book's private repository.
+- Only while the book's repository on GitHub is private: the account that can see it.
 - A printer, or another safe way to keep one line of text.
 
 **The way through**
@@ -124,9 +124,9 @@ Now restart the machine once, with `sudo reboot`. Sign in again after a minute o
 
 ## 2. Get the program
 
-The repository is private, so GitHub asks who you are. You make a key that can only read this one repository and that soon stops working. You type it once, and it is stored nowhere on the server.
+**1. Make a key, but only if the repository is private.** For now it is public, so you need no key: go on with part 2. If GitHub asks for a `Username` there, the repository is private again. Then press Ctrl+C, and make the key first.
 
-**1. Make the key.** On GitHub, open your **Settings**, then **Developer settings**, then under **Personal access tokens** choose **Fine-grained tokens**, and click **Generate new token**. ([GitHub's page about it](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).)
+The key can only read this one repository, and it soon stops working. You type it once, and it is stored nowhere on the server. On GitHub, open your **Settings**, then **Developer settings**, then under **Personal access tokens** choose **Fine-grained tokens**, and click **Generate new token**. ([GitHub's page about it](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).)
 
 - Token name: `book server`
 - Expiration: the shortest that is offered, such as 7 days
@@ -142,7 +142,7 @@ Click **Generate token**, and leave that page open. It shows the key only once.
 git clone https://github.com/thegspiro/CLC-Book.git program
 ```
 
-It asks for `Username`: type `thegspiro`. It asks for `Password`: paste the key, and press Enter. Nothing shows while you paste. That is normal.
+If it asks for `Username`, type `thegspiro`. Then it asks for `Password`: paste the key, and press Enter. Nothing shows while you paste. That is normal.
 
 You should see: `Cloning into 'program'...`, and at the end `done.`
 
@@ -154,7 +154,27 @@ cd program && ls compose.yaml
 
 You should see: `compose.yaml`.
 
-When you come back another day, first go to this folder again. On Unraid that is `cd /mnt/cache/appdata/clc-book/program`, elsewhere `cd /srv/clc-book/program`.
+<a id="each-time"></a>**4. Clear what another program may have left in this terminal.** Some servers have settings for `docker compose` that belong to other programs. With them, the commands of this guide would look for the wrong file. This line removes them, for this terminal only. Your other programs keep theirs. If there are none, it does nothing.
+
+```sh
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+```
+
+You should see: nothing.
+
+**Each time you open a terminal for the book,** also when you come back another day, begin with these two lines. On Unraid:
+
+```sh
+cd /mnt/cache/appdata/clc-book/program
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+```
+
+Elsewhere:
+
+```sh
+cd /srv/clc-book/program
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+```
 
 ## 3. Write the settings
 
@@ -394,7 +414,7 @@ That is all. The rest of this page is for later.
 
 ## Updating
 
-Do this when a new version is ready, in the folder `program`.
+Do this when a new version is ready. Open a terminal, and begin with [the two lines for each time](#each-time).
 
 **Begin only with a book that works.** Open it in your browser first. If it does not open because you were [going back](#going-back-to-the-previous-version) and stopped halfway, do not start here. Use [the way out](#the-way-out).
 
@@ -423,7 +443,7 @@ mv -n "$NEW" "${NEW%.sql.gz}-until-$(date +%Y%m%d-%H%M%S).sql.gz"
 
 You should see: nothing. If the book does not work, leave the copy as it is: it may be the only one that fits this version.
 
-**2. Fetch the new version.** GitHub asks for your name and key as in [step 2](#2-get-the-program). If the key has run out, make a new one in the same way.
+**2. Fetch the new version.** While the repository is public, GitHub asks nothing. If it asks for a `Username`, the repository is private, and you need your name and a key as in [step 2](#2-get-the-program). If the key has run out, make a new one in the same way.
 
 ```sh
 git switch main && git pull
@@ -461,7 +481,7 @@ If a new version has new settings, step 3 names the one that is missing. Look it
 
 ## Going back to the previous version
 
-If a new version does not work for you, you can go back to the one before. `3f9c2ab` stands for the version you wrote down. It is also the name of the file in the folder `before-update`.
+If a new version does not work for you, you can go back to the one before. `3f9c2ab` stands for the version you wrote down. It is also the name of the file in the folder `before-update`. If you open a new terminal for this, begin with [the two lines for each time](#each-time).
 
 **Decide before you begin.** Some new versions change how the database is built. The old program cannot read such a database. If yours is one of these, going back means putting the database back as it was before the update, and **what you wrote after the update will not be in the book.** You find out which it is in step 1, and from then until you have finished, the book is closed.
 
@@ -522,12 +542,14 @@ To go forward again later, when the book is open and works, follow [Updating](#u
 Passkeys belong to one address. At another one, none of them works. That cannot be helped, so change the address only if you must. Your writing is not touched by it.
 
 1. In the tunnel, add the new address as in [step 6](#6-connect-the-cloudflare-tunnel), with its own rule.
-2. In `.env`, write the new address after `PUBLIC_ORIGIN=`. Then run `docker compose up -d --wait`.
+2. Open a terminal, and begin with [the two lines for each time](#each-time). In `.env`, write the new address after `PUBLIC_ORIGIN=`. Then run `docker compose up -d --wait`.
 3. Make a setup link with the command from [step 7](#7-sign-in-for-the-first-time). It says `An admin already exists`, which is right. Open the link. Give the passkey a name that tells it from the old one, such as `Laptop, new address`, and print the new recovery code.
 4. In **Settings**, **Passkeys**, remove the old ones and add your other devices again.
 5. Remove the old address from the tunnel, and copy the new `.env` to your other place.
 
 ## If something looks different
+
+**`compose file ... set by COMPOSE_FILE environment variable is invalid`, `no configuration file provided`, or `couldn't find env file`.** This terminal has settings of another program, or you are not in the folder `program`. Begin again with [the two lines for each time](#each-time), and then repeat the command that failed. The failed command changed nothing.
 
 **`docker compose` ends with an error that names `migrate`.** The reason is one line here:
 
@@ -555,9 +577,9 @@ It says what is wrong and what to do. If you have to ask somebody for help, `doc
 
 **Cloudflare shows an error page, or the page stays empty.** Try `curl http://127.0.0.1:1972/api/health` on the server. If you wrote an address in front of `1972` in `.env`, use that address in place of `127.0.0.1`. If that answers `{"status":"ok"}`, the book is well, and the trouble is in [step 6](#6-connect-the-cloudflare-tunnel): the address in the tunnel, or a feature that rewrites pages.
 
-**`git pull` or `git clone` says `Authentication failed`, or `not found`.** The key has run out, or it was not made for this repository. Make a new one.
+**`git pull` or `git clone` says `Authentication failed`, or `not found`.** The repository is private, and the key has run out or was not made for this repository. Make a new one, as in [step 2](#2-get-the-program). While the repository is public, no key is needed.
 
-**The book does not come back after the server restarts.** Run `docker compose up -d --wait` in the folder `program`. On Unraid, check that Autostart is on for the stack.
+**The book does not come back after the server restarts.** Open a terminal, begin with [the two lines for each time](#each-time), and run `docker compose up -d --wait`. On Unraid, check that Autostart is on for the stack.
 
 **You cannot sign in, or something is missing from the book.** See [the restore guide](restore.md).
 
@@ -565,7 +587,7 @@ It says what is wrong and what to do. If you have to ask somebody for help, `doc
 
 **This is only for a book that nobody has ever signed in to.** It gives you an empty book. If you have done [step 7](#7-sign-in-for-the-first-time), even once, this is not for you: go to [the restore guide](restore.md).
 
-It is for the first day, when a name or a password of the database was wrong at the first start. Correct `.env` first. Then:
+It is for the first day, when a name or a password of the database was wrong at the first start. Correct `.env` first. If you open a new terminal, begin with [the two lines for each time](#each-time). Then:
 
 ```sh
 B=$(sh ops/setting.sh BACKUP_PATH) && D=$(sh ops/setting.sh DB_PATH) && sudo ls -d "$B" "$D" &&

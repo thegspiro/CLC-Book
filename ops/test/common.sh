@@ -14,7 +14,17 @@ for name in $required; do
     unset "$name"
 done
 unset COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
-COMPOSE_FILE="${COMPOSE_FILE:-$root/compose.yaml}:$tmp/test.yaml"
+# A shell may have a COMPOSE_FILE that belongs to another program. One that is meant for this test
+# names this repository's own file first.
+case ${COMPOSE_FILE:-} in
+"$root/compose.yaml" | "$root/compose.yaml:"*) ;;
+*)
+    [ -z "${COMPOSE_FILE:-}" ] ||
+        echo "COMPOSE_FILE is not used: it does not begin with $root/compose.yaml" >&2
+    COMPOSE_FILE=$root/compose.yaml
+    ;;
+esac
+COMPOSE_FILE=$COMPOSE_FILE:$tmp/test.yaml
 export COMPOSE_FILE
 
 dc() {
