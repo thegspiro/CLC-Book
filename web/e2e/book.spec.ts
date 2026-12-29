@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdir, rename } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import type { PieceNotes, Source } from "../src/sources/types";
 import type { OutlineData, PieceText, Version, VersionText } from "../src/writing/types";
 import { addReader, saveCode, setUp, watchFor } from "./fixtures";
 
@@ -97,6 +98,17 @@ async function section(page: Page, title: string) {
   await page.keyboard.type(title);
   await page.keyboard.press("Enter");
 }
+/** A place that needs a source, put where the cursor is as a paste from another chapter does it. */
+async function needSource(page: Page, note: string) {
+  await text(page).evaluate((dom) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/html", "<span data-source-needed></span>");
+    dom.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+  await details(page).getByLabel("What you suspect, and where to look").fill(note);
+}
 async function signInAgain(page: Page) {
   await page.goto("/outline");
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -110,6 +122,9 @@ interface Everything {
   /** Of each piece, also of those in the trash that can be read. */
   texts: { title: string; text: object }[];
   versions: VersionText[];
+  sources: Source[];
+  /** What the server reads out of the texts: who is cited where, and what needs a source. */
+  notes: PieceNotes[];
 }
 
 async function get<T>(page: Page, path: string): Promise<T> {
@@ -118,14 +133,17 @@ async function get<T>(page: Page, path: string): Promise<T> {
   return (await response.json()) as T;
 }
 async function everything(page: Page): Promise<Everything> {
-  const found = await get<OutlineData>(page, "/outline");
   // A restore gives every text a new number, so that no page from before can pass for a newer one.
-  const outline = JSON.parse(
-    JSON.stringify(found, (name, value: unknown) => (name === "revision" ? undefined : value)),
-  ) as OutlineData;
+  const without = <T>(found: T): T =>
+    JSON.parse(
+      JSON.stringify(found, (name, value: unknown) => (name === "revision" ? undefined : value)),
+    ) as T;
+  const outline = without(await get<OutlineData>(page, "/outline"));
   const { front, body, back, loose, aside, trash } = outline;
   const inBody = body.flatMap((entry) => (entry.kind === "part" ? entry.chapters : [entry]));
-  const all: Everything = { outline, texts: [], versions: [] };
+  const { sources } = without(await get<{ sources: Source[] }>(page, "/sources"));
+  const { pieces: notes } = without(await get<{ pieces: PieceNotes[] }>(page, "/notes"));
+  const all: Everything = { outline, texts: [], versions: [], sources, notes };
   for (const { id } of [front, inBody, back, loose, aside, trash].flat()) {
     const { title, text } = await get<PieceText>(page, `/pieces/${id}`);
     all.texts.push({ title, text });
@@ -303,6 +321,40 @@ test("a book is written, lost, and restored, and every word is there", async ({
     await expect(text(laptop).locator(".stop-box")).toBeInViewport();
   });
 
+  const claim = "The heron was seen as far away as Dover.";
+  const suspected = "The harbor master kept a diary.";
+  const printed = "Ann Doe, A Short History of Lamp Oil (Example Press, 1987), 12.";
+  await test.step("add a source, cite it in a footnote, and hold the place of another", async () => {
+    await laptop.getByRole("link", { name: "Sources", exact: true }).click();
+    await laptop.getByRole("link", { name: "Add a source" }).click();
+    await laptop.getByLabel("First name").fill("Ann");
+    await laptop.getByLabel("Last name").fill("Doe");
+    await laptop.getByLabel("Title of the book").fill("A Short History of Lamp Oil");
+    await laptop.getByLabel("Publisher").fill("Example Press");
+    await laptop.getByLabel("Year").fill("1987");
+    await laptop.getByRole("button", { name: "Save", exact: true }).click();
+    await saved(laptop);
+
+    await open(laptop, "Lanterns at noon");
+    await atEnd(laptop);
+    await write(laptop, "Lamp oil was dearer than bread that year.");
+    await needSource(laptop, "Ask at the library.");
+    await details(laptop).getByRole("button", { name: "Choose source" }).click();
+    const dialog = laptop.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "Find a source" }).fill("lamp oil");
+    await dialog.getByRole("option", { name: /A Short History of Lamp Oil/ }).click();
+    await dialog.getByRole("textbox", { name: "Page" }).fill("12");
+    await laptop.keyboard.press("Enter");
+    const notes = laptop.getByRole("region", { name: "Footnotes" });
+    await expect(notes.getByRole("listitem")).toHaveText(`1. ${printed}`);
+    await atEnd(laptop);
+    await laptop.keyboard.type(" ");
+    await write(laptop, claim);
+    await needSource(laptop, suspected);
+    typed.push(suspected);
+    await saved(laptop);
+  });
+
   await test.step("the second browser takes over, and the first says so and goes on", async () => {
     await tablet.goto("/");
     await titleOf(tablet, "The harbor light").click();
@@ -437,6 +489,25 @@ test("a book is written, lost, and restored, and every word is there", async ({
     await atEnd(laptop);
     await write(laptop, "And the lamp was lit once more.");
     await saved(laptop);
+  });
+
+  await test.step("the source, its footnote, and the claim are found from Sources", async () => {
+    await tablet.getByRole("link", { name: "Sources", exact: true }).click();
+    const claims = tablet.getByRole("region", { name: "Claims that need a source" });
+    await expect(claims.getByRole("link")).toHaveCount(1);
+    await expect(claims.getByRole("link")).toContainText(claim);
+    await expect(claims.getByRole("link")).toContainText(suspected);
+    await expect(claims.getByRole("link")).toContainText("3. Lanterns at noon");
+    await claims.getByRole("link").click();
+    await expect(details(tablet).getByRole("heading", { name: claim })).toBeVisible();
+    await expect(
+      tablet.getByRole("region", { name: "Footnotes" }).getByRole("listitem"),
+    ).toHaveText(`1. ${printed}`);
+    await tablet.getByRole("link", { name: "Sources", exact: true }).click();
+    await tablet.getByRole("link", { name: "A Short History of Lamp Oil" }).click();
+    const cited = tablet.getByRole("region", { name: "Cited in" });
+    await expect(cited.getByRole("link", { name: "3. Lanterns at noon" })).toBeVisible();
+    await expect(cited).toContainText("1 footnote");
   });
 
   await test.step("find every word", async () => {

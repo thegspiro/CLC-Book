@@ -3,12 +3,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "../App";
 import "../screens/Write"; // or it would be loaded while the clock of the tests stands still
 import { fakeServer, me, setDeviceFinger, setWidth } from "../testing";
 import { sample } from "../writing/sample";
-import { block, heading, line, words } from "../writing/sampleText";
+import { block, heading, line, needed, words } from "../writing/sampleText";
 import type { OutlineData, PieceText } from "../writing/types";
 import { unsaved } from "../writing/unsaved";
 
@@ -81,6 +81,18 @@ const allMarks = {
   ],
 };
 
+/** Likewise of where a source is needed. */
+const claim = (id: string, note: string, excerpt: string) => ({
+  ...{ id, note, excerpt, heading_id: null },
+});
+const allNotes = {
+  pieces: [
+    ...[1, 12, 30].map((id) => ({ id, revision: 1, cited: [], needed: [] })),
+    { id: 11, revision: 4, cited: [], needed: [claim("old000000000", "", "Old.")] },
+    { id: 13, revision: 1, cited: [], needed: [claim("bricks000000", "Ask Ruth", "All helped.")] },
+  ],
+};
+
 /** The sample, where that chapter has a place to come back to. */
 function book(): OutlineData {
   const outline = sample();
@@ -100,6 +112,7 @@ function open(more: Record<string, object | null | (() => object)> = {}) {
     "POST /pieces/11/editing/leave": null,
     "PUT /pieces/11/text": () => ({ revision: ++revision, words: 1, saved_at: hall.updated_at }),
     "GET /outline/marks": allMarks,
+    "GET /notes": allNotes,
     "POST /pieces/13/editing": { token: "u", piece: building },
     "POST /pieces/13/editing/leave": null,
     ...more,
@@ -447,7 +460,7 @@ test("in Editing each kind is counted across the book, and opens into its places
   const list = within(chapters().getByRole("region", { name: "Your marks" }));
   await waitFor(() => {
     expect(list.getAllByRole("button").map((one) => one.textContent)).toEqual([
-      ...["Re-edit2", "Come back to2", "I like this1"],
+      ...["Re-edit2", "Come back to2", "I like this1", "Source needed1"],
     ]);
   });
   fireEvent.click(list.getByRole("button", { name: /Re-edit/ }));
@@ -501,7 +514,7 @@ test("a chapter that is gone when the marks are read is not looked up without en
   await settle(200);
   const marks = within(chapters().getByRole("region", { name: "Your marks" }));
   expect(marks.getAllByRole("button").map((one) => one.textContent)).toEqual([
-    ...["Re-edit1", "Come back to1", "I like this1"],
+    ...["Re-edit1", "Come back to1", "I like this1", "Source needed1"],
   ]);
 });
 
@@ -599,4 +612,73 @@ test("someone who can only read cannot mark", async () => {
   expect(details().getByRole("button", { name: "Come back" }).getAttribute("aria-disabled")).toBe(
     "true",
   );
+});
+
+describe("claims that need a source", () => {
+  const claiming = {
+    ...hall,
+    text: block("doc", line(words("It was cold. Nobody came."), needed("cold"), words(" So."))),
+  };
+  const list = () => within(chapters().getByRole("region", { name: "Your marks" }));
+  const row = () => list().findByRole("button", { name: /^Source needed/ });
+
+  test("Editing counts them beside the marks, those of the open text as they are now", async () => {
+    const server = open({ "POST /pieces/11/editing": { token: "t", piece: claiming } });
+    await text();
+    await settle(200);
+    // Writing does not show them, and does not ask.
+    expect(chapters().queryByRole("button", { name: /^Source needed/ })).toBeNull();
+    expect(server.count("GET /notes")).toBe(0);
+    fireEvent.click(view("Editing"));
+    await settle(200);
+    expect((await row()).textContent).toBe("Source needed2");
+    fireEvent.click(await row());
+    const links = () => list().getAllByRole("link");
+    expect(links().map((one) => [one.textContent, one.getAttribute("href")])).toEqual([
+      ["1. A rented hallNobody came.", "/write/11#cold00000000"],
+      ["3. The new buildingAsk Ruth", "/write/13#bricks000000"],
+    ]);
+    const { state, view: page } = await editor();
+    let at = 0;
+    state.doc.descendants((node, pos) => {
+      if (node.type.name === "sourceNeeded") at = pos;
+    });
+    act(() => {
+      page.dispatch(state.tr.delete(at, at + 1));
+    });
+    await settle(300);
+    expect((await row()).textContent).toBe("Source needed1");
+    expect(server.count("GET /notes")).toBe(1);
+  });
+
+  test("of a text that is open elsewhere the server tells", async () => {
+    const { editing, ...rest } = { ...claiming, editing: null };
+    open({
+      "POST /pieces/11/editing": { error: "open_elsewhere", status: 409 },
+      "GET /pieces/11": { ...rest, editing },
+      "GET /notes": {
+        pieces: allNotes.pieces.map((one) =>
+          one.id === 11 ? { ...one, needed: [claim("cold00000000", "", "Nobody came.")] } : one,
+        ),
+      },
+    });
+    await text();
+    fireEvent.click(view("Editing"));
+    await settle(200);
+    expect((await row()).textContent).toBe("Source needed2");
+  });
+
+  test("if only they cannot be read, the marks are there all the same", async () => {
+    const server = open({ "GET /notes": { error: "unavailable", status: 503 } });
+    await text();
+    fireEvent.click(view("Editing"));
+    await settle(200);
+    expect(list().getByText(/could not be read/)).toBeTruthy();
+    fireEvent.click(list().getByRole("button", { name: /^Re-edit/ }));
+    expect(list().getAllByRole("link")).toHaveLength(2);
+    server.routes["GET /notes"] = allNotes;
+    fireEvent.click(list().getByRole("button", { name: "Try again" }));
+    await settle(200);
+    expect((await row()).textContent).toBe("Source needed1");
+  });
 });

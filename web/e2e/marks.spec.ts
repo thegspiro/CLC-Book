@@ -128,7 +128,12 @@ test("the counts are those of the outline, and of the server's own reading", asy
   await openPiece(page);
   await button(page, "Editing").click();
   const list = chapters(page).getByRole("region", { name: "Your marks" });
-  await expect(list.getByRole("button")).toHaveText(["Re-edit4", "Come back to5", "I like this3"]);
+  await expect(list.getByRole("button")).toHaveText([
+    "Re-edit4",
+    "Come back to5",
+    "I like this3",
+    "Source needed0",
+  ]);
   await words_(page, "four houses").click();
   await page.keyboard.press("Control+Alt+4");
   await expect(list.getByRole("button", { name: /Re-edit/ })).toHaveText("Re-edit5");
