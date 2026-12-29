@@ -25,7 +25,7 @@ test.each([
   ["photograph", "The café that was a chapel"],
   ["1977", "River News"],
   ["Roe, Bo", "A History of Rivers"],
-  ["Doe, Ann, and Bo Roe", "A History of Rivers"],
+  ["Moe, Eve;", "Interview by Ann Doe"],
 ])("“%s” finds one", (words, title) => {
   expect(found(words)).toEqual([title]);
 });
@@ -33,6 +33,11 @@ test.each([
 test("every word has to be found somewhere", () => {
   expect(found("history chapel")).toEqual([]);
   expect(found(" , ")).toHaveLength(4);
+});
+
+test("what the list says in place of names is not looked through", () => {
+  const author = ["Doe", "Moe", "Roe"].map((family) => ({ family }));
+  expect(found("others", [source("book", { author, title: "Boats" })])).toEqual([]);
 });
 
 test("larger work, publisher, archive, and address are looked through", () => {
