@@ -390,7 +390,7 @@ These are all my call. Each part runs in its own Docker container, so the same s
 | Database | MySQL | Holds all text and records. Every change to its structure can be reversed. |
 | Citations | The Chicago style files Zotero uses | They are kept up to date by that community. The same formatter runs on screen and in the PDF, so the two always agree. |
 | PDF typesetting | Typst | A real typesetting program that is small and fast. The alternative, LaTeX, has a longer record with books but is far larger and harder to maintain. |
-| Reading Word files | Pandoc | The standard open-source document converter |
+| Word files | Our own reader and writer, in Python | A general converter such as Pandoc drops index marks, picture credits, and where “see page” leads, and does not say what it left out |
 
 ### What it keeps
 
