@@ -1,0 +1,160 @@
+"""The Word files that were sent, and the pictures out of them.
+
+DATA_DIR/imports/<sha256>.docx and DATA_DIR/pictures/<sha256>.<ext>, named by what is in them.
+Nothing deletes one. Until a file is whole it stands in a folder that backups leave out. There a
+Word file that is being sent has the number of its import, and never the name that it came with.
+"""
+
+import hashlib
+import os
+import tempfile
+import time
+from contextlib import suppress
+from pathlib import Path
+
+from clcbook.errors import ApiError
+from clcbook.exports.files import PARTIAL
+
+# A picture takes seconds. One that has been there for longer was left by a worker that was cut off.
+_LEFT_AFTER_SECONDS = 600
+# How the pictures begin that every browser shows.
+_BEGINNINGS = {
+    b"\x89PNG\r\n\x1a\n": "png",
+    b"\xff\xd8\xff": "jpg",
+    b"GIF87a": "gif",
+    b"GIF89a": "gif",
+}
+_SHOWN = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif"}
+# The others are kept too, for whoever wants to open them.
+_KEPT = {
+    "image/tiff": "tiff",
+    "image/bmp": "bmp",
+    "image/x-emf": "emf",
+    "image/x-wmf": "wmf",
+    "image/svg+xml": "svg",
+    "image/webp": "webp",
+}
+
+
+def path_of(data_dir: Path, sha256: bytes) -> Path:
+    return data_dir / "imports" / f"{sha256.hex()}.docx"
+
+
+def picture_path(data_dir: Path, name: str) -> Path:
+    return data_dir / "pictures" / name
+
+
+def shown_type(name: str) -> str | None:
+    """What the picture is served as. None if not every browser can show it."""
+    return _SHOWN.get(Path(name).suffix)
+
+
+def _sending(data_dir: Path, import_id: int) -> Path:
+    return data_dir / "imports" / PARTIAL / f"{import_id}.docx"
+
+
+def _sync(folder: Path) -> None:
+    """Without this, a new name in it could be lost with the power."""
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+# --- the file while it is sent. Whoever calls these holds the row of the import.
+
+
+def received(data_dir: Path, import_id: int) -> int:
+    try:
+        return _sending(data_dir, import_id).stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
+def append(data_dir: Path, import_id: int, at: int, chunk: bytes) -> int:
+    """Adds what is not there yet of a piece that begins at `at`. How many bytes are there now.
+
+    What is there already has to be the same, or two files would be mixed into one: after a break
+    somebody may have chosen another.
+    """
+    size = received(data_dir, import_id)
+    if at > size:
+        raise ApiError(409, "wrong_place")
+    path = _sending(data_dir, import_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab+", buffering=0) as file:
+        file.seek(at)
+        there = file.read(len(chunk))
+        if there != chunk[: len(there)]:
+            raise ApiError(409, "other_file")
+        rest = memoryview(chunk)[len(there) :]
+        try:
+            while rest:
+                rest = rest[file.write(rest) :]
+            os.fsync(file.fileno())
+        except OSError:
+            with suppress(OSError):
+                file.truncate(size)
+            raise
+        return file.seek(0, os.SEEK_END)
+
+
+def keep(data_dir: Path, import_id: int) -> bytes:
+    """Gives the whole file its name, also where there is an equal one already. Its sha256."""
+    path = _sending(data_dir, import_id)
+    with path.open("rb") as file:
+        sha256 = hashlib.file_digest(file, "sha256").digest()
+        os.fsync(file.fileno())
+    kept = path_of(data_dir, sha256)
+    path.replace(kept)
+    _sync(kept.parent)
+    return sha256
+
+
+def drop(data_dir: Path, import_id: int) -> None:
+    """Removes what was sent so far."""
+    _sending(data_dir, import_id).unlink(missing_ok=True)
+
+
+# --- pictures
+
+
+def clear_left_behind(data_dir: Path) -> None:
+    """Removes the pictures that a worker which was cut off did not finish."""
+    folder = data_dir / "pictures" / PARTIAL
+    if not folder.is_dir():
+        return
+    for path in folder.iterdir():
+        if time.time() - path.stat().st_mtime > _LEFT_AFTER_SECONDS:
+            path.unlink(missing_ok=True)
+
+
+def _extension(data: bytes, content_type: str) -> str:
+    """By how it begins, because a file can say of anything that it is a PNG."""
+    for beginning, extension in _BEGINNINGS.items():
+        if data.startswith(beginning):
+            return extension
+    return _KEPT.get(content_type.lower(), "bin")
+
+
+def put_picture(data_dir: Path, data: bytes, content_type: str) -> str:
+    """Keeps the picture. The name of its file."""
+    name = f"{hashlib.sha256(data).hexdigest()}.{_extension(data, content_type)}"
+    path = picture_path(data_dir, name)
+    if path.is_file() and path.stat().st_size == len(data):
+        return name
+    folder = path.parent / PARTIAL
+    folder.mkdir(parents=True, exist_ok=True)
+    handle, copied = tempfile.mkstemp(dir=folder)
+    copy = Path(copied)
+    try:
+        with open(handle, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        copy.replace(path)
+        _sync(path.parent)
+    finally:
+        copy.unlink(missing_ok=True)
+    return name
