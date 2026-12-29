@@ -118,6 +118,7 @@ export function ChooseSource(props: {
                   editable
                   onChange={(place) => {
                     setLocator(place);
+                    return true;
                   }}
                 />
                 <div className="field">
