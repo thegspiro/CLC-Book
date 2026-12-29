@@ -798,7 +798,35 @@ as_root 'rmdir /t/data && mv /t/away /t/data'
 must_back_up
 ok "a file that differs from its copy is reported, and neither is touched; nothing is deleted"
 
-# 16
+# 16, the only file is a PDF, and it is deleted in the book
+up worker web
+person sign-in >/dev/null || fail "the passkey does not sign in"
+person delete-pdfs || fail "the PDFs of before cannot be deleted"
+# Not the folder itself: the server and the worker have it open.
+as_root 'mkdir /t/away && find /t/data -mindepth 1 -maxdepth 1 -exec mv -t /t/away {} +'
+person pdf 2 || fail "no PDF is made"
+note=exports/about-this-folder.txt
+pdf=$(cd "$data" && find . -type f -name '*.pdf')
+[ "$(files "$data" | wc -l)" = 2 ] || fail "not a PDF and its note: $(files "$data")"
+must_back_up
+cmp "$data/$pdf" "$backups/files/$pdf" || fail "the PDF is not backed up"
+cmp "$data/$note" "$backups/files/$note" || fail "the note is not backed up"
+person delete-pdfs || fail "the PDF cannot be deleted"
+[ "$(cd "$data" && find . -type f)" = "./$note" ] || fail "not only the note: $(files "$data")"
+must_back_up
+status_is true null
+[ -e "$backups/files/$pdf" ] || fail "a file was deleted from the backups"
+# Folders alone, as a start makes them, are still a drive that is not mounted.
+rm "$data/$note"
+[ -d "$data/exports" ] || fail "the folder of the PDFs is gone"
+backup_fails
+status_is false "The folder $data is empty"
+as_root 'find /t/data -mindepth 1 -delete && find /t/away -mindepth 1 -maxdepth 1 -exec mv -t /t/data {} + &&
+    rmdir /t/away'
+must_back_up
+ok "deleting the last PDF is no failure, and a folder without any file still is one"
+
+# 17
 held() { [ -e "$tmp/say/held" ]; }
 begin_and_hold() {
     rm -f "$tmp/say/held"
@@ -828,7 +856,7 @@ must_back_up
 [ -e "$backups/daily/db-2026-03-23.sql.gz" ] || fail "no backup after that"
 ok "one at a time; a killed or stopped backup leaves nothing that looks real, and blocks nobody"
 
-# 17, on a real file system of 1 MB
+# 18, on a real file system of 1 MB
 sql "CREATE TABLE bulk (id INT PRIMARY KEY AUTO_INCREMENT, bytes BLOB)"
 sql "INSERT INTO bulk (bytes) VALUES $(printf '(RANDOM_BYTES(1024)),%.0s' $(seq 1 1999))(RANDOM_BYTES(1024))"
 cat >"$tmp/small.yaml" <<END
@@ -864,7 +892,7 @@ grep -q '"last_success": "2026-03-23T' "$tmp/copy/status.json" || fail "$(cat "$
 [ "$(state_of "$tmp/copy" 0)" = failed ] || fail "a full drive is not a failure"
 ok "with the drive full, yesterday's backup survives, nothing looks like a backup, and it is said"
 
-# 18, so full that not even that can be written
+# 19, so full that not even that can be written
 in_small 'cat >/backups/status.json' <<END
 {
   "finished_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
@@ -887,7 +915,7 @@ COMPOSE_FILE=$this_version
 sql "DROP TABLE bulk"
 ok "when even the status cannot be written, it turns late"
 
-# 19, the nightly service and the clock
+# 20, the nightly service and the clock
 night() {
     # shellcheck disable=SC2016
     dc run --rm -T --no-deps -e TZ="$1" backup sh -c '

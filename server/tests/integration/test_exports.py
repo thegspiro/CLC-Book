@@ -161,9 +161,10 @@ def make_all(db: Session, start_worker: Work) -> Make:
 
 
 def stored(settings: Settings) -> list[str]:
-    """Every file under DATA_DIR."""
+    """Every file under DATA_DIR, but for the note that comes with the first PDF and stays."""
     data = settings.data_dir
-    return sorted(str(path.relative_to(data)) for path in data.rglob("*") if path.is_file())
+    found = {str(path.relative_to(data)) for path in data.rglob("*") if path.is_file()}
+    return sorted(found - {f"exports/{files.NOTE}"})
 
 
 def words_in(pdf: PdfReader, *names: str) -> list[str]:
@@ -438,6 +439,8 @@ def test_equal_pdfs_share_a_file(admin: Maker, make_all: Make, settings: Setting
     admin.pdf(second)
     admin.call("DELETE", f"/{second}", status=204)
     assert stored(settings) == [] and admin.listed() == {}
+    # So that the folder is not taken for a drive that is not mounted.
+    assert (settings.data_dir / "exports" / files.NOTE).is_file()
     admin.db.rollback()
     assert admin.db.scalars(select(Job.id)).all() == []
 

@@ -2,7 +2,8 @@
 PDFs made.
 
 Run in the server's image, which has the packages it needs, with server/tests in /t/tests:
-    passkey.py ADDRESS ORIGIN setup LINK | sign-in | me | backups | ask PIECE | pdf PIECE | pdfs
+    passkey.py ADDRESS ORIGIN setup LINK | sign-in | me | backups | ask PIECE | pdf PIECE | pdfs |
+        delete-pdfs
 What a browser and a device would keep, the cookie and the key, is kept in /state.
 """
 
@@ -106,6 +107,9 @@ elif command in ("ask", "pdf"):  # asks for one of this piece; "pdf" waits for i
         if found["state"] == "failed" or time.monotonic() > until:
             sys.exit(f"no PDF: {found['state']} {found['error']}")
         time.sleep(1)
+elif command == "delete-pdfs":
+    for pdf in call("GET", "/exports")["exports"]:
+        call("DELETE", f"/exports/{pdf['id']}")
 elif command == "pdfs":  # their numbers, and the checksum of what comes down
     for pdf in call("GET", "/exports")["exports"]:
         print(pdf["id"], hashlib.sha256(fetch("GET", f"/exports/{pdf['id']}/file")).hexdigest())

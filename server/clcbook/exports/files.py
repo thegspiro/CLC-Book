@@ -2,6 +2,9 @@
 
 Two exports that came out the same share one file. A file is first copied into a folder that
 backups leave out, so that whatever is under its own name is whole and safely on the drive.
+
+Beside them is a note that stays when the last PDF is deleted. ops/backup/backup.sh takes a
+DATA_DIR without any file for a drive that is not mounted, if it has saved files from it before.
 """
 
 import hashlib
@@ -20,6 +23,14 @@ PARTIAL = ".clcbook-partial"  # the same name as in ops/backup/common.sh
 # cut off.
 _LEFT_AFTER_SECONDS = 600
 _CHUNK = 1024 * 1024
+NOTE = "about-this-folder.txt"
+# These words never change: a backup would report a note that is not the same as its copy.
+_NOTE_WORDS = """\
+This folder holds the PDFs that were made on the Export screen of the book.
+To delete a PDF, delete it on that screen, not here.
+Leave this file here. It stays when there are no PDFs, so that a backup can tell
+an empty folder from a drive that is missing.
+"""
 _log = logging.getLogger("clcbook")
 
 # In a file's name, on any system: 255 bytes, and Windows refuses these signs.
@@ -59,11 +70,35 @@ class Incoming:
         """Gives it its name, also where there is an equal file already."""
         path = path_of(self._data_dir, self.sha256)
         self._copy.replace(path)
+        _leave_note(self._data_dir)
         folder = os.open(path.parent, os.O_RDONLY)
         try:
             os.fsync(folder)  # or the name could be lost with the power
         finally:
             os.close(folder)
+
+
+def _leave_note(data_dir: Path) -> None:
+    """Only with a PDF. At a start it would hide from the backup that a drive is not mounted.
+
+    If it cannot be written, the PDF is there all the same, and the next one brings the note.
+    """
+    note = data_dir / "exports" / NOTE
+    try:
+        if note.exists():
+            return
+        handle, name = tempfile.mkstemp(dir=_partial(data_dir), suffix=".txt")
+        copy = Path(name)
+        try:
+            with open(handle, "wb") as file:
+                file.write(_NOTE_WORDS.encode())
+                file.flush()
+                os.fsync(file.fileno())
+            copy.replace(note)
+        finally:
+            copy.unlink(missing_ok=True)
+    except OSError as error:
+        _log.warning("no note beside the PDFs: %s %s", type(error).__name__, error.errno)
 
 
 @contextmanager
