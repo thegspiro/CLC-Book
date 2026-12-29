@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../App";
+import { forgetLooks } from "../exports/lookDrafts";
 import type { BookLayout, Check, Pdf } from "../exports/types";
 import { forgetChoices, groupsOf } from "../exports/WhatToInclude";
 import { emptyOutline, fakeServer, me } from "../testing";
@@ -29,6 +30,7 @@ afterEach(() => {
   vi.useRealTimers();
   unsaved.clear();
   forgetChoices();
+  forgetLooks();
 });
 
 function serve(given: {
@@ -830,4 +832,146 @@ test("with nothing changed it asks nothing", async () => {
   await screen.findByLabelText("Title");
   fireEvent.click(screen.getByRole("link", { name: "Settings" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Viewing" })).toBeTruthy();
+});
+
+// --- when someone else signs in over it
+
+const second = { ...me, user_key: "b", display_name: "Second Admin" };
+const stillHere = /What you changed before is still here, but it is not saved/;
+type Server = ReturnType<typeof serve>;
+
+/** The session of this browser is theirs from now on, as after signing in in another tab. */
+const signsIn = (server: Server, who: typeof me) => {
+  server.session.is = who.user_key;
+  server.routes["GET /me"] = who;
+};
+/** The page of the one before is left for the outline. */
+const arrives = async (name: string) => {
+  await screen.findByText(name);
+  await screen.findByRole("heading", { level: 1, name: "Outline" });
+};
+const toLook = async () => {
+  fireEvent.click(await screen.findByRole("link", { name: "Export" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Change the look" }));
+  return screen.findByLabelText<HTMLInputElement>("Title");
+};
+const type = (name: string, value: string) => {
+  fireEvent.change(screen.getByLabelText(name), { target: { value } });
+};
+/** The first admin has changed something, and the second one is there instead. */
+async function handedOver() {
+  const server = serve({});
+  await open("/export/layout", "The look of your book");
+  await screen.findByLabelText("Title");
+  type("Title", "Mine alone");
+  type("Author", "Test Author");
+  fireEvent.click(look(/^Old style/));
+  fireEvent.click(look(/^7 × 10 inches/));
+  signsIn(server, second);
+  fireEvent.click(button("Save"));
+  await arrives("Second Admin");
+  return server;
+}
+/** Notices it by whatever is asked for next. */
+async function firstIsBack(server: Server) {
+  signsIn(server, me);
+  type("Title", "Of the second");
+  fireEvent.click(button("Save"));
+  await arrives("Test Admin");
+}
+
+test("a look that is not saved waits for its own person when someone else signs in", async () => {
+  const server = await handedOver();
+  expect(document.body.textContent).not.toContain("Mine alone");
+  expect((await toLook()).value).toBe(layout.title);
+  expect(screen.getByLabelText<HTMLInputElement>("Author").value).toBe("");
+  expect(look(/^Plain and open/).checked).toBe(true);
+  expect(screen.queryByText(stillHere)).toBeNull();
+  // What is saved meanwhile does not take its place.
+  server.routes["GET /exports/layout"] = { ...layout, title: "Saved by the second" };
+  await firstIsBack(server);
+  expect((await toLook()).value).toBe("Mine alone");
+  expect(screen.getByLabelText<HTMLInputElement>("Author").value).toBe("Test Author");
+  expect(look(/^Old style/).checked).toBe(true);
+  expect(look(/^7 × 10 inches/).checked).toBe(true);
+  expect(screen.getByText(stillHere)).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  expect(screen.getByRole("dialog", { name: "Leave without saving?" })).toBeTruthy();
+  fireEvent.click(button("Stay here"));
+  // Saved, it is only what is there.
+  server.routes["PUT /exports/layout"] = (body) =>
+    (server.routes["GET /exports/layout"] = { ...layout, ...(body as object) });
+  fireEvent.click(button("Save"));
+  await screen.findByRole("heading", { level: 1, name: "Export" });
+  expect((await toLook()).value).toBe("Mine alone");
+  expect(screen.queryByText(stillHere)).toBeNull();
+});
+
+test("a look that came back is forgotten when it is left, or changed back", async () => {
+  const server = await handedOver();
+  await toLook();
+  await firstIsBack(server);
+  await toLook();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  fireEvent.click(button("Leave without saving"));
+  await screen.findByRole("heading", { level: 1, name: "Viewing" });
+  expect((await toLook()).value).toBe(layout.title);
+  expect(screen.queryByText(stillHere)).toBeNull();
+  // The second one has something of their own, which is as it was saved in the end.
+  signsIn(server, second);
+  type("Title", "Once more");
+  fireEvent.click(button("Save"));
+  await arrives("Second Admin");
+  expect((await toLook()).value).toBe("Of the second");
+  expect(screen.getByText(stillHere)).toBeTruthy();
+  type("Title", layout.title);
+  expect(screen.queryByText(stillHere)).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  await screen.findByRole("heading", { level: 1, name: "Viewing" });
+  expect((await toLook()).value).toBe(layout.title);
+});
+
+test("a session that ends, and someone else who then signs in, take nothing away", async () => {
+  const server = serve({
+    routes: { "PUT /exports/layout": { error: "not_signed_in", status: 401 } },
+  });
+  await open("/export/layout", "The look of your book");
+  await screen.findByLabelText("Title");
+  type("Title", "Mine alone");
+  fireEvent.click(button("Save"));
+  await screen.findByRole("dialog", { name: "Sign in to go on" }, { timeout: 4000 });
+  signsIn(server, second);
+  fireEvent.focus(window);
+  await arrives("Second Admin");
+  expect(document.body.textContent).not.toContain("Mine alone");
+  expect((await toLook()).value).toBe(layout.title);
+  await firstIsBack(server);
+  expect((await toLook()).value).toBe("Mine alone");
+  expect(screen.getByText(stillHere)).toBeTruthy();
+});
+
+test("a look that is saved by now is not said to be unsaved", async () => {
+  const server = await handedOver();
+  await toLook();
+  server.routes["GET /exports/layout"] = {
+    ...{ ...layout, look: "old_style", page_size: "7x10", title: "Mine alone" },
+    author: "Test Author",
+  };
+  await firstIsBack(server);
+  expect((await toLook()).value).toBe("Mine alone");
+  expect(screen.queryByText(stillHere)).toBeNull();
+});
+
+test("signing out without saving forgets it", async () => {
+  const server = serve({ routes: { "POST /auth/sign-out": null } });
+  await open("/export/layout", "The look of your book");
+  await screen.findByLabelText("Title");
+  type("Title", "Mine alone");
+  fireEvent.click(button("Sign out"));
+  fireEvent.click(button("Leave without saving"));
+  await screen.findByRole("button", { name: "Sign in" });
+  cleanup();
+  signsIn(server, me);
+  await open("/export/layout", "The look of your book");
+  expect((await screen.findByLabelText<HTMLInputElement>("Title")).value).toBe(layout.title);
 });
