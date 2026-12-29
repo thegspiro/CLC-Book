@@ -36,8 +36,8 @@ from tests.integration.test_outline import Json, Writer, everything, item
 from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_worker import Worker
 from tests.pdfs import fonts, page_texts, squash
-from tests.unit.test_book import NEEDED, SOURCE, footnote
-from tests.unit.test_document import A, doc, h, p, private, stop
+from tests.unit.test_book import NEEDED, SOURCE
+from tests.unit.test_document import A, doc, footnote, h, p, private, stop
 from tests.unit.test_document import text as words_of
 
 FAILS = [sys.executable, "-c", "raise SystemExit(1)"]

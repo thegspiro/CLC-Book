@@ -6,6 +6,7 @@ A title is plain and short, and a heading need not be either. So that nothing is
   paragraph. On the way back that paragraph is the heading again.
 * A private mark on a heading goes to the first paragraph that has words without a mark of its
   kind. If there is none, it becomes a stop with the same note, at the start.
+* A footnote or a source needed in a heading goes to the start of the first paragraph.
 * Only bold, italic, and the id of the heading go. Undo brings those back.
 
 As in document.py, no function changes its arguments.
@@ -23,6 +24,7 @@ from clcbook.writing.document import (
     Doc,
     DocumentError,
     Node,
+    notes,
     plain_text,
     private_marks,
     textblocks,
@@ -137,6 +139,18 @@ def _settle(blocks: list[Block], marks: list[_Mark], onto: str) -> None:
         places[0]["content"] = [{"type": "stop", "attrs": attrs}, *places[0].get("content", [])]
 
 
+def _take_notes(blocks: list[Block], given: list[Node]) -> None:
+    """Puts these at the start of the first paragraph. This one does change the blocks."""
+    if not given:
+        return
+    paragraphs = (one for block in blocks for one in textblocks(block) if one["type"] != "heading")
+    first = next(paragraphs, None)
+    if first is None:
+        first = {"type": "paragraph"}
+        blocks.insert(0, first)
+    first["content"] = [*given, *first.get("content", [])]
+
+
 def from_heading(blocks: list[Block]) -> Whole:
     """The blocks of a section or topic, heading first, as a piece of their own.
 
@@ -152,6 +166,8 @@ def from_heading(blocks: list[Block]) -> Whole:
     if not fits:
         rest.insert(0, {"type": "paragraph", "content": first["content"]})
     rest = rest or copy.deepcopy(EMPTY["content"])
+    if fits:
+        _take_notes(rest, list(notes([first])))
     _settle(rest, _marks(first), "paragraph")
     attrs = first["attrs"]
     return Whole(title, attrs["status"], attrs["note"], {"type": "doc", "content": rest})
@@ -174,11 +190,14 @@ def to_heading(
 
 
 def rename(doc: Doc, heading_id: str, title: str) -> Doc:
-    """The text with new words in that heading, which keeps its marks and stops."""
+    """The text with new words in that heading, which keeps its marks and stops.
+
+    Its footnotes and sources needed come after the new words.
+    """
     result = copy.deepcopy(doc)
     block = find(result, heading_id)
     marks = _marks(block)
-    block["content"] = [{"type": "text", "text": title}]
+    block["content"] = [{"type": "text", "text": title}, *notes([block])]
     _settle([block], marks, "heading")
     return result
 

@@ -19,12 +19,15 @@ from tests.unit.test_document import (
     B,
     C,
     doc,
+    footnote,
     h,
     marked,
+    needs,
     node,
     p,
     private,
     section_mark,
+    source,
     stop,
     text,
 )
@@ -118,6 +121,54 @@ def test_rename_keeps_the_marks() -> None:
     assert [n["text"] for n in found["content"] if n["type"] == "text"] == ["New"]
     assert found["attrs"] == heading["attrs"]
     assert {m[2] for m in kinds(made)} == {"", "x", "y", "z"}
+
+
+def noted(*more: Any) -> dict[str, Any]:
+    """A heading with a footnote, a source needed, and a stop among its words."""
+    heading = h(1, A, "")
+    heading["content"] = [text("One", *more), FIRST, text(" two"), SECOND, stop("4" * 12, "z")]
+    return heading
+
+
+FIRST = marked(footnote(source(3), "why"), BOLD)
+SECOND = needs(note="look")
+
+
+def test_notes_in_a_heading_go_to_the_first_paragraph() -> None:
+    body = [h(2, B), node("blockquote", p("a", footnote("own", note_id="5" * 12))), p("b")]
+    made = from_heading([noted(), *body])
+    assert made.title == "One two"
+    first = check(made.text)["content"][1]["content"][0]
+    assert first == p(stop("4" * 12, "z"), FIRST, SECOND, "a", footnote("own", note_id="5" * 12))
+    alone = from_heading([noted(private("like", "1" * 12)), h(2, B)]).text
+    assert check(alone)["content"][0]["content"][-2:] == [FIRST, SECOND]
+
+
+def test_a_mark_on_a_note_goes_along_with_it() -> None:
+    heading = h(1, A, "")
+    note = marked(footnote("x"), private("reEdit", "1" * 12, "why"))
+    heading["content"] = [text("One"), note]
+    assert check(from_heading([heading, p("a")]).text) == doc(p(note, "a"))
+
+
+def test_the_notes_of_a_long_heading_are_not_doubled() -> None:
+    heading = noted()
+    heading["content"][0]["text"] = "word " * 80
+    made = from_heading([heading, p("a")])
+    assert check(made.text) == doc(p(*heading["content"]), p("a"))
+    assert to_heading(made.title, made.status, made.note, made.text, 1, A) == [heading, p("a")]
+
+
+def test_rename_keeps_the_notes_after_the_new_name() -> None:
+    made = check(rename(doc(noted(), p("a")), A, "New"))
+    assert made["content"][0]["content"] == [stop("4" * 12, "z"), text("New"), FIRST, SECOND]
+
+
+def test_fold_keeps_the_notes_of_the_topic() -> None:
+    topic = noted()
+    topic["attrs"] |= {"level": 2, "id": B}
+    joined = check(fold(doc(h(1, A), topic, p("b")), B))
+    assert joined == doc(h(1, A), p(*topic["content"]), p("b"))
 
 
 def test_fold_joins_a_topic_to_what_is_before_it() -> None:

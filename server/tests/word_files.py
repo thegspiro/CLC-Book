@@ -232,36 +232,5 @@ def shape(text: Doc) -> list[Any]:
 
 
 def allowed(text: Doc) -> None:
-    """Fails unless the editor would take this text.
-
-    document.check() does not know the notes yet, so they are checked here, by the shape that
-    was agreed for them, and taken out.
-    """
-    ids: list[str] = []
-
-    def without_notes(node: Node) -> Node:
-        if "content" not in node:
-            return node
-        kept = []
-        for each in node["content"]:
-            if each["type"] == "sourceNeeded":
-                assert each["attrs"].keys() == {"id", "note"}
-            elif each["type"] == "footnote":
-                assert each["attrs"].keys() == {"id", "unsure", "parts"}
-                [words] = each["attrs"]["parts"]
-                assert words.keys() == {"type", "content"} and words["type"] == "words"
-                assert words["content"]
-                for inside in words["content"]:
-                    assert inside["type"] == "text" and inside["text"]
-                    marks = [mark["type"] for mark in inside.get("marks", [])]
-                    assert set(marks) <= {"bold", "italic"}
-            else:
-                kept.append(without_notes(each))
-                continue
-            assert each.keys() == {"type", "attrs"}
-            ids.append(each["attrs"]["id"])
-        rest = {key: value for key, value in node.items() if key != "content"}
-        return rest | ({"content": kept} if kept else {})
-
-    check(without_notes(text))
-    assert all(len(note_id) == 12 for note_id in ids) and len(set(ids)) == len(ids)
+    """Fails unless the editor would take this text."""
+    assert check(text) == text

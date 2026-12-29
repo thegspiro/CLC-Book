@@ -1,6 +1,7 @@
 """From the outline and the texts to what is typeset, and what is found in them before that."""
 
 import copy
+import json
 from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any
@@ -18,36 +19,23 @@ from tests.unit.test_document import (
     A,
     B,
     doc,
+    footnote,
     h,
+    needs,
     node,
     p,
     private,
     section_mark,
+    source,
     stop,
     text,
+    words,
 )
 
 BOLD, ITALIC = {"type": "bold"}, {"type": "italic"}
 F = "f" * 12
-
-
-def footnote(*parts: Any, unsure: bool = False, note_id: str = F) -> dict[str, Any]:
-    return {
-        "type": "footnote",
-        "attrs": {
-            "id": note_id,
-            "unsure": unsure,
-            "parts": [words(part) if isinstance(part, str) else part for part in parts],
-        },
-    }
-
-
-def words(*content: Any) -> dict[str, Any]:
-    return {"type": "words", "content": [text(c) if isinstance(c, str) else c for c in content]}
-
-
-SOURCE = {"type": "source", "source_id": 12, "locator": None, "prefix": "", "suffix": ""}
-NEEDED = {"type": "sourceNeeded", "attrs": {"id": "e" * 12, "note": "Ask about the newsletter"}}
+SOURCE = source()
+NEEDED = needs(note="Ask about the newsletter")
 
 
 def run(s: str, b: bool = False, i: bool = False) -> Run:
@@ -70,7 +58,9 @@ def runs_in(blocks: list[Block]) -> list[list[Run]]:
 
 
 def plain(runs: list[Run]) -> str:
-    return "".join(r["s"] if r["t"] == "text" else "\n" for r in runs)
+    """The words of the text itself, without those of its notes."""
+    lines = {"br": "\n", "note": "", "needed": ""}
+    return "".join(r["s"] if r["t"] == "text" else lines[r["t"]] for r in runs)
 
 
 def one(*blocks: dict[str, Any]) -> list[Block]:
@@ -81,7 +71,11 @@ def one(*blocks: dict[str, Any]) -> list[Block]:
 # --- the words
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case["name"])
+# Those that cite a source cannot be printed yet.
+PRINTED = [case for case in CASES if '"source_id"' not in json.dumps(case)]
+
+
+@pytest.mark.parametrize("case", PRINTED, ids=lambda case: case["name"])
 def test_every_word_of_a_text_is_in_its_runs(case: dict[str, Any]) -> None:
     given = copy.deepcopy(case["text"])
     (made,) = to_blocks([case["text"]])
@@ -91,7 +85,7 @@ def test_every_word_of_a_text_is_in_its_runs(case: dict[str, Any]) -> None:
         "".join(
             n["text"] if n["type"] == "text" else "\n"
             for n in textblock.get("content", [])
-            if n["type"] != "stop"
+            if n["type"] in ("text", "hardBreak")
         )
         for block in given["content"]
         for textblock in textblocks(block)

@@ -37,7 +37,7 @@ from clcbook.word.parts import (
     without_label,
 )
 from clcbook.word.signs import turn_signs
-from clcbook.writing.document import EMPTY, MAX_LIST_DEPTH, STATUSES, Block, Node, new_id
+from clcbook.writing.document import EMPTY, MAX_LIST_DEPTH, STATUSES, Block, Node, new_id, typed_in
 from clcbook.writing.headings import title_of
 
 _SCENE = re.compile(r"\s*(?:[*~\u2022\u00b7\u00a7\u2042#]\s*)+|\s*(?:[-\u2013\u2014_=]\s*){3,}")
@@ -57,13 +57,6 @@ def words_in(nodes: list[Node]) -> str:
     )
 
 
-def note_words(node: Node) -> str:
-    """The words of a footnote or of a source needed."""
-    if node["type"] == "footnote":
-        return words_in([each for part in node["attrs"]["parts"] for each in part["content"]])
-    return str(node["attrs"]["note"])
-
-
 def _with_stops(atoms: list[Atom]) -> list[Atom]:
     """The atoms with a stop beside each footnote that has a sign among its words.
 
@@ -73,7 +66,7 @@ def _with_stops(atoms: list[Atom]) -> list[Atom]:
     for atom in atoms:
         result.append(atom)
         note = atom.value
-        if isinstance(note, dict) and note["type"] == "footnote" and "##" in note_words(note):
+        if isinstance(note, dict) and note["type"] == "footnote" and "##" in typed_in(note):
             attrs = {"id": new_id(), "note": _NOTE_BESIDE}
             result.append(Atom("between", Signed(attrs["id"], "##")))
             result.append(Atom("node", {"type": "stop", "attrs": attrs}))
@@ -201,7 +194,7 @@ class Maker:
         marked: set[str] = set()
         for node in nodes:
             if node["type"] in ("footnote", "sourceNeeded"):
-                self._doubt("note_in_title", note_words(node))
+                self._doubt("note_in_title", typed_in(node))
             # A title is plain, so a mark on its words becomes a stop with the same id.
             for mark in node.get("marks", []):
                 if mark["type"] == "comeBack" and mark["attrs"]["id"] not in marked:
@@ -389,7 +382,7 @@ class Maker:
         """Reports pages of this book that were typed by hand, in the words and in each note."""
         said = [(None, words_in(nodes))]
         said += [
-            (node["attrs"]["id"], note_words(node)) for node in nodes if node["type"] == "footnote"
+            (node["attrs"]["id"], typed_in(node)) for node in nodes if node["type"] == "footnote"
         ]
         for note, words in said:
             linked = any(

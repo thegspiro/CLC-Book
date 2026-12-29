@@ -27,7 +27,20 @@ from tests.factories import ORIGIN
 from tests.integration.conftest import wait_for_lock_waits
 from tests.integration.test_outline import Json, Writer, book_text, everything, item, written
 from tests.unit.test_compare import a_text
-from tests.unit.test_document import CASES, A, B, C, D, doc, h, p, stop
+from tests.unit.test_document import (
+    CASES,
+    A,
+    B,
+    C,
+    D,
+    doc,
+    footnote,
+    h,
+    needs,
+    p,
+    source,
+    stop,
+)
 
 STATUS = {
     "not_found": 404,
@@ -1517,6 +1530,30 @@ def test_restoring(admin: Author, one: int) -> None:
     admin.save(one, token, 3, p("on"))
     # And the way back is in the list.
     assert admin.restore(one, kept["id"], token=token)["text"] == doc(p("now"))
+
+
+def test_restoring_a_version_with_notes(admin: Author, one: int) -> None:
+    page = {"type": "page", "value": "12"}
+    line = p("a", footnote(source(7, locator=page), " and so"), "b", needs(note="Ask Ann"))
+    token = admin.open(one)
+    admin.save(one, token, 1, line)
+    kept = admin.call("POST", f"/pieces/{one}/versions", {"name": "x"})
+    admin.save(one, token, 2, p("nothing"))
+    assert admin.restore(one, kept["id"], token=token)["text"] == doc(line)
+    # Beside the chapter it is a copy, whose notes are its own.
+    made = admin.call("POST", f"/versions/{kept['id']}/as-loose-piece")["piece_id"]
+    first, second = ((stored(admin.db, key).text or {})["content"][0] for key in (one, made))
+    for old, new in ((1, 1), (3, 3)):
+        before, after = first["content"][old]["attrs"], second["content"][new]["attrs"]
+        assert before["id"] != after["id"]
+        assert before | {"id": ""} == after | {"id": ""}
+
+
+def test_two_notes_with_one_id_are_not_saved(admin: Author, one: int) -> None:
+    token = admin.open(one)
+    body = sent(token, 1, p(footnote("a"), footnote("a")))
+    admin.refuse("bad_text", "PUT", f"/pieces/{one}/text", body)
+    assert stored(admin.db, one).revision == 1
 
 
 def test_restoring_what_is_open_elsewhere(admin: Author, helper: Author, one: int) -> None:
