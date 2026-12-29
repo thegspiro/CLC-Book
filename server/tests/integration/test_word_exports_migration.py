@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from clcbook.exports import jobs
 from clcbook.models import Layout, User
-from tests.integration.conftest import HEAD, NOW, Alembic, make_user
+from tests.integration.conftest import NOW, Alembic, make_user
 from tests.integration.test_exports_migration import export
 from tests.integration.test_migrating_hidden import stops_after
 from tests.integration.test_migrations import schema_differences, version_number
@@ -90,7 +90,7 @@ def test_the_way_back_refuses_to_discard_a_word_file(
     db.commit()
     with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
         alembic.downgrade(BEFORE)
-    assert version_number(engine) == HEAD and len(rows(engine)) == 4
+    assert version_number(engine) == THIS and len(rows(engine)) == 4
     monkeypatch.setenv("ALLOW_DATA_LOSS", "yes")
     with stops_after(0, word="ALTER TABLE exports"), pytest.raises(ConnectionError):
         alembic.downgrade(BEFORE)
