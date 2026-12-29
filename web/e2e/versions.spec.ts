@@ -349,6 +349,74 @@ for (const [way, go] of ways)
     await writesOn(page);
   });
 
+for (const visits of [2, 3])
+  test(`${visits} visits to the chapter while it is restored: closing at once keeps the words`, async ({
+    page,
+  }) => {
+    await page.goto("/write/3/versions?version=70");
+    const restore = await heldRestore(page);
+    await restore.start();
+    for (let count = 0; count < visits; count++) {
+      if (count > 0) {
+        await page.goBack();
+        await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
+      }
+      await page.getByRole("link", { name: /^Back to/ }).click();
+      await expect(
+        page.getByText("An earlier version of this is being restored. It opens when that is done."),
+      ).toBeVisible();
+    }
+    restore.letGo();
+    await expect(text(page)).toHaveAttribute("contenteditable", "true");
+    await expect(text(page)).toContainText("On a wet Sunday");
+    await page.waitForTimeout(1_500);
+    await text(page).focus();
+    await page.keyboard.press("ControlOrMeta+End");
+    await page.keyboard.type(" The last words.");
+    await page.goto("about:blank");
+    await page.goto("/write/3");
+    await expect(text(page)).toContainText("clear it. The last words.");
+    await expect
+      .poll(async () => JSON.stringify(await stored(page)))
+      .toContain("clear it. The last words.");
+  });
+
+test("there and back again while the chapter opens: it is not taken for another window", async ({
+  page,
+}) => {
+  await page.goto("/write/3/versions?version=70");
+  await page.route("**/api/pieces/3/editing", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.continue();
+  });
+  await page.getByRole("link", { name: /^Back to/ }).click();
+  await expect(page).toHaveURL(/\/write\/3$/);
+  await page.waitForTimeout(300);
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
+  await page.getByRole("link", { name: /^Back to/ }).click();
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  await expect(page.getByRole("button", { name: "Continue here" })).toHaveCount(0);
+});
+
+test("a second restore while one is on its way says so, and does not offer to take over", async ({
+  page,
+}) => {
+  await page.goto("/write/3/versions?version=70");
+  const restore = await heldRestore(page);
+  await restore.start();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.locator("h1")).toBeFocused();
+  await page.goBack();
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "This version was not restored. Another one is being restored in this text just now.",
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  restore.letGo();
+  await expect(page.getByText(/has the text from .* again\./)).toBeVisible();
+});
+
 test("opened in a second tab while it is restored: that one reads, and then goes on", async ({
   page,
 }) => {

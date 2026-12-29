@@ -122,6 +122,7 @@ function WritePiece({ id }: { id: number }) {
   const { outline, error, change, clearError, drafts } = useOutline();
   const { state: session } = useSession();
   const here = useOpenPiece(id);
+  const { replacing } = useNews();
   const desks = useDesks();
   const { opened, saving, busy, flush, keep } = here;
   const navigate = useNavigate();
@@ -650,7 +651,9 @@ function WritePiece({ id }: { id: number }) {
           {opened.is === "open" && !editable && <HeldWords inNotice />}
           {piece === null ? (
             <p className="loading" role="status">
-              Opening the page
+              {replacing.includes(id)
+                ? "An earlier version of this is being restored. It opens when that is done."
+                : "Opening the page"}
             </p>
           ) : (
             <>

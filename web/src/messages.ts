@@ -31,6 +31,8 @@ export const messages = {
   bad_title: "Give it a title of 1 to 300 characters, with no tabs or line breaks.",
   open_elsewhere: "This is open for writing in another place. Choose Continue here to write in it.",
   still_writing: "Someone else is writing in this. Try again when they have paused for 15 minutes.",
+  being_restored:
+    "Another one is being restored in this text just now. Try again when that is done.",
   moved_elsewhere:
     "This is no longer open for writing in this window. Choose Continue here to go on.",
   in_trash: "This is in the trash. Put it back to write in it.",

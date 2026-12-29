@@ -468,6 +468,63 @@ test("the text now gets a name only when the last words are in it", async () => 
   expect(server.count("POST /pieces/11/versions")).toBe(1);
 });
 
+test("back and forth while the chapter opens: only the last visit has it, and is asked for", async () => {
+  const answers: (() => void)[] = [];
+  const server = open("/write/11/versions?version=5", {
+    "POST /pieces/11/editing": () =>
+      new Promise<object>((resolve) => {
+        answers.push(() => {
+          resolve({ token: `t${answers.length}`, piece: hall });
+        });
+      }),
+  });
+  for (let count = 0; count < 3; count++) {
+    await title("Tuesday, December 22, 2:30 PM");
+    fireEvent.click(link(/^Back to/));
+    await screen.findByText("Opening the page");
+    await settle(100);
+    if (count === 2) break;
+    act(() => {
+      history.back();
+    });
+    await settle(100);
+  }
+  expect(answers).toHaveLength(1);
+  answers[0]?.();
+  await settle(100);
+  // The first one was let go of, and the second never asked.
+  expect(server.count("POST /pieces/11/editing/leave")).toBe(1);
+  expect(answers).toHaveLength(2);
+  answers[1]?.();
+  const text = await screen.findByRole("textbox", { name: /^Text of/ });
+  expect(text.getAttribute("contenteditable")).toBe("true");
+  expect(server.count("POST /pieces/11/editing")).toBe(2);
+});
+
+test("a chapter that waits for a restore says so, and a second restore says why it cannot be", async () => {
+  let answer: (what: object) => void = () => undefined;
+  const server = open("/write/11/versions?version=5", {
+    "POST /pieces/11/restore": () => new Promise<object>((resolve) => (answer = resolve)),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  await settle(100);
+  fireEvent.click(link(/^Back to/));
+  expect((await screen.findByText(/being restored/)).textContent).toBe(
+    "An earlier version of this is being restored. It opens when that is done.",
+  );
+  act(() => {
+    history.back();
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "This version was not restored. Another one is being restored in this text just now. Try again when that is done.Close",
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  answer({ ...hall, kept: made });
+  await screen.findByText(/has the text from/);
+  expect(server.count("POST /pieces/11/restore")).toBe(1);
+});
+
 test("two presses at once restore it once", async () => {
   let answer: (what: object) => void = () => undefined;
   const server = open("/write/11/versions?version=5", {
