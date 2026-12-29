@@ -222,6 +222,47 @@ test("a section that was moved since is named before a restore, and Undo does no
   expect(await stored(page)).toEqual(tuesday);
 });
 
+test("a question before a restore goes with the version it is about, when someone goes back", async ({
+  page,
+  browser,
+}) => {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/restore")) asked.push(request.url());
+  });
+  const back = async (name: string) => {
+    await page.goto("/write/3/versions?version=69");
+    await page.getByRole("link", { name: /Before the March review/ }).click();
+    await expect(page).toHaveURL(/version=70$/);
+    await page.getByRole("button", { name: "Restore this version" }).click();
+    await expect(page.getByRole("dialog", { name })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/version=69$/);
+    await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // Nor is it there again on the way forward.
+    await page.goForward();
+    await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  const context = await browser.newContext({
+    storageState: await page.context().storageState(),
+    baseURL: new URL(page.url()).origin,
+  });
+  const other = await context.newPage();
+  await other.goto("/write/3");
+  await expect(text(other)).toHaveAttribute("contenteditable", "true");
+  await back("This text is open elsewhere");
+  expect(asked).toEqual([]);
+  await context.close();
+  await ask(page, "POST", "/outline/move", {
+    item: { piece_id: 3, heading_id: "home".padEnd(12, "0") },
+    to: { piece_id: 4 },
+  });
+  await back("Restore this version?");
+  expect(asked).toEqual([]);
+});
+
 test("restoring without a connection loses nothing, and works when it is back", async ({
   page,
 }) => {
