@@ -1,5 +1,5 @@
 // citeproc with the Chicago style, and what we change in both.
-// The browser's own build reads this file without our tsconfig, so it is told of the types here.
+// The type check of web/ reads this file without our tsconfig, so it is told of the types here.
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="./citeproc.d.ts" />
 import CSL from "citeproc";
