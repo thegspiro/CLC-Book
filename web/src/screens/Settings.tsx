@@ -23,6 +23,7 @@ export function Settings() {
           <NavLink to="/settings/passkeys">Passkeys</NavLink>
           <NavLink to="/settings/recovery-code">Recovery code</NavLink>
           {admin && <NavLink to="/settings/backups">Backups</NavLink>}
+          {admin && <NavLink to="/import">Bring in a Word file</NavLink>}
         </nav>
         <div className="section">
           <Outlet />
