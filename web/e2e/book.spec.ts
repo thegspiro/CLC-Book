@@ -102,7 +102,8 @@ async function section(page: Page, title: string) {
 async function needSource(page: Page, note: string) {
   await text(page).evaluate((dom) => {
     const clipboardData = new DataTransfer();
-    clipboardData.setData("text/html", "<span data-source-needed></span>");
+    const mark = '<p data-pm-slice="1 1 []"><span data-source-needed></span></p>';
+    clipboardData.setData("text/html", mark);
     dom.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
     );
@@ -353,6 +354,8 @@ test("a book is written, lost, and restored, and every word is there", async ({
     await needSource(laptop, suspected);
     typed.push(suspected);
     await saved(laptop);
+    // Back to where the next steps go on.
+    await open(laptop, "The harbor light");
   });
 
   await test.step("the second browser takes over, and the first says so and goes on", async () => {
