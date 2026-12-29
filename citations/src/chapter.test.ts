@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { loadFormatter } from "./index.ts";
 import {
@@ -128,6 +129,18 @@ void test("words keep their looks, and a note of only words is as typed", () => 
     missing: [],
   });
   assert.deepEqual(chapter([note(words('<i>&amp; "x"  y ')), note()]), ['<i>&amp; "x"  y ', ""]);
+});
+
+void test("words that were added to words have a space before them, where one belongs", () => {
+  // The server has the same rule, and reads them too.
+  const file = new URL("spaces.json", import.meta.url);
+  const all = JSON.parse(readFileSync(file, "utf8")) as [string, string, string][];
+  for (const [one, other, space] of all)
+    assert.deepEqual(chapter([note(words(one), words(other))]), [`${one}${space}${other}`]);
+  assert.deepEqual(chapter([note(words("One", "italic"), words("two", "italic"))]), [
+    "*One* *two*",
+  ]);
+  assert.equal(later(cite(3), words("One."), words("Two.")), "Roe, *Boats*. One. Two.");
 });
 
 void test("what stands before and after a source in its own part", () => {

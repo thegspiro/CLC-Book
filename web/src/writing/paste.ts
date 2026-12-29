@@ -3,14 +3,16 @@
  * words, bold, italic, headings, lists, quotes, line breaks, and scene breaks.
  */
 
-import { FOOTNOTE_TAG, LINES_TAG } from "./notes/nodes";
+import { FOOTNOTE_TAG, LINES_TAG, NEEDED_TAG } from "./notes/nodes";
+import { neededHtml } from "./notes/words";
 
 interface Look {
   bold: boolean;
   italic: boolean;
 }
-/** Some words that look the same, a line break, or a footnote of a text from here. */
-type Part = (Look & { text: string }) | "br" | { footnote: string };
+/** Some words that look the same, a line break, or what a text from here has in its place for a
+ * footnote or a source that is needed. */
+type Part = (Look & { text: string }) | "br" | { sign: string };
 type Kind = "ul" | "ol";
 type Block =
   | { type: "p"; html: string }
@@ -37,7 +39,7 @@ const lineOf = (parts: Part[]) =>
   parts
     .map((part) => {
       if (part === "br") return "<br>";
-      if ("footnote" in part) return part.footnote;
+      if ("sign" in part) return part.sign;
       const words = part.italic ? `<em>${escaped(part.text)}</em>` : escaped(part.text);
       return part.bold ? `<strong>${words}</strong>` : words;
     })
@@ -143,6 +145,11 @@ class Reader {
       this.footnote(element);
       return;
     }
+    if (element.matches(NEEDED_TAG)) {
+      const id = element.getAttribute("data-id") ?? "";
+      this.sign(neededHtml(id, element.hasAttribute("data-noted")));
+      return;
+    }
     if (styled(element, "display") === "none" || element.hasAttribute("hidden")) return;
     const look = lookOf(element, around);
     if (tag === "br") {
@@ -210,11 +217,15 @@ class Reader {
 
   /** What is in it is checked when it is read. See notes/nodes.ts. */
   private footnote(element: Element): void {
-    if (this.space && this.line.length > 0) this.addSpace({ bold: false, italic: false });
     const own = document.createElement("sup");
     own.setAttribute("data-footnote", element.getAttribute("data-footnote") ?? "");
     own.textContent = element.textContent;
-    this.line.push({ footnote: own.outerHTML });
+    this.sign(own.outerHTML);
+  }
+
+  private sign(html: string): void {
+    if (this.space && this.line.length > 0) this.addSpace({ bold: false, italic: false });
+    this.line.push({ sign: html });
     this.space = false;
   }
 
@@ -222,7 +233,7 @@ class Reader {
   private addSpace(look: Look): void {
     const last = this.line.at(-1);
     if (last === undefined || last === "br") return;
-    if ("footnote" in last) {
+    if ("sign" in last) {
       this.words(" ", { bold: false, italic: false });
       return;
     }
@@ -252,7 +263,7 @@ class Reader {
     this.space = false;
     while (parts.at(-1) === "br") parts.pop();
     const hasWords = (part: Part) =>
-      part !== "br" && ("footnote" in part || /[^\s\u00a0]/.test(part.text));
+      part !== "br" && ("sign" in part || /[^\s\u00a0]/.test(part.text));
     if (!parts.some(hasWords)) return;
     const html = lineOf(parts);
     const last = this.blocks.at(-1);

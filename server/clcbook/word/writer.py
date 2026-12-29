@@ -22,7 +22,7 @@ from xml.sax.saxutils import escape, quoteattr
 from clcbook.word import templates
 from clcbook.word.model import IndexMark, Picture, Piece
 from clcbook.word.templates import Layout
-from clcbook.writing.document import Block, Node, textblocks, without_private
+from clcbook.writing.document import Block, Node, textblocks, typed_words, without_private
 
 _EXTENSIONS = {
     "image/png": "png",
@@ -556,7 +556,7 @@ class _Writer:
         if words is None:
             if any(part["type"] != "words" for part in attrs["parts"]):
                 raise ValueError(f"footnote {attrs['id']} cites a source and has no words")
-            words = [node for part in attrs["parts"] for node in part["content"]]
+            words = typed_words(attrs["parts"])
         number = len(self.footnotes) + 1
         look = '<w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr>'
         self.footnotes.append(

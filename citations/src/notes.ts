@@ -2,6 +2,7 @@
 import type { Citation, CitationItem } from "citeproc";
 import type { Item } from "./item.ts";
 import { BEGINS, fromTagged, guarded, joined, NOWHERE, opaque, plain } from "./runs.ts";
+import { leavesQuoteOpen, needsSpace } from "./spaces.ts";
 import type {
   Footnote,
   FormattedNote,
@@ -148,14 +149,17 @@ export function planned(
   const plans = notes.map((note, at): PlannedNote => {
     const cites = note.parts.some((part) => part.type === "source");
     const pieces: Piece[] = [];
+    // To know whether a straight quotation mark opens or closes.
+    let typed = "";
     for (const part of note.parts) {
       const last = pieces.at(-1);
       if (part.type === "words") {
         const words = wordRuns(part);
         // Only a space between two sources is no words: they follow each other.
         if (cites && plain(words).trim() === "") continue;
-        if (last && "words" in last) last.words.push(...words);
+        if (last && "words" in last) last.words = spaced(last.words, words, leavesQuoteOpen(typed));
         else pieces.push({ words });
+        typed += plain(words);
         continue;
       }
       const item = itemOf(part.source_id);
@@ -245,14 +249,6 @@ function ended(runs: Run[], lastWords = ""): Run[] {
   return closedWith(".", result, lastWords !== "");
 }
 
-const NO_SPACE_BEFORE = /^(?:[\s,.;:!?)\]’”—–]|'(?:s|d|m|ll|re|ve|t)?(?![\p{L}\p{N}]))/iu;
-const NO_SPACE_AFTER = /(?:[\s([“‘—–]|(?:^|[\s([“‘—–])["']+)$/;
-
-function needsSpace(before: string, after: string, isQuoteOpen: boolean): boolean {
-  if (NO_SPACE_BEFORE.test(after) || NO_SPACE_AFTER.test(before)) return false;
-  return !(after.startsWith('"') && isQuoteOpen);
-}
-
 /** Puts words after a source. */
 function withWords(before: Run[], words: Run[], isQuoteOpen: boolean): Run[] {
   const text = plain(words);
@@ -296,8 +292,7 @@ export function finished(plan: PlannedNote, cited: Map<number, string>): Formatt
   let last: Piece | undefined;
   for (const piece of plan.pieces) {
     if ("words" in piece) {
-      const isQuoteOpen = allWords.split('"').length % 2 === 0;
-      runs = last ? withWords(runs, piece.words, isQuoteOpen) : piece.words;
+      runs = last ? withWords(runs, piece.words, leavesQuoteOpen(allWords)) : piece.words;
       allWords += plain(piece.words);
     } else {
       let next: Run[];

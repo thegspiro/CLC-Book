@@ -3,6 +3,7 @@
  * programs. No editor here, as the outline does not load it.
  */
 
+import { leavesQuoteOpen, needsSpace } from "../../../../citations/src/spaces.ts";
 import type { FootnoteAttrs, Part } from "./shape";
 
 export interface NoteRun {
@@ -21,10 +22,8 @@ const LABELS = {
 };
 
 /** With a space between two, where one belongs. */
-const joined = (words: string, more: string) =>
-  words === "" || more === "" || /\s$/.test(words) || /^[\s,.;:!?)\]”’]/.test(more)
-    ? words + more
-    : `${words} ${more}`;
+const joined = (words: string, more: string, isQuoteOpen = false) =>
+  needsSpace(words, more, isQuoteOpen) ? `${words} ${more}` : words + more;
 
 function sourceWords(part: Extract<Part, { type: "source" }>, nameOf: NameOf): string {
   const { source_id, locator, prefix, suffix } = part;
@@ -35,6 +34,7 @@ function sourceWords(part: Extract<Part, { type: "source" }>, nameOf: NameOf): s
 
 export function runsOf(parts: readonly Part[], nameOf: NameOf = nobody): NoteRun[] {
   const runs: NoteRun[] = [];
+  let typed = "";
   for (const part of parts) {
     const own: NoteRun[] =
       part.type === "source"
@@ -44,9 +44,11 @@ export function runsOf(parts: readonly Part[], nameOf: NameOf = nobody): NoteRun
             return { text, bold: has("bold"), italic: has("italic") };
           });
     const [first] = own;
-    const last = runs.at(-1);
-    if (first !== undefined && last !== undefined)
-      first.text = joined(last.text, first.text).slice(last.text.length);
+    const before = wordsOf(runs);
+    const words = part.type === "words" ? wordsOf(own) : "";
+    if (first !== undefined)
+      first.text = joined(before, first.text, leavesQuoteOpen(typed)).slice(before.length);
+    typed += words;
     runs.push(...own);
   }
   return runs;
@@ -89,6 +91,10 @@ const escaped = (words: string) =>
 /** A footnote in HTML, with all of it for this page, and its number for any other program. */
 export const footnoteHtml = (attrs: FootnoteAttrs, number: number | string) =>
   `<sup data-footnote="${escaped(JSON.stringify(attrs))}">[${number}]</sup>`;
+
+/** A source that is needed, for this page. Its note is private, so only that it has one. */
+export const neededHtml = (id: string, isNoted: boolean) =>
+  `<span data-source-needed="" data-id="${escaped(id)}"${isNoted ? ' data-noted=""' : ""}></span>`;
 
 /** The line of a note below what was copied. */
 export const lineText = (number: number, runs: readonly NoteRun[]) =>

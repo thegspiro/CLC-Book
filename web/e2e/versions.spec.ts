@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { EditorView } from "@tiptap/pm/view";
-import { block, heading, line, words } from "../src/writing/sampleText";
+import { block, heading, line, needed, words } from "../src/writing/sampleText";
 import type { PieceText, Version } from "../src/writing/types";
 import { longChapter, smallBook, writeBook, type Piece } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
@@ -644,6 +644,37 @@ test("a name is given and taken away, and the text now is kept with one", async 
     reason: "named",
     device: await deviceHere(page),
   });
+});
+
+test("the words of a version are copied with what needs a source, and its note only to here", async ({
+  page,
+  stack,
+  context,
+  browserName,
+}) => {
+  test.skip(browserName === "webkit", without.clipboard);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const told = line(words("They came by the river."), needed("river", "Ask Ruth"), words(" Then"));
+  await writeVersions(stack.database, [{ id: 91, minutes: 1, text: block("doc", told) }]);
+  await page.goto("/write/3/versions?version=91");
+  await expect(page.getByRole("textbox")).toContainText("They came by the river.");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Copy the words" }).click();
+  await expect(page.getByText("Copied. You can paste them anywhere.")).toBeVisible();
+  const copied = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const all = (item?.types ?? []).map(async (type) => (await item?.getType(type))?.text());
+    return (await Promise.all(all)).join("\n");
+  });
+  expect(copied).toContain("They came by the river.");
+  expect(copied).not.toContain("Ruth");
+  await page.goto("/write/3");
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  await text(page).focus();
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(text(page)).toContainText("They came by the river.");
+  await expect(text(page).getByRole("img", { name: /Source needed/ })).toHaveCount(1);
+  await expect.poll(async () => JSON.stringify(await stored(page))).toContain('"note":"Ask Ruth"');
 });
 
 test("a chapter that went into another keeps its versions, as loose pieces", async ({ page }) => {

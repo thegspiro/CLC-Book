@@ -1,6 +1,10 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { DOMParser } from "@tiptap/pm/model";
 import { block, cited, everyKind, footnote, line, needed, said, words } from "./sampleText";
-import { asHtml, plainWords } from "./copyWords";
+import { asHtml, copyWords, plainWords } from "./copyWords";
+import { NOTED } from "./notes";
+import { cleanHtml } from "./paste";
+import { noteTaken, takeFor } from "./taken";
 import { byName } from "./notes/words";
 import { schema } from "./schema";
 
@@ -60,7 +64,52 @@ test("with the headings, lists, and the like, and without what is private", () =
   expect(page.querySelectorAll("h2, h3, blockquote, ul, ol, hr, br, strong, em")).toHaveLength(12);
   expect(page.querySelectorAll("li")).toHaveLength(5);
   // Only for this page, so that a footnote can be pasted whole.
-  expect(html.replaceAll(/ data-(footnote|note-line)="[^"]*"/g, "")).not.toMatch(/data-|Ask who/);
+  const own = / data-(footnote|note-line|source-needed|id|noted)="[^"]*"/g;
+  expect(html).not.toContain("Ask who");
+  expect(html.replaceAll(own, "")).not.toContain("data-");
   expect(asHtml({ type: "doc", content: [{ type: "text", text: "<b>&" }] })).toBe("&lt;b&gt;&amp;");
   expect(asHtml({ type: "doc", content: [{ type: "new" }] })).toBeNull();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+test("a source that is needed is copied too, and its note stays in this browser", async () => {
+  const copied: Record<string, Blob>[] = [];
+  function Item(item: Record<string, Blob>) {
+    copied.push(item);
+  }
+  vi.stubGlobal("ClipboardItem", Item);
+  vi.stubGlobal("navigator", { clipboard: { write: () => Promise.resolve() } });
+  const text = block(
+    "doc",
+    line(words("One"), needed("a", "Ask Ruth"), words(" two")),
+    line(needed("b")),
+  );
+  expect(await copyWords(text, "someone")).toBe(true);
+  const read = async (type: string) => (await copied[0]?.[type]?.text()) ?? "";
+  expect(await read("text/plain")).toBe("One two\n\n");
+  const html = await read("text/html");
+  expect(html).not.toContain("Ruth");
+
+  // As the editor takes it in.
+  const clean = cleanHtml(html);
+  const page = document.createElement("div");
+  page.innerHTML = clean;
+  expect(page.textContent).toBe("One two");
+  const [first, second] = Array.from(
+    DOMParser.fromSchema(schema).parse(page).content.content,
+    ({ content }) => content.content.find(({ type }) => type.name === "sourceNeeded"),
+  );
+  expect(second?.attrs.note).toBe("");
+  expect(first?.attrs.note).toBe(NOTED);
+  // It is another one from now on, as what is copied in the editor.
+  const id = String(first?.attrs.id);
+  expect(id).not.toBe("a".padEnd(12, "0"));
+  // For them alone, also once the page is loaded again.
+  takeFor("another");
+  expect(noteTaken(id)).toBeUndefined();
+  takeFor("someone");
+  expect(noteTaken(id)).toBe("Ask Ruth");
 });

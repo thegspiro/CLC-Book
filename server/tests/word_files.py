@@ -1,14 +1,22 @@
 """Makes small Word files for the tests, out of the XML that a test is about."""
 
 import io
+import json
 import struct
 import zipfile
 import zlib
 from collections.abc import Mapping
 from typing import Any
 
+from clcbook.sources.formatter import CITATIONS_DIR
 from clcbook.word.model import Book
 from clcbook.writing.document import Doc, Node, check
+
+# Words of a note, words that were added, and what stands between them. The formatter has the
+# same rule, and its tests read them too.
+ADDED_WORDS: list[tuple[str, str, str]] = json.loads(
+    (CITATIONS_DIR / "src" / "spaces.json").read_text("utf-8")
+)
 
 NAMESPACES = (
     'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '

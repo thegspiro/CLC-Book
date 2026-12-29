@@ -1233,11 +1233,12 @@ function Trouble(props: {
 }
 
 function CopyAll({ here: { opened } }: { here: Pick<ReturnType<typeof useOpenPiece>, "opened"> }) {
+  const { user_key } = useMe();
   return (
     <>
       <Button
         onClick={() => {
-          if (opened.is === "open") void copyWords(opened.desk.read());
+          if (opened.is === "open") void copyWords(opened.desk.read(), user_key);
         }}
       >
         Copy the words
