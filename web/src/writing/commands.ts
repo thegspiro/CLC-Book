@@ -3,9 +3,9 @@
  * The keys and the toolbar both use these.
  */
 
+import { closeHistory } from "@tiptap/pm/history";
 import type { Editor } from "@tiptap/core";
 import { joinTextblockBackward, joinTextblockForward, lift } from "@tiptap/pm/commands";
-import { closeHistory } from "@tiptap/pm/history";
 import type { Node, NodeType, ResolvedPos } from "@tiptap/pm/model";
 import { liftListItem, sinkListItem, wrapRangeInList } from "@tiptap/pm/schema-list";
 import {
@@ -16,9 +16,11 @@ import {
   type Transaction,
 } from "@tiptap/pm/state";
 import { canJoin, liftTarget } from "@tiptap/pm/transform";
+import { keepMarks } from "./marking";
 import { HEADING_NOTE_LENGTH, noteOf } from "./notes";
 import { positionOf } from "./reading";
 import { deepestList, MAX_LIST_DEPTH } from "./repair";
+import { inVisit } from "./visits";
 
 export type ListKind = "bulletList" | "orderedList";
 type Level = 1 | 2;
@@ -74,9 +76,13 @@ function runs(tr: Transaction): { from: number; to: number }[] {
   return result;
 }
 
+/** What was marked as a section is marked as a paragraph from then on. */
 function toParagraphs(tr: Transaction, paragraph: NodeType): void {
-  for (const { node, pos } of selected(tr.doc, tr.selection))
-    if (node.type !== paragraph) tr.setNodeMarkup(pos, paragraph);
+  for (const { node, pos } of selected(tr.doc, tr.selection).toReversed()) {
+    if (node.type === paragraph) continue;
+    tr.setNodeMarkup(pos, paragraph);
+    if (node.type.name === "heading") keepMarks(tr, node, pos);
+  }
 }
 
 const isHeading = (node: Node, level: Level) =>
@@ -97,6 +103,18 @@ export const toggleHeading = (editor: Editor, level: Level) =>
         tr.setNodeMarkup(pos, heading, { ...own, level });
       }
     }
+    dispatch?.(tr.scrollIntoView());
+    return true;
+  });
+
+/** Plain paragraphs again, whatever they were. */
+export const toBody = (editor: Editor) =>
+  run(editor, (state, dispatch) => {
+    const { tr, schema } = state;
+    const { paragraph } = schema.nodes;
+    if (paragraph === undefined || selected(tr.doc, tr.selection).length === 0) return false;
+    if (!liftOut(tr)) return false;
+    toParagraphs(tr, paragraph);
     dispatch?.(tr.scrollIntoView());
     return true;
   });
@@ -192,13 +210,7 @@ export const addSceneBreak = (editor: Editor) =>
     return true;
   });
 
-/** The last visit to a note in each editor. */
-const visits = new WeakMap<Editor, number>();
-
-/**
- * Changes what a section or topic has beside its words. All that is written into a note in one
- * visit is one step to undo, or it would push out what was done to the text before it.
- */
+/** Changes what a section or topic has beside its words. For `visit` see inVisit. */
 export function setHeading(
   editor: Editor,
   id: string,
@@ -211,12 +223,7 @@ export function setHeading(
   const { status, note } = change;
   if (status !== undefined) tr.setNodeAttribute(at, "status", status);
   if (note !== undefined) tr.setNodeAttribute(at, "note", noteOf(note, HEADING_NOTE_LENGTH));
-  if (visit !== undefined) {
-    if (visits.get(editor) !== visit) closeHistory(tr);
-    visits.set(editor, visit);
-    // The history keeps together what has the same name here, as it does with one composed word.
-    tr.setMeta("composition", `note ${visit}`);
-  }
+  inVisit(editor, tr, visit);
   editor.view.dispatch(tr);
   return true;
 }
@@ -245,6 +252,20 @@ export function enter(editor: Editor): boolean {
   const { state, view } = editor;
   return splitHeading(state, view.dispatch, view) || editor.commands.splitListItem("listItem");
 }
+
+/**
+ * Beside a stop the key goes past it, or whoever comes back to one would lose it, with its note,
+ * by the first letter they take away.
+ */
+export const pastStop =
+  (by: 1 | -1): Command =>
+  ({ selection, tr }, dispatch) => {
+    const { $head, empty } = selection;
+    const next = by === -1 ? $head.nodeBefore : $head.nodeAfter;
+    if (!empty || next?.type.name !== "stop") return false;
+    dispatch?.(tr.setSelection(TextSelection.create(tr.doc, $head.pos + by)).scrollIntoView());
+    return true;
+  };
 
 /** Puts these words where the cursor is, as if they were typed, and as one step to undo. */
 export function typeIn(editor: Editor, words: string): void {

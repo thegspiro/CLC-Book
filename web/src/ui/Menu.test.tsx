@@ -77,3 +77,28 @@ test("Escape, Tab, and pressing elsewhere close it and choose nothing", () => {
   }
   expect(choose).not.toHaveBeenCalled();
 });
+
+test("a choice can say that it is the one now, and which keys do the same", () => {
+  render(
+    <Menu
+      label="Style"
+      items={() => [
+        [
+          { ...item("Body"), checked: true },
+          { ...item("Quote"), checked: false, keys: "Ctrl+Shift+9" },
+        ],
+      ]}
+    >
+      Body
+    </Menu>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Style" }));
+  const [body, quote] = screen.getAllByRole("menuitemradio");
+  expect(body?.getAttribute("aria-checked")).toBe("true");
+  expect(document.activeElement).toBe(body);
+  expect(quote?.getAttribute("aria-checked")).toBe("false");
+  expect(quote?.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+9");
+  expect(screen.getByRole("menuitemradio", { name: "Quote" }).textContent).toBe(
+    "QuoteCtrl+Shift+9",
+  );
+});

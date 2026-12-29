@@ -1,8 +1,10 @@
 import type { Editor } from "@tiptap/core";
 import { NodeSelection, Selection, TextSelection, type Command } from "@tiptap/pm/state";
 import { expect, test } from "vitest";
+import { toClipboard } from "../testing";
 import * as all from "./commands";
 import { makeEditor } from "./makeEditor";
+import * as marking from "./marking";
 import { headingsOf } from "./reading";
 import { everyKind } from "./sampleText";
 
@@ -13,6 +15,7 @@ const things: Record<string, (editor: Editor) => boolean> = {
   section: (editor) => all.toggleHeading(editor, 1),
   topic: (editor) => all.toggleHeading(editor, 2),
   quote: all.toggleQuote,
+  body: all.toBody,
   bullets: (editor) => all.toggleList(editor, "bulletList"),
   numbers: (editor) => all.toggleList(editor, "orderedList"),
   scene: all.addSceneBreak,
@@ -36,8 +39,21 @@ const things: Record<string, (editor: Editor) => boolean> = {
     const id = headingsOf(editor.state.doc)[0]?.id ?? "";
     return all.setHeading(editor, id, { note: `${editor.state.doc.nodeSize}` }, 1);
   },
-  cut: (editor) => editor.commands.deleteSelection(),
+  cut: (editor) => {
+    clipboard = toClipboard(editor.view.dom, "cut") || clipboard;
+    return true;
+  },
+  like: (editor) => marking.toggleMark(editor, "like"),
+  reEdit: (editor) => marking.toggleMark(editor, "reEdit"),
+  comeBack: (editor) => marking.toggleMark(editor, "comeBack"),
+  stop: (editor) => marking.stopHere(editor) !== null,
+  whole: (editor) =>
+    marking.markSection(editor, headingsOf(editor.state.doc).at(-1)?.id ?? "", "like"),
+  markNote: (editor) =>
+    marking.setNote(editor, lastMark(editor), `${editor.state.doc.nodeSize}`, 2),
+  unmark: (editor) => marking.removeMark(editor, lastMark(editor)),
 };
+const lastMark = (editor: Editor) => marking.marksOf(editor.state.doc).at(-1)?.id ?? "";
 
 test("nothing that is done, wherever the cursor is, fails or makes what is not allowed", () => {
   let state = 5;

@@ -12,7 +12,7 @@ import { copyWords, plainWords } from "./copyWords";
 import type { Offer } from "./desks";
 import { useOutline } from "./outline";
 import { may } from "./places";
-import { findPiece, firstNew, titled } from "./tree";
+import { findPiece, titled } from "./tree";
 import { useDesks, useNews } from "./useDesks";
 
 /** "2:05 PM", or with the day if that was another one. */
@@ -136,6 +136,7 @@ export function OfferButtons(props: {
   const [copied, setCopied] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [isUnsure, setIsUnsure] = useState(false);
   const [asks, setAsks] = useState(false);
   const { pathname } = useLocation();
   const { version, why, piece, text } = offer;
@@ -144,6 +145,7 @@ export function OfferButtons(props: {
   const make = async () => {
     setBusy(true);
     setFailed(false);
+    setIsUnsure(false);
     // One that was made before, and that the words did not reach, is used now.
     const id = offer.loose ?? (await makePiece());
     try {
@@ -157,14 +159,18 @@ export function OfferButtons(props: {
     }
     setBusy(false);
   };
+  /** Null if it was not made, or if nobody can say which piece it is. */
   const makePiece = async (): Promise<number | null> => {
     const added =
       version === null
         ? changes.addPiece({ kind: "page", place: "loose" }, title)
         : changes.looseFrom(version.id, title);
     const outcome = await change(added);
-    const id = outcome === null ? NaN : Number(firstNew(outcome.before, outcome.after) ?? NaN);
-    return Number.isInteger(id) ? id : null;
+    if (outcome === null) return null;
+    // The words must not go into a piece that someone else has just added.
+    if (typeof outcome.made === "string") return Number(outcome.made);
+    setIsUnsure(true);
+    return null;
   };
   return (
     <>
@@ -200,13 +206,15 @@ export function OfferButtons(props: {
       </div>
       {version === null && <NotCopied />}
       <p role="status">
-        {failed
-          ? "The loose piece was made, but the words could not be put in it yet. Try again."
-          : copied === null
-            ? ""
-            : copied
-              ? "Copied. You can paste them anywhere."
-              : "The browser did not allow copying."}
+        {isUnsure
+          ? "The connection was lost, so it is not certain which loose piece was made. The words are still here. Look in the outline, or try again."
+          : failed
+            ? "The loose piece was made, but the words could not be put in it yet. Try again."
+            : copied === null
+              ? ""
+              : copied
+                ? "Copied. You can paste them anywhere."
+                : "The browser did not allow copying."}
       </p>
       {asks && (
         <DiscardQuestion

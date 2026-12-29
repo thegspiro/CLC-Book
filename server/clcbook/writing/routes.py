@@ -19,7 +19,14 @@ from clcbook.writing import texts
 from clcbook.writing.document import HEADING_NOTE_LENGTH, DocumentError
 from clcbook.writing.headings import TITLE_LENGTH
 from clcbook.writing.outline import Item, Outline
-from clcbook.writing.view import OutlineOut, outline_view, read
+from clcbook.writing.view import (
+    MadeOut,
+    MarksOut,
+    OutlineOut,
+    marks_view,
+    outline_view,
+    read,
+)
 
 router = APIRouter(prefix="/api/outline")
 texts_router = APIRouter(prefix="/api")
@@ -134,13 +141,17 @@ def _changed(
         if error.code == "not_found":
             raise ApiError(404, "not_found") from None
         raise ApiError(409, "not_possible") from None
-    return outline_view(
+    view = outline_view(
         db,
         outline.pieces.values(),
         outline.user_id,
         outline.is_admin,
         outline.put_back_in,
     )
+    if outline.made is not None:
+        piece_id, heading_id = outline.made
+        view.made = MadeOut(piece_id=piece_id, heading_id=heading_id)
+    return view
 
 
 @router.get("")
@@ -149,6 +160,12 @@ def get_outline(request: Request, db: DbSession, user: Writer) -> OutlineOut:
     if pieces is None:  # opening the outline to change it empties the trash of what is too old
         return _changed(request, db, user, lambda outline: None)
     return outline_view(db, pieces, user.id, user.role == Role.ADMIN)
+
+
+@router.get("/marks")
+def get_marks(db: DbSession, user: Writer) -> MarksOut:
+    """The one answer here that is not the outline. Reviewers and guests never see a mark."""
+    return marks_view(db)
 
 
 @router.post("/pieces")

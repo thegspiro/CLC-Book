@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useAction } from "../action";
-import { api, ApiError } from "../api";
+import { api, ApiError, apiFor } from "../api";
 import { messageFor, messages } from "../messages";
 import {
   nextPasskeyName,
@@ -30,7 +30,7 @@ const day = (time: string) =>
 
 export function PasskeySettings() {
   const { update } = useSession();
-  const { passkey_count } = useMe();
+  const { passkey_count, user_key } = useMe();
   const [passkeys, setPasskeys] = useState<Passkey[] | null>(null);
   const [asking, setAsking] = useState<Passkey | null>(null);
   const [removed, setRemoved] = useState<string | null>(null);
@@ -69,7 +69,7 @@ export function PasskeySettings() {
     removing.run(async () => {
       setRemoved(null);
       try {
-        await api.delete(`/passkeys/${passkey.id}`);
+        await apiFor(user_key).delete(`/passkeys/${passkey.id}`);
       } catch (error) {
         const code = error instanceof ApiError ? error.code : "";
         if (code === "last_passkey") await load(); // others went meanwhile, in another window
@@ -180,6 +180,7 @@ function Add(props: {
   onAdded: (passkey: Passkey) => void;
 }) {
   const { taken, waiting, onAdded } = props;
+  const { user_key } = useMe();
   const suggested = nextPasskeyName((taken ?? []).map((p) => p.label));
   const [typed, setTyped] = useState<string | null>(null); // null until the person changes it
   const [badLabel, setBadLabel] = useState(false);
@@ -194,13 +195,14 @@ function Add(props: {
       field.current?.focus();
       return;
     }
+    const own = apiFor(user_key);
     void run(async () => {
       setAdded(null);
-      const { challenge_id, options } = await api.post<Ceremony>("/passkeys/options");
+      const { challenge_id, options } = await own.post<Ceremony>("/passkeys/options");
       const credential = await promptForNewPasskey(options);
       if (credential === null) return;
       const body = { challenge_id, credential, label: label.trim() };
-      const passkey = await api.post<Passkey>("/passkeys/verify", body);
+      const passkey = await own.post<Passkey>("/passkeys/verify", body);
       onAdded(passkey);
       setTyped(null);
       setAdded(`${passkey.label} was added.`);

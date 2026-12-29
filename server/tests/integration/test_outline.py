@@ -147,7 +147,7 @@ def order(outline: Json, place: str = "body") -> list[Any]:
 def timeless(outline: Json) -> Json:
     """The outline without what a change and its undo rightly leave changed."""
     kept = json.loads(json.dumps(outline))
-    del kept["can_undo"], kept["put_back_in"]
+    del kept["can_undo"], kept["put_back_in"], kept["made"]
 
     def clean(entry: Json) -> None:
         for name in ("revision", "updated_at", "trashed_at", "removed_at"):
@@ -202,6 +202,56 @@ def two(admin: Writer) -> tuple[int, int]:
     )
 
 
+# --- what was made
+
+
+def test_the_answer_names_what_was_made(admin: Writer, two: tuple[int, int]) -> None:
+    """By its new id. It is never for the page to guess, as others add things too."""
+    one, second = two
+
+    def made(answer: Json) -> tuple[int, str | None] | None:
+        found = answer["made"]
+        return found and (found["piece_id"], found["heading_id"])
+
+    known = set(everything(admin.db))
+
+    def is_new(answer: Json) -> None:
+        """The one piece that was not there before."""
+        (piece_id,) = everything(admin.db).keys() - known
+        known.add(piece_id)
+        assert piece_id in order(answer, "loose") + order(answer) + order(answer, "trash")
+        assert made(answer) == (piece_id, None)
+
+    piece = {"kind": "page", "place": "loose", "title": "New"}
+    answer = admin.ask("POST", "/pieces", piece)
+    is_new(answer)
+    loose = answer["made"]["piece_id"]
+    answer = admin.ask("POST", "/sections", {"piece_id": second, "title": "New", "level": 1})
+    section = answer["body"][1]["sections"][-1]["id"]
+    assert made(answer) == (second, section)
+    # What becomes something else.
+    is_new(admin.move(one, A, place="loose"))
+    is_new(split(admin, one, C))
+    answer = admin.move(loose, piece_id=second)
+    assert made(answer) == (second, answer["body"][-1]["sections"][-1]["id"])
+    answer = admin.move(second, E, piece_id=one)
+    assert made(answer) == (one, E)
+    # In the trash it is a piece of its own, and out of it a section again.
+    answer = admin.ask("POST", "/trash", {"item": item(one, E)})
+    is_new(answer)
+    (in_trash,) = order(answer, "trash")
+    assert made(admin.ask("POST", "/put-back", {"item": item(in_trash)})) == (one, E)
+    # Nothing new.
+    answer = admin.ask("PATCH", "/items", {"item": item(one), "title": "Other"})
+    assert made(answer) is None
+    assert made(admin.outline()) is None
+    assert made(admin.undo()) is None
+
+
+def split(admin: Writer, piece_id: int, heading_id: str) -> Json:
+    return admin.ask("POST", "/reshape", {"item": item(piece_id), "split_before": heading_id})
+
+
 # --- reading
 
 
@@ -211,6 +261,7 @@ def test_an_empty_outline(admin: Writer) -> None:
         "can_undo": None,
         "totals": {"words": 0, "chapters": 0, "come_back": 0},
         "put_back_in": None,
+        "made": None,
     }
 
 
@@ -220,6 +271,7 @@ def test_who_may_read(app: FastAPI, db: Session, helper: Writer) -> None:
     one = {"item": item(1)}
     for method, path, body in [
         ("GET", "", None),
+        ("GET", "/marks", None),
         ("POST", "/pieces", {"kind": "chapter", "place": "body", "title": "x"}),
         ("POST", "/sections", {"piece_id": 1, "title": "x", "level": 1}),
         ("PATCH", "/items", one),
@@ -237,6 +289,58 @@ def test_who_may_read(app: FastAPI, db: Session, helper: Writer) -> None:
             .status_code
             == 401
         )
+
+
+def test_the_marks_of_the_book(admin: Writer, helper: Writer, two: tuple[int, int]) -> None:
+    one, other = two
+    part = admin.add("Part one", kind="part")
+    note = "Ask her"
+    marked = [
+        h(1, F, "Fourth", marks=[section_mark("like", "3" * 12, note)]),
+        p(words_of("tune", private("reEdit", "4" * 12)), stop("5" * 12, "Go on")),
+    ]
+    inside = admin.chapter("Three", *marked, part_id=part)
+    preface = admin.add("Preface", kind="page", place="front")
+    aside = admin.chapter("Aside", p("y", stop("6" * 12)), place="aside")
+    gone = admin.chapter("Gone", p("z", stop("7" * 12)))
+    admin.ask("POST", "/trash", {"item": item(gone)})
+    joined = admin.chapter("Joined", p("w", stop("8" * 12)), place="aside")
+    reshape(admin, item(joined), combine_with_previous=True)
+
+    found = admin.ask("GET", "/marks")
+    assert found == helper.ask("GET", "/marks")
+    # In the order of the book, without what is in the trash or went into another piece.
+    assert [entry["id"] for entry in found["pieces"]] == [preface, one, other, inside, aside]
+    revisions = {piece_id: piece.revision for piece_id, piece in everything(admin.db).items()}
+    assert all(entry["revision"] == revisions[entry["id"]] for entry in found["pieces"])
+    of = {entry["id"]: entry["marks"] for entry in found["pieces"]}
+
+    def mark(number: str, kind: str, on: str, excerpt: str, heading: str | None, note: str) -> Json:
+        return {
+            **{"id": number * 12, "kind": kind, "on": on, "note": note},
+            **{"excerpt": excerpt, "heading_id": heading},
+        }
+
+    assert of[preface] == of[other] == []
+    assert of[one] == [
+        mark("1", "comeBack", "section", "Second", C, ""),
+        mark("2", "comeBack", "place", "c ", C, ""),
+    ]
+    assert of[inside] == [
+        mark("3", "like", "section", "Fourth", F, note),
+        mark("4", "reEdit", "words", "tune", F, ""),
+        mark("5", "comeBack", "place", "tune", F, "Go on"),
+    ]
+    assert [entry["id"] for entry in of[aside]] == ["6" * 12, "8" * 12]
+
+
+def test_the_marks_are_read_while_the_trash_is_too_old(admin: Writer) -> None:
+    kept, old = admin.chapter("Kept", p("x")), admin.chapter("Old", p("y", stop("1" * 12)))
+    admin.ask("POST", "/trash", {"item": item(old)})
+    expire(admin, old)
+    before = everything(admin.db).keys()
+    assert [entry["id"] for entry in admin.ask("GET", "/marks")["pieces"]] == [kept]
+    assert everything(admin.db).keys() == before  # reading them deletes nothing
 
 
 def test_the_tree(admin: Writer) -> None:
@@ -1295,6 +1399,37 @@ def test_a_whole_book_is_read_fast(admin: Writer) -> None:
     print(f"a move between two of them: {(time.perf_counter() - start) * 1000:.0f} ms")
 
 
+def test_the_marks_of_a_whole_book_are_read_fast(admin: Writer) -> None:
+    rng = random.Random(3)
+    now = datetime.now(UTC)
+    for number in range(25):
+        written_text = long_text(rng, 12, 8000)
+        admin.db.add(
+            Piece(
+                kind=PieceKind.CHAPTER,
+                place=Place.BODY,
+                position=number,
+                title=str(number),
+                text=written_text,
+                words=count_words(written_text),
+                updated_at=now,
+            )
+        )
+    admin.db.commit()
+    for path in ("/marks", ""):
+        taken = []
+        for _ in range(7):
+            start = time.perf_counter()
+            found = admin.ask("GET", path)
+            taken.append(time.perf_counter() - start)
+        size = len(json.dumps(found)) // 1024
+        middle, best = sorted(taken)[3] * 1000, min(taken) * 1000
+        print(f"GET /outline{path}, 25 x 8,000 words: {middle:.0f} ms, best {best:.0f}, {size} KB")
+        assert min(taken) < 0.5
+        if path:
+            assert sum(len(entry["marks"]) for entry in found["pieces"]) == 25 * 12 * 4
+
+
 def test_a_very_long_chapter(admin: Writer) -> None:
     """MySQL cannot sort rows that carry a text of this size."""
     rng = random.Random(2)
@@ -1518,7 +1653,7 @@ def test_random_changes_lose_nothing_and_can_all_be_undone(admin: Writer, seed: 
             assert timeless(admin.outline()) == states[-1][0]
             continue
         outline = answer.json()
-        assert {**outline, "put_back_in": None} == admin.outline()
+        assert {**outline, "put_back_in": None, "made": None} == admin.outline()
         check_all(admin.db)
         if "title" in body:
             expected[WORD.findall(body["title"])[-1]] += 1

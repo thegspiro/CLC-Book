@@ -9,12 +9,14 @@ interface Props {
   /** What it is, such as "chapter". */
   kind: string;
   onRename: (title: string) => void;
+  /** Whether there is something in the field that is not saved. */
+  onTyping: (isTyping: boolean) => void;
   /** Enter was pressed. */
   onDone: () => void;
 }
 
 /** The title at the top of the page. It is changed where it stands, and is not part of the text. */
-export function PageTitle({ title, editable, kind, onRename, onDone }: Props) {
+export function PageTitle({ title, editable, kind, onRename, onTyping, onDone }: Props) {
   const [typed, setTyped] = useState<string | null>(null);
   const [error, setError] = useState(false);
   useLayoutEffect(() => {
@@ -30,13 +32,18 @@ export function PageTitle({ title, editable, kind, onRename, onDone }: Props) {
     if (words !== "" && words !== title) onRename(words);
     return true;
   };
-  const latest = useRef(save);
+  const latest = useRef({ save, onTyping });
   useLayoutEffect(() => {
-    latest.current = save;
+    latest.current = { save, onTyping };
   });
+  const isTyping = typed !== null && typed !== title;
+  useEffect(() => {
+    latest.current.onTyping(isTyping);
+  }, [isTyping]);
   useEffect(
     () => () => {
-      latest.current(); // the page has gone, but not what was typed
+      latest.current.onTyping(false);
+      latest.current.save(); // the page has gone, but not what was typed
     },
     [],
   );
@@ -64,7 +71,8 @@ export function PageTitle({ title, editable, kind, onRename, onDone }: Props) {
               if (event.key === "Enter") {
                 event.preventDefault();
                 if (save()) onDone();
-              } else if (event.key === "Escape") {
+              } else if (event.key === "Escape" && (typed !== null || error)) {
+                event.stopPropagation(); // the next one leaves Focus
                 setTyped(null);
                 setError(false);
               }

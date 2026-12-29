@@ -33,7 +33,12 @@ interface Options {
   signal?: AbortSignal | undefined;
   /** Goes on when the page is closed, if it is small enough. A long chapter is not. */
   outlives?: boolean;
+  /** The user_key of whoever does this, for the server to refuse it if someone else is signed in. */
+  as?: string | undefined;
 }
+
+/** The browser sends the cookie of whoever signed in last, in any window. */
+const USER_KEY = "X-User-Key";
 
 /** Browsers allow 64 KB for all such requests together. */
 const OUTLIVES_BYTES = 60_000;
@@ -42,17 +47,19 @@ async function call<T>(
   method: string,
   path: string,
   body: object | undefined,
-  { signal, outlives = false }: Options,
+  { signal, outlives = false, as }: Options,
 ): Promise<T> {
   const init: RequestInit = { method };
   if (signal !== undefined) init.signal = signal;
+  const headers: Record<string, string> = as === undefined ? {} : { [USER_KEY]: as };
   if (body !== undefined) {
-    init.headers = { "Content-Type": "application/json" };
+    headers["Content-Type"] = "application/json";
     const sent = JSON.stringify(body);
     init.body = sent;
     if (outlives && sent.length < OUTLIVES_BYTES && new Blob([sent]).size < OUTLIVES_BYTES)
       init.keepalive = true;
   }
+  if (Object.keys(headers).length > 0) init.headers = headers;
   let response: Response;
   try {
     response = await fetch(`/api${path}`, init);
@@ -97,10 +104,26 @@ async function send<T>(
   }
 }
 
+const get = <T>(path: string) => send<T>("GET", path);
+
+/** For reading, and for signing in and out. Whatever else changes something needs apiFor. */
 export const api = {
-  get: <T>(path: string) => send<T>("GET", path),
-  post: <T>(path: string, body?: object, options?: Options) => send<T>("POST", path, body, options),
-  put: <T>(path: string, body: object, options?: Options) => send<T>("PUT", path, body, options),
-  patch: <T>(path: string, body: object) => send<T>("PATCH", path, body),
-  delete: <T = undefined>(path: string) => send<T>("DELETE", path),
+  get,
+  post: <T>(path: `/auth/${string}` | `/setup/${string}`, body?: object) =>
+    send<T>("POST", path, body),
 };
+
+/**
+ * For the one person whose page this is. If someone else has signed in since, in another window,
+ * the server does nothing and answers `other_person`.
+ */
+export const apiFor = (as: string) => ({
+  get,
+  post: <T>(path: string, body?: object, options?: Options) =>
+    send<T>("POST", path, body, { ...options, as }),
+  put: <T>(path: string, body: object, options?: Options) =>
+    send<T>("PUT", path, body, { ...options, as }),
+  patch: <T>(path: string, body: object) => send<T>("PATCH", path, body, { as }),
+  delete: <T = undefined>(path: string) => send<T>("DELETE", path, undefined, { as }),
+});
+export type Api = ReturnType<typeof apiFor>;

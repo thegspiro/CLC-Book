@@ -6,17 +6,14 @@
 
 import { getSchema, Mark, Node, type Extensions } from "@tiptap/core";
 import { Dropcursor, Gapcursor, UndoRedo } from "@tiptap/extensions";
+import { Cursor } from "./cursor";
 import { isId } from "./ids";
 import { Keys } from "./keys";
-import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, noteOf } from "./notes";
+import { isKind, privateKinds, type PrivateKind } from "./kinds";
+import { markIcon, MarkLook } from "./markLook";
+import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, NOTED, noteOf } from "./notes";
 import { Repair } from "./repair";
 import { statuses } from "./words";
-
-export const privateKinds = ["comeBack", "reEdit", "like"] as const;
-export type PrivateKind = (typeof privateKinds)[number];
-
-const isKind = (value: unknown): value is PrivateKind =>
-  privateKinds.some((kind) => kind === value);
 
 /** Everything that comes from HTML is checked, since any page can put anything on the clipboard. */
 const idIn = (element: HTMLElement) => {
@@ -24,7 +21,14 @@ const idIn = (element: HTMLElement) => {
   return isId(id) ? id : null;
 };
 const noteIn = (element: HTMLElement, limit: number) =>
-  noteOf(element.getAttribute("data-note") ?? "", limit);
+  element.hasAttribute("data-noted")
+    ? NOTED
+    : noteOf(element.getAttribute("data-note") ?? "", limit);
+/** In the clipboard there is only a sign that there was a note. See markLook.ts. */
+const noteOut = (note: string): Record<string, string> => {
+  if (note === "") return {};
+  return note === NOTED ? { "data-noted": "" } : { "data-note": note };
+};
 
 function sectionMarksIn(element: HTMLElement): object[] {
   try {
@@ -33,15 +37,20 @@ function sectionMarksIn(element: HTMLElement): object[] {
     const seen = new Set<string>();
     return (given as unknown[]).flatMap((entry) => {
       if (typeof entry !== "object" || entry === null) return [];
-      const { kind, id, note } = entry as Record<string, unknown>;
+      const { kind, id, note, noted } = entry as Record<string, unknown>;
       if (!isKind(kind) || seen.has(kind) || !isId(id) || typeof note !== "string") return [];
       seen.add(kind);
-      return [{ kind, id, note: noteOf(note, MARK_NOTE_LENGTH) }];
+      return [{ kind, id, note: noted === true ? NOTED : noteOf(note, MARK_NOTE_LENGTH) }];
     });
   } catch {
     return [];
   }
 }
+
+const sectionMarksOut = (marks: { note: string }[]) =>
+  JSON.stringify(
+    marks.map((one) => (one.note === NOTED ? { ...one, note: "", noted: true } : one)),
+  );
 
 const Doc = Node.create({ name: "doc", topNode: true, content: "block+" });
 const Text = Node.create({ name: "text", group: "inline" });
@@ -92,8 +101,10 @@ const Heading = Node.create({
         "data-level": String(level),
         "data-id": id as string,
         "data-status": status as string,
-        ...(note === "" ? {} : { "data-note": note as string }),
-        ...((marks as object[]).length === 0 ? {} : { "data-marks": JSON.stringify(marks) }),
+        ...noteOut(note as string),
+        ...((marks as object[]).length === 0
+          ? {}
+          : { "data-marks": sectionMarksOut(marks as { note: string }[]) }),
       },
       0,
     ];
@@ -164,6 +175,8 @@ const ownInHtml = (element: HTMLElement) => {
 const privateMark = (name: PrivateKind) =>
   Mark.create({
     name,
+    // A new paragraph after a marked one is not marked.
+    keepOnSplit: false,
     addAttributes: ownAttributes,
     parseHTML: () => [{ tag: `span[data-mark="${name}"]`, getAttrs: ownInHtml }],
     renderHTML: ({ mark }) => [
@@ -171,7 +184,7 @@ const privateMark = (name: PrivateKind) =>
       {
         "data-mark": name,
         "data-id": mark.attrs.id as string,
-        "data-note": mark.attrs.note as string,
+        ...noteOut(mark.attrs.note as string),
       },
       0,
     ],
@@ -183,6 +196,8 @@ const Stop = Node.create({
   group: "inline",
   inline: true,
   atom: true,
+  // Selected, it would be gone with the next letter.
+  selectable: false,
   addAttributes: ownAttributes,
   parseHTML: () => [{ tag: "span[data-stop]", getAttrs: ownInHtml }],
   renderHTML: ({ node }) => [
@@ -190,10 +205,20 @@ const Stop = Node.create({
     {
       "data-stop": "",
       "data-id": node.attrs.id as string,
-      "data-note": node.attrs.note as string,
+      ...noteOut(node.attrs.note as string),
     },
   ],
   renderText: () => "",
+  // Its box after the paragraph says what it is: see markLook.ts.
+  addNodeView:
+    () =>
+    ({ node }) => {
+      const dom = document.createElement("span");
+      dom.className = "stop";
+      dom.dataset.marks = node.attrs.id as string;
+      dom.append(markIcon("comeBack"));
+      return { dom };
+    },
 });
 
 const nodesAndMarks: Extensions = [
@@ -210,6 +235,8 @@ export const extensions: Extensions = [
   ...nodesAndMarks,
   Keys,
   Repair,
+  MarkLook,
+  Cursor,
   UndoRedo,
   Gapcursor,
   Dropcursor.configure({ color: false, width: 3, class: "drop-line" }),

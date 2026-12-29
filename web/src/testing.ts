@@ -46,12 +46,20 @@ export function fakeServer(given: Record<string, Handler>) {
   };
   const calls: string[] = [];
   const bodies: Record<string, unknown> = {};
+  /** The user_key of whoever is signed in, for a test in which that changes. */
+  const session: { is: string | null } = { is: null };
+  /** For whom each was asked, or null if that was not said. */
+  const names: Record<string, string | null> = {};
   const answerTo = async (url: string, asked?: RequestInit) => {
     const route = `${asked?.method ?? "GET"} ${url.replace(/^\/api/, "")}`;
     calls.push(route);
+    names[route] = new Headers(asked?.headers).get("X-User-Key");
     const body: unknown = typeof asked?.body === "string" ? JSON.parse(asked.body) : undefined;
     bodies[route] = body;
     const handler = routes[route];
+    // As the real one does it: whose session it is now, against whose page asks.
+    if (session.is !== null && names[route] !== null && names[route] !== session.is)
+      return new Response('{"error":"other_person"}', { status: 401 });
     if (handler === undefined) throw new Error(`no answer for ${route}`);
     const answer =
       typeof handler === "function"
@@ -67,6 +75,8 @@ export function fakeServer(given: Record<string, Handler>) {
   return {
     calls,
     bodies,
+    names,
+    session,
     routes,
     count: (route: string) => calls.filter((c) => c === route).length,
   };
@@ -78,6 +88,20 @@ export function findCode(code: string): Promise<void> {
     const shown = document.querySelector(".code")?.textContent;
     if (shown !== code) throw new Error(`the code shown is ${shown}`);
   });
+}
+
+/** What a copy or cut puts on the clipboard. A cut also takes out what is selected. */
+export function toClipboard(dom: HTMLElement, how: "copy" | "cut"): string {
+  let html = "";
+  const clipboardData = {
+    clearData: () => undefined,
+    setData: (type: string, data: string) => {
+      if (type === "text/html") html = data;
+    },
+  };
+  const event = new Event(how, { bubbles: true, cancelable: true });
+  dom.dispatchEvent(Object.assign(event, { clipboardData }));
+  return html;
 }
 
 let dark = false;

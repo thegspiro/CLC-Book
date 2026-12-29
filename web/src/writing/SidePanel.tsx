@@ -1,5 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../ui/Icon";
+import { NoteField } from "./NoteField";
+import { HEADING_NOTE_LENGTH } from "./notes";
 import type { Status } from "./types";
 import { counted, statuses } from "./words";
 
@@ -21,9 +23,10 @@ interface Props {
   onStatus: (status: Status) => void;
   /** At every key. Each time the person comes to the field is another visit. */
   onNote: (note: string, visit: number) => void;
+  children?: ReactNode;
 }
 
-export function SidePanel({ about, editable, onStatus, onNote }: Props) {
+export function SidePanel({ about, editable, onStatus, onNote, children }: Props) {
   const id = useId();
   const { title, where, status, words } = about;
   return (
@@ -56,47 +59,13 @@ export function SidePanel({ about, editable, onStatus, onNote }: Props) {
         </span>
       </div>
       <p>{counted(words, "word")}</p>
-      <NoteField key={about.key} id={`${id}-note`} {...{ about, editable, onNote }} />
-    </div>
-  );
-}
-
-let visits = 0;
-
-function NoteField(props: Pick<Props, "about" | "editable" | "onNote"> & { id: string }) {
-  const { about, editable, onNote, id } = props;
-  const [text, setText] = useState(about.note);
-  const field = useRef<HTMLTextAreaElement>(null);
-  const visit = useRef(0);
-  // What comes from elsewhere, such as undo in the text, but never into what is being typed.
-  const [known, setKnown] = useState(about.note);
-  if (known !== about.note) {
-    setKnown(about.note);
-    if (document.activeElement?.id !== id) setText(about.note);
-  }
-  return (
-    <div className="about-note">
-      <label htmlFor={id}>Note</label>
-      <textarea
-        ref={field}
-        id={id}
-        rows={5}
-        maxLength={5000}
-        dir="auto"
-        readOnly={!editable}
-        aria-describedby={`${id}-help`}
-        value={text}
-        onFocus={() => {
-          visit.current = ++visits;
-        }}
-        onChange={(event) => {
-          setText(event.target.value);
-          onNote(event.target.value, visit.current);
-        }}
+      <NoteField
+        key={about.key}
+        {...{ editable, label: "Note", value: about.note, rows: 5, limit: HEADING_NOTE_LENGTH }}
+        help="Only for planning. It is never printed."
+        onChange={onNote}
       />
-      <p id={`${id}-help`} className="quiet">
-        Only for planning. It is never printed.
-      </p>
+      {children}
     </div>
   );
 }

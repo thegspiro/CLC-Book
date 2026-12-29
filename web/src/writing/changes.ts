@@ -1,13 +1,13 @@
 /** The changes to the outline: what is sent, what it shows meanwhile, and what is said if it fails. */
 
-import { api } from "../api";
+import type { Api } from "../api";
 import {
   changed,
   changesKind,
   findHeading,
   findPiece,
-  firstNew,
   keyOf,
+  itemOf,
   landed,
   moved,
   rowsOf,
@@ -22,7 +22,8 @@ type Was = "was not" | "may not have been";
 export interface Change {
   /** The same for two changes that ask for the same. */
   key: string;
-  send: () => Promise<OutlineData>;
+  /** With the api of the person who asks for it. */
+  send: (api: Api) => Promise<OutlineData>;
   /** What it will make of the outline, if that can be told before the server answers. */
   apply?: (outline: OutlineData) => OutlineData;
   /** If it cannot be told: the row that waits, and what is said there. */
@@ -41,7 +42,7 @@ const quoted = (title: string) => `“${titled(title)}”`;
 function request(method: "post" | "patch", path: string, body: object) {
   return {
     key: `${method} ${path} ${JSON.stringify(body)}`,
-    send: () => api[method]<OutlineData>(`/outline${path}`, body),
+    send: (api: Api) => api[method]<OutlineData>(`/outline${path}`, body),
   };
 }
 
@@ -49,10 +50,10 @@ function request(method: "post" | "patch", path: string, body: object) {
 const isNewStep = (before: OutlineData, now: OutlineData, code: StepCode) =>
   now.can_undo?.code === code && now.can_undo.id > (before.can_undo?.id ?? 0);
 
-/** Whether the first new row has this title. */
+/** Whether a new row has this title. */
 function hasNew(before: OutlineData, now: OutlineData, title: string): boolean {
-  const key = firstNew(before, now);
-  return rowsOf(now, shelves).some((row) => row.key === key && row.title === title);
+  const old = new Set(rowsOf(before, shelves).map((row) => row.key));
+  return rowsOf(now, shelves).some((row) => !old.has(row.key) && row.title === title);
 }
 
 const partOf = (outline: OutlineData, item: Item) =>
@@ -77,7 +78,7 @@ export const addPiece = (piece: NewPiece, title: string) => add("/pieces", piece
 /** Makes a loose piece of an earlier version, which stays where it is. */
 export const looseFrom = (version_id: number, title: string): Change => ({
   key: `loose ${version_id}`,
-  send: async () => {
+  send: async (api) => {
     const path = `/versions/${version_id}/as-loose-piece`;
     return (await api.post<{ outline: OutlineData }>(path)).outline;
   },
@@ -131,14 +132,9 @@ export function move(item: Item, to: Target, title: string): Change {
     apply: (outline) => moved(outline, item, to) ?? outline,
     // Moving it there again would change nothing.
     made: (before, now) => {
-      const key = landed(before, now, item);
+      const key = landed({ before, after: now }, item);
       if (key === null) return false;
-      const [piece, heading] = key.split(".");
-      const there = {
-        piece_id: Number(piece),
-        ...(heading === undefined ? {} : { heading_id: heading }),
-      };
-      return moved(now, there, to) === now;
+      return moved(now, itemOf(key), to) === now;
     },
   };
 }
@@ -182,7 +178,7 @@ export const putBack = (piece_id: number, title: string): Change => ({
 
 export const deleteForGood = (piece_id: number, title: string): Change => ({
   key: `delete ${piece_id}`,
-  send: () => api.delete<OutlineData>(`/outline/trash/${piece_id}`),
+  send: (api) => api.delete<OutlineData>(`/outline/trash/${piece_id}`),
   waits: { row: trashKey(piece_id), words: "Deleting" },
   failed: (was) => `${quoted(title)} ${was} deleted for good.`,
   made: (_, now) => !isInTrash(now, piece_id) && findPiece(now, piece_id) === null,

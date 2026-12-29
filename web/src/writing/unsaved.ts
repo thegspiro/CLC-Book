@@ -6,11 +6,20 @@ export class Unsaved {
   readonly titles = new Map<string, string>();
   /** Notes that will be saved without being asked, so that the outline does not open them as unfinished. */
   readonly sending = new Set<string>();
+  /** The title over a text, while someone types in it. */
+  typing = false;
+  /** How many changes have no answer yet. */
+  onTheirWay = 0;
   /** What could not be sent when the session ended, in words. */
   lost: string | null = null;
   // Ids that were given to the same writing, one after another. A section that becomes a chapter
   // gets a new one, and its old one again when that is undone.
   private readonly kin: [string, string][] = [];
+
+  /** Whether closing the window now would lose any of it. */
+  isAtRisk(): boolean {
+    return this.typing || this.onTheirWay > 0 || this.notes.size + this.titles.size > 0;
+  }
 
   join(old: string, now: string): void {
     if (old !== now) this.kin.push([old, now]);

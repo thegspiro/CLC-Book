@@ -9,6 +9,7 @@ import { browser } from "../writing/browser";
 import { lastPlace } from "../writing/lastPlace";
 import { piece, sample } from "../writing/sample";
 import type { PieceText } from "../writing/types";
+import { changed } from "../writing/tree";
 import { unsaved } from "../writing/unsaved";
 
 const passkey = vi.hoisted(() => ({
@@ -127,29 +128,41 @@ test("the page has the title, the text, the chapters, and what the cursor is in"
   ).toBe("location");
 });
 
-test("buttons say what is on, and the arrows go along them", async () => {
+test("buttons and the style say what is on, and the arrows go along them", async () => {
   open();
   await goTo("The first gathering");
   const toolbar = within(await screen.findByRole("toolbar", { name: "Text" }));
-  const pressed = () =>
-    toolbar
-      .getAllByRole("button", { pressed: true })
-      .map((one) => one.getAttribute("aria-label") ?? one.textContent);
-  expect(pressed()).toEqual(["Section"]);
-  fireEvent.click(toolbar.getByRole("button", { name: "Topic" }));
-  await settle();
-  expect(pressed()).toEqual(["Topic"]);
+  const style = () => toolbar.getByRole("button", { name: /^Style/ });
+  const choose = async (name: string) => {
+    fireEvent.click(style());
+    fireEvent.click(toolbar.getByRole("menuitemradio", { name }));
+    await settle();
+    expect(document.activeElement).toBe(await text());
+  };
+  const on = () => [
+    ...toolbar
+      .queryAllByRole("button", { pressed: true })
+      .map((one) => one.getAttribute("aria-label")),
+    style().getAttribute("aria-label"),
+  ];
+  expect(on()).toEqual(["Style: Section"]);
+  fireEvent.click(style());
+  expect(toolbar.getByRole("menuitemradio", { name: "Section" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  fireEvent.click(style());
+  await choose("Topic");
+  expect(on()).toEqual(["Style: Topic"]);
   await goTo("In spring");
-  for (const name of ["Bold", "Italic", "Bulleted list"])
-    fireEvent.click(toolbar.getByRole("button", { name }));
-  await settle();
-  expect(pressed()).toEqual(["Bold", "Italic", "Bulleted list"]);
-  fireEvent.click(toolbar.getByRole("button", { name: "Numbered list" }));
-  await settle();
-  expect(pressed()).toEqual(["Bold", "Italic", "Numbered list"]);
-  fireEvent.click(toolbar.getByRole("button", { name: "Quote" }));
-  await settle();
-  expect(pressed()).toEqual(["Bold", "Italic", "Quote"]);
+  for (const name of ["Bold", "Italic"]) fireEvent.click(toolbar.getByRole("button", { name }));
+  await choose("Bulleted list");
+  expect(on()).toEqual(["Bold", "Italic", "Style: Bulleted list"]);
+  await choose("Numbered list");
+  expect(on()).toEqual(["Bold", "Italic", "Style: Numbered list"]);
+  await choose("Quote");
+  expect(on()).toEqual(["Bold", "Italic", "Style: Quote"]);
+  await choose("Body");
+  expect(on()).toEqual(["Bold", "Italic", "Style: Body"]);
 
   const all = toolbar.getAllByRole("button");
   expect(all.filter((one) => one.tabIndex === 0)).toHaveLength(1);
@@ -718,6 +731,7 @@ const version = {
 test("changed elsewhere: the words are kept, the new text comes by itself, and it is said", async () => {
   const loose = sample();
   loose.can_undo = { id: 9, code: "add" };
+  loose.made = { piece_id: 31, heading_id: null };
   loose.loose.push(piece(31, "A rented hall"));
   const server = open("/write/11", {
     "PUT /pieces/11/text": { error: "changed_since", status: 409 },
@@ -782,6 +796,9 @@ test("taken over elsewhere: it is said where, the words are kept, and can be gon
 test("a piece that is gone for good leaves its words to copy or to make a loose piece of", async () => {
   const added = sample();
   added.can_undo = { id: 9, code: "add" };
+  added.made = { piece_id: 31, heading_id: null };
+  // Another window has just added a chapter, which comes first.
+  added.front.push(piece(50, "Blank"));
   added.loose.push(piece(31, "A rented hall"));
   const server = open("/write/11", {
     "PUT /pieces/11/text": { error: "not_found", status: 404 },
@@ -805,6 +822,29 @@ test("a piece that is gone for good leaves its words to copy or to make a loose 
   await waitFor(() => {
     expect(kept.all.size).toBe(0);
   });
+}, 15_000);
+
+test("a lost answer to that never puts the words into a piece that may be another one", async () => {
+  const added = sample();
+  added.can_undo = { id: 9, code: "add" };
+  added.front.push(piece(50, "Blank"));
+  added.loose.push(piece(31, "A rented hall"));
+  const server = open("/write/11", {
+    "PUT /pieces/11/text": { error: "not_found", status: 404 },
+    "POST /pieces/11/versions": { error: "not_found", status: 404 },
+  });
+  await goTo("Before");
+  await type("Long ");
+  await screen.findByRole("alert", {}, wait);
+  server.routes["POST /outline/pieces"] = () => {
+    server.routes["GET /outline"] = added;
+    return { error: "unavailable", status: 503 };
+  };
+  fireEvent.click(button("Make a loose piece"));
+  await screen.findByText(/not certain which loose piece was made/, {}, wait);
+  expect(server.calls.filter((call) => /pieces\/(31|50)/.test(call))).toEqual([]);
+  expect(kept.all.size).toBe(1);
+  expect(button("Copy the words")).toBeTruthy();
 }, 15_000);
 
 test("a piece that went into another: it is said into which, as the server answers it", async () => {
@@ -1105,6 +1145,81 @@ test("what was typed for a chapter is still there after signing in again, for th
   expect((await paragraphs()).join()).toContain("Not lost ");
   expect(screen.queryByText(/^You typed this/)).toBeNull();
 });
+
+test("the window asks before it closes over letters that no text has taken", async () => {
+  const server = open();
+  await goTo("Before");
+  expect(closing()).toBe(false);
+  const answer = await pressSlow(server);
+  strike("Not ");
+  expect(closing()).toBe(true);
+  // Called off, they are shown, and are still nowhere else.
+  fireEvent.click(chapters().getByRole("link", { name: "1. A rented hall" }));
+  await answer();
+  const shown = within(await screen.findByRole("region", { name: "Typed for another page" }));
+  expect(closing()).toBe(true);
+  fireEvent.click(shown.getByRole("button", { name: "Close" }));
+  await settle();
+  expect(closing()).toBe(false);
+});
+
+test("the window asks before it closes over a chapter's note that failed, on every page", async () => {
+  const server = open("/write/11", { "PATCH /outline/items": unavailable, "GET /passkeys": [] });
+  await text();
+  fireEvent.change(details().getByLabelText("Note"), { target: { value: "Ask Ruth" } });
+  expect(closing()).toBe(true);
+  await settle(6_000);
+  expect(server.count("PATCH /outline/items")).toBe(1);
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  await screen.findByRole("navigation", { name: "Settings sections" });
+  await settle(6_000);
+  expect(closing()).toBe(true);
+});
+
+test("the window asks before it closes over a title that is typed, or on its way", async () => {
+  let answer: (it: object) => void = () => undefined;
+  open("/write/11", { "PATCH /outline/items": () => new Promise((done) => (answer = done)) });
+  await text();
+  const title = screen.getByRole("textbox", { name: /^Title/ });
+  fireEvent.change(title, { target: { value: "A hired hall" } });
+  await settle();
+  expect(closing()).toBe(true);
+  fireEvent.blur(title);
+  await settle();
+  expect(closing()).toBe(true);
+  answer(changed(sample(), { piece_id: 11 }, { title: "A hired hall" }));
+  await settle(200);
+  expect(closing()).toBe(false);
+});
+
+const second = { ...me, user_key: "b", display_name: "Second Person" };
+/** Another window of this browser has signed someone else in. */
+const switchTo = (server: ReturnType<typeof open>) => {
+  server.session.is = "b";
+  server.routes["GET /me"] = second;
+};
+
+test("after someone else signed in elsewhere, nothing opens in their name", async () => {
+  const server = open();
+  await goTo("Before");
+  switchTo(server);
+  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  await screen.findByText("Second Person", {}, wait);
+  await screen.findByRole("heading", { name: "Outline" });
+  expect(server.names["POST /pieces/12/editing"]).toBe("a");
+}, 15_000);
+
+test("nor is a note saved in their name, and it waits for its owner", async () => {
+  const server = open("/write/11", { "PATCH /outline/items": sample() });
+  await text();
+  switchTo(server);
+  fireEvent.change(details().getByLabelText("Note"), { target: { value: "Ask Ruth" } });
+  await screen.findByText("Second Person", {}, wait);
+  expect(server.names["PATCH /outline/items"]).toBe("a");
+  expect([...(unsaved.get("a")?.notes ?? [])]).toEqual([["11", "Ask Ruth"]]);
+  expect(unsaved.get("b")?.notes.size ?? 0).toBe(0);
+  expect(screen.queryByText(/Ask Ruth/)).toBeNull();
+}, 15_000);
 
 test("whoever leaves right after a letter comes back to the place after it", async () => {
   let piece = hall;

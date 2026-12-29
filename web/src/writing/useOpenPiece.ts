@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { whenCalm } from "../calm";
-import { codeOf, useSession } from "../session";
+import { codeOf, isEnded, useSession } from "../session";
 import { canShow } from "./canShow";
 import type { Desk } from "./desks";
 import { askToKeep } from "./drafts";
@@ -26,7 +26,7 @@ const gonePiece = new Set(["not_found", "not_allowed", "in_trash"]);
 
 /** Opens a piece to write in, for as long as the screen shows it. */
 export function useOpenPiece(id: number) {
-  const { signedOut, hold } = useSession();
+  const { ended, hold } = useSession();
   const desks = useDesks();
   const [opened, setOpened] = useState<Opened>({ is: "opening" });
   const [saving, setSaving] = useState<SaveState>(saved);
@@ -77,7 +77,7 @@ export function useOpenPiece(id: number) {
     }
   };
   const fail = (code: string) => {
-    if (code === "not_signed_in" || code === "other_person") signedOut(true);
+    if (isEnded(code)) ended(code);
     else setOpened({ is: "problem", code });
   };
   const read = async (code: string) => {

@@ -7,10 +7,15 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { forReaders, keysOf } from "../keyNames";
 
 export interface MenuItem {
   label: string;
   onSelect: () => void;
+  /** For one of several of which one is on. */
+  checked?: boolean;
+  /** Which keys do the same, such as "Ctrl+B". */
+  keys?: string;
 }
 
 interface Props {
@@ -19,6 +24,8 @@ interface Props {
   className?: string;
   /** Kept on the button as data-part, to find it by. */
   part?: string;
+  /** Among others that are one stop for the Tab key. */
+  tabIndex?: number;
   /** It keeps its place and the focus, but does not open. */
   off?: boolean;
   /** Asked for only when it opens. A line is drawn between the groups. */
@@ -45,6 +52,7 @@ export function Menu(props: Props) {
         type="button"
         className={className}
         data-part={part}
+        tabIndex={props.tabIndex}
         aria-label={label}
         aria-disabled={off || undefined}
         aria-haspopup="menu"
@@ -149,11 +157,13 @@ function List(props: {
         .filter((group) => group.length > 0)
         .map((group, index) => (
           <div key={index} role="group" className="menu-group">
-            {group.map(({ label, onSelect }) => (
+            {group.map(({ label, onSelect, checked, keys }) => (
               <button
                 key={label}
                 type="button"
-                role="menuitem"
+                role={checked === undefined ? "menuitem" : "menuitemradio"}
+                aria-checked={checked}
+                aria-keyshortcuts={keys === undefined ? undefined : forReaders(keys)}
                 tabIndex={-1}
                 onClick={() => {
                   backToButton();
@@ -162,6 +172,7 @@ function List(props: {
                 }}
               >
                 {label}
+                {keys !== undefined && <kbd aria-hidden="true">{keysOf(keys)}</kbd>}
               </button>
             ))}
           </div>
