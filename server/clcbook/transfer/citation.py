@@ -15,12 +15,12 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Any
 
-from clcbook.sources.fields import MOST_NAMES, TEXT_LENGTH, FieldsError, Json, clean
-
-
-def words_of(words: str) -> frozenset[str]:
-    return frozenset(words.split())
-
+from clcbook.sources.fields import TEXT_LENGTH, FieldsError, Json, clean
+from clcbook.transfer.addresses import addresses_in
+from clcbook.transfer.dates import DATE, YEAR, date_of, dates_in, undated
+from clcbook.transfer.names import GROUP, SUFFIX, THE_AUTHOR, is_name, names_in, words_of
+from clcbook.transfer.own_words import lowercase_words
+from clcbook.transfer.places import NUMBERS, Place, last_number, place_in
 
 # --- the words, with what was slanted
 
@@ -99,335 +99,6 @@ def _trimmed(words: str, start: int, end: int) -> tuple[int, int]:
     return start, end
 
 
-# --- dates
-
-_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-_MONTH = (
-    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
-    r"Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?"
-)
-_SEASONS = {"spring": 1, "summer": 2, "autumn": 3, "fall": 3, "winter": 4}
-_TH = r"(?:st|nd|rd|th)?"
-_YEAR = r"(?:1[5-9]|20)\d\d"
-_DATE = re.compile(
-    rf"\b(?P<m1>{_MONTH})\s?(?P<d1>\d{{1,2}}){_TH}(?:\s?[-\u2013]\s?(?P<to>\d{{1,2}}){_TH})?"
-    rf"(?:\s?,\s?|\s)(?P<y1>{_YEAR})\b"
-    rf"|\b(?P<d2>\d{{1,2}}){_TH}\s(?:of\s)?(?P<m2>{_MONTH})\s?,?\s?(?P<y2>{_YEAR})\b"
-    rf"|\b(?P<m3>{_MONTH})(?:\s?[-\u2013/]\s?(?P<m4>{_MONTH}))?\s?,?\s?(?P<y3>{_YEAR})\b"
-    rf"|\b(?P<season>spring|summer|autumn|fall|winter)\s?,?\s?(?P<y4>{_YEAR})\b"
-    rf"|(?<![\d/-])(?P<y5>{_YEAR})-(?P<m5>\d\d)-(?P<d5>\d\d)(?![\d-])"
-    r"|(?<![\d/])(?P<figures>\d{1,2}/\d{1,2}/(?:\d{4}|\d\d))(?![\d/])",
-    re.IGNORECASE,
-)
-
-
-@dataclass(frozen=True)
-class Dated:
-    start: int
-    end: int
-    value: Json
-
-
-def dates_in(words: str) -> list[Dated]:
-    """The dates that say more than a year."""
-    return [Dated(*found.span(), _date(found)) for found in _DATE.finditer(words)]
-
-
-def _date(found: re.Match[str]) -> Json:
-    if found["figures"]:
-        value: Json = {"literal": found[0]}  # May 4 or April 5: only its writer knows
-        first, second, year = map(int, found["figures"].split("/"))
-        if year > 99 and second > 12:
-            value = {"date-parts": [[year, first, second]]}
-        elif year > 99 and first > 12:
-            value = {"date-parts": [[year, second, first]]}
-    elif found["season"]:
-        value = {"date-parts": [[int(found["y4"])]], "season": _SEASONS[found["season"].lower()]}
-    elif found["m1"]:
-        month, year = _month(found["m1"]), int(found["y1"])
-        days = [int(day) for day in (found["d1"], found["to"]) if day]
-        value = {"date-parts": [[year, month, day] for day in days]}
-    elif found["m2"]:
-        value = {"date-parts": [[int(found["y2"]), _month(found["m2"]), int(found["d2"])]]}
-    elif found["m3"]:
-        months = [_month(month) for month in (found["m3"], found["m4"]) if month]
-        value = {"date-parts": [[int(found["y3"]), month] for month in months]}
-    else:
-        value = {"date-parts": [[int(found["y5"]), int(found["m5"]), int(found["d5"])]]}
-    try:
-        clean("other", {"title": "-", "issued": value})
-    except FieldsError:
-        return {"literal": found[0]}  # there is no such day
-    return value
-
-
-def _month(name: str) -> int:
-    return _MONTHS.index(name[:3].lower()) + 1
-
-
-# --- addresses
-
-_ADDRESS = re.compile(
-    r"https?://[^\s<>\"\u201c\u201d/?#][^\s<>\"\u201c\u201d]*"
-    r"|(?<![\w@.-])(?:[a-z0-9-]{1,63}\.){1,4}(?:com|org|net|edu|gov|info|church|tv|us|co\.uk)\b"
-    r"(?!@)(?:/[^\s<>\"\u201c\u201d]*)?",
-    re.IGNORECASE,
-)
-_DOI = re.compile(r"^(?:https?://)?(?:dx\.)?doi\.org/(10\.\d{4,9}/.+)$", re.IGNORECASE)
-_BARE_DOI = re.compile(r"\bdoi:?\s?(10\.\d{4,9}/[^\s<>\"\u201d]+)", re.IGNORECASE)
-
-
-@dataclass(frozen=True)
-class Address:
-    start: int
-    end: int
-    field: str
-    value: str
-
-
-def addresses_in(words: str) -> list[Address]:
-    found = []
-    for each in _BARE_DOI.finditer(words):
-        end = _address_end(words, *each.span(1))
-        found.append(Address(each.start(), end, "DOI", words[each.start(1) : end]))
-    for each in _ADDRESS.finditer(words):
-        end = _address_end(words, *each.span())
-        value = words[each.start() : end]
-        if doi := _DOI.match(value):
-            found.append(Address(each.start(), end, "DOI", doi[1]))
-        else:
-            # One typed without its beginning would lead nowhere.
-            value = value if "://" in value[:8] else f"http://{value}"
-            found.append(Address(each.start(), end, "URL", value))
-    return sorted(found, key=lambda each: each.start)
-
-
-def _address_end(words: str, start: int, end: int) -> int:
-    """Without the signs of the sentence around it. A bracket that it opened itself stays."""
-    opened = words.count("(", start, end) - words.count(")", start, end)
-    while end > start + 1 and words[end - 1] in ".,;:)]'\u2019!?":
-        if words[end - 1] == ")":
-            if opened >= 0:
-                break
-            opened += 1
-        end -= 1
-    return end
-
-
-# --- places in a source
-
-_ROMAN = r"(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})\b"
-_NUMBER = rf"(?:[A-Za-z]?\d{{1,5}}[a-z]?(?:n\d{{1,3}})?(?:ff?\b)?|{_ROMAN})(?![\w/]|[.:]\d)"
-_NUMBERS = rf"{_NUMBER}(?:\s?(?:[-\u2013\u2014&]|,(?:\s?and\b)?|and\b)\s?{_NUMBER}){{0,15}}"
-_TIME = r"\d{1,2}:\d\d(?::\d\d)?(?!\d|:)"
-_TIMES = re.compile(rf"(?<![\d:.])({_TIME}(?:\s?[-\u2013\u2014]\s?{_TIME})?)")
-_AT = re.compile(r"(?:\bat|@|\btime(?:stamp)?:?)\s?$", re.IGNORECASE)
-_PAGES = re.compile(
-    rf"\b(?:pages?|pgs?|pp?)\b\.?\s?({_NUMBERS})|\b(?:pages?|pgs?|pp?)\.?\s?(\d{{1,5}})(?![\w:/])",
-    re.IGNORECASE,
-)
-_PLAIN = re.compile(rf"({_NUMBERS})(?=\s?(?:[.,;:()\]?]|$|(?:&|and)\s[A-Z]))")
-_LAST = re.compile(rf"[,)\s]\s?({_NUMBERS})[\s.)]*$")
-_ONE = rf"({_NUMBER}(?:\s?[-\u2013]\s?{_NUMBER})?)"
-_LABELLED = (
-    ("chapter", re.compile(rf"\bchap(?:ter|s|\b)\.?\s?{_ONE}", re.IGNORECASE)),
-    ("section", re.compile(rf"\bsec(?:tion|s|\b)\.?\s?{_ONE}", re.IGNORECASE)),
-    ("volume", re.compile(rf"\bvol(?:ume|s|\b)\.?\s?{_ONE}", re.IGNORECASE)),
-    ("number", re.compile(rf"\bn(?:o|os|umber)\b\.?\s?{_ONE}", re.IGNORECASE)),
-)
-_IS_YEAR = re.compile(_YEAR)
-_LOCATOR_LENGTH = 100  # of document.LOCATOR_LENGTH
-
-
-@dataclass(frozen=True)
-class Place:
-    start: int
-    end: int
-    type: str
-    value: str
-
-
-def place_in(words: str, start: int, end: int, may_be_year: bool = True) -> Place | None:
-    """Where in the source, as in "45", "p. 45" or "2:09", between these two places."""
-    words = _undated(words)
-    for time in _TIMES.finditer(words, start, end):
-        if not _BIBLE_BEFORE.search(words[max(0, time.start() - 30) : time.start()]):
-            before = _AT.search(words, max(start, time.start() - 12), time.start())
-            return _place(before.start() if before else time.start(), time, "time")
-    if pages := _PAGES.search(words, start, end):
-        return _place(pages.start(), pages, "page", 1 if pages[1] else 2)
-    at = start
-    while at < end and words[at] in " ,.:;()]":
-        at += 1
-    plain = _PLAIN.match(words, at, end)
-    if plain and at > start and (may_be_year or not _IS_YEAR.fullmatch(plain[1])):
-        return _place(at, plain, "page")
-    for kind, expression in _LABELLED:
-        if labelled := expression.search(words, start, end):
-            return _place(labelled.start(), labelled, kind)
-    return None
-
-
-def _last_number(words: str, start: int, end: int) -> Place | None:
-    """A page at the very end, whatever stands before it."""
-    begin = max(start, end - 150)
-    last = _LAST.search(_undated(words[:end])[begin:])
-    if last is None or _IS_YEAR.fullmatch(last[1]):
-        return None
-    return _place(begin + last.start(1), last, "page", offset=begin)
-
-
-def _undated(words: str) -> str:
-    """The 4 of "May 4, 1950" is no page, nor is it the end of one."""
-    return _DATE.sub(lambda date: "\0" * len(date[0]), words)
-
-
-def _place(
-    start: int, found: re.Match[str], kind: str, group: int = 1, offset: int = 0
-) -> Place | None:
-    value = found[group].strip()
-    if len(value) > _LOCATOR_LENGTH:
-        return None
-    return Place(start, offset + found.end(group), kind, value)
-
-
-# --- the Bible, which has no source of its own in a book
-
-_BIBLE = (
-    r"(?:Gen(?:esis)?|Exod(?:us)?|Lev(?:iticus)?|Num(?:bers)?|Deut(?:eronomy)?|Josh(?:ua)?|"
-    r"Judg(?:es)?|Ruth|Sam(?:uel)?|Kings|Kgs|Chron(?:icles)?|Ezra|Neh(?:emiah)?|Esther|Job|"
-    r"Ps(?:alms?|a)?|Prov(?:erbs)?|Eccl(?:esiastes)?|Song of Solomon|Isa(?:iah)?|Jer(?:emiah)?|"
-    r"Lam(?:entations)?|Ezek(?:iel)?|Dan(?:iel)?|Hos(?:ea)?|Joel|Amos|Obad(?:iah)?|Jonah|"
-    r"Mic(?:ah)?|Nah(?:um)?|Hab(?:akkuk)?|Zeph(?:aniah)?|Hag(?:gai)?|Zech(?:ariah)?|"
-    r"Mal(?:achi)?|Matt(?:hew)?|Mark|Luke|John|Acts|Rom(?:ans)?|Cor(?:inthians)?|"
-    r"Gal(?:atians)?|Eph(?:esians)?|Phil(?:ippians|emon)?|Col(?:ossians)?|"
-    r"Thess(?:alonians)?|Tim(?:othy)?|Tit(?:us)?|Heb(?:rews)?|James|Jas|Pet(?:er)?|Jude|"
-    r"Rev(?:elation)?)\b\.?"
-)
-_BIBLE_BEFORE = re.compile(rf"\b{_BIBLE}\s?$")
-_VERSES = re.compile(
-    rf"(?:\b(?:[1-3]|I{{1,3}})\s?)?\b{_BIBLE}\s?\d{{1,3}}:\d{{1,3}}"
-    r"(?:\s?[-\u2013,;]\s?\d{1,3}(?::\d{1,3})?(?!\s?[A-Za-z])){0,20}"
-)
-_VERSIONS = re.compile(r"\b(?:see(?: also)?|cf|and|KJV|NKJV|NIV|ESV|NASB|RSV|NRSV|NLT|ASV)\b", re.I)
-_OWN_PAGE = re.compile(
-    r"^\W*(?:please\s)?(?:see|refer to|turn to|read more|more)\b([^.;\"\u201c]{0,100}?)[\s(]"
-    r"(?:pages?|pgs?|pp?|chapters?|chap|footnotes?|notes?)\b\.?\s?(?:[\d#_]|[ivxl]+\b)",
-    re.IGNORECASE,
-)
-_ABOUT = re.compile(r"\b(?:about|of|on|for)\s")
-
-
-def sends_to_this_book(words: str) -> bool:
-    """Whether it only says "see page 45", with no name of another work before the page."""
-    found = _OWN_PAGE.match(words)
-    if not found:
-        return False
-    return found[1].islower() or not found[1].strip(" ,") or _ABOUT.search(found[1]) is not None
-
-
-def is_only_bible(words: str) -> bool:
-    rest, count = _VERSES.subn("", words)
-    return count > 0 and re.search(r"\w", _VERSIONS.sub("", rest)) is None
-
-
-# --- names
-
-_SUFFIX = re.compile(r"(?:Jr|Sr|II|III|IV|Esq|Ph\.?D|D\.?D|M\.?D)\.?")
-_PARTICLES = ("van", "von", "de", "der", "den", "la", "le", "du", "di", "da", "ten", "ter", "st.")
-_GROUP = re.compile(
-    r"\b(?:church|churches|society|ministries|ministry|press|association|conference|inc|college|"
-    r"university|seminary|committee|board|fellowship|department|office|council|institute|school|"
-    r"library|center|centre|staff|editors|company|foundation|mission|missions|alliance|the|of|"
-    r"assembly|assemblies|union|bureau|museum|club|congregation|news|wikipedia|encyclopedia)\b",
-    re.IGNORECASE,
-)
-_AND = re.compile(r"\s?,?\s(?:and|&)\s|\s?;\s?")
-_SMALL_IN_NAMES = {*_PARTICLES, "and", "of", "the", "for", "in", "et", "al.", "al", "y", "e", "&"}
-_ANOTHER = "the author"
-
-
-def is_name(words: str) -> bool:
-    """Whether it has the look of names: capital letters, and no sentence."""
-    words = words.strip(" ,.;:")
-    parts = words.split()
-    return (
-        0 < len(parts) <= 25
-        and words[0].isalpha()
-        and re.search(r"[\d?!:\"\u201c\u201d()\[\]/@#]", words) is None
-        and any(part[0].isupper() for part in parts)
-        and all(part[0].isupper() or part.lower() in _SMALL_IN_NAMES for part in parts)
-        and not (len(parts) == 1 and parts[0].lower() in _NOT_A_NAME)
-        and parts[0].lower() not in ("this", "that", "these", "he", "she", "they", "it", "see")
-    )
-
-
-_NOT_A_NAME = {"ibid", "see", "same", "yes", "no", "unknown", "anonymous", "note", "source", "also"}
-
-
-def names_in(words: str, is_entry: bool = False) -> tuple[list[Json], bool]:
-    """The names, and whether it was clear which part of each is the last name."""
-    words = re.sub(r",?\s(?:et al\.?|and others)\s*$", "", words.strip(" ,;:"))
-    if not re.search(r"(?:\b[A-Z]|\b(?:Jr|Sr|Esq|Inc|Co))\.$", words):
-        words = words.rstrip(".")
-    if not words:
-        return [], True
-    if _GROUP.search(words) and not re.match(r"^[\w'\u2019-]+, [A-Z]", words):
-        return [{"literal": words[:TEXT_LENGTH]}], True
-    names: list[Json] = []
-    clear = True
-    for position, some in enumerate(_AND.split(words)):
-        parts = [part.strip() for part in some.split(",") if part.strip()]
-        if not parts:
-            continue
-        if position == 0:
-            name, used, clear = _first_name(parts, is_entry)
-            names.append(name)
-            parts = parts[used:]
-        while parts:
-            suffix = parts[1] if len(parts) > 1 and _SUFFIX.fullmatch(parts[1]) else ""
-            names.append(_natural(parts[0], suffix))
-            parts = parts[2 if suffix else 1 :]
-    return names[:MOST_NAMES], clear
-
-
-def _first_name(parts: list[str], is_entry: bool) -> tuple[Json, int, bool]:
-    """The first of several names, which may have its last name in front."""
-    first, *rest = parts
-    if rest and _SUFFIX.fullmatch(rest[0]):
-        # "Smith, Jr., Robert S." or "Robert S. Smith, Jr."
-        if len(rest) > 1 and not _has_more_words(first):
-            return {"family": first, "given": rest[1], "suffix": rest[0]}, 3, True
-        return _natural(first, rest[0]), 2, True
-    if not rest:
-        return _natural(first), 1, True
-    is_single = not _has_more_words(first)
-    if is_single or is_entry:
-        name = {"family": first, "given": rest[0]}
-        if len(rest) > 1 and _SUFFIX.fullmatch(rest[1]):
-            return name | {"suffix": rest[1]}, 3, True
-        return name, 2, is_single
-    # "Ann Lee, Max" is one or the other, "Ann Lee, Max Poe" are two people.
-    return _natural(first), 1, _has_more_words(rest[0])
-
-
-def _has_more_words(name: str) -> bool:
-    words = name.split()
-    return len(words) > 1 and words[0].lower() not in _PARTICLES
-
-
-def _natural(name: str, suffix: str = "") -> Json:
-    """A name in the order in which it is said."""
-    words = name.split()
-    if not suffix and len(words) > 2 and _SUFFIX.fullmatch(words[-1]):
-        suffix = words.pop()
-    at = len(words) - 1
-    while at > 1 and words[at - 1].lower() in _PARTICLES:
-        at -= 1
-    found = {"given": " ".join(words[:at]), "family": " ".join(words[at:]), "suffix": suffix}
-    return {part: said for part, said in found.items() if said}
-
-
 # --- one citation
 
 
@@ -474,16 +145,16 @@ _ISSUE = re.compile(r"\b(?:nos?|number|issue)\b\.?\s?(\d{1,5}(?:[-\u2013/]\d{1,5
 # "12, no. 3", "12 (1990)", "12:3 (1990)", or "12(3) (1990)". "30:40" alone is a time.
 _BARE_VOLUME = re.compile(
     r"[\s,]{0,4}(\d{1,4})(?::(\d{1,4})(?=\s?\()|\s?\((\d{1,3})\)(?=\s?\()"
-    rf"|(?=,?\s?(?:no\b|issue\b|\([^()]{{0,80}}{_YEAR})))",
+    rf"|(?=,?\s?(?:no\b|issue\b|\([^()]{{0,80}}{YEAR})))",
     re.IGNORECASE,
 )
 # "In Fields, edited by Hob Vance, 45-60. Dunmere: ..."
-_PAGES_LISTED = re.compile(rf"[\s,.:]{{0,99}}(?:pp?\.\s?)?({_NUMBERS})\.(?=\s\w)")
+_PAGES_LISTED = re.compile(rf"[\s,.:]{{0,99}}(?:pp?\.\s?)?({NUMBERS})\.(?=\s\w)")
 _BRACKET = re.compile(r"\(([^()]{0,500})\)")
 _NO_DATE = re.compile(r"\bn\.\s?d\b\.?", re.IGNORECASE)
-_YEAR_AT_END = re.compile(rf"(?:^|[,;:.\s])\s?(c(?:a|irca)?\.?\s|\u00a9\s?|c)?({_YEAR})[\s.,;]*$")
+_YEAR_AT_END = re.compile(rf"(?:^|[,;:.\s])\s?(c(?:a|irca)?\.?\s|\u00a9\s?|c)?({YEAR})[\s.,;]*$")
 _IMPRINT = re.compile(
-    rf"[\s.,;]{{0,9}}(?:([^:;()\d]{{2,80}}):\s?)?([^:;()\d]{{2,120}}),\s?(c(?:a)?\.?\s?)?({_YEAR})\b"
+    rf"[\s.,;]{{0,9}}(?:([^:;()\d]{{2,80}}):\s?)?([^:;()\d]{{2,120}}),\s?(c(?:a)?\.?\s?)?({YEAR})\b"
 )
 _PUBLISHER = re.compile(r"\b(?:books|press|publish\w{2,4}|inc|co)\b", re.IGNORECASE)
 _NEWSPAPER = re.compile(
@@ -533,12 +204,6 @@ _LEAD = re.compile(
     r"\b(?:see(?: also)?|cf\.?|quoted in|cited in|according to|from|also)\s", re.IGNORECASE
 )
 _SENTENCE = re.compile(r"[a-z0-9]{3}[)\"\u201d]?[.?!;:]\s")
-_CITING = words_of(
-    "a an and at by for from in of on the to with or as is ed eds edited edition trans vol no pp "
-    "pg pgs page pages accessed retrieved online available interview letter email message sermon "
-    "talk author minutes bulletin newsletter chap chapter sec section van von de der la le du op "
-    "cit loc conversation discussion"
-)
 
 
 def _edition(said: str) -> str:
@@ -552,18 +217,6 @@ class _Title:
     start: int
     end: int
     words: str
-
-
-def has_title(words: str) -> bool:
-    return re.search(r"[\"\u201c\u201d]", words) is not None
-
-
-def lowercase_words(words: str) -> int:
-    """How many words are neither names nor of the kind that a citation is made of."""
-    return sum(
-        word.isalpha() and word.islower() and len(word) > 1 and word not in _CITING
-        for word in re.findall(r"[^\W\d_]+", words)
-    )
 
 
 def read(text: Typed, is_entry: bool = False) -> Reading | None:
@@ -651,9 +304,9 @@ class _Reader:
                 self.take(address.start, address.end)
         done = self.done
         if accessed := _ACCESSED.search(self.left):
-            date = _DATE.match(self.left, accessed.end())
+            date = DATE.match(self.left, accessed.end())
             if date:
-                self.put("accessed", _date(date))
+                self.put("accessed", date_of(date))
                 self.take(accessed.start(), date.end())
         self.is_full = "URL" in self.fields or "DOI" in self.fields
         self.done = done if self.is_full else self.done
@@ -664,7 +317,7 @@ class _Reader:
         slanted = [each for each in slanted if each.words.strip()]
         quoted = self.quoted(slanted)
         if quoted and re.search(
-            rf",\s?(?:pp?\.?\s?)?{_NUMBERS}[,:.]?\s?$", self.left[: quoted.start]
+            rf",\s?(?:pp?\.?\s?)?{NUMBERS}[,:.]?\s?$", self.left[: quoted.start]
         ):
             self.limit = quoted.start  # what is quoted after a page is words from there
             quoted = None
@@ -956,7 +609,7 @@ class _Reader:
                 self.take(*bracket.span())
                 return True
         # Not where an article came out on a certain day: "Town Gazette, May 4, 1950".
-        blanked = _undated(self.left[start:end])
+        blanked = undated(self.left[start:end])
         begin = len(blanked) - len(blanked.lstrip(" .,;"))
         found = _IMPRINT.match(blanked, begin)
         if not found or "\0" in found[0] or (only_with_place and not found[1]):
@@ -1009,7 +662,7 @@ class _Reader:
             self.put("issued", dates[0].value)
             self.take(start + dates[0].start, start + dates[0].end)
         elif year := re.search(
-            rf"(?<!p\.\s)(?<!pp\.\s)(?:^|[\s,(])(c(?:a|irca)?\.?\s)?({_YEAR})(?=[\s,.);:]|$)",
+            rf"(?<!p\.\s)(?<!pp\.\s)(?:^|[\s,(])(c(?:a|irca)?\.?\s)?({YEAR})(?=[\s,.);:]|$)",
             self.left[start:end],
         ):
             self.year(year[2], bool(year[1]))
@@ -1023,7 +676,7 @@ class _Reader:
         if found is None and after > start:
             found = place_in(self.left, start, end, "issued" in self.fields)
         if found is None:
-            found = _last_number(self.left, start, end)
+            found = last_number(self.left, start, end)
             # "location 455" is no page.
             if found and self.left[: found.start].rstrip()[-1:] not in (",", ")", ":"):
                 found = None
@@ -1116,7 +769,7 @@ class _Reader:
         def person(role: str, name: str) -> bool:
             nonlocal clear
             if re.fullmatch(r"(?:the\s)?author", name, re.IGNORECASE):
-                fields[role] = [{"literal": _ANOTHER}]
+                fields[role] = [{"literal": THE_AUTHOR}]
                 return True
             if not is_name(name):
                 return False
@@ -1133,7 +786,7 @@ class _Reader:
             if not person("author", by[0]) or (len(by) > 1 and not person("interviewer", by[1])):
                 return False
             if by_author:
-                fields["interviewer"] = [{"literal": _ANOTHER}]
+                fields["interviewer"] = [{"literal": THE_AUTHOR}]
         else:
             return False
         self.kind = "interview"
@@ -1170,7 +823,7 @@ class _Reader:
         for role, name in names.items():
             name = name.strip(" ,.;:(")
             if re.fullmatch(r"(?:the\s)?author", name, re.IGNORECASE):
-                found[role] = ([{"literal": _ANOTHER}], True)
+                found[role] = ([{"literal": THE_AUTHOR}], True)
             elif name and is_name(name):
                 found[role] = names_in(name)
             elif name:
@@ -1264,7 +917,7 @@ class _Reader:
         self.kind = "archive"
         chunks = [each.strip(" .") for each in re.split(r"[,;()]", self.left[start : self.limit])]
         chunks = [each for each in chunks if re.search(r"[^\W\d_]", each)]
-        if len(chunks) > 1 and is_name(chunks[0]) and not _GROUP.search(chunks[0]):
+        if len(chunks) > 1 and is_name(chunks[0]) and not GROUP.search(chunks[0]):
             self.put("author", names_in(chunks.pop(0))[0])
         # Without a name of its own it is all that is kept there.
         whole = self.fields.get("archive_collection") or self.fields.get("archive", "")
@@ -1311,8 +964,8 @@ class _Reader:
             return
         self.is_clear = False
         first, *rest = chunks
-        suffixed = [each for each in rest if not _SUFFIX.fullmatch(each)]
-        if is_name(first) and (len(first.split()) < 5 and not _GROUP.search(first)):
+        suffixed = [each for each in rest if not SUFFIX.fullmatch(each)]
+        if is_name(first) and (len(first.split()) < 5 and not GROUP.search(first)):
             if len(chunks) == 1 and "URL" in self.fields:
                 self.put("title", first)
             else:
@@ -1339,7 +992,7 @@ class _Reader:
                 break
         if found:
             return found
-        return _last_number(self.left, start, end)
+        return last_number(self.left, start, end)
 
 
 # --- several in one note

@@ -5,17 +5,11 @@ from typing import Any
 
 import pytest
 
-from clcbook.transfer.citation import (
-    Reading,
-    Typed,
-    addresses_in,
-    is_only_bible,
-    names_in,
-    read,
-    sends_to_this_book,
-    split,
-    typed,
-)
+from clcbook.transfer.addresses import addresses_in
+from clcbook.transfer.bible import is_only_bible
+from clcbook.transfer.citation import Reading, Typed, read, split, typed
+from clcbook.transfer.names import names_in
+from clcbook.transfer.own_words import sends_to_this_book
 
 Json = dict[str, Any]
 

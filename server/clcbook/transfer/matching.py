@@ -20,21 +20,13 @@ from functools import cached_property
 from typing import Literal
 
 from clcbook.sources.fields import DATES, NAMES, TEXTS, Json
-from clcbook.transfer.citation import (
-    Place,
-    Reading,
-    Typed,
-    addresses_in,
-    dates_in,
-    is_only_bible,
-    lowercase_words,
-    place_in,
-    read,
-    sends_to_this_book,
-    split,
-    typed,
-    words_of,
-)
+from clcbook.transfer.addresses import addresses_in
+from clcbook.transfer.bible import is_only_bible
+from clcbook.transfer.citation import Reading, Typed, read, split, typed
+from clcbook.transfer.dates import dates_in
+from clcbook.transfer.names import words_of
+from clcbook.transfer.own_words import lowercase_words, sends_to_this_book
+from clcbook.transfer.places import Place, place_in
 from clcbook.word.model import Book
 from clcbook.writing import document
 
