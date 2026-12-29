@@ -6,6 +6,7 @@ import { App } from "../App";
 import "../screens/Write"; // or it would be loaded while the clock of the tests stands still
 import { fakeServer, kept, me, setDeviceFinger, setWidth } from "../testing";
 import { browser } from "../writing/browser";
+import { lastPlace } from "../writing/lastPlace";
 import { piece, sample } from "../writing/sample";
 import type { PieceText } from "../writing/types";
 import { unsaved } from "../writing/unsaved";
@@ -958,18 +959,27 @@ test("letters typed for one chapter never go into another, and are shown instead
   expect((await text()).textContent).not.toContain("for two");
   expect(screen.getByText(/^You typed this for “2\. Breaking ground”/)).toBeTruthy();
   expect(screen.getByText(/^for two/)).toBeTruthy();
-  // The same by way of the dialog, which has the chance to be asked now.
+  // In the chapter itself only what was typed on this way goes in by itself.
+  expect(screen.queryByRole("button", { name: "Put it in here" })).toBeNull();
   await press("2. Breaking ground");
-  expect(screen.queryByText(/^for two/)).toBeNull();
   strike("and more ");
   await settle(4_000);
-  if (screen.queryByRole("dialog") !== null) fireEvent.click(button("Stay here"));
-  else expect(location.pathname).toBe("/write/12");
-  await settle(500);
-  expect(await paragraphs()).toEqual(["for two and more Dug."]);
+  expect(location.pathname).toBe("/write/12");
+  expect(await paragraphs()).toEqual(["and more Dug."]);
+  // It does not go over words that are marked.
+  const made = await editor();
+  act(() => void made.commands.selectAll());
+  act(() => void made.commands.setTextSelection({ from: 1, to: 5 }));
+  fireEvent.click(button("Put it in here"));
+  await settle();
+  expect(await paragraphs()).toEqual(["and for two more Dug."]);
   expect(screen.queryByText(/^You typed this/)).toBeNull();
+  expect(document.activeElement).toBe(await text());
+  act(() => void made.commands.undo());
+  expect(await paragraphs()).toEqual(["and more Dug."]);
+  act(() => void made.commands.redo());
   await settle(5_000);
-  expect(JSON.stringify(server.bodies["PUT /pieces/12/text"])).toContain("for two and more Dug.");
+  expect(JSON.stringify(server.bodies["PUT /pieces/12/text"])).toContain("and for two more Dug.");
 });
 
 test("a letter that is quicker than the jump to a section is in that section", async () => {
@@ -982,6 +992,28 @@ test("a letter that is quicker than the jump to a section is in that section", a
   await settle(200);
   await type("c");
   expect(await paragraphs()).toContain("abcFinding a home");
+});
+
+test("letters typed after “Write” are for the chapter that it led to then", async () => {
+  const server = open("/write/11", { "PUT /pieces/11/text": never });
+  await goTo("They met");
+  await type("Long ");
+  const link = screen.getByRole("link", { name: "Write" });
+  link.focus();
+  fireEvent.click(link);
+  strike("for one ");
+  await settle(4_000);
+  // It is this chapter, so nobody goes anywhere, and the cursor stays where it was.
+  expect(location.pathname).toBe("/write/11");
+  expect((await text()).textContent).toContain("Long for one They met");
+  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  await settle(4_000);
+  await settle(500);
+  fireEvent.click(screen.getByRole("link", { name: "Write" }));
+  await settle(4_000);
+  expect(location.pathname).toBe("/write/12");
+  expect(await paragraphs()).toEqual(["Dug."]);
+  expect(server.count("PUT /pieces/12/text")).toBe(0);
 });
 
 test("after “Stay here” they are shown until they are closed", async () => {
@@ -999,8 +1031,18 @@ test("after “Stay here” they are shown until they are closed", async () => {
   await settle(200);
   expect((await text()).textContent).not.toContain("for two");
   expect(screen.getByText("for two")).toBeTruthy();
-  const box = screen.getByText("for two").closest(".float") as HTMLElement;
-  fireEvent.click(within(box).getByRole("button", { name: "Close" }));
+  // Neither button takes the keys away from the text.
+  const box = within(screen.getByRole("region", { name: "Typed for another page" }));
+  const writeText = vi.fn(() => Promise.resolve());
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+  for (const name of ["Copy", "Close"]) {
+    const one = box.getByRole("button", { name });
+    one.focus();
+    fireEvent.click(one);
+    await settle();
+    expect(document.activeElement).toBe(await text());
+  }
+  expect(writeText).toHaveBeenCalledWith("for two");
   expect(screen.queryByText("for two")).toBeNull();
 });
 
@@ -1051,6 +1093,8 @@ test("what was typed for a chapter is still there after signing in again, for th
   expect(screen.getByText(/^Not lost/)).toBeTruthy();
   fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
   await settle(500);
+  expect((await paragraphs()).join()).not.toContain("Not lost ");
+  fireEvent.click(button("Put it in here"));
   expect((await paragraphs()).join()).toContain("Not lost ");
   expect(screen.queryByText(/^You typed this/)).toBeNull();
 });
@@ -1066,6 +1110,8 @@ test("whoever leaves right after a letter comes back to the place after it", asy
   });
   await goTo("Before");
   await type("Long");
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  for (let at = 0; at < 10; at++) await settle();
   fireEvent.click(screen.getByRole("link", { name: "Write" }));
   for (let at = 0; at < 10; at++) await settle();
   await settle(500);
@@ -1171,14 +1217,15 @@ for (let seed = firstSeed; seed <= lastSeed; seed++)
           await settle([0, 20, 200][below(3)]);
         }
       } else if (what < 8) {
-        const links = [...document.querySelectorAll<HTMLAnchorElement>("nav a[href^='/write/']")];
+        const links = [...document.querySelectorAll<HTMLAnchorElement>("nav a[href^='/write']")];
         const link = links[below(links.length)];
         if (link !== undefined) {
           log.push(`click ${link.pathname}${link.hash}`);
+          const last = lastPlace(me.user_key)?.piece;
           // A browser takes the focus from the text.
           link.focus();
           fireEvent.click(link);
-          aim = Number(link.pathname.split("/").at(-1));
+          aim = Number(link.pathname === "/write" ? last : link.pathname.split("/").at(-1));
           isNew = true;
         }
       } else if (what === 8) {
@@ -1189,6 +1236,16 @@ for (let seed = firstSeed; seed <= lastSeed; seed++)
         if (take !== null) fireEvent.click(take);
         if (paper !== null || take !== null) aim = shownHere();
         isNew = true;
+      } else {
+        const put = screen.queryAllByRole("button", { name: "Put it in here" })[0];
+        if (put !== undefined) {
+          log.push("put in");
+          fireEvent.pointerDown(put);
+          put.focus();
+          fireEvent.click(put);
+          aim = shownHere();
+          isNew = true;
+        }
       }
       await settle([0, 50, 400, 2_000, 6_000][below(5)]);
     }

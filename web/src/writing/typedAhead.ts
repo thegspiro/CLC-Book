@@ -12,21 +12,21 @@
  *                 opening, open, or not to be written in     takes them, or a field has the focus
  *  away           the way to another chapter or page, which  away, and own gets none. A page, unlike
  *                 may wait for a save, together with own     a chapter, holds nothing
- *  calledOff      letters with no way any more, by person    no keys: they are shown on every screen
- *                 and chapter
+ *  calledOff      letters with no way any more, by person    no keys: a notice shows them on every
+ *                 and chapter                                screen, and they go in nowhere by themselves
  *
  *  event                                 what happens
  *  ------------------------------------  --------------------------------------------------------
- *  a link or Back to another chapter     an older away is called off, a new one begins, with what
- *                                        was called off for that chapter before
+ *  a link or Back to another chapter     an older away is called off, a new one begins. "/" and
+ *                                        "/write" are the last chapter as it is at that moment
  *  the same link again                   away goes on with its letters
  *  a link or Back to another page        an older away is called off, and nothing is held
  *  a link to the chapter on the screen,  away is called off, and own goes on as it was
  *  a key or a press in its text, "Stay
  *  here": cancel()
  *  shown(): a chapter is on the screen   own begins with the letters of away, if it was the way to
- *                                        this one, and with what was called off for it. An away
- *                                        to elsewhere and an own of another chapter are called off
+ *                                        this one. An away to elsewhere and an own of another
+ *                                        chapter are called off
  *  another screen has come instead       away is called off
  *  take(): the text is there             it gets the letters of own, never those of away
  *  receive(): it is there, and has not   the next letter goes straight to it
@@ -38,7 +38,7 @@
  *  left(): the chapter has gone          the letters own still has are called off
  *  of(): someone else, or nobody, is     all is called off for the person it was, and shown to
  *  signed in                             nobody else
- *  close()                               the person has done with them
+ *  close()                               the person has put it in the text, or is done with it
  *
  * An accent that is typed before its letter: the browser tells of the finished letter only with
  * the keypress, so the key itself is let through. If no keypress comes, the plain letter counts.
@@ -46,9 +46,10 @@
  * a page nothing while no field has the focus, so there is nothing to hold.
  */
 import { useSyncExternalStore } from "react";
+import { lastPath } from "./lastPlace";
 
 interface Held {
-  /** The chapter that it is for, or "/write" for the last one. */
+  /** The chapter that it is for. */
   path: string;
   words: string;
   isListening: boolean;
@@ -63,6 +64,7 @@ interface Own extends Held {
 }
 /** Letters whose way was called off. */
 export interface CalledOff {
+  id: number;
   user: string;
   path: string;
   words: string;
@@ -71,6 +73,7 @@ export interface CalledOff {
 let user: string | null = null;
 let own: Own | null = null;
 let away: Held | null = null;
+let count = 0;
 let calledOff: readonly CalledOff[] = [];
 /** After the key of an accent: the letter that was pressed next, if any. */
 let accent: { letter: string | null } | null = null;
@@ -83,18 +86,10 @@ const fresh = (path: string, words: string): Held => ({
   ...{ path, words, isListening: true, hasWandered: false },
 });
 
-/** Another place for these letters, where they are shown, in the order they were typed. */
+/** Another place for these letters, where they are shown. */
 function callOff(held: Held | null): void {
   if (held === null || held.words === "" || user === null) return;
-  const { path } = held;
-  const words = takeBack(path) + held.words;
-  calledOff = [...calledOff, { user, path, words }];
-}
-/** What was called off for this chapter, for as long as someone is on the way to it again. */
-function takeBack(path: string): string {
-  const found = calledOff.find((one) => one.user === user && one.path === path);
-  calledOff = calledOff.filter((one) => one !== found);
-  return found?.words ?? "";
+  calledOff = [...calledOff, { id: ++count, user, path: held.path, words: held.words }];
 }
 function cancel(): void {
   if (away === null) return;
@@ -184,16 +179,20 @@ function onClick(event: MouseEvent): void {
     return;
   goingTo(link.pathname);
 }
+/** The page that a link leads to. */
+export const addressOf = (path: string, by: string) =>
+  path === "/" || path === "/write" ? lastPath(by) : path;
 function goingTo(path: string): void {
   if (user === null) return;
-  if (path === own?.path) {
+  // The last chapter may be another one by the time that someone gets there.
+  const to = addressOf(path, user);
+  if (to === own?.path) {
     cancel();
     return;
   }
-  const to = path === "/" ? "/write" : path;
   const words = away?.path === to ? away.words : "";
   if (away?.path !== to) cancel();
-  if (/^\/write(\/\d+)?$/.test(to)) away = fresh(to, takeBack(to) + words);
+  if (/^\/write\/\d+$/.test(to)) away = fresh(to, words);
   else away = { ...fresh(to, ""), isListening: false };
   accent = null;
   tellAll();
@@ -263,11 +262,10 @@ export const typedAhead = {
       callOff(own);
       own = null;
     }
-    const isIt = away?.path === path || away?.path === "/write";
-    const typed = isIt ? (away?.words ?? "") : "";
-    if (!isIt) callOff(away);
+    const typed = away?.path === path ? away.words : "";
+    if (away?.path !== path) callOff(away);
     away = null;
-    begin(path, (own?.words ?? takeBack(path)) + typed);
+    begin(path, (own?.words ?? "") + typed);
     if (own !== null) own.isListening = !isField(document.activeElement);
   },
   /** That screen has gone. */
