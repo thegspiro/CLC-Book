@@ -56,8 +56,7 @@
 
 // The words as content. A note that follows them goes into the box of the years it stands on,
 // because a line can end after a box.
-#let say(s, note: none) = {
-  let s = words(s)
+#let placed(s, note: none) = {
   if not s.contains(range) and not s.contains(may-break) { return [#s#note] }
   let pieces = split(s, address).map(((it, is-address)) => {
     if is-address { ((it, false),) } else { split(it, range) }
@@ -70,9 +69,27 @@
   }
 }
 
+#let say(s, note: none) = placed(words(s), note: note)
+
 // A title is one line of words, wherever it was broken.
 #let title-words(s) = s.replace(regex("\\s+"), " ").trim()
 #let title-of(piece) = if piece.title.trim() == "" { "Untitled" } else { piece.title }
+
+// A title in its style. It is set larger than the text and without hyphens, so each word is
+// measured, and only one that is wider than the line may be divided.
+#let fitted(style, title) = layout(room => {
+  let is-wide(it) = measure(style(it)).width > room.width
+  let cut(word) = {
+    let it = word.replace(regex("[\\p{L}\\p{M}\\p{N}]+"), found => {
+      if is-wide(found.text) { found.text.clusters().join(may-break) } else { found.text }
+    })
+    // An address of short words is divided by Typst.
+    if it == word and word.starts-with(address) { return word }
+    it.replace(sign, found => found.text + may-break)
+  }
+  let each = title-words(title).split(" ").map(word => if is-wide(word) { cut(word) } else { word })
+  style(placed(each.join(" ")))
+})
 
 #let runs(all) = {
   for (index, run) in all.enumerate() {
@@ -113,15 +130,18 @@
   set par(justify: true, leading: gap, spacing: gap, first-line-indent: 1.4em)
   set strong(delta: 0)
   show strong: set text(weight: "bold")
-  show emph: it => {
-    if look.only-upright == none { return it }
-    // Typst's own way to set italics cannot be undone for a single character.
-    context {
-      set text(style: if text.style == "italic" { "normal" } else { "italic" })
+  // Typst's own way to set italics cannot be undone for a part of them.
+  show emph: it => context {
+    set text(style: if text.style == "italic" { "normal" } else { "italic" })
+    if look.only-upright == none {
+      it.body
+    } else {
       show look.only-upright: set text(style: "normal")
       it.body
     }
   }
+  // The number of a note is not one of the words it follows.
+  show footnote: set text(weight: "regular", style: "normal")
 
   set footnote.entry(
     separator: line(length: 25%, stroke: 0.5pt),
@@ -193,7 +213,7 @@
   v(drop)
   if look.side == left { bar }
   if label-text != none { block(below: 1.82em, (look.label)(label-text)) }
-  if title != "" { block((look.title)(say(title-words(title)))) }
+  if title != "" { block(fitted(look.title, title)) }
   if look.after-title != none { block(above: 1.3em, look.after-title) }
 }
 

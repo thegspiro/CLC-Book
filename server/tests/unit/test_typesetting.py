@@ -13,10 +13,11 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import pytest
-from pypdf import PdfReader
+import typst
+from pypdf import PageObject, PdfReader
 
 from clcbook.exports.characters import missing
-from clcbook.exports.looks import LOOKS, PAGE_SIZES
+from clcbook.exports.looks import LOOKS, PAGE_SIZES, typeset_dir
 from clcbook.exports.typesetting import (
     Block,
     Book,
@@ -290,6 +291,25 @@ def note_openings(pdf: PdfReader) -> list[int]:
     ]
 
 
+@every_look
+@pytest.mark.parametrize("words", ["words", "in 1897–1898"])  # noqa: RUF001
+def test_the_number_of_a_note_is_upright_and_regular(tmp_path: Path, look: str, words: str) -> None:
+    styles = [(False, False), (True, False), (False, True), (True, True)]
+    runs = [[text(words, b=b, i=i), note("the note")] for b, i in styles]
+    blocks: list[Block] = [p(*run) for run in runs]
+    blocks += [{"t": "h", "level": 1, "runs": runs[3]}, {"t": "h", "level": 2, "runs": runs[2]}]
+    page = draft(tmp_path, book(chapter(None, "", *blocks), look=look)).pages[0]
+    numbers = [
+        c for c in chunks(page) if c.x > LEFT + 20 and c.y > 100 and c.text.strip() in "123456"
+    ]
+    assert [c.text.strip() for c in numbers] == list("123456")
+    assert len({c.font for c in numbers[:4]}) == 1  # of the text; a heading may have its own font
+    for c in numbers:
+        assert "Italic" not in c.font and "Bold" not in c.font
+    # The words of the note itself.
+    assert len({c.font for c in chunks(page) if "the note" in c.text}) == 1
+
+
 def test_notes_begin_at_1_in_each_piece(tmp_path: Path) -> None:
     pdf = draft(
         tmp_path,
@@ -560,6 +580,75 @@ def test_an_address_is_divided_only_after_its_signs_and_holds_nothing_hidden(
                     divided += 1
                     assert not address[end - 1].isalnum(), line
     assert divided > 24
+
+
+def book_pages(folder: Path, made: Book) -> PdfReader:
+    """The book pages as a PDF, which the server itself makes into pictures only."""
+    width, height = PAGE_SIZES[made["page_size"]]
+    templates = typeset_dir() / "book"
+    typst.compile(
+        templates / "pages.typ",
+        output=folder / "pages.pdf",
+        root=templates,
+        font_paths=[typeset_dir() / "fonts"],
+        ignore_system_fonts=True,
+        sys_inputs={"book": json.dumps(made), "width": str(width), "height": str(height)},
+    )
+    return PdfReader(folder / "pages.pdf")
+
+
+def outside(page: PageObject, margin: float) -> list[str]:
+    """The chunks that reach into the margins, where a W is at least 0.8 of its size wide."""
+    return [
+        c.text
+        for c in chunks(page)
+        if "W" in c.text
+        and (
+            c.x < margin - 1
+            or c.x + 0.8 * c.size * c.text.count("W") > float(page.mediabox.width) - margin + 1
+        )
+    ]
+
+
+TITLES = ["W" * 26, "W" * 30, "The " + "W" * 30 + " of 1900", "“" + "W.W" * 10 + "”"]
+
+
+@every_look
+@pytest.mark.parametrize("size", PAGE_SIZES)
+@pytest.mark.parametrize("kind", ["chapter", "part"])
+def test_a_wide_word_in_a_title_stays_between_the_margins_of_the_book(
+    tmp_path: Path, look: str, size: str, kind: Literal["chapter", "part"]
+) -> None:
+    for title in TITLES:
+        piece: Piece = {"kind": kind, "number": 1, "title": title, "blocks": []}
+        page = book_pages(tmp_path, book(piece, look=look, page_size=size)).pages[0]
+        assert outside(page, 0.575 * 72) == []
+        assert squash(title) in squash(page.extract_text())
+
+
+@every_look
+def test_a_wide_word_in_a_title_stays_between_the_margins_of_the_draft(
+    tmp_path: Path, look: str
+) -> None:
+    for title in TITLES:
+        part: Piece = {"kind": "part", "number": 1, "title": title, "blocks": []}
+        made = book(chapter(1, title), part, look=look, title=title, title_page=True)
+        pdf = draft(tmp_path, made)
+        assert len(pdf.pages) == 3
+        for page in pdf.pages:
+            assert outside(page, LEFT) == []
+            assert squash(title) in squash(page.extract_text())
+
+
+@every_look
+@pytest.mark.parametrize("size", PAGE_SIZES)
+def test_real_words_in_a_title_are_whole(tmp_path: Path, look: str, size: str) -> None:
+    words = ["Congregationalism,", "Internationalization,", "Counterrevolutionaries"]
+    title = " ".join(words)
+    page = book_pages(tmp_path, book(chapter(1, title), look=look, page_size=size)).pages[0]
+    assert all(any(word in line for line in lines(page, 0)) for word in words)
+    for page in draft(tmp_path, book(chapter(1, title), look=look, title_page=True)).pages[1:]:
+        assert all(any(word in line for line in lines(page, 0)) for word in words)
 
 
 @every_look
