@@ -15,7 +15,7 @@ import {
   source,
   words,
 } from "./testing.ts";
-import type { Footnote, Part, Source } from "./types.ts";
+import type { Footnote, LocatorType, Part, Source } from "./types.ts";
 
 const formatter = await loadFormatter("18");
 const seventeenth = await loadFormatter("17");
@@ -68,7 +68,7 @@ void test("a source that is not there", () => {
   assert.deepEqual(result?.missing, [9]);
   assert.equal(
     marked(result.runs),
-    "[source missing]; Ann Doe, *A History of Rivers* (Example Press, 1987); [source missing].",
+    "[source missing], 5; Ann Doe, *A History of Rivers* (Example Press, 1987); [source missing].",
   );
 });
 
@@ -200,4 +200,171 @@ void test("hundreds of newsletters of one name do not hold up the page", () => {
   assert.equal(second, "*River News*, December 1974.");
   // It took minutes before engine.ts looked for sources that are alike, and takes half a second.
   assert.ok(performance.now() - start < 10_000);
+});
+
+void test("a place in words keeps its label, and is otherwise as typed", () => {
+  const places: [LocatorType, string, string][] = [
+    ["chapter", "IV", "chap. IV"],
+    ["chapter", "I-III", "chaps. I–III"],
+    ["chapter", "The Flood", "chap. The Flood"],
+    ["chapter", "chap. 4", "chap. 4"],
+    ["chapter", "3-4", "chaps. 3–4"],
+    ["section", "IV", "sec. IV"],
+    ["number", "A4", "no. A4"],
+    ["volume", "II", "vol. II"],
+    ["time", "25:00-26:10", "at 25:00-26:10"],
+    ["page", "vol. 2, 5", "vol. 2, 5"],
+    ["page", "vol. 2, 5-7", "vol. 2, 5–7"],
+    ["page", "p. 5", "p. 5"],
+    ["page", "back cover", "back cover"],
+    ["page", "5, 7 & 45n3", "5, 7 & 45n3"],
+    ["page", "<i>5</i> | \ue73c", "<i>5</i> | \ue73c"],
+  ];
+  for (const [type, value, printed] of places) {
+    assert.equal(later(cite(1, value, { type })), `Doe, *A History of Rivers*, ${printed}.`);
+  }
+});
+
+void test("words in a page do not become the page of a box", () => {
+  const letter = source(1, "archive", {
+    title: "Diary",
+    archive: "River Church Archive",
+    archive_location: "box 2",
+  });
+  const [numbered, worded] = [cite(1, "5"), cite(1, "vol. 2, 5")].map(
+    (part) => chapter([note(part)], [letter])[0],
+  );
+  assert.equal(numbered, "“Diary,” n.d., box 2, p. 5, River Church Archive.");
+  assert.equal(worded, "“Diary,” n.d., vol. 2, 5, box 2, River Church Archive.");
+});
+
+void test("a volume that is cited without a page is called one", () => {
+  const book = source(1, "book", { title: "Rivers", volume: "3", issued: on(1987) });
+  assert.deepEqual(chapter([note(cite(1)), note(cite(1)), note(cite(1, "5"))], [book, BOATS]), [
+    "*Rivers*, vol. 3 (1987).",
+    "*Rivers*, vol. 3.",
+    "*Rivers*, 3:5.",
+  ]);
+  const inBook = source(1, "chapter", {
+    title: "Boats?",
+    "container-title": "Rivers",
+    volume: "3",
+    issued: on(1987),
+  });
+  const plainOne = source(2, "chapter", { ...inBook.fields, title: "Boats" });
+  assert.deepEqual(
+    chapter(
+      [note(cite(1)), note(cite(2)), note(cite(1), cite(2)), note(cite(2))],
+      [inBook, plainOne],
+    ),
+    [
+      "“Boats?,” in *Rivers*, vol. 3 (1987).",
+      "“Boats,” in *Rivers*, vol. 3 (1987).",
+      "“Boats?”; “Boats.”",
+      "“Boats.”",
+    ],
+  );
+  const part = { ...cite(1), suffix: "for more" } as Part;
+  assert.equal(
+    chapter([note(part, cite(3))], [book, BOATS])[0]?.split(";")[0],
+    "*Rivers*, vol. 3 (1987) for more",
+  );
+});
+
+void test("a note that ends in a bracket", () => {
+  const undated = source(1, "book", { title: "Rivers" });
+  const about = source(2, "book", { title: "Rivers", issued: { ...on(1999), circa: true } });
+  const sources = [undated, about, BOATS];
+  const only = (...parts: Part[]) => chapter([note(...parts)], sources)[0];
+  assert.equal(only(cite(1)), "*Rivers* (n.d.).");
+  assert.equal(only(cite(2)), "*Rivers* ([1999?]).");
+  assert.equal(
+    only(cite(1), words("See also"), cite(3)),
+    "*Rivers* (n.d.). See also Bob Roe, *Boats* (1990).",
+  );
+  assert.equal(only(words("(as in"), cite(1), words(")")), "(as in *Rivers* (n.d.)).");
+  assert.equal(later(cite(3), words("(See the map.)")), "Roe, *Boats* (See the map.)");
+  assert.equal(later(cite(3), words("(see the 3rd ed.)")), "Roe, *Boats* (see the 3rd ed.).");
+});
+
+void test("a comma or a full stop after a source goes inside its quotation marks", () => {
+  const after = (typed: string) => chapter([note(cite(2)), note(cite(2), words(typed))])[1];
+  assert.equal(after(", who disagrees"), "Poe, “On Hope,” who disagrees.");
+  assert.equal(after("."), "Poe, “On Hope.”");
+  assert.equal(after(". So he says."), "Poe, “On Hope.” So he says.");
+  assert.equal(after("; and more"), "Poe, “On Hope”; and more.");
+  assert.equal(after("?"), "Poe, “On Hope”?");
+  const quoted = source(1, "sermon", {
+    title: "The “Big” River’s “End”",
+    author: [person("Cal", "Poe")],
+  });
+  assert.equal(
+    chapter([note(cite(1)), note(cite(1), words(", he says"))], [quoted])[1],
+    "Poe, “The ‘Big’ River’s ‘End,’” he says.",
+  );
+});
+
+void test("what a source is begins small inside a sentence", () => {
+  const letter = source(1, "letter", { recipient: [person("Ann", "Doe")], issued: on(1990) });
+  const minutes = source(2, "church_record", { genre: "Minutes", issued: on(1991) });
+  const bulletin = source(4, "church_record", { genre: "Easter bulletin", issued: on(1992) });
+  const sources = [letter, minutes, BOATS, bulletin];
+  const only = (...parts: Part[]) => chapter([note(...parts)], sources)[0];
+  assert.equal(only(cite(1)), "Letter to Ann Doe, 1990.");
+  assert.equal(only(words("See"), cite(1)), "See letter to Ann Doe, 1990.");
+  assert.equal(only(words("See"), cite(2)), "See minutes, 1991.");
+  assert.equal(only(words("Cf."), cite(2)), "Cf. minutes, 1991.");
+  assert.equal(only(words("So it was."), cite(2)), "So it was. Minutes, 1991.");
+  assert.equal(only(words("See"), cite(4)), "See Easter bulletin, 1992.");
+  assert.equal(
+    only(cite(1), cite(2), cite(3), cite(1)),
+    "Letter to Ann Doe, 1990; minutes, 1991; Bob Roe, *Boats* (1990); letter to Doe, 1990.",
+  );
+  const part = { ...cite(1), prefix: "see" } as Part;
+  assert.equal(only(part), "see letter to Ann Doe, 1990.");
+});
+
+void test("a missing source keeps what stands around it", () => {
+  const part = { ...cite(9, "5-7"), prefix: "see", suffix: "for more" } as Part;
+  assert.equal(later(part), "see [source missing], 5–7 for more.");
+  assert.equal(later(cite(9, "4", { type: "chapter" })), "[source missing], chap. 4.");
+});
+
+void test("straight quotation marks and apostrophes around a source", () => {
+  assert.equal(later(words('As "'), cite(3), words('" says')), 'As "Roe, *Boats*" says.');
+  assert.equal(later(words('As "'), cite(3), words('"')), 'As "Roe, *Boats*."');
+  assert.equal(later(cite(3), words("'s view")), "Roe, *Boats*'s view.");
+  assert.equal(later(words("As '"), cite(3), words("' says")), "As 'Roe, *Boats*' says.");
+  assert.equal(later(cite(3), words('"the end"')), 'Roe, *Boats* "the end."');
+  assert.equal(later(words('He says "no"'), cite(3)), 'He says "no" Roe, *Boats*.');
+});
+
+void test("the order of the list and earlier calls change nothing", async () => {
+  const { makeFormatter } = await import("./formatter.ts");
+  const book = (id: number, given: string, title: string) =>
+    source(id, "book", { title, author: [person(given, "Doe"), person("Cal", "Poe")] });
+  const sources = [
+    book(1, "Ann", "Rivers"),
+    book(2, "Bob", "Rivers"),
+    book(3, "Ann", "Rivers"),
+    book(4, "Abe", "Rivers"),
+    source(5, "interview", INTERVIEW.fields),
+    source(6, "interview", { ...INTERVIEW.fields, issued: on(2021) }),
+    source(7, "interview", { ...INTERVIEW.fields, issued: on(2022) }),
+  ];
+  const notes = [7, 3, 1, 5, 4, 2, 6, 1, 2, 3, 4, 5, 6, 7].map((id) => note(cite(id)));
+  const expected = (await makeFormatter("18")).chapter(notes, sources);
+  const other = await makeFormatter("18");
+  const lists = [
+    sources.slice(3),
+    sources.toReversed(),
+    sources.filter(({ id }) => id % 2 === 0),
+    [...sources.slice(4), ...sources.slice(0, 4)],
+    sources.slice(0, 2),
+    sources,
+  ];
+  for (const list of lists) {
+    const result = other.chapter(notes, list);
+    if (list.length === sources.length) assert.deepEqual(result, expected);
+  }
 });

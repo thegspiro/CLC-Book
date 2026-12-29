@@ -3,6 +3,7 @@
 import type { Edition, Formatter } from "./types.ts";
 
 export { dateWords, parseDate } from "./dates.ts";
+export { FIELDS_OF } from "./kinds.ts";
 export { plain } from "./runs.ts";
 export { DATE_FIELDS, NAME_FIELDS, TEXT_FIELDS } from "./types.ts";
 export type * from "./types.ts";

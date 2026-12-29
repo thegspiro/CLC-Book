@@ -17,6 +17,13 @@ npm run lint && npm run format:check && npm run typecheck
 
 `web/` needs `npm ci` here too, before it is built or tested.
 
+## What is slow
+
+`citeproc` compares each source with every other that has the same short form and other names. Most
+of the comparing is avoided (`getAmbiguousCite` in `src/engine.ts`), but not where many different
+people have the same family name and wrote works with the same title, or with none. With 150 of these
+the first footnote takes about four seconds, and later ones no longer than usual. No real list of sources is like that.
+
 ## The style files
 
 `styles/` holds these files exactly as published, from the `master` branch of

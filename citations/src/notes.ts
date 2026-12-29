@@ -1,22 +1,54 @@
 // The parts of a footnote put together as one text. citeproc writes only the citations in it.
 import type { Citation, CitationItem } from "citeproc";
 import type { Item } from "./item.ts";
-import { fromTagged, guarded, joined, plain } from "./runs.ts";
-import type { Footnote, FormattedNote, LocatorType, Run, SourcePart, WordsPart } from "./types.ts";
+import { BEGINS, fromTagged, guarded, joined, NOWHERE, opaque, plain } from "./runs.ts";
+import type {
+  Footnote,
+  FormattedNote,
+  Locator,
+  LocatorType,
+  Run,
+  SourcePart,
+  WordsPart,
+} from "./types.ts";
 
-const LABELS: Record<LocatorType, string> = {
-  page: "page",
-  time: "timestamp",
-  chapter: "chapter",
-  section: "section",
-  number: "number",
-  volume: "volume",
+// One, and more than one.
+const LABELS: Record<Exclude<LocatorType, "page" | "time">, [string, string]> = {
+  chapter: ["chap.", "chaps."],
+  section: ["sec.", "secs."],
+  number: ["no.", "nos."],
+  volume: ["vol.", "vols."],
 };
+const ITS_LABEL: Record<LocatorType, RegExp> = {
+  page: /^/,
+  time: /^at\b/i,
+  chapter: /^chap/i,
+  section: /^sec/i,
+  number: /^(?:no|nos|number|numbers)\b/i,
+  volume: /^vol/i,
+};
+
+// 5 | 45-47 | xii, 3 & 12a | 45n3
+const NUMBERS =
+  /^(?:[a-z]?\d+[a-z]?(?:n\d+)?|[ivxlcdm]+)(?: ?[-–,;&] ?(?:[a-z]?\d+[a-z]?(?:n\d+)?|[ivxlcdm]+))*$/i;
+
+/** Where in a source, in words, as "chap. IV". Only what is asked for is added to what was typed. */
+function locatorWords({ type, value }: Locator): string {
+  const typed = value.trim();
+  const numbers = NUMBERS.test(typed);
+  let words = typed;
+  if (type !== "time") words = typed.replace(numbers ? /-/g : /(?<=\d)-(?=\d)/g, "–");
+  if (type === "page" || ITS_LABEL[type].test(typed)) return words;
+  if (type === "time") return `at ${words}`;
+  return `${LABELS[type][numbers && /[-–,;&]/.test(typed) ? 1 : 0]} ${words}`;
+}
 
 type Piece =
   | { words: Run[] }
-  | { citation: number; first: Item } // sources that follow each other, by the number of their citation
-  | { missing: number };
+  // Sources that follow each other: the number of their citation, and what each source in it is
+  // that can begin with that ("letter to Ann Doe").
+  | { citation: number; genres: string[] }
+  | { missing: SourcePart };
 
 export interface PlannedNote {
   id: string;
@@ -34,23 +66,62 @@ function wordRuns(part: WordsPart): Run[] {
   });
 }
 
-function citationItem(part: SourcePart, id: string): CitationItem {
-  const item: CitationItem = { id };
-  const locator = part.locator?.value.trim();
-  if (part.locator && locator) {
-    item.locator = guarded(locator);
-    item.label = LABELS[part.locator.type];
+const VOLUME_PRINTED = ["book", "chapter"];
+
+function citationItem(part: SourcePart, source: Item): CitationItem {
+  const item: CitationItem = { id: source.id };
+  if (part.locator && part.locator.value.trim() !== "") {
+    const { type, value } = part.locator;
+    if (type === "page" && NUMBERS.test(value.trim())) {
+      item.locator = guarded(value.trim());
+      item.label = "page";
+    } else {
+      // citeproc would read labels out of the text, and it drops the one of "chap. IV". So it is
+      // given the words with their label. Of a chapter in words it prints no label itself.
+      item.locator = opaque(locatorWords(part.locator));
+      item.label = "chapter";
+    }
+  } else if (source.volume !== undefined && VOLUME_PRINTED.includes(source.type)) {
+    // With no place in it the style ends in a bare "3" for the volume. With one it has "vol. 3".
+    item.locator = NOWHERE;
+    item.label = "chapter";
   }
-  if (part.prefix.trim() !== "") item.prefix = guarded(part.prefix);
+  const prefix = part.prefix.trim() === "" ? "" : guarded(part.prefix).replace(/\S$/, "$& ");
+  // citeproc gives a first word a capital letter only where nothing is before it.
+  if (canBeginWithGenre(source)) item.prefix = `${prefix}${BEGINS}`;
+  else if (prefix !== "") item.prefix = prefix;
   if (part.suffix.trim() !== "") item.suffix = guarded(part.suffix);
   return item;
 }
 
-/** At the start of a note: "Letter to Ann Doe", which the style writes small in a short form. */
-export function started(runs: Run[], item: Item): Run[] {
-  const [first, ...rest] = runs;
-  if (!first || typeof item.genre !== "string" || !first.text.startsWith(item.genre)) return runs;
-  return [{ ...first, text: first.text.charAt(0).toUpperCase() + first.text.slice(1) }, ...rest];
+function canBeginWithGenre(source: Item): boolean {
+  return typeof source.genre === "string" && source.author === undefined;
+}
+
+// What is typed with a capital letter keeps it ("Easter sermon"), if it is not one of these.
+const COMMON =
+  /^(?:article|book|brochure|bulletin|card|certificate|charter|constitution|diary|documents?|email|essay|film|flyer|interview|journal|leaflet|lecture|letters?|list|manuscript|map|memo|memorandum|minutes|newsletter|notes?|pamphlet|photographs?|postcard|program|recording|records?|register|reports?|sermon|speech|talk|telegram|typescript|unpublished|video|website)$/i;
+
+/** Puts out what citeproc wrote, with what a source is written large only where a sentence begins. */
+function citedRuns(tagged: string, genres: string[], begins: boolean): Run[] {
+  let at = 0;
+  // Before the place that is none stands a comma, which can be inside quotation marks.
+  const printed = tagged.replace(
+    /(?:,((?:[”’]|<\/[a-z]+>)*))? ?(?<!\ue700)\ue702/g,
+    (_, closing = "") => String(closing),
+  );
+  const text = printed.replace(
+    /(?<!\ue700)\ue701 ?([\p{L}]*)/gu,
+    (_, word: string, offset: number) => {
+      const genre = genres[at++] ?? "";
+      if (word === "" || !genre.toLowerCase().startsWith(word.toLowerCase())) return word;
+      const rest = word.slice(1);
+      if (begins && offset === 0) return word.charAt(0).toUpperCase() + rest;
+      const small = COMMON.test(word) || !genre.startsWith(word.charAt(0).toUpperCase());
+      return small ? word.charAt(0).toLowerCase() + rest : word;
+    },
+  );
+  return fromTagged(text);
 }
 
 /** What to ask of citeproc for these notes, and where its answers go. */
@@ -74,14 +145,16 @@ export function planned(
       }
       const item = itemOf(part.source_id);
       if (item === undefined) {
-        pieces.push({ missing: part.source_id });
+        pieces.push({ missing: part });
       } else if (last && "citation" in last) {
-        citations[last.citation]?.citationItems.push(citationItem(part, item.id));
+        citations[last.citation]?.citationItems.push(citationItem(part, item));
+        if (canBeginWithGenre(item)) last.genres.push(String(item.genre));
       } else {
-        pieces.push({ citation: citations.length, first: item });
+        const genres = canBeginWithGenre(item) ? [String(item.genre)] : [];
+        pieces.push({ citation: citations.length, genres });
         citations.push({
           citationID: `c${citations.length}`,
-          citationItems: [citationItem(part, item.id)],
+          citationItems: [citationItem(part, item)],
           properties: { noteIndex: at + 1 },
         });
       }
@@ -91,65 +164,139 @@ export function planned(
   return { plans, citations };
 }
 
-const ENDED = /[.!?…][)\]”’"'»]*$/;
+const SENTENCE_END = /[.!?…]["'”’»]*$/;
 
-/** The runs with a full stop at the end, unless they have an end already. */
-export function ended(runs: Run[]): Run[] {
+/**
+ * Whether these last words of a note end a sentence inside a bracket, as "(See the map.)" does. An
+ * abbreviation there, as in "(3rd ed.)", ends none, nor does the "(n.d.)" of a source.
+ */
+function endInBracket(words: string): boolean {
+  const end = /[.!?…]["'”’»]*[)\]]["'”’»)\]]*$/.exec(words);
+  if (!end) return false;
+  const before = words.slice(0, end.index);
+  const opened = Math.max(before.lastIndexOf("("), before.lastIndexOf("["));
+  return opened < 0 || /^["'“‘]*\p{Lu}/u.test(before.slice(opened + 1));
+}
+
+/**
+ * The quotation marks that a text ends in. ’ and ' close only what was opened: they are apostrophes
+ * too. Straight ones are in words only, as those of a source were made curly.
+ */
+function closingQuotes(text: string, isWords = false): string {
+  const [quotes = ""] = /["'”’]+$/.exec(text) ?? [""];
+  const before = text.slice(0, text.length - quotes.length);
+  const allowed = [
+    "”",
+    ...(before.includes("‘") ? ["’"] : []),
+    ...(isWords && before.includes('"') ? ['"'] : []),
+    ...(isWords && /(?:^|[\s([“"])'/.test(before) ? ["'"] : []),
+  ];
+  let from = quotes.length;
+  while (from > 0 && allowed.includes(quotes.charAt(from - 1))) from -= 1;
+  return quotes.slice(from);
+}
+
+/** With a full stop or a comma after it, which goes inside closing quotation marks. */
+function closedWith(mark: string, runs: Run[], isWords = false): Run[] {
   const result = joined(runs);
-  let last = result.at(-1);
-  while (last) {
+  const last = result.at(-1);
+  const quotes = closingQuotes(plain(result), isWords);
+  if (last && quotes !== "" && last.text.length >= quotes.length) {
+    last.text = `${last.text.slice(0, last.text.length - quotes.length)}${mark}${quotes}`;
+    return result;
+  }
+  return joined([...result, { text: mark }]);
+}
+
+function withoutLastSpace(runs: Run[]): Run[] {
+  const result = joined(runs);
+  for (let last = result.at(-1); last; last = result.at(-1)) {
     last.text = last.text.trimEnd();
     if (last.text !== "") break;
     result.pop();
-    last = result.at(-1);
   }
-  const text = plain(result);
-  if (!last || ENDED.test(text)) return result;
-  // The full stop goes inside closing quotation marks. ’ closes one only if ‘ opened it: it is
-  // an apostrophe too.
-  const quotes = (text.includes("‘") ? /[”’]+$/ : /”+$/).exec(last.text)?.[0] ?? "";
-  if (quotes !== "") {
-    last.text = `${last.text.slice(0, -quotes.length)}.${quotes}`;
-    return result;
-  }
-  return joined([...result, { text: "." }]);
+  return result;
 }
 
-const NO_SPACE_BEFORE = /^[\s,.;:!?)\]’”—–]/u;
-const NO_SPACE_AFTER = /[\s([“‘—–]$/u;
+/** The runs with a full stop at the end, unless they end a sentence already. */
+function ended(runs: Run[], lastWords = ""): Run[] {
+  const result = withoutLastSpace(runs);
+  const text = plain(result);
+  if (text === "" || SENTENCE_END.test(text) || endInBracket(lastWords.trimEnd())) return result;
+  return closedWith(".", result, lastWords !== "");
+}
 
-function join(before: Run[], after: Run[], afterWords: boolean): Run[] {
-  if (before.length === 0) return after;
-  const next = plain(after);
-  let start = before;
-  if (!afterWords && /^\s*\p{Lu}/u.test(next)) start = ended(before); // a new sentence
-  const close = NO_SPACE_BEFORE.test(next) || NO_SPACE_AFTER.test(plain(start));
-  return [...start, ...(close ? [] : [{ text: " " }]), ...after];
+const NO_SPACE_BEFORE = /^(?:[\s,.;:!?)\]’”—–]|'(?:s|d|m|ll|re|ve|t)?(?![\p{L}\p{N}]))/iu;
+const NO_SPACE_AFTER = /(?:[\s([“‘—–]|(?:^|[\s([“‘—–])["']+)$/;
+
+function needsSpace(before: string, after: string, isQuoteOpen: boolean): boolean {
+  if (NO_SPACE_BEFORE.test(after) || NO_SPACE_AFTER.test(before)) return false;
+  return !(after.startsWith('"') && isQuoteOpen);
+}
+
+/** Puts words after a source. */
+function withWords(before: Run[], words: Run[], isQuoteOpen: boolean): Run[] {
+  const text = plain(words);
+  if (/^\s*\p{Lu}/u.test(text)) return spaced(ended(before), words, isQuoteOpen); // a new sentence
+  const mark = /^(?:,|\.(?!\.))/.exec(text)?.[0];
+  if (mark === undefined) return spaced(before, words, isQuoteOpen);
+  const [first, ...rest] = joined(words);
+  const after = first ? [{ ...first, text: first.text.slice(1) }, ...rest] : [];
+  // A source that ends in "Rivers?" or "ed." needs no second full stop.
+  if (mark === "." && SENTENCE_END.test(plain(before))) return [...before, ...after];
+  // Outside of quotation marks it stays with the words, and looks as they do.
+  if (closingQuotes(plain(before)) === "") return [...before, ...words];
+  return [...closedWith(mark, before), ...after];
+}
+
+function spaced(before: Run[], after: Run[], isQuoteOpen = false): Run[] {
+  if (before.length === 0 || after.length === 0) return [...before, ...after];
+  const space = needsSpace(plain(before), plain(after), isQuoteOpen);
+  return [...before, ...(space ? [{ text: " " }] : []), ...after];
+}
+
+function missingRuns({ prefix, locator, suffix }: SourcePart): Run[] {
+  const where = locator && locator.value.trim() !== "" ? `, ${locatorWords(locator)}` : "";
+  let runs: Run[] = [{ text: `[source missing]${where}` }];
+  if (prefix.trim() !== "") runs = spaced([{ text: prefix }], runs);
+  return suffix.trim() === "" ? runs : spaced(runs, [{ text: suffix }]);
+}
+
+const ABBREVIATION = /(?:^|[\s(])(?:cf|e\.g|i\.e|esp|viz|vs|ed|eds|trans|pp?|vols?|nos?)\.\s*$/i;
+
+function beginsSentence(before: string): boolean {
+  return before === "" || (/[.!?…][)\]”’"']*\s*$/.test(before) && !ABBREVIATION.test(before));
 }
 
 /** `cited` has what citeproc wrote for each citation. */
 export function finished(plan: PlannedNote, cited: Map<number, string>): FormattedNote {
   const missing: number[] = [];
   let runs: Run[] = [];
+  // All words so far, to know whether a straight quotation mark opens or closes.
+  let allWords = "";
   let last: Piece | undefined;
   for (const piece of plan.pieces) {
-    let next: Run[];
     if ("words" in piece) {
-      next = piece.words;
-    } else if ("missing" in piece) {
-      if (!missing.includes(piece.missing)) missing.push(piece.missing);
-      next = [{ text: "[source missing]" }];
+      const isQuoteOpen = allWords.split('"').length % 2 === 0;
+      runs = last ? withWords(runs, piece.words, isQuoteOpen) : piece.words;
+      allWords += plain(piece.words);
     } else {
-      next = fromTagged(cited.get(piece.citation) ?? "");
-      if (last === undefined) next = started(next, piece.first);
-    }
-    if (last && !("words" in last) && !("words" in piece)) {
-      runs = [...runs, { text: "; " }, ...next];
-    } else {
-      runs = join(runs, next, last !== undefined && "words" in last);
+      let next: Run[];
+      if ("missing" in piece) {
+        if (!missing.includes(piece.missing.source_id)) missing.push(piece.missing.source_id);
+        next = missingRuns(piece.missing);
+      } else {
+        const begins = beginsSentence(plain(runs));
+        next = citedRuns(cited.get(piece.citation) ?? "", piece.genres, begins);
+      }
+      const follows = last && !("words" in last);
+      runs = follows ? [...runs, { text: "; " }, ...next] : spaced(runs, next);
     }
     last = piece;
   }
-  const cites = plan.pieces.some((piece) => !("words" in piece));
-  return { id: plan.id, runs: cites ? ended(runs) : joined(runs), missing };
+  if (plan.pieces.every((piece) => "words" in piece)) {
+    return { id: plan.id, runs: joined(runs), missing };
+  }
+  const lastWords = last && "words" in last ? plain(last.words) : "";
+  return { id: plan.id, runs: ended(runs, lastWords), missing };
 }

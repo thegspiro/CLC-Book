@@ -67,7 +67,7 @@ def test_a_book_of_two_chapters() -> None:
             "Ann Doe, A History of Rivers (Example Press, 1987), 5.",
             "Doe, A History of Rivers, 6\u20137.",
         ],
-        ["Ann Doe, A History of Rivers (Example Press, 1987), 8.", "[source missing]."],
+        ["Ann Doe, A History of Rivers (Example Press, 1987), 8.", "[source missing], 1."],
     ]
     assert book.chapters[1][1]["missing"] == [9]
     assert [entry["id"] for entry in book.bibliography] == [1, 2]

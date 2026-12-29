@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DATE_FIELDS, loadFormatter, NAME_FIELDS, plain, TEXT_FIELDS } from "./index.ts";
 import { HOPE, INTERVIEW, marked, NEWSLETTER, on, person, RIVERS, source } from "./testing.ts";
-import type { Fields, Kind, Source } from "./types.ts";
+import type { Fields, Kind, Name, Source } from "./types.ts";
 
 const formatter = await loadFormatter("18");
 const seventeenth = await loadFormatter("17");
@@ -142,8 +142,8 @@ void test("every kind reads well with nothing but a title, and nothing but a nam
   );
   const undated = ["*Our Story*, n.d.", "*Our Story*."];
   assert.deepEqual(titled, {
-    book: ["*Our Story* (n.d.)", "*Our Story*."],
-    chapter: ["*Our Story* (n.d.)", "*Our Story*."],
+    book: ["*Our Story* (n.d.).", "*Our Story*."],
+    chapter: ["*Our Story* (n.d.).", "*Our Story*."],
     journal: undated,
     magazine: undated,
     newspaper: undated,
@@ -162,8 +162,8 @@ void test("every kind reads well with nothing but a title, and nothing but a nam
     ]),
   );
   assert.deepEqual(named, {
-    book: ["Ann Doe, (n.d.)", "Doe."],
-    chapter: ["Ann Doe, (n.d.)", "Doe."],
+    book: ["Ann Doe, (n.d.).", "Doe."],
+    chapter: ["Ann Doe, (n.d.).", "Doe."],
     journal: ["Ann Doe, n.d.", "Doe."],
     magazine: ["Ann Doe, n.d.", "Doe."],
     newspaper: ["Ann Doe, n.d.", "Doe."],
@@ -205,4 +205,53 @@ void test("a preview does not depend on the ones before it", () => {
   const before = shown(RIVERS);
   shown({ ...RIVERS, fields: { ...RIVERS.fields, author: [person("Bob", "Doe")] } });
   assert.deepEqual(shown(RIVERS), before);
+});
+
+void test("only what the kind prints is printed", () => {
+  const fields = {
+    ...RIVERS.fields,
+    archive: "River Church Archive",
+    recipient: [person("Bob", "Roe")],
+  };
+  assert.deepEqual(shown({ ...RIVERS, fields }), shown(RIVERS));
+  const letter = source(1, "letter", { author: [person("Ann", "Doe")], number: "7" });
+  assert.equal(formatter.preview(letter).left_out, true);
+  // Its form does not ask for a translator, but one that is there is worth printing.
+  const page = source(1, "website", { title: "Boats", translator: [person("Bob", "Roe")] });
+  assert.equal(shown(page)[0], "Bob Roe, trans., “Boats.”");
+  // Something is always printed.
+  assert.equal(shown(source(1, "book", { "container-title": "River News" }))[1], "*River News*.");
+});
+
+void test("names without a family name lose nothing", () => {
+  const by = (name: Name) => shown(source(1, "book", { title: "Rivers", author: [name] }))[0];
+  assert.equal(by({ given: "John Paul", suffix: "II" }), "John Paul II, *Rivers* (n.d.).");
+  assert.equal(
+    by({ given: "Ludwig", "non-dropping-particle": "van" }),
+    "Ludwig van, *Rivers* (n.d.).",
+  );
+});
+
+void test("characters for private use, final tags, and apostrophes", () => {
+  const titles: [string, string][] = [
+    ["\ue701\ue700 Rivers \ue73c\ue702\ue703", "\ue701\ue700 Rivers \ue73c\ue702\ue703"],
+    ["The <i>River</i>", "The <i>River</i>"],
+    ["The River</i>", "The River</i>"],
+    ["Rock 'n' Roll", "Rock ’n’ Roll"],
+    ["The rock ‘n’ roll", "The Rock ’n’ Roll"],
+    ["A 'big' river", "A “Big” River"],
+  ];
+  for (const [typed, printed] of titles) {
+    const { full, entry } = formatter.preview(source(1, "book", { title: typed }));
+    for (const runs of [full, entry]) assert.equal(runs[0]?.text, printed);
+  }
+});
+
+void test("a range with ends that are not as exact as each other", () => {
+  const on = (...parts: number[][]) =>
+    shown(source(1, "magazine", { title: "Rivers", issued: { "date-parts": parts } }))[0];
+  assert.equal(on([1998, 5], [1998]), "*Rivers*, 1998.");
+  assert.equal(on([1998], [1999, 6, 3]), "*Rivers*, 1998–1999.");
+  assert.equal(on([1998, 5], [1998, 6, 3]), "*Rivers*, May–June 1998.");
+  assert.equal(on([1998, 5, 1], [1998, 5, 1]), "*Rivers*, May 1, 1998.");
 });

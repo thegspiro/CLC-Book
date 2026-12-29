@@ -144,10 +144,22 @@ function oneDate([year, month, day]: number[], withYear = true): string {
   return withYear ? `${name} ${day}, ${year}` : `${name} ${day}`;
 }
 
+/**
+ * A date with its two ends as exact as each other, as citeproc cannot print "May 1998–1999". What
+ * is left of it is still true. Two ends that say the same are one date.
+ */
+export function levelled(parts: number[][]): number[][] {
+  const [first, last] = parts.filter((part) => part.length > 0);
+  if (!first || !last) return first ? [first] : [];
+  const shared = Math.min(first.length, last.length);
+  const [from, to] = [first.slice(0, shared), last.slice(0, shared)];
+  return isBefore(from, to) ? [from, to] : [from];
+}
+
 /** A date as it is shown in a form. parseDate reads it back as the same date. */
 export function dateWords(date: CslDate): string {
   if ("literal" in date) return date.literal;
-  const [first, last] = date["date-parts"];
+  const [first, last] = levelled(date["date-parts"]);
   if (first === undefined) return "";
   let words: string;
   if (last !== undefined) {

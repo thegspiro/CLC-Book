@@ -1,7 +1,9 @@
 // A source in the form that citeproc takes.
-import { guarded, guardedExactly } from "./runs.ts";
+import { levelled } from "./dates.ts";
+import { FIELDS_OF } from "./kinds.ts";
+import { guarded, guardedExactly, opaque } from "./runs.ts";
 import { DATE_FIELDS, NAME_FIELDS, TEXT_FIELDS } from "./types.ts";
-import type { CslDate, Edition, Kind, Name, Source, TextField } from "./types.ts";
+import type { CslDate, Edition, Kind, Name, NameField, Source, TextField } from "./types.ts";
 
 const TYPES: Record<Kind, string> = {
   book: "book",
@@ -30,21 +32,29 @@ const NAME_PARTS = [
 
 export type Item = Record<string, unknown> & { id: string; type: string };
 
-export function typed(source: Source, field: TextField): string {
+function typed(source: Source, field: TextField): string {
   return (source.fields[field] ?? "").trim();
+}
+
+/** The source with the fields that its kind prints. */
+function printed(source: Source): Source {
+  const used: readonly string[] = FIELDS_OF[source.kind];
+  const fields = Object.entries(source.fields).filter(([field]) => used.includes(field));
+  return { ...source, fields: Object.fromEntries(fields) };
 }
 
 function toName(name: Name): Record<string, string> | null {
   const literal = name.literal?.trim();
   if (literal) return { literal: guarded(literal) };
+  // citeproc prints nothing, or not all, of a name with no family name: "John Paul II".
+  if (!name.family?.trim()) {
+    const words = nameWords(name);
+    return words === "" ? null : { literal: guarded(words) };
+  }
   const result: Record<string, string> = {};
   for (const part of NAME_PARTS) {
     const value = name[part]?.trim();
     if (value) result[part] = guarded(value);
-  }
-  // citeproc prints nothing for a name with no family name.
-  if (result.family === undefined) {
-    return result.given === undefined ? null : { literal: result.given };
   }
   return result;
 }
@@ -53,7 +63,7 @@ function toDate(date: CslDate): object | null {
   if ("literal" in date) {
     return date.literal.trim() === "" ? null : { literal: guarded(date.literal.trim()) };
   }
-  const parts = date["date-parts"].filter((part) => part.length > 0);
+  const parts = levelled(date["date-parts"]);
   if (parts.length === 0) return null;
   return {
     "date-parts": parts,
@@ -84,9 +94,9 @@ function giveTitle(item: Item, source: Source): void {
   const periodical = source.kind === "magazine" || source.kind === "newspaper";
   if ((periodical || source.kind === "website") && has("container-title")) return;
 
-  const interviewer = source.fields.interviewer?.find((name) => toName(name) !== null);
-  if (interviewer) {
-    item.title = exactly(`Interview by ${nameWords(interviewer)}`);
+  const interviewer = firstName(source, "interviewer");
+  if (has("interviewer") && interviewer !== "") {
+    item.title = exactly(`Interview by ${interviewer}`);
     delete item.interviewer;
     return;
   }
@@ -96,10 +106,34 @@ function giveTitle(item: Item, source: Source): void {
     Reflect.deleteProperty(item, from);
     return;
   }
-  const host = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(typed(source, "URL"))?.[1];
-  const recipient = source.fields.recipient?.find((name) => toName(name) !== null);
-  const rest = TEXT_FIELDS.map((field) => typed(source, field)).find((text) => text !== "");
-  item.title = exactly(host ?? (recipient ? nameWords(recipient) : rest) ?? "[untitled]");
+  item.title = exactly(plainWords(source));
+}
+
+/** A few plain words for a source, from any of its fields, also those that its kind does not print. */
+function plainWords(source: Source): string {
+  const text = (field: TextField) => {
+    const value: unknown = source.fields[field];
+    return typeof value === "string" ? value.trim() : "";
+  };
+  const host = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(text("URL"))?.[1] ?? "";
+  const names = NAME_FIELDS.map((field) => firstName(source, field));
+  const found = [text("title"), text("container-title"), ...names, host, ...TEXT_FIELDS.map(text)];
+  return found.find((words) => words !== "") ?? "[untitled]";
+}
+
+/** For a source that citeproc cannot print: only its title or name, so that the book goes on. */
+export function plainItem(source: Source, id: string): Item {
+  return { id, type: "webpage", title: opaque(plainWords(source)) };
+}
+
+function firstName(source: Source, field: NameField): string {
+  const names: unknown = source.fields[field];
+  if (!Array.isArray(names)) return "";
+  return (
+    (names as (Name | null)[])
+      .map((name) => (name ? nameWords(name) : ""))
+      .find((words) => words !== "") ?? ""
+  );
 }
 
 function nameWords(name: Name): string {
@@ -117,7 +151,8 @@ function exactly(title: string): string {
   return `<span class="nocase">${guarded(title)}</span>`;
 }
 
-export function toItem(source: Source, id: string): Item {
+export function toItem(whole: Source, id: string): Item {
+  const source = printed(whole);
   const item: Item = { id, type: TYPES[source.kind] };
   for (const field of TEXT_FIELDS) {
     const value = typed(source, field);
@@ -133,7 +168,7 @@ export function toItem(source: Source, id: string): Item {
     const value = date && toDate(date);
     if (value) item[field] = value;
   }
-  giveTitle(item, source);
+  giveTitle(item, whole);
   const genre = GENRES[source.kind];
   if (genre !== undefined) item.genre ??= genre;
   return item;
@@ -153,7 +188,8 @@ const LOOKED_UP_BY: TextField[] = [
  * Whether Chicago leaves it out of the bibliography, because no reader could look it up. The style
  * files have this rule too. It is taken out of them, as `always_listed` could not overrule it there.
  */
-export function cannotBeLookedUp(source: Source, edition: Edition): boolean {
+export function cannotBeLookedUp(whole: Source, edition: Edition): boolean {
+  const source = printed(whole);
   if (LOOKED_UP_BY.some((field) => typed(source, field) !== "")) return false;
   const type = TYPES[source.kind];
   return (

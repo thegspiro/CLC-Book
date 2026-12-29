@@ -43,9 +43,16 @@ CSL.debug = () => undefined;
 
 // When the short form of two sources is the same, citeproc tries more names and given names until
 // they differ. It tries each source against each other, also where only the date differs, which
-// names cannot help: 80 newsletters of one name took it 16 seconds. So of the sources with the same
-// names and the same short form it is shown two, and the others then do as the first one does. Two,
-// because the style gives an interview its date also in the short form if there is another like it.
+// names cannot help: 80 newsletters of one name took it 16 seconds.
+//
+// citeproc asks getAmbiguousCite for the short form of a source, and compares the sources for which
+// the answer is the same. Ours gives the same answer as citeproc's for the first two sources that
+// share both their names and their short form. For every further one it gives an answer that is like
+// no other, so citeproc compares it with none. learn() then gives these what citeproc found for the
+// first of the two. They are two, because the style gives an interview its date also in the short
+// form if there is another like it. Where citeproc asks how a source looks with given names added,
+// ours answers as citeproc's does. Sources with the same short form and different names are all
+// compared still, which is slow for a hundred and more: README.md.
 interface Alike {
   /** The two of each short form and names. */
   shown: Map<string, string[]>;
@@ -55,7 +62,8 @@ interface Alike {
 const alike = new WeakMap<Engine, Alike>();
 const shortForm = CSL.getAmbiguousCite;
 CSL.getAmbiguousCite = function (item, disambig, ...rest) {
-  const form = shortForm.call(this, item, disambig, ...rest);
+  // The answer is a key of a plain object, which has a "constructor" of its own: so the sign.
+  const form = `=${shortForm.call(this, item, disambig, ...rest)}`;
   const known = alike.get(this);
   // With more arguments it is not asked which sources are alike.
   if (!known || disambig || rest.length > 0) return form;

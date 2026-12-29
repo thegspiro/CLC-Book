@@ -4,32 +4,65 @@ import type { Run } from "./types.ts";
 type Look = Omit<Run, "text">;
 
 // citeproc reads some characters in a source as its own: "<i>" in a title, "|" in a page, "$&" and
-// "%%" anywhere. Each is given to it as a character for private use, and put back afterwards.
-const SPECIAL = /[<>|\\$%]/g;
+// "%%" anywhere. With "[" its own error texts begin. Each is given to it as a character for private use, and put back afterwards.
+const SPECIAL = /[<>|\\$%[]/g;
 // It also gives words capital letters, and so would change "</i>" into "</I>".
 const TAG = /<[^<>]*>/g;
 // In an address it would make curly quotation marks of straight ones.
-const SPECIAL_IN_ADDRESS = /[<>|\\$%'"]/g;
-const PRIVATE = 0xe700;
+const SPECIAL_IN_ADDRESS = /[<>|\\$%['"]/g;
+// The "n" of "rock 'n' roll" stands between two apostrophes, not in quotation marks.
+const APOSTROPHES = /(?<=[\s\p{L}])['‘’](n)['’](?=[\s\p{L}])/giu;
+// citeproc keeps names as the keys of plain objects, which have a "constructor" of their own. With
+// its last letter hidden it is a name like any other.
+const OF_OBJECTS = new RegExp(Object.getOwnPropertyNames(Object.prototype).join("|"), "g");
 const ASCII = /[\x20-\x7e]/g;
+
+// U+E720 to U+E77E stand for the characters of ASCII. Before them are four of another use.
+const PRIVATE = 0xe700;
+/** Before a character for private use that someone typed: it stands for itself. */
+const TYPED = "\ue700";
+/** Where a citation begins that can begin with what the source is, such as "letter to". */
+export const BEGINS = "\ue701";
+/** A place in a source that is not printed. See notes.ts. */
+export const NOWHERE = "\ue702";
+const APOSTROPHE = "\ue703";
 
 function hidden(character: string): string {
   return String.fromCharCode(PRIVATE + character.charCodeAt(0));
 }
 
+function withTyped(text: string): string {
+  return text.replace(/[\ue700-\ue703\ue720-\ue77e]/g, `${TYPED}$&`);
+}
+
 /** Text for citeproc that prints as typed, with the quotation marks of good printing. */
 export function guarded(text: string): string {
-  return text.replace(TAG, (tag) => tag.replace(ASCII, hidden)).replace(SPECIAL, hidden);
+  return withTyped(text)
+    .replace(OF_OBJECTS, (word) => word.slice(0, -1) + hidden(word.slice(-1)))
+    .replace(TAG, (tag) => tag.replace(ASCII, hidden))
+    .replace(SPECIAL, hidden)
+    .replace(APOSTROPHES, (_, n: string) => `${APOSTROPHE}${hidden(n)}${APOSTROPHE}`);
 }
 
 /** Text for citeproc that prints exactly as typed, for addresses. */
 export function guardedExactly(text: string): string {
-  return text.replace(SPECIAL_IN_ADDRESS, hidden);
+  return withTyped(text).replace(SPECIAL_IN_ADDRESS, hidden);
+}
+
+/** Text in which citeproc can read nothing at all, not even a number. */
+export function opaque(text: string): string {
+  return withTyped(text).replace(ASCII, hidden);
 }
 
 function unguarded(text: string): string {
-  return text.replace(/[\ue720-\ue77e]/g, (character) =>
-    String.fromCharCode(character.charCodeAt(0) - PRIVATE),
+  return text.replace(
+    /\ue700([\ue700-\ue77e])|[\ue701-\ue703\ue720-\ue77e]/g,
+    (character, typed: string | undefined) => {
+      if (typed !== undefined) return typed;
+      if (character === APOSTROPHE) return "’";
+      if (character === BEGINS || character === NOWHERE) return "";
+      return String.fromCharCode(character.charCodeAt(0) - PRIVATE);
+    },
   );
 }
 

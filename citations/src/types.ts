@@ -45,6 +45,7 @@ export const DATE_FIELDS = ["issued", "accessed"] as const;
 export type TextField = (typeof TEXT_FIELDS)[number];
 export type NameField = (typeof NAME_FIELDS)[number];
 export type DateField = (typeof DATE_FIELDS)[number];
+export type FieldName = TextField | NameField | DateField;
 
 /** A person has a family name, a given name, or both. A group has only `literal`. */
 export interface Name {
