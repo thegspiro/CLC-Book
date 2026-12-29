@@ -503,6 +503,16 @@ test("the kind of place moves with its source", async ({ page }) => {
   await expect(kinds.nth(1)).toHaveValue("page");
 });
 
+test("the notes are made beside the page, and on it if that cannot be", async ({ page }) => {
+  const beside: string[] = [];
+  page.on("worker", (worker) => beside.push(worker.url()));
+  await open(page);
+  expect(beside).toHaveLength(1);
+  await page.route(/worker/i, (route) => route.abort());
+  await page.reload();
+  await expect(lines(page).first()).toHaveText(`1. ${HALL}, 12.`);
+});
+
 // --- Cite
 
 const found = (page: Page) => page.getByRole("listbox", { name: "Sources" }).getByRole("option");

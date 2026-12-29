@@ -416,6 +416,14 @@ test("sources that cannot be read leave the notes with what is known", async () 
   expect(await within(list()).findByRole("button", { name: "Try again" })).toBeTruthy();
 });
 
+test("a page that is printed before the footnotes are ready has them in plain words", async () => {
+  open("/write/11", { "GET /sources": () => new Promise(() => undefined) });
+  await text();
+  const notes = await screen.findByRole("region", { name: "Footnotes" });
+  expect(notes.textContent).toContain("Getting the footnotes ready");
+  expect(notes.querySelector(".note-list-plain")?.textContent).toContain("2. A very cold one.");
+});
+
 test("another source takes the place of the one there, by the keyboard alone", async () => {
   open("/write/11#sunday000000");
   await printed(`1. ${RIVERS}, 12.`, "2. A very cold one.");

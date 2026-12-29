@@ -299,7 +299,10 @@ function PieceVersions({ id }: { id: number }) {
           ].map(footnotesIn),
     [shown],
   );
-  const printer = usePrinter(texts.some((notes) => notes.length > 0));
+  const printer = usePrinter(
+    texts.some((notes) => notes.length > 0),
+    texts,
+  );
   const { print } = printer;
   /** The footnotes of the version, and what those of it and of the other text say. */
   const { printed, say } = useMemo(() => {
