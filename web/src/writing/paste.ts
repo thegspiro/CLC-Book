@@ -3,12 +3,14 @@
  * words, bold, italic, headings, lists, quotes, line breaks, and scene breaks.
  */
 
+import { FOOTNOTE_TAG, LINES_TAG } from "./notes/nodes";
+
 interface Look {
   bold: boolean;
   italic: boolean;
 }
-/** Some words that look the same, or a line break. */
-type Part = (Look & { text: string }) | "br";
+/** Some words that look the same, a line break, or a footnote of a text from here. */
+type Part = (Look & { text: string }) | "br" | { footnote: string };
 type Kind = "ul" | "ol";
 type Block =
   | { type: "p"; html: string }
@@ -35,6 +37,7 @@ const lineOf = (parts: Part[]) =>
   parts
     .map((part) => {
       if (part === "br") return "<br>";
+      if ("footnote" in part) return part.footnote;
       const words = part.italic ? `<em>${escaped(part.text)}</em>` : escaped(part.text);
       return part.bold ? `<strong>${words}</strong>` : words;
     })
@@ -99,6 +102,11 @@ class Reader {
   private element(element: Element, around: Look): void {
     const tag = element.localName;
     if (SKIPPED.has(tag) || isMarker(element) || isComment(element)) return;
+    if (element.matches(LINES_TAG)) return;
+    if (element.matches(FOOTNOTE_TAG)) {
+      this.footnote(element);
+      return;
+    }
     if (styled(element, "display") === "none" || element.hasAttribute("hidden")) return;
     const look = lookOf(element, around);
     if (tag === "br") {
@@ -164,10 +172,24 @@ class Reader {
     this.space = joined.endsWith(" ");
   }
 
+  /** What is in it is checked when it is read. See notes/nodes.ts. */
+  private footnote(element: Element): void {
+    if (this.space && this.line.length > 0) this.addSpace({ bold: false, italic: false });
+    const own = document.createElement("sup");
+    own.setAttribute("data-footnote", element.getAttribute("data-footnote") ?? "");
+    own.textContent = element.textContent;
+    this.line.push({ footnote: own.outerHTML });
+    this.space = false;
+  }
+
   /** As bold or italic as what is on both sides of it. */
   private addSpace(look: Look): void {
     const last = this.line.at(-1);
     if (last === undefined || last === "br") return;
+    if ("footnote" in last) {
+      this.words(" ", { bold: false, italic: false });
+      return;
+    }
     const [bold, italic] = [last.bold && look.bold, last.italic && look.italic];
     this.words(" ", { bold, italic });
   }
@@ -177,7 +199,7 @@ class Reader {
     const { italic } = look;
     const bold = look.bold && this.heading === null; // a heading is bold already
     const last = this.line.at(-1);
-    if (last !== undefined && last !== "br" && last.bold === bold && last.italic === italic)
+    if (typeof last === "object" && "text" in last && last.bold === bold && last.italic === italic)
       last.text += text;
     else this.line.push({ text, bold, italic });
   }
@@ -193,7 +215,9 @@ class Reader {
     this.line = [];
     this.space = false;
     while (parts.at(-1) === "br") parts.pop();
-    if (!parts.some((part) => part !== "br" && /[^\s\u00a0]/.test(part.text))) return;
+    const hasWords = (part: Part) =>
+      part !== "br" && ("footnote" in part || /[^\s\u00a0]/.test(part.text));
+    if (!parts.some(hasWords)) return;
     const html = lineOf(parts);
     const last = this.blocks.at(-1);
     if (this.heading !== null) this.blocks.push({ type: "h", html, level: this.heading });

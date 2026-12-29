@@ -37,8 +37,7 @@ from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_worker import Worker
 from tests.pdfs import fonts, page_texts, squash
 from tests.unit.test_book import NEEDED
-from tests.unit.test_document import A, doc, footnote, h, p, private, stop
-from tests.unit.test_document import source as cite
+from tests.unit.test_document import A, doc, footnote, h, p, private, source, stop
 from tests.unit.test_document import text as words_of
 from tests.unit.test_typesetting import is_running
 
@@ -330,11 +329,13 @@ def cited(admin: Maker) -> dict[str, int]:
     admin.put_text(
         first,
         doc(
-            p("a", footnote("See ", cite(rivers, locator=page_, prefix="esp. "), " for it.")),
-            p("b", footnote(cite(rivers))),
+            p("a", footnote("See ", source(rivers, locator=page_, prefix="esp. "), " for it.")),
+            p("b", footnote(source(rivers))),
         ),
     )
-    admin.put_text(second, doc(p("c", footnote(cite(rivers), cite(barns)), footnote(cite(999)))))
+    admin.put_text(
+        second, doc(p("c", footnote(source(rivers), source(barns)), footnote(source(999))))
+    )
     remove_source(admin, barns)
     return {"first": first, "second": second, "rivers": rivers, "barns": barns}
 
@@ -380,10 +381,10 @@ def test_a_book_without_a_bibliography(admin: Maker, make_all: Make, db: Session
     admin.refuse("no_bibliography", "POST", "", ONLY)
     piece_id = admin.add("One")
     source_id = add_source(admin, "Willow Water", "Marsh")
-    admin.put_text(piece_id, doc(p("a", footnote(cite(999)))))
+    admin.put_text(piece_id, doc(p("a", footnote(source(999)))))
     admin.refuse("no_bibliography", "POST", "", ONLY)
     assert admin.listed() == {}
-    admin.put_text(piece_id, doc(p("a", footnote(cite(source_id)))))
+    admin.put_text(piece_id, doc(p("a", footnote(source(source_id)))))
     gone = order_bibliography(admin)
     admin.put_text(piece_id, doc(p("a")))
     make_all()
@@ -391,7 +392,7 @@ def test_a_book_without_a_bibliography(admin: Maker, make_all: Make, db: Session
     assert (entry["state"], entry["error"]) == ("failed", "no_bibliography")
     # Chicago lists no letter that nobody could look up, which only the formatter knows.
     letter = add_source(admin, "", "Marsh", kind="letter")
-    admin.put_text(piece_id, doc(p("a", footnote(cite(letter)))))
+    admin.put_text(piece_id, doc(p("a", footnote(source(letter)))))
     left_out, whole = order_bibliography(admin), admin.order()
     make_all()
     listed = admin.listed()
@@ -979,13 +980,13 @@ def test_pages_are_kept_until_something_in_them_changes(admin: Maker, typeset: l
 def test_pages_with_citations_change_with_the_sources(admin: Maker, typeset: list[Any]) -> None:
     source_id = add_source(admin, "Willow Water", "Marsh")
     piece_id = admin.add("One")
-    admin.put_text(piece_id, doc(p("word " * 60, footnote(cite(source_id)))))
+    admin.put_text(piece_id, doc(p("word " * 60, footnote(source(source_id)))))
     seen = [page(admin)[1]]
     assert page(admin)[1] == seen[0] and len(typeset) == 1
 
-    source = admin.http.get("/api/sources").json()["sources"][0]
+    before = admin.http.get("/api/sources").json()["sources"][0]
     kept = ("revision", "kind", "note", "always_listed")
-    body = {name: source[name] for name in kept} | {"fields": {"title": "Dry Land"}}
+    body = {name: before[name] for name in kept} | {"fields": {"title": "Dry Land"}}
     assert admin.http.put(f"/api/sources/{source_id}", json=body).status_code == 200
     seen.append(page(admin)[1])
     # Another source, too: the first name of an author can depend on it.
@@ -1002,7 +1003,7 @@ def test_pages_with_citations_change_with_the_sources(admin: Maker, typeset: lis
 def test_pages_whose_formatter_hangs_or_fails(
     admin: Maker, cited: dict[str, int], fake_node: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    admin.put_text(cited["first"], doc(p("word " * 60, footnote(cite(cited["rivers"])))))
+    admin.put_text(cited["first"], doc(p("word " * 60, footnote(source(cited["rivers"])))))
     monkeypatch.setattr(pictures, "MOST_SECONDS", 3.0)
     assert page(admin) == (503, b'{"error":"busy"}')
     pid = int(fake_node.read_text())

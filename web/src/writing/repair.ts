@@ -6,6 +6,7 @@ import { Fragment, type Node } from "@tiptap/pm/model";
 import { Plugin, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { isId, newId } from "./ids";
 import { headingsThatWent } from "./moving";
+import { noteIds } from "./notes/numbers";
 
 export const MAX_LIST_DEPTH = 6;
 
@@ -197,6 +198,7 @@ export const Repair = Extension.create({
         if (!done.some(isHistoryTransaction)) headingsThatWent(tr, before, done);
         headingIds(tr, before, done);
         privateIds(tr);
+        noteIds(tr, before, done);
         if (has("deep")) deepLists(tr);
         if (has("broken")) brokenText(tr);
         return tr.docChanged ? tr : null;

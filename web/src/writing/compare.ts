@@ -16,6 +16,14 @@
 
 import { same as isSameText } from "./drafts";
 import { isKind, kinds, type PrivateKind } from "./kinds";
+import {
+  ComparedNotes,
+  noteThere,
+  signOf,
+  type LineOfNotes,
+  type NoteThere,
+} from "./notes/compared";
+import { plainly, type Say, type Told } from "./notes/words";
 import { titled } from "./tree";
 import type { Doc, Status } from "./types";
 import { statuses, wordsIn } from "./words";
@@ -24,6 +32,8 @@ export interface Run {
   text: string;
   bold: boolean;
   italic: boolean;
+  /** The footnotes right after it, by their numbers. It may have no words then. */
+  signs?: string[];
 }
 
 export interface Mark {
@@ -54,6 +64,8 @@ export interface Line {
   holders: Holder[];
   heading: { id: string; status: Status; note: string } | null;
   marks: Mark[];
+  /** Also the places where one is needed. */
+  footnotes: NoteThere[];
 }
 
 type How = "same" | "added" | "removed";
@@ -68,7 +80,7 @@ export interface Block {
   /** For `changed`: its words, old and new. */
   parts: Part[];
   /** What cannot be seen from the words. */
-  notes: string[];
+  notes: Told[];
   /** It is only the rest of the chapter that the other text went into. */
   isAround?: true;
 }
@@ -98,9 +110,10 @@ const LISTS: Record<string, "bullets" | "numbers"> = {
   ...{ bulletList: "bullets", orderedList: "numbers" },
 };
 
-export function linesOf(text: Doc): Line[] {
+export function linesOf(text: Doc, say: Say = plainly): Line[] {
   const lines: Line[] = [];
   let made = 0;
+  let number = 0;
   type Place = Pick<Line, "within" | "holders" | "sign">;
   const add = (node: Stored, place: Place) => {
     const { type, attrs = {} } = node;
@@ -120,17 +133,26 @@ export function linesOf(text: Doc): Line[] {
       else known.spans.push([at, at + size]);
     };
     const runs: Run[] = [];
+    const footnotes: NoteThere[] = [];
     for (const one of node.content ?? []) {
       const own = one.marks ?? [];
       const words = one.type === "hardBreak" ? "\n" : (one.text ?? "");
       for (const { type: kind, attrs: from } of own) mark(kind, from, words.length);
       if (one.type === "stop") mark("comeBack", one.attrs);
+      const footnote = noteThere(one, at, () => ++number, say);
+      if (footnote !== null) {
+        footnotes.push(footnote);
+        const before = runs.at(-1) ?? { text: "", bold: false, italic: false };
+        if (runs.length === 0) runs.push(before);
+        before.signs = [...(before.signs ?? []), signOf(footnote)];
+      }
       if (words === "") continue;
       at += words.length;
       const has = (style: string) => own.some((mark) => mark.type === style);
       const run = { text: words, bold: has("bold"), italic: has("italic") };
       const last = runs.at(-1);
-      if (last?.bold === run.bold && last.italic === run.italic) last.text += words;
+      const isSame = last?.bold === run.bold && last.italic === run.italic;
+      if (isSame && last.signs === undefined) last.text += words;
       else runs.push(run);
     }
     let heading: Line["heading"] = null;
@@ -151,7 +173,7 @@ export function linesOf(text: Doc): Line[] {
               : "section"
             : "paragraph",
       ...{ text: runs.map((run) => run.text).join(""), runs, ...place, heading },
-      marks: [...marks.values()],
+      ...{ marks: [...marks.values()], footnotes },
     });
   };
   const look = (nodes: Stored[], { within, holders, sign }: Place) => {
@@ -434,9 +456,12 @@ function cut(line: Line, from: number, to: number): Run[] {
   const found: Run[] = [];
   let start = 0;
   for (const run of line.runs) {
+    const { signs, ...look } = run;
     const text = run.text.slice(Math.max(0, from - start), Math.max(0, to - start));
-    if (text !== "") found.push({ ...run, text });
     start += run.text.length;
+    // They go with the word before them, or else with the first one.
+    const has = signs !== undefined && start <= to && (start > from || start === 0);
+    if (text !== "" || has) found.push({ ...look, text, ...(has ? { signs } : {}) });
   }
   return found;
 }
@@ -697,6 +722,17 @@ const isOn = ({ spans }: Mark, from: number, to: number) =>
     start === end ? Math.max(0, start - 1) >= from && start - 1 < to : start < to && end > from,
   );
 
+/** The words with how they look. The footnotes between them are told of by themselves. */
+function lookOf({ runs }: Line): string {
+  const all: Run[] = [];
+  for (const { text, bold, italic } of runs) {
+    const last = all.at(-1);
+    if (last?.bold === bold && last.italic === italic) last.text += text;
+    else if (text !== "") all.push({ text, bold, italic });
+  }
+  return JSON.stringify(all);
+}
+
 /** What is said of the marks, each of them once in the whole text. */
 class Marks {
   private readonly old = new Map<string, Mark>();
@@ -785,6 +821,20 @@ class Marks {
   }
 }
 
+/**
+ * Whether a place between two words is still the same one, by the word before it. `pairs` are the
+ * words that stayed, or null if the lines have the same words. Null if that word was changed.
+ */
+const stayedBetween =
+  (pairs: readonly [Token, Token][] | null) =>
+  ([old, at]: [LineOfNotes, number], [now, to]: [LineOfNotes, number]): boolean | null => {
+    if (pairs === null) return at === to;
+    const isBefore = ({ line, from, key }: Token, of: LineOfNotes, place: number) =>
+      line === of && from < place && place <= from + key.length + 1;
+    const pair = pairs.find(([one]) => isBefore(one, old, at));
+    return pair === undefined ? null : isBefore(pair[1], now, to);
+  };
+
 const OWN = {
   quote: "A new quote begins here now.",
   list: "A new list begins here now.",
@@ -823,10 +873,16 @@ const canMove = ({ text, heading }: Line) =>
  * `part` tells which of the two is only a part of the other, as the versions of a chapter are that
  * went into another one: what is around it there is then not taken as added, or removed.
  */
-export function compare(old: Doc, now: Doc, part: "old" | "now" | null = null): Comparison {
-  const b = linesOf(now);
-  const { lines: a, notes: movedNotes } = arranged(linesOf(old), b);
+export function compare(
+  old: Doc,
+  now: Doc,
+  part: "old" | "now" | null = null,
+  say: Say = plainly,
+): Comparison {
+  const b = linesOf(now, say);
+  const { lines: a, notes: movedNotes } = arranged(linesOf(old, say), b);
   const marks = new Marks(a, b);
+  const footnotes = new ComparedNotes(a, b);
   const blocks: Block[] = [];
   let [added, removed] = [0, 0];
 
@@ -878,7 +934,7 @@ export function compare(old: Doc, now: Doc, part: "old" | "now" | null = null): 
     const [first, line] = [olds[0] as Line, nows[0] as Line];
     const isSame = olds.length === 1 && nows.length === 1 && first.text === line.text;
     let parts: Part[] = [{ how: "same", runs: line.runs }];
-    const notes: string[] = [];
+    const notes: Told[] = [];
     const moved = line.heading === null ? undefined : movedNotes.get(line.heading.id);
     if (moved !== undefined && first.heading?.id === line.heading?.id) notes.push(moved);
     const [was, is] = [placeOf(first), placeOf(line)];
@@ -892,7 +948,7 @@ export function compare(old: Doc, now: Doc, part: "old" | "now" | null = null): 
     const hasLooks = [...olds, ...nows].some(({ runs }) =>
       runs.some((run) => run.bold || run.italic),
     );
-    if (!isSame || (hasLooks && JSON.stringify(first.runs) !== JSON.stringify(line.runs))) {
+    if (!isSame || (hasLooks && lookOf(first) !== lookOf(line))) {
       const { parts: found, same, looks, sizes } = wordsOf(olds, nows);
       const isHeading = first.heading !== null && first.heading.id === line.heading?.id;
       const [small, large] = [Math.min(...sizes), Math.max(...sizes)];
@@ -909,6 +965,7 @@ export function compare(old: Doc, now: Doc, part: "old" | "now" | null = null): 
     }
     notes.push(...headingNotes(first, line), ...marks.notes(olds, nows));
     notes.push(...marks.places(olds, nows, stayed));
+    notes.push(...footnotes.notes(olds, nows, false, stayedBetween(stayed)));
     lineWas.set(nows.at(-1) as Line, olds.at(-1) as Line);
     const isChanged = !isSame || notes.length > 0;
     return { is: isChanged ? "changed" : "same", line, parts: isChanged ? parts : [], notes };
@@ -927,7 +984,11 @@ export function compare(old: Doc, now: Doc, part: "old" | "now" | null = null): 
     else removed += wordsIn(line.text);
     const planned = line.heading?.note ?? "";
     const note = `Its planning note ${isNew ? "is" : "was"} ${quoted(planned)}.`;
-    const own = marks.notes(isNew ? [] : [line], isNew ? [line] : [], true);
+    const [olds, nows] = isNew ? [[], [line]] : [[line], []];
+    const own = [
+      ...marks.notes(olds, nows, true),
+      ...footnotes.notes(olds, nows, true, () => null),
+    ];
     blocks.push({ is, line, parts: [], notes: [...(planned === "" ? [] : [note]), ...own] });
   };
   /** Which block a paragraph was moved from, and where it is, to say which way it went. */

@@ -12,6 +12,8 @@ import { Keys } from "./keys";
 import { isKind, privateKinds, type PrivateKind } from "./kinds";
 import { markIcon, MarkLook } from "./markLook";
 import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, NOTED, noteOf } from "./notes";
+import { Notes } from "./notes/commands";
+import { Footnote, SourceNeeded } from "./notes/nodes";
 import { Repair } from "./repair";
 import { statuses } from "./words";
 
@@ -155,12 +157,17 @@ const HardBreak = Node.create({
   renderText: () => "\n",
 });
 
+/** Bold and italic are the same in the words of a footnote. */
 const style = (name: string, tag: "strong" | "em") =>
   Mark.create({
     name,
     parseHTML: () => [{ tag }],
     renderHTML: () => [tag, 0],
   });
+
+const bold = style("bold", "strong");
+const italic = style("italic", "em");
+export { Text as text, bold, italic };
 
 const ownAttributes = () => ({
   id: { default: null, rendered: false },
@@ -224,8 +231,8 @@ const Stop = Node.create({
 const nodesAndMarks: Extensions = [
   ...[Doc, Text, Paragraph, Heading, Blockquote],
   ...[list("bulletList", "ul"), list("orderedList", "ol"), ListItem],
-  ...[SceneBreak, HardBreak, Stop],
-  ...[style("bold", "strong"), style("italic", "em")],
+  ...[SceneBreak, HardBreak, Stop, Footnote, SourceNeeded],
+  ...[bold, italic],
   ...privateKinds.map(privateMark),
 ];
 
@@ -234,6 +241,7 @@ export const schema = getSchema(nodesAndMarks);
 export const extensions: Extensions = [
   ...nodesAndMarks,
   Keys,
+  Notes,
   Repair,
   MarkLook,
   Cursor,

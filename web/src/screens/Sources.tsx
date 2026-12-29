@@ -1,11 +1,21 @@
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link } from "react-router";
 import { useAction } from "../action";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
 import { draftsOf, isOnlyHere, type Draft } from "../sources/drafts";
+import { useBookNotes } from "../sources/bookNotes";
 import { contentOf } from "../sources/form";
 import { kinds } from "../sources/kinds";
+import { Needed } from "../sources/Needed";
 import { searchSources } from "../sources/search";
 import { useSources } from "../sources/SourcesProvider";
 import type { Edition, Kind, Source } from "../sources/types";
@@ -16,11 +26,25 @@ import { Icon } from "../ui/Icon";
 import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
+import { may } from "../writing/places";
 import { counted } from "../writing/words";
 
 const none: Source[] = [];
 
 export function Sources() {
+  const { role } = useMe();
+  return may(role, "work in a chapter") ? <WithClaims /> : <List />;
+}
+
+function WithClaims() {
+  const book = useBookNotes();
+  // With the sources at once, or those would move down when the claims come.
+  return (
+    <List claims={<Needed book={book} />} waits={book.notes === null && book.error === null} />
+  );
+}
+
+function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }) {
   const { user_key, role } = useMe();
   const shared = useSources();
   const { sources, error, reload, narrowed, narrow, news, tell, putBack } = shared;
@@ -71,7 +95,7 @@ export function Sources() {
   const mayChange = role !== "reviewer";
   const isAdmin = role === "admin";
 
-  if (sources === null)
+  if (sources === null || (waits && error === null))
     return (
       <Layout menu account>
         <div className="sources">
@@ -123,6 +147,7 @@ export function Sources() {
         {mayChange && drafts.length > 0 && (
           <Unsaved {...{ drafts, sources }} isLost={isOnlyHere(user_key)} />
         )}
+        {claims}
         {all.length === 0 ? (
           <div className="first-chapter">
             <p className="lead">

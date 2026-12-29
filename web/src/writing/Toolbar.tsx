@@ -9,8 +9,9 @@ import { addSceneBreak, toBody, toggleHeading, toggleList, toggleQuote } from ".
 import { kinds, STOP_KEYS } from "./kinds";
 import { toggleMark } from "./marking";
 import { MarkIcon, seenIn } from "./Marks";
+import { CiteMenu, type Cited } from "./notes/CiteMenu";
 import { useFacts, type Fact } from "./useFacts";
-import { views, type View } from "./views";
+import { CITE_KEYS, views, type View } from "./views";
 
 interface Style {
   name: string;
@@ -70,8 +71,10 @@ const withKeys = (name: string, keys: string) => ({
  * In Writing what the text can look like, and in Editing the private marks. One stop for the Tab
  * key. The arrows go from button to button, and Escape to the text.
  */
-export function Toolbar(props: Props & { view: View; onStop: () => void }) {
-  const { editor, editable, view, onStop } = props;
+export function Toolbar(
+  props: Props & { view: View; onStop: () => void; onCite: (what: Cited) => void },
+) {
+  const { editor, editable, view, onStop, onCite } = props;
   const is = useFacts(editor);
   const [current, setCurrent] = useState(0);
   const [listsKeys, setListsKeys] = useState(false);
@@ -144,6 +147,10 @@ export function Toolbar(props: Props & { view: View; onStop: () => void }) {
     ];
   };
 
+  const cite = (index: number) => (
+    <CiteMenu {...{ editor, editable, onCite }} tabIndex={index === current ? 0 : -1} />
+  );
+
   return (
     <div
       ref={bar}
@@ -157,25 +164,28 @@ export function Toolbar(props: Props & { view: View; onStop: () => void }) {
       }}
     >
       {isEditing ? (
-        seenIn(view).map((kind, index) => {
-          const { name, keys } = kinds[kind];
-          return (
-            <button
-              key={kind}
-              className="tool tool-mark"
-              {...withKeys(name, keys)}
-              aria-pressed={is(kind)}
-              {...tool(
-                index,
-                (editor) => toggleMark(editor, kind),
-                kind === "comeBack" || is("canMark"),
-              )}
-            >
-              <MarkIcon kind={kind} />
-              {name}
-            </button>
-          );
-        })
+        <>
+          {seenIn(view).map((kind, index) => {
+            const { name, keys } = kinds[kind];
+            return (
+              <button
+                key={kind}
+                className="tool tool-mark"
+                {...withKeys(name, keys)}
+                aria-pressed={is(kind)}
+                {...tool(
+                  index,
+                  (editor) => toggleMark(editor, kind),
+                  kind === "comeBack" || is("canMark"),
+                )}
+              >
+                <MarkIcon kind={kind} />
+                {name}
+              </button>
+            );
+          })}
+          {cite(seenIn(view).length)}
+        </>
       ) : (
         <>
           {looks.map(({ name, keys, mark, show }, index) => (
@@ -200,11 +210,12 @@ export function Toolbar(props: Props & { view: View; onStop: () => void }) {
             {style.short ?? style.name}
             <Icon name="down" />
           </Menu>
+          {cite(looks.length + 1)}
           <button
             className="tool tool-stop"
             aria-label="Stop here"
             {...withKeys("Stop here", STOP_KEYS)}
-            {...tool(looks.length + 1, onStop)}
+            {...tool(looks.length + 2, onStop)}
           >
             <MarkIcon kind="comeBack" />
             <span className="tool-name">Stop here</span>
@@ -237,6 +248,7 @@ function KeyList({ onClose }: { onClose: () => void }) {
           ),
         ["Scene break", SCENE_KEYS],
         ["New line in the same paragraph", "Shift+Enter"],
+        ["Cite a source", CITE_KEYS],
         ["Undo", "Ctrl+Z"],
         ["Redo", "Ctrl+Shift+Z"],
       ],

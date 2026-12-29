@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, defer
 from clcbook.exports import typesetting
 from clcbook.exports.characters import missing
 from clcbook.exports.looks import DEFAULT_LOOK, DEFAULT_PAGE_SIZE
+from clcbook.exports.printed import printed_strings, strings
 from clcbook.exports.typesetting import Block, Book, Json, Run, Text
 from clcbook.models import BookLayout, Piece, PieceKind, Place, Source
 from clcbook.sources import store
@@ -437,7 +438,9 @@ def checks(
             # In the whole book, what is cited was looked at where it is.
             if only is not None or source.id not in looking.cited:
                 name = _name_of(source)
-                looking.for_missing(_strings(source.fields), name, source_id=source.id)
+                looking.for_missing(
+                    printed_strings(source.kind, source.fields), name, source_id=source.id
+                )
     result = [
         Check(code=code, count=len(places), places=places[:MOST_PLACES])
         for code, places in looking.found.items()
@@ -511,12 +514,12 @@ class _Looking:
                         if source is None:
                             add("source_missing", heading_id, _beside(line, position), source_id)
                             continue
-                        said += _strings(source.fields)
+                        said += printed_strings(source.kind, source.fields)
                         if source.removed_at is not None:
                             name = _name_of(source)[:EXCERPT_LENGTH]
                             add("source_removed", heading_id, name, source_id)
                     for part in _cited([note]):
-                        said += _strings([part["prefix"], part["locator"], part["suffix"]])
+                        said += strings([part["prefix"], part["locator"], part["suffix"]])
         if self._is_printed:
             for heading_id, said in printed.items():
                 self.for_missing(said, piece.title, piece.id, heading_id)
@@ -544,15 +547,6 @@ class _Looking:
             excerpt=excerpt,
         )
         self.found["missing_characters"].append(place)
-
-
-def _strings(value: object) -> Iterator[str]:
-    """Every string in the fields of a source, or in a part of a footnote, however deep."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict | list):
-        for inner in value.values() if isinstance(value, dict) else value:
-            yield from _strings(inner)
 
 
 # In this order, as nameWords() in web/src/sources/words.ts has them: "Jo van Dyke Jr."

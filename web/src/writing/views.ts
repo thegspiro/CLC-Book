@@ -19,6 +19,9 @@ export const views: { view: View; name: string; keys: string }[] = [
   { view: "focus", name: "Focus", keys: "Ctrl+Alt+0" },
 ];
 
+/** As in Word for a footnote. */
+export const CITE_KEYS = "Ctrl+Alt+F";
+
 const NAME = "write.view";
 
 /** What the person is looking at: a place on the page, and how far down the window it is. */
@@ -79,11 +82,12 @@ interface Actions {
   setView: (view: View) => void;
   leaveFocus: () => void;
   stop: () => void;
+  cite: () => void;
 }
 
 const marks: Record<string, PrivateKind> = { 3: "like", 4: "reEdit", 5: "comeBack" };
 
-/** The keys for the views, anywhere on the page, and for the marks, in the text. */
+/** The keys for the views, anywhere on the page, and for the marks and Cite, in the text. */
 export function useMarkKeys(actions: Actions): void {
   const latest = useRef(actions);
   useLayoutEffect(() => {
@@ -91,7 +95,7 @@ export function useMarkKeys(actions: Actions): void {
   });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { editor, editable, view, setView, leaveFocus, stop } = latest.current;
+      const { editor, editable, view, setView, leaveFocus, stop, cite } = latest.current;
       if (event.isComposing || document.querySelector("dialog[open]") !== null) return;
       if (event.key === "Escape" && view === "focus") {
         leaveFocus();
@@ -100,16 +104,18 @@ export function useMarkKeys(actions: Actions): void {
       const isMod = isApple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (!isMod || !event.altKey || event.shiftKey) return;
       // On a Mac Option makes another letter of it. Elsewhere such a letter is one to be typed.
-      const digit = isApple ? event.code.replace(/^Digit/, "") : event.key;
-      const to = views.find(({ keys }) => keys.endsWith(`+${digit}`))?.view;
-      const kind = marks[digit];
+      const sign = isApple ? event.code.replace(/^(Digit|Key)/, "") : event.key.toUpperCase();
+      const isCite = sign === "F";
+      const to = views.find(({ keys }) => keys.endsWith(`+${sign}`))?.view;
+      const kind = marks[sign];
       if (to !== undefined) {
         if (to === "focus" && view === "focus") leaveFocus();
         else setView(to);
-      } else if (digit !== "6" && kind === undefined) return;
+      } else if (sign !== "6" && !isCite && kind === undefined) return;
       else if (editor !== null && editable && editor.view.hasFocus()) {
         // The other two could not be seen.
-        if (digit === "6") stop();
+        if (isCite) cite();
+        else if (sign === "6") stop();
         else if (kind !== undefined && (kind === "comeBack" || view === "editing"))
           toggleMark(editor, kind);
       }

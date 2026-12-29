@@ -1,6 +1,6 @@
 /** Made-up sources for the tests, and a stand-in for the part of the server that keeps them. */
 
-import type { Content, Edition, Fields, Kind, Source, Version } from "./types";
+import type { Content, Edition, Fields, Kind, PieceNotes, Source, Version } from "./types";
 
 let ids = 0;
 
@@ -43,6 +43,33 @@ export const gone = source(
 );
 export const some = [rivers, news, cafe, talk, gone];
 
+/** What the texts of the sample book cite, and where they still need a source. */
+export const bookNotes: { pieces: PieceNotes[] } = {
+  pieces: [
+    {
+      ...{ id: 11, revision: 1 },
+      cited: [
+        { source_id: cafe.id, count: 1, heading_id: null },
+        { source_id: cafe.id, count: 2, heading_id: "findingahome" },
+        { source_id: rivers.id, count: 1, heading_id: "findingahome" },
+      ],
+      needed: [
+        {
+          ...{ id: "winter000000", note: "Ask Ruth", heading_id: "findingahome" },
+          excerpt: "Nobody expected it to last the winter.",
+        },
+        { id: "blank0000000", note: "", excerpt: "", heading_id: null },
+      ],
+    },
+    { id: 12, revision: 1, cited: [], needed: [] },
+    {
+      ...{ id: 40, revision: 1 },
+      cited: [{ source_id: cafe.id, count: 1, heading_id: null }],
+      needed: [{ id: "aside0000000", note: "", excerpt: "He was paid.", heading_id: null }],
+    },
+  ],
+};
+
 const refusal = (status: number, error: string) => ({ status, error });
 
 /** Answers as the server does, for fakeServer. */
@@ -66,6 +93,7 @@ export function sourcesModel(start: Source[] = some) {
     return replace({ ...before, ...content, revision: before.revision + 1 });
   };
   const routes: Record<string, object | ((body: unknown) => object)> = {
+    "GET /notes": { pieces: [] },
     "GET /sources": () => ({ edition: now.edition, sources: now.sources }),
     "PUT /sources/edition": (body) => {
       now.edition = (body as { edition: Edition }).edition;

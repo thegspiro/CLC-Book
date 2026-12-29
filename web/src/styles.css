@@ -1252,6 +1252,17 @@ a.title-button:hover {
   padding-left: 1.5rem;
 }
 
+.menu-words {
+  display: grid;
+  padding-block: 0.25rem;
+  line-height: 1.35;
+}
+
+.menu-words > span {
+  color: var(--mut);
+  font-size: 0.875rem;
+}
+
 .menu-group [aria-checked="true"] {
   font-weight: 600;
 }
@@ -1645,6 +1656,30 @@ html[data-text-size="24"] {
   gap: 0.375rem;
 }
 
+.tool-cite {
+  margin-inline: 0.25rem;
+  padding: 0 0.75rem;
+  background: var(--page);
+  border-color: var(--ctl);
+  font-weight: 650;
+}
+
+/* Like the number or the mark that it puts into the text. */
+.cite-sign {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.375rem;
+  margin-inline-end: 0.75rem;
+  color: var(--pri);
+  font-weight: 650;
+}
+
+.cite-sign-needed {
+  border: 1.5px solid;
+  border-radius: 0.3em;
+  color: var(--acc);
+}
+
 .tool-mark {
   padding: 0 0.75rem;
   background: var(--page);
@@ -1683,6 +1718,7 @@ html[data-text-size="24"] {
 }
 
 .mark-icon-reEdit,
+.mark-icon-needed,
 .mark-label-reEdit .icon {
   color: var(--acc);
 }
@@ -2084,8 +2120,26 @@ kbd {
     gap: 0.25rem;
   }
 
+  .toolbar-marks .tool-cite {
+    margin: 0;
+  }
+
   .views .tool {
     padding: 0 0.5rem;
+  }
+
+  /* With five to press and the views, all of it is one row still. */
+  .tools:has(.toolbar-marks) {
+    gap: 0 0.375rem;
+    padding-inline: 0.375rem;
+  }
+
+  .tools .toolbar-marks .tool {
+    padding: 0 0.25rem;
+  }
+
+  .tools .toolbar-marks ~ .views .tool {
+    padding: 0 0.3125rem;
   }
 }
 
@@ -2619,7 +2673,7 @@ a.chapter-title:hover {
   gap: 0.5rem;
 }
 
-.side-sheet .dialog-head {
+.side-sheet > .dialog-head {
   position: sticky;
   z-index: 1;
   top: -0.5rem;
@@ -2726,6 +2780,51 @@ a.chapter-title:hover {
 
 .tools-below > .views {
   margin-left: auto;
+}
+
+/* Its lines are longer than there is room for on one side of the button. */
+.tools-below .menu-wrapper:has(> .tool-cite) {
+  position: static;
+}
+
+.tools-below .tool-cite + .menu-list {
+  right: 0.5rem;
+  left: 0.5rem;
+  width: auto;
+  max-width: 26rem;
+}
+
+.tools-below .tool-cite + .menu-list kbd {
+  display: none;
+}
+
+/* On most phones all of it is one row, or there would be less of the page above the keys. */
+@media (width < 27rem) {
+  .tools-below {
+    column-gap: 0;
+    padding-inline: 0;
+  }
+
+  .tools-below .toolbar:not(.toolbar-marks) .tool-cite {
+    min-width: 2.75rem;
+    margin: 0;
+    padding: 0;
+  }
+
+  .tools-below :is(.tool-style, .views .tool) {
+    font-size: 0.8125rem;
+  }
+
+  .tools-below .tool-style {
+    min-width: 4.625rem;
+    padding: 0 0.125rem;
+  }
+
+  .tools-below .views .tool {
+    min-width: 2.75rem;
+    padding: 0;
+    font-size: 0.75rem;
+  }
 }
 
 .tools-below {
@@ -3546,7 +3645,7 @@ dialog::backdrop {
   .write > :not(.write-page),
   .write-page > :not(.paper, .contents, .compared),
   .write-page > .contents > :not(.paper),
-  .paper > :not(.page-title, .text-host, .held-words),
+  .paper > :not(.page-title, .text-host, .held-words, .note-list),
   .page-title > :not(h1, .reading-title),
   .compared :is(.diff-note, .diff-fold) {
     display: none !important;
@@ -3654,6 +3753,110 @@ dialog::backdrop {
 /* What went wrong or was done floats over the end of the window. */
 html:has(.sources ~ .float) {
   scroll-padding-bottom: 9rem;
+}
+
+/* The claims that need a source, before the list */
+.source-claims {
+  max-width: 48rem;
+  border: var(--hairline);
+  border-radius: 0.75rem;
+}
+
+.source-claims-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1rem;
+  padding: 0.75rem 1.25rem;
+}
+
+.source-claims h2,
+.source-cited h2 {
+  font-size: 1.0625rem;
+}
+
+.source-claims ul,
+.source-cited ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.source-claims li {
+  border-top: var(--hairline);
+}
+
+.source-claims li a {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.625rem 1.25rem;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.source-claims li a:focus-visible {
+  outline-offset: -3px;
+}
+
+.source-claims li:last-child a {
+  border-radius: 0 0 0.6875rem 0.6875rem;
+}
+
+.source-claims li b {
+  font: 600 1.0625rem/1.4 var(--serif);
+}
+
+.source-claims li a:hover b {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.source-claims li .quiet {
+  font-size: 0.9375rem;
+}
+
+.source-claim-note {
+  white-space: pre-line;
+}
+
+.source-claims .source-claims-all {
+  min-height: 2.75rem;
+  margin-inline: 1.25rem;
+}
+
+.source-claims-failed {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
+.source-claims > .source-claims-failed {
+  padding: 0 1.25rem 0.875rem;
+}
+
+/* On the page of a source: where it is cited */
+.source-cited {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 40rem;
+}
+
+.source-cited :is(p, li li) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.source-cited li ul {
+  padding-left: 1.25rem;
+}
+
+.source-cited-places {
+  padding-left: 1.25rem;
+  overflow-wrap: anywhere;
 }
 
 .source-narrow {
@@ -4124,6 +4327,12 @@ dialog .source-choose {
 
 dialog .source-editor {
   gap: 1.25rem;
+}
+
+/* Down to the edge, or the form would be seen again below it. */
+dialog .source-save-bar {
+  bottom: -1.75rem;
+  margin-bottom: -1.75rem;
 }
 
 @media (width >= 68rem) {
@@ -4605,6 +4814,510 @@ a.check-place:hover .check-place-name {
 
 @media print {
   .export :is(.button, .link-button, .link-tall) {
+    display: none;
+  }
+}
+
+/* Footnotes in the text. Their numbers are counted here, and never stored. */
+
+.text {
+  counter-reset: footnote;
+}
+
+/* Text and no box, or a line could be broken between it and the word before. It takes no height. */
+.note-number,
+.source-needed {
+  position: relative;
+  color: var(--pri);
+  font: 650 0.65em/0 var(--sans);
+  vertical-align: 0.6em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.note-number {
+  counter-increment: footnote;
+  padding-inline: 0.15em;
+}
+
+/* Or 4 and 5 would be 45. The editor puts the separator only where no words are between them. */
+:is(.note-number, .source-needed) + .ProseMirror-separator + .note-number {
+  margin-inline-start: 0.35em;
+}
+
+/* The first sign is no space, and keeps it at the word. The one in the text comes after it. */
+.note-number::before {
+  content: "\2060" counter(footnote);
+}
+
+.note-unsure::before {
+  content: "\2060" counter(footnote) "?";
+}
+
+.source-needed {
+  margin-inline: 0.2em;
+  padding: 0.05em 0.3em;
+  border: 1.5px solid;
+  border-radius: 0.3em;
+  color: var(--acc);
+}
+
+.source-needed::before {
+  content: "\2060?";
+}
+
+.view-focus .source-needed {
+  color: var(--mut);
+}
+
+.text :is(.note-number, .source-needed).ProseMirror-selectednode {
+  background: var(--sel);
+  outline: 2px solid var(--pri);
+  outline-offset: 1px;
+  border-radius: 0.3em;
+}
+
+/* Large enough for a finger, over the lines around it. */
+@media (pointer: coarse) {
+  .note-number::after,
+  .source-needed::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 2.75rem;
+    height: 2.75rem;
+    transform: translate(-50%, -50%);
+  }
+  /* Of two side by side, each has the room on its own side, and none of the other. */
+  .note-number:has(+ .ProseMirror-separator + :is(.note-number, .source-needed))::after,
+  .source-needed:has(+ .ProseMirror-separator + :is(.note-number, .source-needed))::after {
+    right: 0;
+    left: auto;
+    transform: translateY(-50%);
+  }
+  :is(.note-number, .source-needed) + .ProseMirror-separator + .note-number::after,
+  :is(.note-number, .source-needed) + .ProseMirror-separator + .source-needed::after {
+    left: 0;
+    transform: translateY(-50%);
+  }
+}
+
+/* The notes under the text, after a short line. The room to write in is below them then. */
+.text-host:has(+ .note-list) .text {
+  min-height: 0;
+  padding-bottom: 0.85em;
+}
+
+.note-list {
+  padding-bottom: 40vh;
+  font: 0.89em/1.5 var(--serif);
+}
+
+.note-list::before {
+  content: "";
+  display: block;
+  width: 7.5rem;
+  margin-bottom: 0.625rem;
+  border-top: 1px solid var(--ink);
+}
+
+.note-list ol {
+  display: grid;
+  gap: 0.2em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note-list li {
+  position: relative;
+  overflow-wrap: anywhere;
+  scroll-margin-block: calc(var(--bar) + var(--notice, 0px) + var(--tools) + 1.5rem) 6rem;
+  white-space: pre-wrap;
+}
+
+.note-list li > span:first-child {
+  unicode-bidi: plaintext;
+}
+
+.note-list li button {
+  padding: 0;
+  margin-inline-start: -0.2em;
+  background: none;
+  border: 0;
+  outline: none;
+  color: var(--pri);
+  font: inherit;
+  cursor: pointer;
+}
+
+.note-list li button > span {
+  padding: 0.125rem 0.2em;
+  border-radius: 0.25rem;
+}
+
+.note-list li button:hover > span {
+  text-decoration: underline;
+}
+
+/* The one that the cursor is at */
+.note-list li[aria-current] button > span {
+  background: var(--sel);
+  outline: 2px solid var(--pri);
+}
+
+.note-list li button:focus-visible > span {
+  outline: 3px solid var(--pri);
+  outline-offset: 1px;
+}
+
+.note-list-unsure {
+  color: var(--acc);
+  font: 600 0.9375rem var(--sans);
+}
+
+.note-list-wait {
+  display: grid;
+  justify-items: start;
+  gap: 0.625rem;
+  padding-top: 0.5rem;
+  font: 1rem/1.45 var(--sans);
+}
+
+/* Large enough for a finger, without moving the words. */
+@media (pointer: coarse), (width < 48rem) {
+  .note-list li {
+    min-height: 2.75rem;
+  }
+
+  .note-list li button {
+    box-sizing: border-box;
+    min-width: 2.75rem;
+    height: 2.75rem;
+    margin-block: -0.75rem;
+    margin-inline: -0.875rem -0.625rem;
+    text-align: center;
+  }
+}
+
+/* The details of a note */
+.note-panel {
+  gap: 1rem;
+}
+
+.note-panel .about-title + .quiet {
+  margin-top: 0.125rem;
+}
+
+.note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.note-actions .tool-words {
+  margin-inline: -0.375rem;
+}
+
+.note-place {
+  display: grid;
+  gap: 0.125rem;
+}
+
+/* What it is, and the way to make it something else: a line above the field, as any label. */
+.note-place-kind {
+  position: relative;
+  justify-self: start;
+  display: grid;
+}
+
+.note-place-kind select {
+  appearance: none;
+  min-height: 2.75rem;
+  field-sizing: content; /* or the arrow is as far off as the longest of them is wide */
+  padding: 0 1.75rem 0 0;
+  background: none;
+  border: 0;
+  border-radius: 0.25rem;
+  color: var(--mut);
+  font: inherit;
+  font-size: 0.9375rem;
+  cursor: pointer;
+}
+
+.note-place-kind select:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.note-place-kind:has(:disabled) .icon {
+  display: none;
+}
+
+.note-place-kind option {
+  background: var(--page);
+  color: var(--ink);
+}
+
+.note-place-kind .icon {
+  position: absolute;
+  top: calc(50% - 0.625rem);
+  right: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--mut);
+  pointer-events: none;
+}
+
+.note-place input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--page);
+  border: var(--outline);
+  border-radius: 0.5rem;
+  font-size: 1rem;
+}
+
+.note-printed h3 {
+  margin: 0 0 0.25rem;
+  color: var(--mut);
+  font-size: 0.9375rem;
+  font-weight: 400;
+}
+
+.about .note-printed .source-print {
+  font-size: 1rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.note-part {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.note-parts {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note-parts > li {
+  padding-bottom: 0.75rem;
+  border-bottom: var(--hairline);
+}
+
+.note-part-title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.note-part-tools {
+  display: flex;
+  flex-wrap: wrap;
+  margin-inline: -0.625rem;
+}
+
+.note-part-tools .tool-words {
+  margin-inline-start: auto;
+}
+
+.note-words {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.note-words-looks {
+  display: flex;
+  margin-inline-start: -0.5rem;
+}
+
+.note-words-text {
+  min-height: 5.5rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--page);
+  border: var(--outline);
+  border-radius: 0.5rem;
+  font: 1rem/1.5 var(--serif);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  font-variant-ligatures: none;
+}
+
+.about .note-words-text p {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.note-words-text:focus-visible {
+  outline: 3px solid var(--pri);
+  outline-offset: 2px;
+}
+
+.note-problem,
+.note-unsure-said {
+  padding: 0.625rem 0.75rem;
+  background: var(--page);
+  border-inline-start: 4px solid var(--acc);
+}
+
+.note-unsure-said {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
+.note-suspected {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Finding a source */
+.source-picker {
+  gap: 1rem;
+}
+
+.source-picker > ul {
+  max-height: min(22rem, 45vh);
+  margin: -0.5rem 0 0;
+  padding: 0;
+  overflow-y: auto;
+  border: var(--hairline);
+  border-radius: 0.5rem;
+  list-style: none;
+}
+
+.source-picker > ul[hidden],
+.source-picker > [role="status"]:empty {
+  display: none;
+}
+
+.source-picker li {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 4px solid transparent;
+  cursor: pointer;
+}
+
+.source-picker li + li {
+  border-top: var(--hairline);
+}
+
+.source-picker li:hover {
+  background: var(--bg);
+}
+
+.source-picker li[aria-selected="true"] {
+  background: var(--sel);
+  border-inline-start-color: var(--pri);
+}
+
+.source-picker :is(li, .source-picked) > * {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.source-picker :is(li, .source-picked) > b {
+  font: 600 1.0625rem/1.4 var(--serif);
+}
+
+.source-picker :is(li, .source-picked) > span {
+  color: var(--mut);
+  font-size: 0.9375rem;
+}
+
+.source-picker-more {
+  flex-wrap: wrap;
+}
+
+.source-picker-more > :first-child:not(:last-child) {
+  margin-inline-end: auto;
+}
+
+.source-making,
+.source-making-head {
+  display: grid;
+  gap: 1rem;
+}
+
+.source-making-head {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+/* The form of a source, with its preview below or beside it. */
+dialog:has(> .source-making) {
+  width: min(64rem, calc(100vw - 2.5rem));
+}
+
+.source-picker-failed {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
+@media (forced-colors: active) {
+  .source-picker li[aria-selected="true"] {
+    border-inline-start-color: Highlight;
+  }
+}
+
+/* In a comparison */
+.note-sign {
+  color: var(--pri);
+  font: 650 0.65em/0 var(--sans);
+  vertical-align: 0.6em;
+}
+
+@media print {
+  .source-needed,
+  .note-sign-needed {
+    display: none !important;
+  }
+
+  .note-number {
+    color: var(--ink);
+  }
+
+  .note-unsure::before {
+    content: "\2060" counter(footnote);
+  }
+
+  .text .note-number.ProseMirror-selectednode {
+    background: none;
+    outline: none;
+  }
+  .note-list {
+    padding-bottom: 0;
+    font-size: 0.85em;
+    /* A note is not divided between two pages. */
+    & li {
+      min-height: 0;
+      break-inside: avoid;
+    }
+  }
+
+  .note-list li button {
+    min-width: 0;
+    margin-inline: 0;
+    color: var(--ink);
+  }
+
+  .note-list li button > span {
+    padding: 0;
+    background: none !important;
+    outline: none !important;
+  }
+
+  .note-list :is(.note-list-unsure, .note-list-wait) {
     display: none;
   }
 }
