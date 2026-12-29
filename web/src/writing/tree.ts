@@ -30,6 +30,10 @@ export const shelves: readonly Shelf[] = ["front", "body", "back", "loose", "asi
 
 export const keyOf = (item: Item) =>
   item.heading_id === undefined ? `${item.piece_id}` : `${item.piece_id}.${item.heading_id}`;
+export const itemOf = (key: string): Item => {
+  const [piece, heading] = key.split(".");
+  return { piece_id: Number(piece), ...(heading === undefined ? {} : { heading_id: heading }) };
+};
 
 /** Where a piece is written in, at that section. */
 export const addressOf = (item: Item) =>
@@ -414,18 +418,47 @@ export function rowsOf(
   );
 }
 
-/**
- * Where to look after a change: at the same row if it is still there, or else at the first new
- * one, which is what it became.
- */
-export function landed(before: OutlineData, after: OutlineData, item: Item): string | null {
-  const now = rowsOf(after, shelves).map((row) => row.key);
-  return now.includes(keyOf(item)) ? keyOf(item) : firstNew(before, after);
+export const keyOfMade = ({ piece_id, heading_id }: NonNullable<OutlineData["made"]>) =>
+  keyOf(heading_id === null ? { piece_id } : { piece_id, heading_id });
+
+/** The outline just before and just after a change, both as the server had it. */
+export interface Outcome {
+  before: OutlineData;
+  after: OutlineData;
+  /**
+   * The key of what was added, or of what became something else, as the server said it. Null if
+   * it said that there is none, and undefined if its answer was lost.
+   */
+  made?: string | null | undefined;
 }
 
-export function firstNew(before: OutlineData, after: OutlineData): string | null {
+/**
+ * Where to look after a change: at the same row if it is still there, or else at what it became.
+ */
+export function landed(outcome: Outcome, item: Item): string | null {
+  const now = rowsOf(outcome.after, shelves).map((row) => row.key);
+  if (now.includes(keyOf(item))) return keyOf(item);
+  // A section mostly keeps its own id when it goes to another chapter.
+  const itself = now.filter((key) => itemOf(key).heading_id === item.heading_id);
+  if (outcome.made === undefined && item.heading_id !== undefined && itself.length === 1)
+    return itself[0] ?? null;
+  return madeBy(outcome);
+}
+
+/**
+ * What a change made. If its answer was lost, it is the one new row, unless others have added
+ * something too: it is better not known than wrong.
+ */
+export function madeBy({ before, after, made }: Outcome): string | null {
+  if (made !== undefined) return made;
   const old = new Set(rowsOf(before, shelves).map((row) => row.key));
-  return rowsOf(after, shelves).find((row) => !old.has(row.key))?.key ?? null;
+  const rows = rowsOf(after, shelves);
+  const fresh = rows.filter((row) => !old.has(row.key));
+  const [first] = fresh;
+  if (first === undefined) return null;
+  const end = rows.findIndex((row) => row.key === first.last);
+  const isIn = rows.slice(rows.indexOf(first), end + 1);
+  return fresh.every((row) => isIn.includes(row)) ? first.key : null;
 }
 
 // --- names

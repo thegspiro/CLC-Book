@@ -11,7 +11,6 @@ from fastapi import APIRouter, Path, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from webauthn.helpers import bytes_to_base64url
 
 from clcbook.auth.guard import (
     COOKIE,
@@ -19,6 +18,7 @@ from clcbook.auth.guard import (
     public,
     require,
     set_session_cookie,
+    user_key,
 )
 from clcbook.auth.passkeys import (
     Ceremony,
@@ -190,7 +190,7 @@ def _ceremony(ceremony: Ceremony) -> CeremonyOut:
 def _me(db: Session, user: User) -> Me:
     passkeys = db.scalar(select(func.count()).where(Passkey.user_id == user.id))
     return Me(
-        user_key=bytes_to_base64url(user.handle),
+        user_key=user_key(user),
         display_name=user.display_name,
         role=user.role,
         passkey_count=passkeys or 0,

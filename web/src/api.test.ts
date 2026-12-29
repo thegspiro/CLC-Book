@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
-import { api, ApiError } from "./api";
+import { api, apiFor, ApiError } from "./api";
 
+const own = apiFor("a");
 const answer = (body: BodyInit | null, init: ResponseInit) => {
   const fetch = vi.fn(() => Promise.resolve(new Response(body, init)));
   vi.stubGlobal("fetch", fetch);
@@ -15,22 +16,22 @@ const failure = async (work: Promise<unknown>) => {
 
 test("sends JSON under /api and returns the answer", async () => {
   const fetch = answer('{"code":"X"}', { status: 200 });
-  expect(await api.post("/recovery-code/confirm", { code: "X" })).toEqual({ code: "X" });
+  expect(await own.post("/recovery-code/confirm", { code: "X" })).toEqual({ code: "X" });
   expect(fetch).toHaveBeenCalledWith("/api/recovery-code/confirm", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-User-Key": "a" },
     body: '{"code":"X"}',
   });
 });
 
 test("an answer with nothing in it is fine", async () => {
   answer(null, { status: 204 });
-  await expect(api.delete("/passkeys/3")).resolves.toBeUndefined();
+  await expect(own.delete("/passkeys/3")).resolves.toBeUndefined();
 });
 
 test("a refusal carries the server's code", async () => {
   answer('{"error":"last_passkey"}', { status: 409 });
-  expect(await failure(api.delete("/passkeys/3"))).toEqual({ status: 409, code: "last_passkey" });
+  expect(await failure(own.delete("/passkeys/3"))).toEqual({ status: 409, code: "last_passkey" });
 });
 
 test.each([
@@ -122,8 +123,25 @@ test("only a small request goes on when the page is closed", async () => {
     asked.push(init);
     return Promise.resolve(new Response("{}"));
   });
-  await api.put("/x", { text: "a" }, { outlives: true });
-  await api.put("/x", { text: "é".repeat(40_000) }, { outlives: true });
-  await api.put("/x", { text: "a" });
+  await own.put("/x", { text: "a" }, { outlives: true });
+  await own.put("/x", { text: "é".repeat(40_000) }, { outlives: true });
+  await own.put("/x", { text: "a" });
   expect(asked.map((init) => init?.keepalive ?? false)).toEqual([true, false, false]);
+});
+
+test("whatever changes something says for whom, and reading and signing in do not", async () => {
+  const fetch = answer("{}", { status: 200 });
+  const names = () =>
+    (fetch.mock.calls as unknown as [string, RequestInit][]).map(
+      ([, { method, headers }]) => `${method} ${new Headers(headers).get("X-User-Key")}`,
+    );
+  await own.post("/x");
+  await own.put("/x", {});
+  await own.patch("/x", {});
+  await own.delete("/x");
+  await own.get("/x");
+  await api.get("/x");
+  await api.post("/auth/options");
+  const changing = ["POST a", "PUT a", "PATCH a", "DELETE a"];
+  expect(names()).toEqual([...changing, "GET null", "GET null", "POST null"]);
 });

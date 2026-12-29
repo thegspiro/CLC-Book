@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { useAction } from "../action";
-import { api } from "../api";
+import { apiFor } from "../api";
 import { messageFor } from "../messages";
-import { useSession } from "../session";
+import { useMe, useSession } from "../session";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Layout, SignOutFailed, useSignOut } from "../ui/Layout";
@@ -26,6 +26,7 @@ const olderCode: Record<Older, string> = {
  */
 export function RecoveryCode({ wanted }: { wanted: boolean }) {
   const { load, update } = useSession();
+  const own = apiFor(useMe().user_key);
   // Only ever in memory: the server keeps no copy that could be shown again.
   const [code, setCode] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -44,7 +45,7 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
     making.run(async () => {
       setCode(null);
       try {
-        setCode((await api.post<{ code: string }>("/recovery-code")).code);
+        setCode((await own.post<{ code: string }>("/recovery-code")).code);
       } catch (error) {
         setOlder((now) => (now === "dead" ? now : "unsure"));
         throw error;
@@ -62,7 +63,7 @@ export function RecoveryCode({ wanted }: { wanted: boolean }) {
       return;
     }
     void confirming.run(async () => {
-      await api.post("/recovery-code/confirm", { code });
+      await own.post("/recovery-code/confirm", { code });
       update({ needs_recovery_code: false });
     });
   };

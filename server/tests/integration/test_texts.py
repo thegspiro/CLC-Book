@@ -328,6 +328,26 @@ def test_an_admin_takes_over_from_anyone(admin: Author, helper: Author, one: int
     helper.no_save("moved_elsewhere", one, theirs, 1, p("late"))
 
 
+def test_a_page_of_someone_else_takes_nothing_over(admin: Author, helper: Author, one: int) -> None:
+    """The browser sends the helper's session, from a page that is still the admin's."""
+    token = admin.open(one)
+    before = everything(admin.db)[one]
+    seen, words = before.editor_hash, before.revision
+    page = {"X-User-Key": admin.call("GET", "/me")["user_key"]}
+    asked: list[tuple[str, str, Json]] = [
+        ("POST", f"/pieces/{one}/editing", {"device": "Laptop", "take": True}),
+        ("PUT", f"/pieces/{one}/text", sent(token, words, p("new"))),
+        ("PATCH", "/outline/items", {"item": item(one), "note": "Ask"}),
+        ("POST", f"/pieces/{one}/versions", {"text": doc(p("new")), "reason": "unsent"}),
+    ]
+    for method, path, body in asked:
+        answer = helper.http.request(method, f"/api{path}", json=body, headers=page)
+        assert (answer.status_code, answer.json()) == (401, {"error": "other_person"})
+    after = everything(admin.db)[one]
+    assert (after.editor_hash, after.revision, after.note) == (seen, words, "")
+    assert admin.versions(one) == []
+
+
 def test_a_contributor_waits_for_another_person(admin: Author, helper: Author, one: int) -> None:
     theirs = admin.open(one)
     for minutes in (0, 5, 14.9):
@@ -1260,7 +1280,8 @@ def test_a_version_as_a_loose_piece(admin: Author, helper: Author, one: int) -> 
     (made,) = answer["outline"]["loose"]
     assert answer["piece_id"] == made["id"]
     assert (made["title"], made["kind"], made["words"]) == ("One", "page", 3)
-    assert answer["outline"] == admin.outline()
+    assert answer["outline"]["made"] == {"piece_id": made["id"], "heading_id": None}
+    assert {**answer["outline"], "made": None} == admin.outline()
     assert answer["outline"]["can_undo"]["code"] == "add"
     lost, found = (stored(admin.db, made["id"]).text or {})["content"]
     assert (lost["content"], found) == (h(1, A, "Lost")["content"], p("and found"))

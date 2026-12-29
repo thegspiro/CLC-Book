@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
+from webauthn.helpers import bytes_to_base64url
 
 from clcbook.auth.sessions import SESSION_LIFE, find_session
 from clcbook.db import DbSession
@@ -19,6 +20,9 @@ from clcbook.models import Role, User
 
 # The __Host- prefix makes the browser insist on Secure, Path=/ and no Domain.
 COOKIE = "__Host-clc_session"
+# For whom a page believes to act: the user_key of /api/me. The browser sends the cookie of whoever
+# signed in last, and a page may still be open that shows someone else.
+USER_KEY = "X-User-Key"
 _COOKIE_FLAGS: dict[str, Any] = {"path": "/", "secure": True, "httponly": True, "samesite": "lax"}
 
 
@@ -28,6 +32,10 @@ def set_session_cookie(response: Response, token: str, life: timedelta = SESSION
 
 def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(COOKIE, **_COOKIE_FLAGS)
+
+
+def user_key(user: User) -> str:
+    return bytes_to_base64url(user.handle)
 
 
 class _Require:
@@ -49,6 +57,8 @@ class _Require:
             user = find_session(db, token, now, on_found=follow)
         if user is None:
             raise ApiError(401, "not_signed_in")
+        if any(key != user_key(user) for key in request.headers.getlist(USER_KEY)):
+            raise ApiError(401, "other_person")
         if self.roles and user.role not in self.roles:
             raise ApiError(403, "not_allowed")
         return user
