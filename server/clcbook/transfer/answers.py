@@ -217,11 +217,12 @@ def carry_over(db: Session, sent: Import, found: Saved, now: datetime) -> None:
     The last one counts, also where an answer was taken back in it. What it does not speak of can
     be in one before it: the last may have been a single chapter, or another file by mistake.
     """
-    others = select(ImportAnswer.import_id).where(ImportAnswer.import_id != sent.id).distinct()
+    # Also one without any answer: the only one may have been taken back in it.
+    others = select(Import.id).where(Import.id != sent.id, Import.found.is_not(None))
     made = {key: source_id for key, source_id in db.execute(select(Source.made_key, Source.id))}
     answers: Answers = {}
     settled: set[tuple[str, str]] = set()
-    for import_id in db.scalars(others.order_by(ImportAnswer.import_id.desc())).all():
+    for import_id in db.scalars(others.order_by(Import.id.desc())).all():
         blob = db.scalar(select(Import.found).where(Import.id == import_id))
         if blob is None:
             continue
@@ -249,13 +250,24 @@ def carry_over(db: Session, sent: Import, found: Saved, now: datetime) -> None:
 
 def in_both(old: Saved, new: Saved, made: Mapping[str, int]) -> set[tuple[str, str]]:
     """The kind and item of what the new file has as the old one had it. So if no answer on it
-    is carried over, none was given, or it was taken back."""
+    is carried over, none was given, or it was taken back.
+
+    A footnote that means another source or place in the new file is not among them. The old file
+    may have had no answer on it only because it could not take the one from before.
+    """
     before, after = footnotes_of(old), footnotes_of(new)
     count_before, count_after = (Counter(words for _, words in each) for each in (before, after))
-    works = {("work", key) for key in _same_works(old, new, made).values()}
-    return works | {
-        ("note", note_id) for note_id, words in after if count_before[words] == count_after[words]
-    }
+    same = _same_works(old, new, made)
+    was, now = _proposed(old), _proposed(new)
+    there = _in_turn(before)
+    result = {("work", key) for key in same.values()}
+    for (words, turn), note_id in _in_turn(after).items():
+        if count_before[words] != count_after[words]:
+            continue
+        work, locator = was.get(there[words, turn], _NOTHING)
+        if (same.get(work or ""), locator) == now.get(note_id, _NOTHING):
+            result.add(("note", note_id))
+    return result
 
 
 def carried(old: Saved, given: Answers, new: Saved, made: Mapping[str, int]) -> Answers:
@@ -287,11 +299,7 @@ def _carried_notes(old: Saved, given: Answers, new: Saved, same: Mapping[str, st
     before, after = footnotes_of(old), footnotes_of(new)
     count_before, count_after = (Counter(words for _, words in each) for each in (before, after))
     there = _in_turn(after)
-    proposed_before, proposed = (
-        {each["note"]: (each["work"], each["locator"]) for each in book.proposals}
-        for book in (old, new)
-    )
-    nothing = (None, None)
+    proposed_before, proposed = _proposed(old), _proposed(new)
     for (words, turn), note_id in _in_turn(before).items():
         value, other = given.get(("note", note_id)), there.get((words, turn))
         if value is None or other is None:
@@ -303,15 +311,23 @@ def _carried_notes(old: Saved, given: Answers, new: Saved, same: Mapping[str, st
             # "Ibid." and "Smith, 45" mean what the footnotes before them say, and those can be
             # others now. With one of them more, all after it stand in other turns as well. So an
             # answer holds only where the new file says the same, or still what the old one said.
-            now = proposed.get(other, nothing)
+            now = proposed.get(other, _NOTHING)
             if now != (work, value["locator"]):
-                old_work, locator = proposed_before.get(note_id, nothing)
+                old_work, locator = proposed_before.get(note_id, _NOTHING)
                 was = (same.get(old_work or ""), locator)
                 if now != was or count_before[words] != count_after[words]:
                     continue
             value = value | {"work": work}
         result["note", other] = value
     return result
+
+
+_NOTHING: tuple[str | None, Json | None] = (None, None)
+
+
+def _proposed(book: Saved) -> dict[str, tuple[str | None, Json | None]]:
+    """The work and the place that each footnote was found to mean."""
+    return {each["note"]: (each["work"], each["locator"]) for each in book.proposals}
 
 
 def _in_turn(items: Iterable[tuple[str, str]]) -> dict[tuple[str, int], str]:
