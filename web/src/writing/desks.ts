@@ -85,18 +85,35 @@ export interface News {
   offers: readonly Offer[];
   /** The storage could not be read, so there may be more that is not known yet. */
   isUnread: boolean;
+  /** The pieces that are getting another text just now, for which `open` waits. */
+  replacing: readonly number[];
+}
+
+/** Whoever asks for a desk. It has it from the moment that `open` gives it. */
+export interface Screen {
+  watch: (state: SaveState) => void;
+  /** It is not there any more, so it is given nothing. */
+  isGone: () => boolean;
 }
 
 export interface Desks {
   /**
    * Opens it to write in, with the unsent words of an earlier window, if they still fit. `back` is
-   * when those were typed.
+   * when those were typed. `screen` is its watcher then. Fails with NOT_WANTED if that has gone.
    */
-  open: (id: number, take: boolean) => Promise<{ desk: Desk; back: number | null }>;
+  open: (id: number, take: boolean, screen: Screen) => Promise<{ desk: Desk; back: number | null }>;
   /** The piece as this window still has it, because its last words are not saved. */
   here: (id: number) => Desk | undefined;
   /** Saves what is left and lets go of it, unless it is shown again meanwhile. */
   close: (desk: Desk) => Promise<void>;
+  /**
+   * Opens it for `work`, which has another text put in its place on the server. All unsent words
+   * go into the text first, or it fails with NOT_SAVED and changes nothing. No screen gets the
+   * piece meanwhile: `here` does not tell of it, and `open` waits. Fails with `open_elsewhere` if
+   * it is open in another place and `take` is false, or if a screen of this window shows it, and
+   * with `being_restored` if this is done for it already.
+   */
+  replaceText: <T>(id: number, take: boolean, work: (token: string) => Promise<T>) => Promise<T>;
   /** Sends what windows that are gone have left, one piece after another. */
   run: () => void;
   /** The connection or the person is back. */
@@ -121,6 +138,11 @@ export interface Desks {
   stop: () => Promise<void>;
 }
 
+/** The last words could not be sent, so the text was not replaced. */
+export const NOT_SAVED = "words_not_saved";
+/** The screen that asked for the piece has gone. */
+export const NOT_WANTED = "not_wanted";
+
 interface Env {
   user: string;
   device: string;
@@ -141,6 +163,9 @@ interface Env {
 const WAIT_FOR_CLAIM_MS = 3_000;
 /** And for the answer to letting go of it here. */
 const LEAVE_MS = 3_000;
+/** So long the last words may take before a text is replaced, and then the answer to that. */
+const LAST_WORDS_MS = 10_000;
+const REPLACE_MS = 45_000;
 const LOOK_AGAIN_MS = 60_000;
 const AGAIN_MS = 30_000;
 const ANSWER_MS = 120_000;
@@ -154,6 +179,8 @@ type Outcome =
 
 interface Open {
   desk: Desk;
+  /** Whom it was given to last. */
+  screen: Screen | null;
   /** The id of its draft. */
   draft: string;
   /** The draft that its words came from, if the storage did not let it be replaced. */
@@ -175,6 +202,8 @@ export function createDesks(env: Env): Desks {
   const desks = new Map<number, Open>();
   /** What is being done with the drafts of a piece, so that it is done once at a time. */
   const busy = new Map<number, Promise<unknown>>();
+  /** Whose text is being replaced. */
+  const replacing = new Set<number>();
   /** Of windows that are gone, by the draft's id. */
   const waiting = new Map<string, Waiting>();
   /** When those were typed that went in and were not told of, by their piece. */
@@ -193,11 +222,12 @@ export function createDesks(env: Env): Desks {
     const open = [...desks.values()].find(({ draft }) => draft === id);
     return open === undefined ? !drafts.isOnlyHere(id) : open.desk.saver.state().kept;
   };
-  let news: News = { waiting: [], offers, isUnread };
+  let news: News = { waiting: [], offers, isUnread, replacing: [] };
   const tell = () => {
     const own = [...desks.values()].flatMap(({ desk }) => {
       const { is, kept } = desk.saver.state();
       if (desk.watcher !== null || is === "saved" || is === "refused") return [];
+      if (replacing.has(desk.piece.id)) return []; // it is told of when they cannot be sent
       return [
         { piece: desk.piece.id, title: desk.piece.title, at: clock.now(), held: false, kept },
       ];
@@ -207,9 +237,15 @@ export function createDesks(env: Env): Desks {
       return kept === one.kept ? one : { ...one, kept };
     });
     const all = [...waiting].map(([id, one]) => ({ ...one, kept: isKept(id) }));
-    const next: News = { waiting: [...all, ...own], offers, isUnread };
-    const bare = ({ waiting, isUnread }: News) =>
-      JSON.stringify([isUnread, waiting.map(({ piece, held, kept }) => [piece, held, kept])]);
+    const next: News = {
+      ...{ waiting: [...all, ...own], offers, isUnread, replacing: [...replacing] },
+    };
+    const bare = ({ waiting, isUnread, replacing }: News) =>
+      JSON.stringify([
+        isUnread,
+        replacing,
+        waiting.map(({ piece, held, kept }) => [piece, held, kept]),
+      ]);
     const areSame =
       offers.length === news.offers.length && offers.every((one, at) => one === news.offers[at]);
     if (areSame && bare(next) === bare(news)) return;
@@ -235,12 +271,16 @@ export function createDesks(env: Env): Desks {
     tell();
   };
 
-  const inTime = async <T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+  const inTime = async <T>(
+    ask: (signal: AbortSignal) => Promise<T>,
+    ms = ANSWER_MS,
+    code = "offline",
+  ): Promise<T> => {
     const controller = new AbortController();
     let done = () => undefined as unknown;
     const late = new Promise<never>((_, reject) => {
-      done = clock.after(ANSWER_MS, () => {
-        reject(new ApiError(0, "offline"));
+      done = clock.after(ms, () => {
+        reject(new ApiError(0, code));
         controller.abort();
       });
     });
@@ -468,44 +508,123 @@ export function createDesks(env: Env): Desks {
     tell();
   };
 
-  const close = async (desk: Desk): Promise<void> => {
-    const { saver, piece, token } = desk;
-    const isSaved = await saver.flush();
-    const here = desks.get(piece.id);
-    if (desk.watcher !== null || here?.desk !== desk) return;
-    if (!isSaved) {
-      tell();
-      const { is, code, ended, locked } = saver.state();
-      if (is !== "refused") return; // it stays, and goes on trying
-      const own = here;
-      const words = { piece: piece.id, title: piece.title, at: own.at(), text: desk.read() };
-      // In the storage if that works, and in any case in this window's memory, from here on.
-      const stopping = saver.stop();
-      drop(desk);
-      // Nothing more can be done for it here. The rest is ended like that of any other window.
-      if (ended || !locked) offer(words, { key: own.draft, why: code ?? "" });
-      await stopping;
-      await letGoOf(piece.id, token);
-      run();
-      return;
-    }
-    drop(desk);
-    if (saver.state().is === "moved") return;
-    await letGoOf(piece.id, token);
+  /** Whether no screen shows it. One that has gone before the desk came has no say in it. */
+  const isFree = ({ desk, screen }: Open): boolean => {
+    if (screen !== null && screen.watch === desk.watcher && screen.isGone()) desk.watcher = null;
+    return desk.watcher === null;
   };
-  /** Whoever comes back at once waits for it, or would find it open in this very window. */
-  const letGoOf = (id: number, token: string) =>
-    alone(id, () => {
-      const left = server.leave(id, token).catch(() => undefined);
-      return Promise.race([
-        left,
-        new Promise((done) =>
-          clock.after(LEAVE_MS, () => {
-            done(null);
-          }),
-        ),
-      ]);
+
+  const close = async (desk: Desk): Promise<void> => {
+    const { id } = desk.piece;
+    const isSent = await desk.saver.flush();
+    if (!isSent) tell();
+    if (!isSent && desk.saver.state().is !== "refused") return; // it stays, and goes on trying
+    // In its turn, so that whoever waits for the piece has the desk before it goes, or finds that
+    // the server has heard of it. Not in between.
+    if (await alone(id, () => end(desk))) run();
+  };
+  /**
+   * Lets go of it, if no screen has it now. Only within alone(), where nobody else is given a desk
+   * of this piece. Returns whether there are words left to be ended like those of other windows.
+   */
+  const end = async (desk: Desk): Promise<boolean> => {
+    const { saver, piece, token } = desk;
+    const here = desks.get(piece.id);
+    if (here?.desk !== desk || !isFree(here)) return false;
+    const { is, code, ended, locked } = saver.state();
+    if (saver.isSent()) {
+      drop(desk);
+      if (is !== "moved") await leave(piece.id, token);
+      return false;
+    }
+    if (is !== "refused") return false;
+    const words = { piece: piece.id, title: piece.title, at: here.at(), text: desk.read() };
+    // In the storage if that works, and in any case in this window's memory, from here on.
+    const stopping = saver.stop();
+    drop(desk);
+    // Nothing more can be done for it here. The rest is ended like that of any other window.
+    if (ended || !locked) offer(words, { key: here.draft, why: code ?? "" });
+    await stopping;
+    await leave(piece.id, token);
+    return true;
+  };
+  const leave = (id: number, token: string) => {
+    const left = server.leave(id, token).catch(() => undefined);
+    return Promise.race([
+      left,
+      new Promise((done) =>
+        clock.after(LEAVE_MS, () => {
+          done(null);
+        }),
+      ),
+    ]);
+  };
+
+  const open = (id: number, take: boolean, screen: Screen) =>
+    alone(id, async () => {
+      const goneBy = () => new ApiError(0, NOT_WANTED);
+      // Here and not later, so that there is no moment in which the desk is nobody's.
+      const give = (own: Open, back: number | null) => {
+        own.screen = screen;
+        own.desk.watcher = screen.watch;
+        return { desk: own.desk, back };
+      };
+      if (screen.isGone()) throw goneBy();
+      const left = desks.get(id);
+      if (left !== undefined) {
+        if (left.desk.watcher !== screen.watch && !isFree(left))
+          throw new ApiError(409, "open_elsewhere");
+        // One whose text is this window's no more is of no use, once its words are safe.
+        const { is } = left.desk.saver.state();
+        if (left.desk.saver.isSent() && is !== "saved") await end(left.desk);
+        else {
+          void left.desk.saver.flush();
+          return give(left, null);
+        }
+      }
+      const { own, back } = await openNow(id, take);
+      if (!screen.isGone()) return give(own, back);
+      // With words that are not sent yet it stays, for whoever comes next, or until they are.
+      if (own.desk.saver.isSent()) await end(own.desk);
+      else void close(own.desk);
+      throw goneBy();
     });
+
+  const replaceText = async <T>(
+    id: number,
+    take: boolean,
+    work: (token: string) => Promise<T>,
+  ): Promise<T> => {
+    if (replacing.has(id)) throw new ApiError(409, "being_restored");
+    const shown = desks.get(id);
+    if (shown !== undefined && !isFree(shown)) throw new ApiError(409, "open_elsewhere");
+    replacing.add(id);
+    tell();
+    const isSaved = ({ saver }: Desk) => inTime(() => saver.flush(), LAST_WORDS_MS, NOT_SAVED);
+    try {
+      return await alone(id, async () => {
+        const last = desks.get(id)?.desk;
+        if (last !== undefined) {
+          // Words that are refused for good become a version, or are offered.
+          if ((await isSaved(last)) || last.saver.state().is === "refused") await end(last);
+          if (desks.get(id)?.desk === last) throw new ApiError(0, NOT_SAVED);
+        }
+        const { desk } = (await openNow(id, take)).own;
+        if (!(await isSaved(desk))) throw new ApiError(0, NOT_SAVED);
+        try {
+          return await inTime(() => work(desk.token), REPLACE_MS);
+        } finally {
+          await end(desk); // it has the text from before
+        }
+      });
+    } finally {
+      replacing.delete(id);
+      // With words that could not be sent. A screen that waits for it has it before this.
+      const left = desks.get(id)?.desk;
+      if (left !== undefined) void close(left);
+      tell();
+    }
+  };
 
   const openNow = async (id: number, take: boolean) => {
     const { drafts: all, isAll } = await drafts.look(user);
@@ -581,9 +700,12 @@ export function createDesks(env: Env): Desks {
           if (isEnded(saver.state())) offerFrom(saver.state());
         },
       };
-      desks.set(id, { desk, draft: own, from, at: () => changedAt, release });
+      const opened: Open = {
+        ...{ desk, screen: null, draft: own, from, at: () => changedAt, release },
+      };
+      desks.set(id, opened);
       tell();
-      return { desk, back };
+      return { own: opened, back };
     } finally {
       for (const { release } of found) release();
       if (!isAll || found.some(({ outcome: { is } }) => is === "later" || is === "held"))
@@ -603,9 +725,10 @@ export function createDesks(env: Env): Desks {
   const tried = new Set<number>();
 
   return {
-    open: (id, take) => alone(id, () => openNow(id, take)),
-    here: (id) => desks.get(id)?.desk,
+    open,
+    here: (id) => (replacing.has(id) ? undefined : desks.get(id)?.desk),
     close,
+    replaceText,
     run,
     retry() {
       for (const { desk } of desks.values()) desk.saver.retry();

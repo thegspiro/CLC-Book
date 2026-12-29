@@ -2,6 +2,7 @@
 
 import random
 import time
+from string import ascii_letters, digits
 
 import pytest
 
@@ -105,3 +106,26 @@ def test_it_is_fast(large: dict[str, list[object]]) -> None:
     missing(large, doc(p("other"), *large["content"][1:-1], p("another")))
     missing(large, doc(p("x")))
     assert time.monotonic() - start < 6
+
+
+def without_a_space(seed: int, characters: int) -> str:
+    return "".join(random.Random(seed).choices(ascii_letters + digits, k=characters))
+
+
+@pytest.mark.parametrize("words", [1, 750])
+def test_long_words_that_repeat_nothing_are_fast_too(words: int) -> None:
+    """Such as a picture that was pasted as letters: 7.5 MB, in one word or in many."""
+    each = 7_500_000 // words
+    first, second = (
+        doc(p(" ".join(without_a_space(1000 * seed + n, each) for n in range(words))))
+        for seed in (1, 2)
+    )
+    start = time.monotonic()
+    assert missing(first, second) > 7_000_000
+    assert time.monotonic() - start < 3
+
+
+def test_a_long_word_that_stays_is_not_missing_from_a_long_text() -> None:
+    stays, goes = without_a_space(1, 400_000), without_a_space(2, 400_000)
+    old = doc(p(f"one {stays} two {goes} three"))
+    assert 399_000 < missing(old, doc(p(f"three {stays} one two"))) < 401_000

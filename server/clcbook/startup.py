@@ -31,6 +31,9 @@ _REPORT_SECONDS = 15
 # MySQL's numbers for a wrong name or password, and for a database it does not let this user see.
 _REFUSED = frozenset({1044, 1045, 1049})
 
+# No book has so many people. After a restore the ids are seconds since 2025, which are more.
+_HIGH_ID = 1_000_000
+
 OTHER_VERSION = (
     "The database was last changed by another version of the server. Run the version that "
     "matches it, or restore a backup made with this one."
@@ -143,6 +146,34 @@ def schema_problem(engine: Engine) -> str | None:
     return NOT_UP_TO_DATE if current <= known else OTHER_VERSION
 
 
+def _ids_after_accounts(engine: Engine) -> None:
+    """After a restore from before the writing part, the pieces do not count from 1.
+
+    The book may have been written in since that backup. A page that is still open there must not
+    find another piece under the id of its own. For any later backup, ops/backup/restore.sh sees
+    to that, which gives every table it finds a high next id. So a high one of the users, and
+    writing tables that have never given one out, are how such a book is known. It is not asked
+    which migrations this run applied: the one that made the tables may have been cut off here.
+    """
+    with engine.connect() as connection:
+        connection.execute(text("SET SESSION information_schema_stats_expiry = 0"))
+        rows = connection.execute(
+            text(
+                "SELECT table_name, COALESCE(auto_increment, 1) FROM information_schema.tables "
+                "WHERE table_schema = DATABASE()"
+            )
+        )
+        next_ids: dict[str, int] = {name: next_id for name, next_id in rows.all()}
+        if next_ids["users"] < _HIGH_ID:
+            return
+        seconds = connection.scalar(text("SELECT CAST(UNIX_TIMESTAMP() AS SIGNED) - 1735689600"))
+        # The clock may be wrong now, or have been wrong at the restore.
+        fresh = max(seconds, next_ids["users"])
+        for table in ("pieces", "piece_versions", "outline_steps"):
+            if next_ids[table] == 1:
+                connection.execute(text(f"ALTER TABLE {table} AUTO_INCREMENT = {fresh}"))
+
+
 def upgrade(engine: Engine) -> None:
     """Brings the database up to date, saying what was done."""
     applied: list[Any] = []
@@ -153,6 +184,7 @@ def upgrade(engine: Engine) -> None:
         config = _config()
         config.attributes["applied"] = applied
         command.upgrade(config, "head")
+        _ids_after_accounts(engine)
     except StartupError:
         raise
     except Exception as error:

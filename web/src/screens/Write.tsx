@@ -65,6 +65,8 @@ import {
 } from "../writing/UnsentWords";
 import { useDesks, useNews } from "../writing/useDesks";
 import { useOpenPiece } from "../writing/useOpenPiece";
+import { RestoredFloat, useRestored } from "../writing/Restored";
+import { versionsPath } from "../writing/versions";
 import { useMarkKeys, useView } from "../writing/views";
 import { NotFound } from "./NotFound";
 
@@ -120,6 +122,7 @@ function WritePiece({ id }: { id: number }) {
   const { outline, error, change, clearError, drafts } = useOutline();
   const { state: session } = useSession();
   const here = useOpenPiece(id);
+  const { replacing } = useNews();
   const desks = useDesks();
   const { opened, saving, busy, flush, keep } = here;
   const navigate = useNavigate();
@@ -376,7 +379,7 @@ function WritePiece({ id }: { id: number }) {
       return;
     event.preventDefault();
     event.stopPropagation();
-    const { hash: section } = link;
+    const { search, hash: section } = link;
     const pathname = addressOf(link.pathname, user_key);
     setSheet(null);
     if (pathname === `/write/${id}`) {
@@ -392,7 +395,7 @@ function WritePiece({ id }: { id: number }) {
       });
       return;
     }
-    void leave(() => void navigate(pathname + section));
+    void leave(() => void navigate(pathname + search + section));
   };
 
   // --- the lists beside the text
@@ -612,6 +615,11 @@ function WritePiece({ id }: { id: number }) {
         </SidePanel>
       )
     );
+  const toVersions = (
+    <a className="link link-tall" href={versionsPath(id)}>
+      Earlier versions
+    </a>
+  );
   const toggle = (side: Side, on: boolean) => {
     if (fits[side]) showPanel(side, on);
     else setSheet(side);
@@ -670,7 +678,9 @@ function WritePiece({ id }: { id: number }) {
           {opened.is === "open" && !editable && <HeldWords inNotice />}
           {piece === null ? (
             <p className="loading" role="status">
-              Opening the page
+              {replacing.includes(id)
+                ? "An earlier version of this is being restored. It opens when that is done."
+                : "Opening the page"}
             </p>
           ) : (
             <>
@@ -767,6 +777,7 @@ function WritePiece({ id }: { id: number }) {
                 {hide("details")}
               </div>
               {panel}
+              {toVersions}
             </section>
           )}
         </div>
@@ -795,6 +806,7 @@ function WritePiece({ id }: { id: number }) {
           >
             <div className="contents" {...staying}>
               {panel}
+              {toVersions}
               <div className="about-line">
                 <span>Text size</span>
                 <TextSize />
@@ -989,6 +1001,7 @@ function Trouble(props: {
   const offered = useOffered();
   const { state, askToSignIn } = useSession();
   const [warned, setWarned] = useState(false);
+  const { restored, forgetRestored } = useRestored();
   const isPutOff = state.status === "in" && state.expired === "later";
 
   if (is === "moved" && locked) {
@@ -1104,6 +1117,8 @@ function Trouble(props: {
         </Button>
       </Float>
     );
+  if (restored !== null)
+    return <RestoredFloat piece={id} news={restored} onClose={forgetRestored} />;
   return (
     <Float
       error={null}

@@ -52,6 +52,18 @@ async function stop(child: ChildProcess): Promise<void> {
   await ended;
 }
 
+/** A fingerprint reader that always says yes. Returns its id. */
+export async function addReader(cdp: CDPSession): Promise<string> {
+  await cdp.send("WebAuthn.enable");
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      ...{ protocol: "ctap2", transport: "internal", hasResidentKey: true },
+      ...{ hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    },
+  });
+  return authenticatorId;
+}
+
 /** What holds the passkeys of a device. */
 interface Device {
   cdp: CDPSession;
@@ -158,26 +170,15 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
   setupUrl: async ({ stack }, use) => {
     await use(await stack.newAdmin());
   },
-  // A device with a fingerprint reader that always says yes.
   newDevice: [
     async ({ page }, use) => {
       const cdp = await page.context().newCDPSession(page);
-      await cdp.send("WebAuthn.enable");
       let current: string | undefined;
       const newDevice = async () => {
         // Chrome allows one built-in reader at a time.
         if (current !== undefined)
           await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: current });
-        const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-          options: {
-            protocol: "ctap2",
-            transport: "internal",
-            hasResidentKey: true,
-            hasUserVerification: true,
-            isUserVerified: true,
-            automaticPresenceSimulation: true,
-          },
-        });
+        const authenticatorId = await addReader(cdp);
         current = authenticatorId;
         return { cdp, authenticatorId };
       };
@@ -215,6 +216,11 @@ export function watchFor(context: BrowserContext, problems: string[]): void {
 export async function setUp(page: Page, setupUrl: string): Promise<string> {
   await page.goto(setupUrl);
   await page.getByRole("button", { name: "Create passkey" }).click();
+  return saveCode(page);
+}
+
+/** Past the page with the recovery code, to the outline. Returns the code. */
+export async function saveCode(page: Page): Promise<string> {
   await expect(code(page)).toHaveText(/^[0-9A-Z]{5}(-[0-9A-Z]{5}){3}-[0-9A-Z]{6}$/);
   const shown = (await code(page).textContent()) ?? "";
   await page.getByLabel("I have saved or printed this code").check();
