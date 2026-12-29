@@ -5,17 +5,11 @@ from typing import Any
 
 import pytest
 
-from clcbook.transfer.citation import (
-    Reading,
-    Typed,
-    addresses_in,
-    is_only_bible,
-    names_in,
-    read,
-    sends_to_this_book,
-    split,
-    typed,
-)
+from clcbook.transfer.addresses import addresses_in
+from clcbook.transfer.bible import is_only_bible
+from clcbook.transfer.citation import Reading, Typed, read, split, typed
+from clcbook.transfer.names import names_in
+from clcbook.transfer.own_words import sends_to_this_book
 
 Json = dict[str, Any]
 
@@ -485,3 +479,167 @@ def test_a_long_note_takes_no_long_time(piece: str) -> None:
     is_only_bible(words)
     sends_to_this_book(words)
     assert time.perf_counter() - began < 1
+
+
+MARLOW = person("Peter", "Marlow")
+
+
+@pytest.mark.parametrize(
+    ("words", "author", "title"),
+    [
+        (
+            "Marlow, Peter. Harbor Lights: A history of the bay (New York: Quill, 2013)",
+            MARLOW,
+            "Harbor Lights: A history of the bay",
+        ),
+        (
+            "Oak, Jon, Into the Reeds (Ventura, California: Pine Books, 1998)",
+            person("Jon", "Oak"),
+            "Into the Reeds",
+        ),
+        (
+            "Finch , Jr. Robert S., One Road: The Long Way (Dunmere: Quill, 1991)",
+            person("Robert S.", "Finch", "Jr."),
+            "One Road: The Long Way",
+        ),
+        ("Reed, C.J. Low Sun (Dunmere: Quill, 1970)", person("C.J.", "Reed"), "Low Sun"),
+        ("Tarn, Peter. Clap the drum!. Quill, 1988.", person("Peter", "Tarn"), "Clap the drum!"),
+    ],
+)
+def test_entries_without_italics(words: str, author: Json, title: str) -> None:
+    found = entry(words)
+    assert (found.kind, found.fields["author"], found.fields["title"]) == ("book", [author], title)
+    assert "publisher" in found.fields
+
+
+@pytest.mark.parametrize(
+    "typed_edition", ["2 ed.", "2nd ed.", "2nd Edition", "Second edition", "2d ed."]
+)
+def test_one_edition_has_many_forms(typed_edition: str) -> None:
+    for words in (
+        f"Tarn, Peter. Clap the drum!. {typed_edition} Springs, Florida: Creek House, 1988.",
+        f"Tarn, Peter. |Clap the drum!, {typed_edition}| Springs, Florida: Creek House, 1988.",
+    ):
+        found = entry(words)
+        assert (found.fields["edition"], found.fields["title"]) == ("2nd", "Clap the drum!"), words
+        assert found.fields["publisher-place"] == "Springs, Florida"
+
+
+@pytest.mark.parametrize(
+    ("words", "title"),
+    [
+        ("Ivo Quill, _Holy Rain and The Harbor _Blessing (Grand Falls: Tarn, 1999), 3", None),
+        ("Ivo Quill, |Holy Rain and The Harbor |Blessing (Grand Falls: Tarn, 1999), 3", None),
+        ("Ivo Quill, |Holy Rain and The |Harbor Blessing, 3", None),
+        ("Ivo Quill, Holy |Rain and The Harbor Blessing| (Grand Falls: Tarn, 1999), 3", None),
+        ("|The Mill Road| by Tilda Oren, 45", "The Mill Road"),
+        ("Oren, |The Mill Road |45", "The Mill Road"),
+        ("Oren, |The Mill Road |and more, 45", "The Mill Road"),
+        ("Oren, |The Mill Road| Larkfield Press, 1987", "The Mill Road"),
+    ],
+)
+def test_a_title_goes_on_to_the_next_sign(words: str, title: str | None) -> None:
+    title = title or "Holy Rain and The Harbor Blessing"
+    assert note(words).fields["title"] == title
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Friday Night",
+        "ABC Members Meeting",
+        "Friday Evening Video",
+        "Sunday Morning Video",
+        "40th Anniversary Show",
+        "Harbor Celebration",
+        "Annual Report",
+        "Autumn Conference",
+    ],
+)
+def test_an_event_is_no_person(title: str) -> None:
+    for words in (title, f"{title}, 35:00", f"{title} 35:00"):
+        assert note(words).fields == {"title": title}, words
+
+
+def test_a_newspaper_is_not_called_friday() -> None:
+    found = note("\u201cLong Wait Ends\u201d \u201dRiver Post, Friday, October 30, 1987, A1.")
+    assert (found.kind, found.fields) == (
+        "newspaper",
+        {
+            "title": "Long Wait Ends",
+            "container-title": "River Post",
+            "issued": day(1987, 10, 30),
+        },
+    )
+    assert found.locator == {"type": "page", "value": "A1"}
+
+
+def test_a_name_with_magazine_in_it_is_one() -> None:
+    found = note("\u201cMoving\u201d, _Harbor Magazine_, Summer 2003")
+    assert (found.kind, found.sure) == ("magazine", True)
+    piece = note("Celebration 85 Advertisement, _Harbor Magazine_, March/April 1994, page 13")
+    assert (piece.kind, piece.fields) == (
+        "magazine",
+        {
+            "title": "Celebration 85 Advertisement",
+            "container-title": "Harbor Magazine",
+            "issued": {"date-parts": [[1994, 3], [1994, 4]]},
+        },
+    )
+
+
+@pytest.mark.parametrize("timed", ["24:00", "01:20:40"])
+def test_a_church_with_a_day_and_a_time_is_a_recording(timed: str) -> None:
+    for words in ("_Harbor Ministries_", "Harbor Ministries"):
+        found = note(f"{words}, May 4, 1980, {timed}")
+        assert (found.kind, found.fields["title"]) == ("sermon", "Harbor Ministries")
+        assert found.locator == {"type": "time", "value": timed}
+    named = note(f"\u201cWalking,\u201d _Harbor Ministries_, May 4, 1980, {timed}")
+    assert (named.kind, named.fields) == (
+        "sermon",
+        {"title": "Walking", "publisher": "Harbor Ministries", "issued": day(1980, 5, 4)},
+    )
+    assert note("_Harbor Ministries_, May 4, 1980, 24").kind == "magazine"
+
+
+def test_a_thing_and_who_put_it_out() -> None:
+    found = note("Revised Rules, Harbor Ministries, February 25, 2013, p. 2")
+    assert found.fields == {
+        "title": "Revised Rules",
+        "publisher": "Harbor Ministries",
+        "issued": day(2013, 2, 25),
+    }
+
+
+def test_verses_that_are_typed_out() -> None:
+    for words in (
+        "\u201cand what you have heard, entrust to others also.\u201d -ESV",
+        '"Be of good cheer" (John 16:33, KJV)',
+    ):
+        assert is_only_bible(words), words
+    for words in ("\u201cBe of good cheer\u201d", "\u201cGood Cheer,\u201d Harbor Magazine"):
+        assert not is_only_bible(words), words
+
+
+def test_sentences_that_send_to_this_book() -> None:
+    for words in (
+        "You can read more about this on page 130",
+        "This section is more fully described on page 115.",
+        "Chapter 8 goes into more detail",
+        "The mill was moved in 1950. You can read more about this on page 130, with a picture.",
+    ):
+        assert sends_to_this_book(words), words
+    for words in (
+        "Marlow, 69. You can read more about this on page 130",
+        "You can read more about this in Marlow on page 130",
+        "Marlow says so on page 130",
+        "Marlow, chapter 8",
+    ):
+        assert not sends_to_this_book(words), words
+
+
+def test_a_comma_between_two_names_leaves_the_order_open() -> None:
+    assert note("Peter, Marlow, |Harbor Lights| (New York: Quill, 2013), 12").is_open
+    assert not note("Marlow, P., |Harbor Lights| (New York: Quill, 2013), 12").is_open
+    assert not note("Peter Marlow, |Harbor Lights| (New York: Quill, 2013), 12").is_open
+    assert not entry("Marlow, Peter. |Harbor Lights|. New York: Quill, 2013.").is_open

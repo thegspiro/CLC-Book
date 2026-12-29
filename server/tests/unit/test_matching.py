@@ -116,7 +116,7 @@ def test_the_same_file_gives_the_same_keys() -> None:
         ("Oren, |The Mill Road|, chapter 4, 45", "probable", "45"),
         ("This was denied later. See Oren, 45", "probable", "This was denied later. See"),
         ("See Oren, |Mill Road|, 45", "probable", "See"),
-        ("Oren, |Mill Road|, 45?", "probable", "?"),
+        ("Oren, |Mill Road|, 45?", "matched", ""),
         ("Tilda Oren, |The Mill Road| (Dunmere: Quill House, 1987), 4", "probable", "Quill House"),
         (
             "Tilda Oren, |The Mill Road| (Dunmere: Larkfield Press, 1987), 45, 47. My copy has 48.",
@@ -308,6 +308,9 @@ def test_the_same_page_looked_at_on_another_day() -> None:
         "See page 45.",
         "See the photo on page 12",
         "John 3:16",
+        "You can read more about this on page 130",
+        "Chapter 8 goes into more detail",
+        "\u201cand what you have heard, entrust to others also.\u201d -ESV",
     ],
 )
 def test_words_of_ones_own(words: str) -> None:
@@ -464,3 +467,101 @@ def test_a_long_book_takes_no_long_time() -> None:
     began = time.perf_counter()
     match(book(lines, listed=(MILL,) * 30), [])
     assert time.perf_counter() - began < 2
+
+
+HARBOR = "Marlow, Peter. Harbor Lights: A history of the bay (New York: Quill, 2013)"
+PETER = "Peter, Marlow,_Harbor Lights_,(New York: Quill, 2013), 12"
+
+
+def test_a_stray_comma_in_a_name_is_settled_by_others() -> None:
+    [work], found = matched(PETER, "Marlow, 69", listed=(HARBOR,))
+    assert work.fields["author"] == [{"given": "Peter", "family": "Marlow"}]
+    assert groups(found) == ["matched", "matched"]
+    # Another note does as well as the bibliography.
+    [work], found = matched(PETER, "Marlow, 69")
+    assert work.fields["author"] == [{"given": "Peter", "family": "Marlow"}]
+    assert groups(found) == ["matched", "matched"]
+
+
+def test_a_stray_comma_in_a_name_that_nothing_settles_is_a_guess() -> None:
+    [work], found = matched(PETER, "Ibid., 5")
+    assert not work.sure
+    assert groups(found) == ["probable", "probable"]
+
+
+@pytest.mark.parametrize(
+    "again",
+    [
+        "Peter Marlow, |Harbor Lights| (Quill, 2013), 4",
+        "P. Marlow, |HARBOR LIGHTS!| (New York: Quill, 2013), 4",
+        "Marlow, |Harbor Lights?|, 4",
+        "Marlow, 4",
+    ],
+)
+def test_one_book_stands_once(again: str) -> None:
+    works, [found] = matched(again, listed=(HARBOR,))
+    assert len(works) == 1
+    assert (found.group, found.left_over) == ("matched", "")
+
+
+def test_a_sign_for_and_makes_no_other_book() -> None:
+    works, found = matched(
+        "Hob Vance, |Bread & Salt| (Larkfield Press, 1990), 4", "Vance, 5", listed=(BREAD,)
+    )
+    assert len(works) == 1
+    assert groups(found) == ["matched", "matched"]
+
+
+def test_one_talk_by_somebody_whose_book_is_there_too() -> None:
+    talk = "Peter Marlow, \u201cA Talk\u201d (sermon, Sunday, Larkfield Church, May 4, 1950), 2:09"
+    works, found = matched(
+        talk, "Marlow, \u201cA Talk,\u201d 30:25", "Marlow, 69", listed=(HARBOR,)
+    )
+    assert [each.work for each in found[1:]] == [works[1].key, works[0].key]
+    assert groups(found[1:]) == ["matched", "matched"]
+
+
+def test_an_edition_and_a_slip_in_the_name() -> None:
+    listed = (
+        "Tarn, Peter. Clap the drum!. 2 ed. Springs, Florida: Creek House, 1988.",
+        "Tarn, Peter. Clap the Drum. Springs, Florida: Creek House, 1979.",
+    )
+    works, found = matched(
+        "Tarrn, _Clap the Drum, 2nd Edition_, 167",
+        "Tarrn, _Clap the Drum_, 2nd Edition, 167",
+        "Tarn, _Clap the Drum_, second edition, 167",
+        "Tarn, _Clap the Drum_, 2 ed., 167",
+        listed=listed,
+    )
+    assert len(works) == 2
+    assert {each.work for each in found} == {works[0].key}
+    assert [(each.group, each.left_over) for each in found] == [
+        ("probable", "Tarrn"),
+        ("probable", "Tarrn"),
+        ("matched", ""),
+        ("matched", ""),
+    ]
+
+
+def test_a_whole_date_that_differs_is_another_source() -> None:
+    works, found = matched(
+        "Jo Reed, \u201cFamily Talk,\u201d _Harbor Church_, November 10, 2002, 13:45",
+        "Jo Reed, _Harbor Church_, September 19, 2004. DVD, 53:45",
+        "_Family Talk_, November 11, 2002. DVD, 5:00",
+    )
+    assert len(works) == 3
+    assert [each.work for each in found] == [work.key for work in works]
+    assert works[1].fields["issued"] == {"date-parts": [[2004, 9, 19]]}
+    assert found[1].left_over == ""
+
+
+def test_a_year_before_the_page_tells_which_of_two_is_meant() -> None:
+    works, found = matched("Vance, 1990, 45", "Vance, 1994, 16", listed=(BREAD, WHEAT))
+    assert [each.work for each in found] == [work.key for work in works]
+    assert [each.locator for each in found] == [page("45"), page("16")]
+    assert groups(found) == ["matched", "matched"]
+
+
+def test_another_year_is_no_less_doubtful_without_the_subtitle() -> None:
+    _, [found] = matched("Peter Marlow, |Harbor Lights| (Quill, 2012), 5", listed=(HARBOR,))
+    assert found.group == "probable"
