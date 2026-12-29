@@ -66,25 +66,39 @@ function wordRuns(part: WordsPart): Run[] {
   });
 }
 
-const VOLUME_PRINTED = ["book", "chapter"];
+// These print the volume of a source by themselves, a chapter only in its first citation.
+const VOLUME_PRINTED = ["book", "document", "manuscript"];
 
-function citationItem(part: SourcePart, source: Item): CitationItem {
+function printsVolume(source: Item, isFirst: boolean): boolean {
+  if (source.volume === undefined) return false;
+  return VOLUME_PRINTED.includes(source.type) || (source.type === "chapter" && isFirst);
+}
+
+/** Whether a place says no more than the volume of the source: "3" or "vol. 3" in volume 3. */
+function isItsVolume({ type, value }: Locator, source: Item): boolean {
+  if (type !== "volume" || typeof source.volume !== "string") return false;
+  const words = (volume: string) => locatorWords({ type, value: volume }).toLowerCase();
+  return words(guarded(value.trim())) === words(source.volume);
+}
+
+function citationItem(part: SourcePart, source: Item, isFirst: boolean): CitationItem {
   const item: CitationItem = { id: source.id };
-  if (part.locator && part.locator.value.trim() !== "") {
-    const { type, value } = part.locator;
+  const place = part.locator?.value.trim() ? part.locator : null;
+  if (printsVolume(source, isFirst) && (!place || isItsVolume(place, source))) {
+    // With no place in it the style ends in a bare "3" for the volume. With one it has "vol. 3".
+    item.locator = NOWHERE;
+    item.label = "chapter";
+  } else if (place) {
+    const { type, value } = place;
     if (type === "page" && NUMBERS.test(value.trim())) {
       item.locator = guarded(value.trim());
       item.label = "page";
     } else {
       // citeproc would read labels out of the text, and it drops the one of "chap. IV". So it is
       // given the words with their label. Of a chapter in words it prints no label itself.
-      item.locator = opaque(locatorWords(part.locator));
+      item.locator = opaque(locatorWords(place));
       item.label = "chapter";
     }
-  } else if (source.volume !== undefined && VOLUME_PRINTED.includes(source.type)) {
-    // With no place in it the style ends in a bare "3" for the volume. With one it has "vol. 3".
-    item.locator = NOWHERE;
-    item.label = "chapter";
   }
   const prefix = part.prefix.trim() === "" ? "" : guarded(part.prefix).replace(/\S$/, "$& ");
   // citeproc gives a first word a capital letter only where nothing is before it.
@@ -130,6 +144,7 @@ export function planned(
   itemOf: (source: number) => Item | undefined,
 ): { plans: PlannedNote[]; citations: Citation[] } {
   const citations: Citation[] = [];
+  const seen = new Set<string>();
   const plans = notes.map((note, at): PlannedNote => {
     const cites = note.parts.some((part) => part.type === "source");
     const pieces: Piece[] = [];
@@ -146,15 +161,19 @@ export function planned(
       const item = itemOf(part.source_id);
       if (item === undefined) {
         pieces.push({ missing: part });
-      } else if (last && "citation" in last) {
-        citations[last.citation]?.citationItems.push(citationItem(part, item));
+        continue;
+      }
+      const isFirst = !seen.has(item.id);
+      seen.add(item.id);
+      if (last && "citation" in last) {
+        citations[last.citation]?.citationItems.push(citationItem(part, item, isFirst));
         if (canBeginWithGenre(item)) last.genres.push(String(item.genre));
       } else {
         const genres = canBeginWithGenre(item) ? [String(item.genre)] : [];
         pieces.push({ citation: citations.length, genres });
         citations.push({
           citationID: `c${citations.length}`,
-          citationItems: [citationItem(part, item)],
+          citationItems: [citationItem(part, item, isFirst)],
           properties: { noteIndex: at + 1 },
         });
       }

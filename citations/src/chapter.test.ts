@@ -368,3 +368,73 @@ void test("the order of the list and earlier calls change nothing", async () => 
     if (list.length === sources.length) assert.deepEqual(result, expected);
   }
 });
+
+void test("the volume of a source is printed once when it is also the place", () => {
+  const book = source(1, "book", {
+    title: "Boats",
+    author: [person("Ann", "Doe")],
+    volume: "3",
+    issued: on(1987),
+  });
+  const inBook = source(1, "chapter", { ...book.fields, "container-title": "Rivers" });
+  const register = source(1, "church_record", book.fields);
+  const other = source(2, "book", { title: "Lakes" });
+  const volume = (value: string) => note(cite(1, value, { type: "volume" }));
+  const notes = [volume("3"), note(cite(2)), volume("3"), volume("vol. 3"), volume("4")];
+  const printed = (cited: Source, by = formatter) =>
+    chapter(notes, [cited, other], by).filter((_, at) => at !== 1);
+  assert.deepEqual(printed(book), [
+    "Ann Doe, *Boats*, vol. 3 (1987).",
+    "Doe, *Boats*, vol. 3.",
+    "Doe, *Boats*, vol. 3.",
+    "Doe, *Boats*, vol. 3, vol. 4.",
+  ]);
+  assert.deepEqual(printed(book, seventeenth), [
+    "Ann Doe, *Boats*, vol. 3 (1987).",
+    "Doe, *Boats*, vol. 3.",
+    "Doe, vol. 3.",
+    "Doe, vol. 3, vol. 4.",
+  ]);
+  // Further on a chapter does not name the volume by itself, so there it is said.
+  assert.deepEqual(printed(inBook), [
+    "Ann Doe, “Boats,” in *Rivers*, vol. 3 (1987).",
+    "Doe, “Boats,” vol. 3.",
+    "Doe, “Boats,” vol. 3.",
+    "Doe, “Boats,” vol. 4.",
+  ]);
+  assert.deepEqual(printed(register).slice(0, 2), [
+    "Ann Doe, “Boats,” vol. 3, 1987.",
+    "Doe, “Boats,” vol. 3.",
+  ]);
+});
+
+void test("a new formatter gives the same for a list in another order", async () => {
+  const { makeFormatter } = await import("./formatter.ts");
+  // citeproc stops adding to names once they differ, so what it adds hangs on whom it reads first.
+  const sources = ["Bob", "Ann", "Al"].map((given, at) =>
+    source(at + 1, "book", { title: "Rivers", author: [person(given, "Poe")] }),
+  );
+  const [bob, ann, al] = sources as [Source, Source, Source];
+  const notes = [1, 2, 3, 1, 2, 3].map((id) => note(cite(id)));
+  for (const list of [
+    [bob, ann, al],
+    [ann, bob, al],
+  ]) {
+    assert.deepEqual(chapter(notes, list, await makeFormatter("18")).slice(3), [
+      "B. Poe, *Rivers*.",
+      "Ann Poe, *Rivers*.",
+      "Al Poe, *Rivers*.",
+    ]);
+  }
+});
+
+void test("a typed full stop after a source that ends in one is not a second", () => {
+  const asked = source(1, "book", { title: "Rivers?" });
+  const after = (typed: string) =>
+    chapter([note(cite(1)), note(cite(1), words(typed))], [asked, BOATS])[1];
+  assert.equal(after("."), "*Rivers?*");
+  assert.equal(after(". so he says"), "*Rivers?* so he says.");
+  // Other words, and an ellipsis, are as typed.
+  assert.equal(after(", he says"), "*Rivers?*, he says.");
+  assert.equal(after("... and on"), "*Rivers?*... and on.");
+});

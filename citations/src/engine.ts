@@ -3,7 +3,7 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="./citeproc.d.ts" />
 import CSL from "citeproc";
-import type { Engine, XmlNode } from "citeproc";
+import type { Engine, TellingApart, XmlNode } from "citeproc";
 import type { Item } from "./item.ts";
 import { NAME_FIELDS } from "./types.ts";
 import type { Edition } from "./types.ts";
@@ -76,6 +76,21 @@ CSL.getAmbiguousCite = function (item, disambig, ...rest) {
   if (first === undefined || shown.includes(item.id)) return form;
   known.others.set(item.id, first);
   return JSON.stringify([key, item.id]); // like no other
+};
+
+// citeproc tells sources apart step by step, and adds a little more of a given name with each. Of a
+// given name without initials, such as "...", it takes the step back and tries it again for ever.
+// Where a step has left everything as it was, so would all that follow: we say it was the last.
+const before = new WeakMap<TellingApart, string>();
+const { evalScan } = CSL.Disambiguation.prototype;
+CSL.Disambiguation.prototype.evalScan = function (maxed) {
+  const { base, betterbase, clashes, modeindex, gnameset, gname, initGivens, lists } = this;
+  const left = lists.map(([, items]) => items.length);
+  const state = [base, betterbase, clashes, modeindex, gnameset, gname, initGivens, left];
+  const now = JSON.stringify(state);
+  const stuck = before.get(this) === now;
+  before.set(this, now);
+  evalScan.call(this, maxed || stuck);
 };
 
 /** Makes the engine read these sources, beside those it knows. */
