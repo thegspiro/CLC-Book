@@ -238,3 +238,50 @@ test("dragged to another place, it stays a section there", () => {
   editor.view.dispatch(tr.insert(tr.doc.content.size, moved).setMeta("uiEvent", "drop"));
   expect(look()).toEqual(["", isBeta, "gamma", "last", isAlpha, "one", "two"]);
 });
+
+const item = (...content: object[]) => block("listItem", ...content);
+const nested = block("bulletList", item(p("outer"), block("bulletList", item(p("inner")))));
+
+test.each([
+  ["to the end of the text", "Goal"],
+  ["into the same place again", "after"],
+])("an item of a list in a list, taken to the start of the next line, is pasted: %s", (_, to) => {
+  editor.destroy();
+  start(nested, p("after"), p("Goal"));
+  select(at("inner"), at("after"));
+  const html = cut();
+  expect(editor.state.doc.textContent).toBe("outerafterGoal");
+  select(at(to));
+  paste(html);
+  expect(editor.state.doc.textContent).toContain("inner");
+});
+
+test("whatever is taken from lists, quotes, and sections can be pasted, with all its words", () => {
+  editor.destroy();
+  const quote = block("blockquote", p("said"), line(), p("so"));
+  start(p("ab"), nested, line(), quote, alpha, p("x"), nested, p("end"));
+  const { doc } = editor.state;
+  const places: number[] = [];
+  doc.descendants(({ isTextblock, content: { size } }, pos) => {
+    if (isTextblock)
+      for (const by of new Set([0, Math.min(1, size), size])) places.push(pos + 1 + by);
+  });
+  const wrong: string[] = [];
+  for (const from of places)
+    for (const to of places) {
+      if (to <= from) continue;
+      select(from, to);
+      const taken = doc.textBetween(from, to);
+      const html = copy();
+      select(doc.content.size - 1);
+      try {
+        paste(html);
+        if (!editor.state.doc.textContent.endsWith(`end${taken}`))
+          wrong.push(`${from}-${to}: ${taken}`);
+      } catch (cause) {
+        wrong.push(`${from}-${to}: ${String(cause)}`);
+      }
+      editor.commands.setContent(doc.toJSON() as object);
+    }
+  expect(wrong).toEqual([]);
+});

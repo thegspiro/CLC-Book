@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { buildId } from "./build-id.ts";
 import { contentSecurityPolicy } from "./csp.ts";
 
 // The policy the site is served with, so that what it would block fails here first.
@@ -25,7 +26,7 @@ const unmarkedJson: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [react(), unmarkedJson],
+  plugins: [react(), buildId(), unmarkedJson],
   build: { assetsInlineLimit: 0 }, // the policy allows no data: addresses
   server: { proxy },
   preview: { proxy, headers: { "Content-Security-Policy": policy } },

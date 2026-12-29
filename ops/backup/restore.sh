@@ -24,6 +24,14 @@ AFTER_RESTORE=/usr/local/share/clcbook/after-restore.sql
 AFTER_RESTORE_SOURCES=/usr/local/share/clcbook/after-restore-sources.sql
 RUN="docker compose run --rm restore"
 SAVED=before-restore
+# Holds one number: no restore of this book has given out a higher one. It is outside the
+# database, so it is still there if that is half empty, or lost.
+HIGHEST=highest-number
+# No text is saved so often, and no table gets so many rows, between two restores. It is also what
+# _HIGH_ID in server/clcbook/startup.py goes by.
+LEAP=1000000
+# The column for it ends at 2147483647, and the texts are still to be saved after this.
+LAST_NUMBER=2146000000
 
 if [ "$#" -gt 1 ]; then
     complain "Usage: $RUN FILE"
@@ -35,6 +43,7 @@ saved=    # the copy of the database as it was, once there is one
 touched=  # whether the database has been changed
 copied=0  # how many uploaded files were copied back
 settled=
+unkept=   # the number that could not be kept for the next restore, if so
 locked=
 partial=$BACKUPS/partial/before-restore.partial
 to_see_more="What was reported is shown above."
@@ -200,6 +209,64 @@ nobody_else() {
 }
 nobody_else || give_up "$why"
 
+# The number from the earlier restores. It goes into SQL, so it has to be one.
+used=0
+if [ -d "$BACKUPS/$HIGHEST" ]; then
+    give_up "$BACKUP_PATH/$HIGHEST is a folder, and should be a file that holds one number. Look for its name in docs/restore.md, under \"If something looks different\"."
+elif [ -e "$BACKUPS/$HIGHEST" ]; then
+    if ! used=$(cat "$BACKUPS/$HIGHEST" 2>"$work/highest.err"); then
+        explain "$work/highest.err"
+        give_up "$why"
+    fi
+    # Without what an editor may leave around it, such as a Windows line end.
+    used=${used#"${used%%[![:space:]]*}"}
+    used=${used%"${used##*[![:space:]]}"}
+    case $used in
+    '' | *[!0-9]* | ???????????*)
+        give_up "The file $BACKUP_PATH/$HIGHEST is damaged: it should hold one number and nothing else. Look for its name in docs/restore.md, under \"If something looks different\"."
+        ;;
+    esac
+fi
+
+# new_number SQL: puts in $fresh a number that is at least this, and a leap above every id and
+# every number of a text, a source or an earlier version in the database, and keeps it for the next
+# restore before it is used. If it cannot be kept, that is said, and the book comes back all the
+# same. The tables may be of any version, half there, or gone.
+new_number() {
+    ask "SELECT table_name FROM information_schema.columns WHERE table_schema = DATABASE()
+        AND column_name = 'revision'
+        AND table_name IN ('pieces', 'piece_versions', 'sources', 'source_versions')" || return 1
+    revisions=0
+    for table in $answer; do
+        revisions="GREATEST($revisions, (SELECT COALESCE(MAX(revision), 0) FROM $table))"
+    done
+    ask "SET SESSION information_schema_stats_expiry = 0;
+        SELECT GREATEST($1, $revisions + $LEAP,
+            CAST(COALESCE(MAX(auto_increment), 0) AS SIGNED) + $LEAP)
+        FROM information_schema.tables WHERE table_schema = DATABASE()" || return 1
+    fresh=$answer
+    if [ "$fresh" -gt "$LAST_NUMBER" ]; then
+        why="The next number for the texts would be $fresh, which is too high. Check the date and time of the server, and the number in the file $BACKUP_PATH/$HIGHEST."
+        return 1
+    fi
+    was_unkept=$unkept
+    unkept=
+    if ! { mkdir -p "$BACKUPS/partial" && printf '%s\n' "$fresh" >"$partial"; } \
+        2>"$work/highest.err"; then
+        explain "$work/highest.err"
+        unkept=$fresh
+    elif ! publish "$partial" "$BACKUPS/$HIGHEST"; then
+        unkept=$fresh
+    fi
+    # Said at once, in case this restore is cut off, and again at its end.
+    [ -z "$unkept" ] || [ -n "$was_unkept" ] || say_unkept
+}
+say_unkept() {
+    complain "The number $unkept could not be kept in $BACKUP_PATH/$HIGHEST. $why"
+    complain "The restore goes on. But this number keeps pages from before it from writing over newer words."
+    complain "Reload every page of the book that is still open, on every device, before you write anything new."
+}
+
 # --- A copy of how it is now ---
 
 list_tables "$work/now" || give_up "$why"
@@ -299,6 +366,11 @@ fi
 
 # The copying can have taken hours, in which the locks may have been lost.
 nobody_else || give_up "$why"
+# A page that is still open must not take what comes now for what it knows. So the texts get a new
+# number, and whatever is made from here on gets an id that nothing had before. One number serves
+# for both: the seconds since 2025, or more if the clock does not go beyond what was given out.
+# It is taken while the present tables are still there to be asked.
+new_number "CAST(UNIX_TIMESTAMP() AS SIGNED) - 1735689600, $used + $LEAP" || give_up "$why"
 echo "Restoring the database. Do not stop this ..."
 touched=yes
 # The mark comes first and goes last, so a restore that is cut off at any moment is known as one.
@@ -348,21 +420,18 @@ if has_line jobs "$work/now"; then
     ask "UPDATE jobs SET state = 'waiting', claim = NULL, seen_at = NULL,
         tries = GREATEST(tries, 1) - 1 WHERE state = 'running'" || give_up "$why"
 fi
-# Nor may a page that is still open take what comes now for what it knows. So the texts and
-# the sources get new numbers, and whatever is made from here on gets an id that nothing had
-# before. The seconds since 2025 serve for both. An older backup may have no sources, or no texts
-# either, and the update that adds their tables gives those their ids (_ids_after_restore in
-# server/clcbook/startup.py).
-ask "SELECT GREATEST(CAST(UNIX_TIMESTAMP() AS SIGNED) - 1735689600, 1)" || give_up "$why"
+# Nor may a page that is still open take what comes now for what it knows.
+# The new number, which has to be above those in the backup too: on a new server nothing else tells
+# of them. A backup may be from before the sources, or before the texts, and the update that adds
+# their tables goes on from the ids given here (_ids_after_restore in server/clcbook/startup.py).
+new_number "$fresh" || give_up "$why"
 if has_line pieces "$work/now"; then
-    ask "$(cat "$AFTER_RESTORE")" || give_up "$why"
+    ask "SET @fresh = $fresh; $(cat "$AFTER_RESTORE")" || give_up "$why"
 fi
-fresh=$answer
 # Its table is made after that of the sources. Without it, an update was cut off between the two,
 # so there are no sources yet, and the next start makes the rest.
 if has_line source_versions "$work/now"; then
-    ask "$(cat "$AFTER_RESTORE_SOURCES")" || give_up "$why"
-    [ "$answer" -le "$fresh" ] || fresh=$answer
+    ask "SET @fresh = $fresh; $(cat "$AFTER_RESTORE_SOURCES")" || give_up "$why"
 fi
 # MySQL itself sees to it that an id is above all that are there.
 ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),
@@ -389,6 +458,11 @@ else
     [ "$unsolved" -le 20 ] || echo "  - and $((unsolved - 20)) more, all named further up"
     echo "Nothing is lost: their copies are still in $BACKUP_PATH/files. Once this is put right,"
     echo "restore the same backup again before you write anything new, or copy them by hand."
+fi
+if [ -n "$unkept" ]; then
+    echo
+    complain "The number $unkept could not be kept in $BACKUP_PATH/$HIGHEST."
+    complain "Reload every page of the book that is still open, on every device, before you write anything new."
 fi
 echo
 echo "ONE STEP IS LEFT. The book stays closed until you run:"

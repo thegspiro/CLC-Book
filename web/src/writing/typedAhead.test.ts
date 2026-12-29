@@ -167,15 +167,15 @@ test("where another screen comes instead of the chapter, it is shown", () => {
 test("a link to the last chapter is for the one that it is when the link is pressed", () => {
   goTo("/write");
   expect(press("a")).toBe(true); // there is none, so it leads to the outline
-  keepPlace("a", { piece: 12, position: 0 });
+  keepPlace("a", { piece: 12, position: 0, revision: 1, size: 2 });
   for (const to of ["/write", "/"]) {
     goTo(to);
     type("ab");
-    keepPlace("a", { piece: 13, position: 0 });
+    keepPlace("a", { piece: 13, position: 0, revision: 1, size: 2 });
     typedAhead.shown("/write/13", "a");
     expect(typedAhead.words()).toBe("");
     typedAhead.left("/write/13");
-    keepPlace("a", { piece: 12, position: 0 });
+    keepPlace("a", { piece: 12, position: 0, revision: 1, size: 2 });
   }
   expect(shown()).toEqual([
     [path, "ab"],

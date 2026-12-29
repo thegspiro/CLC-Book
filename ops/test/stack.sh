@@ -161,6 +161,12 @@ asset=$(sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p' "$tmp/page.body")
 check_headers asset
 [ "$(header asset cache-control)" = "public, max-age=31536000, immutable" ] || fail "asset caching"
 [ "$(header page cache-control)" = no-cache ] || fail "page caching"
+[ "$(request build "$origin/build.json")" = 200 ] || fail "the id of the build"
+check_headers build
+[ "$(header build cache-control)" = no-store ] || fail "the id of the build is kept"
+build=$(sed -n 's/^{"build":"\([0-9a-f]\{16\}\)"}$/\1/p' "$tmp/build.body")
+[ -n "$build" ] || fail "what the id of the build is"
+grep -q "<meta name=\"build\" content=\"$build\"" "$tmp/page.body" || fail "the page has another id"
 [ "$(request missing "$origin/assets/nothing.js")" = 404 ] || fail "a missing asset is not 404"
 check_headers missing
 [ "$(header missing cache-control)" = no-cache ] || fail "a missing asset is kept"

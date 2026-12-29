@@ -928,7 +928,7 @@ class Outline:
         ):
             if undo["by_ids"] is None:
                 _changed_since()
-            self._undo_by_ids(undo["by_ids"], undo["pieces"])
+            self._undo_by_ids(undo["by_ids"], undo["pieces"], undo["went"])
             return
         for key, entry in texts.items():
             version = self.db.get(PieceVersion, entry["version"])
@@ -1028,7 +1028,9 @@ class Outline:
         else:
             self._drop(piece)
 
-    def _undo_by_ids(self, how: dict[str, Any], changed: dict[str, Any]) -> None:
+    def _undo_by_ids(
+        self, how: dict[str, Any], changed: dict[str, Any], went: list[list[Any]]
+    ) -> None:
         """What hangs on a heading goes where that goes, and nothing else goes anywhere."""
         piece, heading_id = self.pieces[how["piece"]], how["heading"]
         text = text_of(piece)
@@ -1054,6 +1056,12 @@ class Outline:
         onto = rest if source is piece else text_of(source)
         if blocks[0]["attrs"]["level"] == 1 and dict(headings.levels(onto)).get(how["before"]) == 2:
             _changed_since()  # it would take a topic that was not its own
+        if source is not piece:
+            # Restoring an earlier version, for one, brings the section back while it is here too.
+            old_ids = {new: old for _, old, _, new in went}
+            there = {found for found, _ in headings.levels(onto)}
+            if any({found, old_ids.get(found)} & there for found in _heading_ids(blocks)):
+                _changed_since()
         restored, ids = _insert(onto, blocks, how["before"])
         if source is not piece:
             self.write(piece, rest)

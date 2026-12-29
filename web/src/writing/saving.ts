@@ -84,6 +84,8 @@ const ANSWER_AT_MOST_MS = 600_000;
 
 export interface Saver {
   state: () => SaveState;
+  /** The one that the server gave the text of this window last. */
+  revision: () => number;
   /** Called with a way to read the text, which costs too much to do at every key. */
   changed: (read: () => Doc) => void;
   /** Saves what is not saved, now. Whether the server then has every word. */
@@ -368,6 +370,7 @@ export function createSaver(options: SaverOptions): Saver {
 
   return {
     state: () => state,
+    revision: () => revision,
     flush,
     isSent: () => !isUnsent(),
     keep,

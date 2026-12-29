@@ -22,6 +22,7 @@ import { WrongAddress } from "./screens/WrongAddress";
 import { codeOf, SessionProvider, useSession } from "./session";
 import { SourcesProvider } from "./sources/SourcesProvider";
 import { Layout } from "./ui/Layout";
+import { NewerSite } from "./ui/NewerSite";
 import { useOnce } from "./useOnce";
 import { ViewingProvider } from "./viewing/viewing";
 import { OutlineProvider } from "./writing/outline";
@@ -192,6 +193,7 @@ function Pages() {
                 </Routes>
               </SourcesProvider>
               <SignInAgain />
+              <NewerSite />
             </DesksProvider>
           </OutlineProvider>
         </BackupsProvider>

@@ -7,6 +7,7 @@
 #   files/                       every uploaded file; nothing is ever deleted from it
 #   files-checked                which files are known to be equal in both places
 #   before-restore/              what restore.sh saves first; never deleted
+#   highest-number               the highest number a restore gave to a text; see restore.sh
 #   partial/                     work in progress, never a backup
 #   status.json                  how the last backup went; the site reads it
 #

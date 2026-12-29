@@ -298,6 +298,38 @@ test("words that cannot be saved now stop a restore, and nothing is changed", as
   expect(kept.all.size).toBe(1);
 });
 
+test("sections that would be in the book twice, or not at all, are named before a restore", async () => {
+  const moved = block(
+    "doc",
+    heading(1, "The roof", "theroof"),
+    p("It leaked."),
+    p("Still."),
+    heading(1, "Breaking ground", "ground"),
+  );
+  const server = open("/write/11/versions?version=5", {
+    "GET /versions/5": { ...texts["GET /versions/5"], text: moved },
+    "GET /pieces/11": { ...hall, text: block("doc", heading(1, "Only here", "onlyhere"), p("x")) },
+  });
+  const press = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+    return within(await screen.findByRole("dialog", { name: "Restore this version?" }));
+  };
+  const dialog = await press();
+  expect(dialog.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
+    "“The roof”, now in “3. The new building”",
+    // Known only by its title, which may be a chance.
+    "“Breaking ground”, which may be “2. Breaking ground” now",
+    "“Only here”",
+  ]);
+  expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Leave it as it is" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Leave it as it is" }));
+  await settle(1000);
+  expect(server.count("POST /pieces/11/restore")).toBe(0);
+  fireEvent.click((await press()).getByRole("button", { name: "Restore it" }));
+  await screen.findByText(/This is the text from/);
+  expect(server.count("POST /pieces/11/restore")).toBe(1);
+});
+
 test("a text that is open elsewhere is taken over only when that is said", async () => {
   const editing = { device: "Chrome on Windows", name: "Test Admin", mine: true, idle_seconds: 5 };
   const server = open("/write/11/versions?version=5", {
