@@ -591,9 +591,16 @@ test("whatever is done to a text, the server accepts it and counts the same word
         event("paste");
       };
       const result: string[] = [];
+      // An error in a key or a paste does not come here by itself, but to the window.
+      let doing = "";
+      window.addEventListener("error", () => {
+        console.error(`That was in ${doing}`);
+      });
       for (let step = 0; step < 300; step++) {
         if (random() < 0.7) select();
         const what = below(20);
+        const { from, to } = editor.state.selection;
+        doing = `seed ${seed}, step ${step}, kind ${what}, selected ${from} to ${to} in ${result.at(-1) ?? "the start"}`;
         if (what < 5) await toolbar();
         else if (what < 6) press("Enter");
         else if (what < 7) press("Tab", { shiftKey: random() < 0.4 });
@@ -613,7 +620,11 @@ test("whatever is done to a text, the server accepts it and counts the same word
           editor.view.pasteHTML(own ? `<div data-pm-slice="0 0 []">${pasted}</div>` : pasted);
         }
         if (editor.state.doc.content.size > 8_000) editor.commands.setContent(start);
-        editor.state.doc.check();
+        try {
+          editor.state.doc.check();
+        } catch (cause) {
+          throw new Error(`${String(cause)} after ${doing}`, { cause });
+        }
         result.push(JSON.stringify(editor.getJSON()));
         if (step % 100 === 0) await new Promise((resolve) => setTimeout(resolve));
       }

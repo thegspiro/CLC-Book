@@ -21,6 +21,22 @@ function withoutEmptyEnd(content: Fragment, open: number): { content: Fragment; 
   return { content: rest.addToEnd(last.copy(inner.content)), open: inner.open + 1 };
 }
 
+/**
+ * How deep the end must stay open. A block that is cut off at its start may not hold what it must,
+ * such as a list item that begins with the list in it, and the editor cannot close the end of such
+ * a block when it is pasted: it fails, and nothing is pasted at all.
+ */
+function openAtEnd(content: Fragment, openStart: number, openEnd: number): number {
+  let open = openEnd;
+  let inside = content;
+  for (let depth = 1; depth <= openStart && inside.childCount === 1; depth++) {
+    const node = inside.child(0);
+    if (!node.type.validContent(node.content)) open = Math.max(open, depth);
+    inside = node.content;
+  }
+  return open;
+}
+
 /** What goes to the clipboard. One that begins with a whole section is closed at its start. */
 export function copied(slice: Slice, doc: Node): Slice {
   const trimmed = withoutEmptyEnd(slice.content, slice.openEnd);
@@ -41,7 +57,8 @@ export function copied(slice: Slice, doc: Node): Slice {
     return paragraph?.create(null, node.content) ?? node;
   });
   if (isHeading(blocks[0])) openStart = 0;
-  return new Slice(Fragment.from(blocks), openStart, openEnd);
+  const taken = Fragment.from(blocks);
+  return new Slice(taken, openStart, openAtEnd(taken, openStart, openEnd));
 }
 
 export const SECTION_PASTED = "sectionPasted";
