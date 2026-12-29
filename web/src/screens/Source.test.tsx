@@ -654,3 +654,9 @@ test("the fields that a kind prints, and the form does not ask for, are shown wh
   expect(kept.textContent).toContain("not printed");
   expect(kept.textContent).not.toContain("microfilm");
 });
+
+test("a source with a new number from a restored backup, but no change, says so", async () => {
+  await open(rivers.id, [{ ...rivers, revision: 63_000_000 }]);
+  click("Earlier versions");
+  await screen.findByText("It has not been changed yet.");
+});

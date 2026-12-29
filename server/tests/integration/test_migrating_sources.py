@@ -21,7 +21,7 @@ from tests.integration.test_migrations import (
     version_number,
 )
 
-THIS, BEFORE = "sources", "0003"
+THIS, BEFORE = "0004", "0003"
 NOW = datetime(2026, 3, 1, 12, 0, 0, 123456, tzinfo=UTC)
 CONTENT: dict[str, Any] = {
     "kind": "book",

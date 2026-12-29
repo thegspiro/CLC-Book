@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import mysql
 
-revision = "sources"
+revision = "0004"
 down_revision = "0003"
 branch_labels = None
 depends_on = None

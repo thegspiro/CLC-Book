@@ -8,7 +8,7 @@ test_name=restore
 # shellcheck source=ops/test/common.sh
 . "$(dirname -- "$0")/common.sh"
 
-newest=sources # the revision of the last migration
+newest=0004 # the revision of the last migration
 
 # Stand-ins that the backup containers find before the real programs: a clock that can be set,
 # and a mysqldump that writes down how it was started and can be held up half-way.

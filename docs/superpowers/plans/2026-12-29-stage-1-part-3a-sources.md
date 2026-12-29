@@ -98,7 +98,7 @@ How it works, tried out beforehand:
 
 ### Task 2: Keeping sources
 
-**Files:** Create `server/clcbook/sources/{fields,store,routes}.py`, `server/migrations/versions/sources.py` (revision id `sources`, after `0003`; it gets its number before the pull request), `server/tests/unit/test_source_fields.py`, `server/tests/integration/test_sources.py`, `server/tests/integration/test_migrating_sources.py`. Modify `models.py`, `app.py`, `server/tests/integration/test_migrations.py` (the expected tables), `ops/test/restore.sh` (a source is still there after a restore, and the numbers it names).
+**Files:** Create `server/clcbook/sources/{fields,store,routes}.py`, `server/migrations/versions/0004_sources.py`, `server/tests/unit/test_source_fields.py`, `server/tests/integration/test_sources.py`, `server/tests/integration/test_migrating_sources.py`. Modify `models.py`, `app.py`, `server/tests/integration/test_migrations.py` (the expected tables), `ops/test/restore.sh` (a source is still there after a restore, and the numbers it names).
 
 Tables, made as in `0002` so that a run cut off half way can go on:
 

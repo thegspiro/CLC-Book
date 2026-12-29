@@ -100,7 +100,9 @@ export function Versions({ source, isChanged }: { source: Source; isChanged: boo
         {said}
       </p>
       {open && list === null && reading.busy && <p className="quiet">Looking for them</p>}
-      {open && list !== null && (
+      {/* A restored backup gives every source a new number, also one that was never changed. */}
+      {open && list?.length === 0 && <p className="quiet">It has not been changed yet.</p>}
+      {open && list !== null && list.length > 0 && (
         <>
           {isChanged && (
             <p className="quiet">Save or discard your changes before you put one of these back.</p>
