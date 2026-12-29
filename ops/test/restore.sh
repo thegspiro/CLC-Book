@@ -535,10 +535,11 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
     UPDATE alembic_version SET version_num = '0002'"
-clock "2026-12-29 12:00"
+# A day long past here and in 11: on the day of $good, this backup would take its place.
+clock "2001-02-03 12:00"
 must_back_up
 dc stop api >/dev/null 2>&1
-must_restore db-2026-12-29.sql.gz
+must_restore db-2001-02-03.sql.gz
 [ "$(sql 'SELECT version_num FROM alembic_version')" = 0002 ] || fail "the old version"
 up api web
 dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration did not run"
@@ -551,7 +552,7 @@ dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
-as_root 'rm /t/backup/daily/db-2026-12-29.sql.gz'
+as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 ok "a backup from before migration 0003 is restored and brought up to date"
 
 # 11, an older backup under a newer version, which here is this one with one more migration
@@ -590,7 +591,7 @@ this_version=$COMPOSE_FILE
 COMPOSE_FILE=$COMPOSE_FILE:$tmp/next.yaml
 up api web
 sql "INSERT INTO chapters_test VALUES (7)"
-clock "2026-12-30 12:00"
+clock "2001-02-04 12:00"
 must_back_up
 dc stop api >/dev/null 2>&1
 must_restore "$good"
@@ -605,10 +606,10 @@ dc logs --no-color migrate | grep -q "Ran migration 0004" || fail "the migration
 [ "$(person sign-in)" = 'Ἀθηνᾶ 😀 שָׁלוֹם' ] || fail "the passkey does not sign in"
 COMPOSE_FILE=$this_version
 dc stop api >/dev/null 2>&1
-refused db-2026-12-30.sql.gz "made by a newer version"
+refused db-2001-02-04.sql.gz "made by a newer version"
 must_restore "$good"
 up api web
-as_root 'rm /t/backup/daily/db-2026-12-30.sql.gz'
+as_root 'rm /t/backup/daily/db-2001-02-04.sql.gz'
 ok "an older backup is brought up to date under a newer version, and a newer one is refused"
 
 # 12
