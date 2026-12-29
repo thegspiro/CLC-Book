@@ -98,16 +98,10 @@ async function section(page: Page, title: string) {
   await page.keyboard.type(title);
   await page.keyboard.press("Enter");
 }
-/** A place that needs a source, put where the cursor is as a paste from another chapter does it. */
+/** Holds the place of a footnote where the cursor is, and says what is known of it. */
 async function needSource(page: Page, note: string) {
-  await text(page).evaluate((dom) => {
-    const clipboardData = new DataTransfer();
-    const mark = '<p data-pm-slice="1 1 []"><span data-source-needed></span></p>';
-    clipboardData.setData("text/html", mark);
-    dom.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-    );
-  });
+  await page.getByRole("button", { name: "Cite", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Source needed" }).click();
   await details(page).getByLabel("What you suspect, and where to look").fill(note);
 }
 async function signInAgain(page: Page) {

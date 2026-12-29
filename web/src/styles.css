@@ -1252,6 +1252,17 @@ a.title-button:hover {
   padding-left: 1.5rem;
 }
 
+.menu-words {
+  display: grid;
+  padding-block: 0.25rem;
+  line-height: 1.35;
+}
+
+.menu-words > span {
+  color: var(--mut);
+  font-size: 0.875rem;
+}
+
 .menu-group [aria-checked="true"] {
   font-weight: 600;
 }
@@ -1643,6 +1654,30 @@ html[data-text-size="24"] {
 
 .toolbar-marks {
   gap: 0.375rem;
+}
+
+.tool-cite {
+  margin-inline: 0.25rem;
+  padding: 0 0.75rem;
+  background: var(--page);
+  border-color: var(--ctl);
+  font-weight: 650;
+}
+
+/* Like the number or the mark that it puts into the text. */
+.cite-sign {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.375rem;
+  margin-inline-end: 0.75rem;
+  color: var(--pri);
+  font-weight: 650;
+}
+
+.cite-sign-needed {
+  border: 1.5px solid;
+  border-radius: 0.3em;
+  color: var(--acc);
 }
 
 .tool-mark {
@@ -2085,8 +2120,26 @@ kbd {
     gap: 0.25rem;
   }
 
+  .toolbar-marks .tool-cite {
+    margin: 0;
+  }
+
   .views .tool {
     padding: 0 0.5rem;
+  }
+
+  /* With five to press and the views, all of it is one row still. */
+  .tools:has(.toolbar-marks) {
+    gap: 0 0.375rem;
+    padding-inline: 0.375rem;
+  }
+
+  .tools .toolbar-marks .tool {
+    padding: 0 0.25rem;
+  }
+
+  .tools .toolbar-marks ~ .views .tool {
+    padding: 0 0.3125rem;
   }
 }
 
@@ -2727,6 +2780,51 @@ a.chapter-title:hover {
 
 .tools-below > .views {
   margin-left: auto;
+}
+
+/* Its lines are longer than there is room for on one side of the button. */
+.tools-below .menu-wrapper:has(> .tool-cite) {
+  position: static;
+}
+
+.tools-below .tool-cite + .menu-list {
+  right: 0.5rem;
+  left: 0.5rem;
+  width: auto;
+  max-width: 26rem;
+}
+
+.tools-below .tool-cite + .menu-list kbd {
+  display: none;
+}
+
+/* On most phones all of it is one row, or there would be less of the page above the keys. */
+@media (width < 27rem) {
+  .tools-below {
+    column-gap: 0;
+    padding-inline: 0;
+  }
+
+  .tools-below .toolbar:not(.toolbar-marks) .tool-cite {
+    min-width: 2.75rem;
+    margin: 0;
+    padding: 0;
+  }
+
+  .tools-below :is(.tool-style, .views .tool) {
+    font-size: 0.8125rem;
+  }
+
+  .tools-below .tool-style {
+    min-width: 4.625rem;
+    padding: 0 0.125rem;
+  }
+
+  .tools-below .views .tool {
+    min-width: 2.75rem;
+    padding: 0;
+    font-size: 0.75rem;
+  }
 }
 
 .tools-below {
@@ -4231,6 +4329,12 @@ dialog .source-editor {
   gap: 1.25rem;
 }
 
+/* Down to the edge, or the form would be seen again below it. */
+dialog .source-save-bar {
+  bottom: -1.75rem;
+  margin-bottom: -1.75rem;
+}
+
 @media (width >= 68rem) {
   .source-columns {
     grid-template-columns: minmax(0, 38rem) minmax(0, 1fr);
@@ -4736,8 +4840,7 @@ a.check-place:hover .check-place-name {
   padding-inline: 0.15em;
 }
 
-/* Or 4 and 5 would be 45. */
-:is(.note-number, .source-needed) + .note-number,
+/* Or 4 and 5 would be 45. The editor puts the separator only where no words are between them. */
 :is(.note-number, .source-needed) + .ProseMirror-separator + .note-number {
   margin-inline-start: 0.35em;
 }
@@ -5129,6 +5232,30 @@ a.check-place:hover .check-place-name {
 .source-picker :is(li, .source-picked) > span {
   color: var(--mut);
   font-size: 0.9375rem;
+}
+
+.source-picker-more {
+  flex-wrap: wrap;
+}
+
+.source-picker-more > :first-child:not(:last-child) {
+  margin-inline-end: auto;
+}
+
+.source-making,
+.source-making-head {
+  display: grid;
+  gap: 1rem;
+}
+
+.source-making-head {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+/* The form of a source, with its preview below or beside it. */
+dialog:has(> .source-making) {
+  width: min(64rem, calc(100vw - 2.5rem));
 }
 
 .source-picker-failed {

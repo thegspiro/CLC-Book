@@ -327,9 +327,9 @@ export function NotePanel(props: Props) {
   );
 }
 
-const GONE =
+export const GONE =
   "This is not in the text any more, or the text is open in another place now. What you typed here last is not in it.";
-const FULL =
+export const FULL =
   "There is no room for all of this in one footnote, so what you typed here last is not in it. Make it shorter.";
 
 function PartTools(props: {

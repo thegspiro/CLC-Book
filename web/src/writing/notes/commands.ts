@@ -21,8 +21,16 @@ import { clipboard, type NoteStorage } from "./clipboard";
 import { cleanParts, type FootnoteAttrs, type NeededAttrs, type Part } from "./shape";
 import { allNotes, isNote, names } from "./numbers";
 
-/** A step of its own to undo, and not one with the typing before or after it. */
-function send(editor: Editor, tr: Transaction): void {
+/**
+ * A step of its own to undo, and not one with the typing before or after it. Or one with all else
+ * that is written in the same visit.
+ */
+function send(editor: Editor, tr: Transaction, visit?: number): void {
+  if (visit !== undefined) {
+    inVisit(editor, tr, visit);
+    editor.view.dispatch(tr);
+    return;
+  }
   editor.view.dispatch(closeHistory(tr));
   editor.view.dispatch(closeHistory(editor.view.state.tr));
 }
@@ -43,7 +51,12 @@ function afterPunctuation($pos: ResolvedPos): ResolvedPos {
 }
 
 /** Puts it after what is selected, which stays, and the cursor after it. */
-function insert(editor: Editor, name: "footnote" | "sourceNeeded", attrs: object): void {
+function insert(
+  editor: Editor,
+  name: "footnote" | "sourceNeeded",
+  attrs: object,
+  visit?: number,
+): void {
   const { tr, doc, selection, schema, storedMarks } = editor.state;
   let { $to } = selection;
   // After whole paragraphs that are selected is at the end of the last one.
@@ -61,19 +74,23 @@ function insert(editor: Editor, name: "footnote" | "sourceNeeded", attrs: object
   const node = schema.node(name, attrs, undefined, isTextblock ? (storedMarks ?? $to.marks()) : []);
   tr.insert($to.pos, isTextblock ? node : schema.node("paragraph", null, node));
   const after = $to.pos + (isTextblock ? 1 : 2);
-  send(editor, tr.setSelection(TextSelection.create(tr.doc, after)).scrollIntoView());
+  send(editor, tr.setSelection(TextSelection.create(tr.doc, after)).scrollIntoView(), visit);
 }
 
-/** Its id, or null if there is nothing in the parts, or more than a note may hold. */
+/**
+ * Its id, or null if there is nothing in the parts, or more than a note may hold. For `visit` see
+ * changeNote.
+ */
 export function insertFootnote(
   editor: Editor,
   parts: readonly Part[],
   unsure = false,
+  visit?: number,
 ): string | null {
   const clean = cleanParts(parts);
   if (clean === null) return null;
   const id = newId();
-  insert(editor, "footnote", { id, unsure, parts: clean });
+  insert(editor, "footnote", { id, unsure, parts: clean }, visit);
   return id;
 }
 
@@ -119,18 +136,14 @@ export function changeNote(
     if (note === undefined) return false;
     tr.setNodeAttribute(pos, "note", noteOf(note, MARK_NOTE_LENGTH));
   }
-  if (visit === undefined) send(editor, tr);
-  else {
-    inVisit(editor, tr, visit);
-    editor.view.dispatch(tr);
-  }
+  send(editor, tr, visit);
   return true;
 }
 
-export function removeNote(editor: Editor, id: string): boolean {
+export function removeNote(editor: Editor, id: string, visit?: number): boolean {
   const found = find(editor, id);
   if (found === undefined) return false;
-  send(editor, editor.state.tr.delete(found.pos, found.pos + 1));
+  send(editor, editor.state.tr.delete(found.pos, found.pos + 1), visit);
   return true;
 }
 

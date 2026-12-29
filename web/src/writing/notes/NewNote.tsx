@@ -1,0 +1,91 @@
+/** The details of a footnote in one's own words, from before there is a word in it. */
+
+import type { Editor } from "@tiptap/core";
+import type { Node } from "@tiptap/pm/model";
+import { useEffect, useRef, useState } from "react";
+import { changeNote, insertFootnote, removeNote } from "./commands";
+import { FULL, GONE, noteIn } from "./NotePanel";
+import { NoteWords, type Words } from "./NoteWords";
+
+interface Props {
+  editor: Editor;
+  editable: boolean;
+  text: Node | null;
+  /** Null for as long as nothing is written. No empty footnote is ever in the text, or saved. */
+  id: string | null;
+  onId: (id: string | null) => void;
+  /** The keys are in the text again, or are to go there. */
+  onEnd: () => void;
+}
+
+export function NewNote({ editor, editable, text, id, onId, onEnd }: Props) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const latest = useRef({ id, onEnd });
+  useEffect(() => {
+    latest.current = { id, onEnd };
+  });
+  useEffect(() => {
+    if (latest.current.id === null)
+      panel.current?.querySelector<HTMLElement>("[role=textbox]")?.focus();
+    const end = () => {
+      latest.current.onEnd();
+    };
+    editor.on("focus", end);
+    return () => {
+      editor.off("focus", end);
+    };
+  }, [editor]);
+
+  const write = (words: Words, visit: number) => {
+    const { id } = latest.current;
+    const isNone = words.every(({ text }) => text.trim() === "");
+    const parts = [{ type: "words" as const, content: words }];
+    const to = (id: string | null) => {
+      latest.current.id = id;
+      onId(id);
+    };
+    let isDone = editor.isEditable && editable;
+    if (isDone && isNone) {
+      if (id !== null) removeNote(editor, id, visit);
+      to(null);
+    } else if (isDone && id === null) {
+      const made = insertFootnote(editor, parts, false, visit);
+      isDone = made !== null;
+      if (made !== null) to(made);
+    } else if (isDone && id !== null) isDone = changeNote(editor, id, { parts }, visit);
+    setProblem(isDone ? null : editor.isEditable && editable ? FULL : GONE);
+  };
+
+  const [part] = noteIn(text, id)?.footnote?.parts ?? [];
+  return (
+    <div
+      ref={panel}
+      className="about note-panel"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault(); // or a sheet around it would close as well
+        event.stopPropagation();
+        onEnd();
+      }}
+    >
+      <NoteWords
+        isNew
+        label="Words of the footnote"
+        value={part?.type === "words" ? part.content : []}
+        editable={editable}
+        onChange={write}
+      />
+      <p className="quiet">
+        {id === null
+          ? "The footnote is in the text as soon as you write something here."
+          : "Escape leads back to the text."}
+      </p>
+      {problem !== null && (
+        <p role="alert" className="field-error">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}

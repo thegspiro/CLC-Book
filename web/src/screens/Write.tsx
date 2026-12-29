@@ -42,6 +42,10 @@ import {
   titleOf,
 } from "../writing/Marks";
 import { HeldWords } from "../writing/HeldWords";
+import { CiteDialog } from "../writing/notes/CiteDialog";
+import type { Cited } from "../writing/notes/CiteMenu";
+import { insertSourceNeeded } from "../writing/notes/commands";
+import { NewNote } from "../writing/notes/NewNote";
 import { NoteList } from "../writing/notes/NoteList";
 import { noteIn, NotePanel } from "../writing/notes/NotePanel";
 import { noteAt } from "../writing/notes/numbers";
@@ -537,11 +541,38 @@ function WritePiece({ id }: { id: number }) {
     editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
     openNote(next, !hasFinger);
   };
+  /** Open while a source is chosen for a new footnote. */
+  const [cites, setCites] = useState(false);
+  /** A footnote in words that is being begun. It has no id before there is a word in it. */
+  const [begun, setBegun] = useState<{ id: string | null } | null>(null);
+  const cite = (what: Cited) => {
+    if (editor === null || !editable) return;
+    stay();
+    setBegun(null);
+    if (what === "needed") {
+      insertSourceNeeded(editor);
+      toText();
+    } else if (what === "source") setCites(true);
+    else {
+      setBegun({ id: null });
+      if (!isShown("details") || isFocus) setSheet("details");
+    }
+  };
+  /** Closes what is over the page first, as that gives the focus back to where it was. */
+  const backToText = () => {
+    flushSync(() => {
+      setCites(false);
+      setBegun(null);
+      if (begun !== null) setSheet(null);
+    });
+    toText();
+    if (editor !== null) showCursor(editor.view);
+  };
   const notes = useNotes(editor);
   const noteHere = noteIn(text, place.note);
   const [only] = atCursor;
   const detailsTitle =
-    noteHere?.title ??
+    (begun === null ? noteHere?.title : (noteIn(text, begun.id)?.title ?? "Explanatory note")) ??
     (only === undefined ? headingTitle : atCursor.length === 1 ? titleOf(only) : "Your marks here");
   const markActions = {
     editable,
@@ -559,7 +590,17 @@ function WritePiece({ id }: { id: number }) {
     },
   };
   takeFor(user_key);
-  useMarkKeys({ editor, editable, view, setView, leaveFocus, stop });
+  useMarkKeys({
+    editor,
+    editable,
+    view,
+    setView,
+    leaveFocus,
+    stop,
+    cite: () => {
+      cite("source");
+    },
+  });
   // Focus takes the button away that was pressed with a key, and so does leaving it.
   const wasFocus = useRef(isFocus);
   useEffect(() => {
@@ -586,11 +627,22 @@ function WritePiece({ id }: { id: number }) {
   const list = (
     <>
       <ChapterList rows={rows} current={current} piece={id} onFold={onFold} />
-      <MarkList book={book} editing={isEditing} now={{ piece: id, marks: new Set(place.marks) }} />
+      <MarkList
+        book={book}
+        editing={isEditing}
+        now={{ piece: id, marks: new Set([...place.marks, place.note ?? ""]) }}
+      />
     </>
   );
   const panel =
-    noteHere !== null || atCursor.length > 0 ? (
+    begun !== null && editor !== null ? (
+      <NewNote
+        {...{ editor, editable, text, id: begun.id, onEnd: backToText }}
+        onId={(id) => {
+          setBegun({ id });
+        }}
+      />
+    ) : noteHere !== null || atCursor.length > 0 ? (
       <>
         {noteHere !== null && editor !== null && text !== null && place.note !== null && (
           <NotePanel
@@ -679,7 +731,7 @@ function WritePiece({ id }: { id: number }) {
         {isWide && !isFocus && (
           <div className="tools">
             {bringBack("chapters")}
-            <Toolbar {...{ editor, editable, view }} onStop={stop} />
+            <Toolbar {...{ editor, editable, view, onStop: stop, onCite: cite }} />
             {hasFinger && <UndoButtons editor={editor} editable={editable} />}
             {fits.details && <TextSize />}
             <ViewSwitch view={view} onView={setView} />
@@ -760,7 +812,7 @@ function WritePiece({ id }: { id: number }) {
         </div>
         {!isWide && !isFocus && (
           <div className="tools-below">
-            <Toolbar {...{ editor, editable, view }} onStop={stop} />
+            <Toolbar {...{ editor, editable, view, onStop: stop, onCite: cite }} />
             <ViewSwitch view={view} onView={setView} />
           </div>
         )}
@@ -838,7 +890,8 @@ function WritePiece({ id }: { id: number }) {
             sheet
             title={detailsTitle}
             onClose={() => {
-              setSheet(null);
+              if (begun === null) setSheet(null);
+              else backToText();
             }}
           >
             <div className="contents" {...staying}>
@@ -850,6 +903,11 @@ function WritePiece({ id }: { id: number }) {
               </div>
             </div>
           </Dialog>
+        )}
+        {cites && editor !== null && (
+          <div className="contents" {...staying}>
+            <CiteDialog {...{ editor, editable, onClose: backToText }} />
+          </div>
         )}
         {stripped !== undefined && (isFocus || !isShown("details")) && sheet === null && (
           <div className="contents" {...staying}>

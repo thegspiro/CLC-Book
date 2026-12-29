@@ -1,3 +1,4 @@
+import type { Editor } from "@tiptap/core";
 import type { Page } from "@playwright/test";
 import {
   block,
@@ -89,7 +90,7 @@ test("the list, the number in the text, and the details lead to one another", as
   await expect(details(page).getByRole("heading", { name: "Footnote 3" })).toBeVisible();
   // The letters go there, right after it.
   await page.keyboard.type(" Then");
-  await expect(text(page)).toContainText("who wanted to come. Then");
+  await expect(text(page)).toContainText(/who wanted to come\.\u2060 Then/);
   await saved(page);
 });
 
@@ -368,3 +369,218 @@ test("a key takes no longer with 60 notes in a long chapter that are listed", as
   }
   expect(times.with).toBeLessThan((times.without ?? 0) + 10);
 });
+
+// --- Cite
+
+const found = (page: Page) => page.getByRole("listbox", { name: "Sources" }).getByRole("option");
+const cite = async (page: Page, what: string) => {
+  await page.getByRole("button", { name: "Cite", exact: true }).click();
+  await page.getByRole("menuitem", { name: what }).click();
+};
+/** The cursor right before the full stop that ends these words. */
+const goBefore = async (page: Page, words: string) => {
+  await text(page).getByText(words).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
+};
+const plain = block("doc", line(words("They met on a Sunday.")), line(words("They sang.")));
+const openPlain = async (page: Page, path = "/write/4") => {
+  await page.goto(path);
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  await text(page).evaluate((dom, doc) => {
+    (dom as HTMLElement & { editor: Editor }).editor.commands.setContent(doc);
+  }, plain);
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(600); // so that what follows is a step of its own to undo
+};
+
+test("a source is cited with the keyboard alone, and the letters go on after it", async ({
+  page,
+}) => {
+  await openPlain(page);
+  await goBefore(page, "They met");
+  await page.keyboard.press("Control+Alt+f");
+  await expect(page.getByRole("combobox", { name: "Find a source" })).toBeFocused();
+  await page.keyboard.type("harb");
+  await expect(found(page)).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Page" })).toBeFocused();
+  await page.keyboard.type("12");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.type(" It rained.");
+  await expect(lines(page)).toHaveText([`1. ${HALL}, 12.`]);
+  await expect(text(page).locator("p").first()).toHaveText(
+    /^They met on a Sunday\.\u2060 It rained\.$/,
+  );
+  // The one that was used last is the first one now, and the note after it counts from it.
+  await page.keyboard.press("Control+Alt+f");
+  await expect(found(page).first()).toContainText("A Hall of Our Own");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(lines(page)).toHaveCount(2);
+  await saved(page);
+  await page.reload();
+  await expect(lines(page).first()).toHaveText(`1. ${HALL}, 12.`);
+});
+
+test("the line drops while a new source is made from Cite: nothing is lost or made twice", async ({
+  page,
+  context,
+}) => {
+  await openPlain(page);
+  await saved(page);
+  await goBefore(page, "They met");
+  await cite(page, "Cite a source");
+  await page.getByRole("combobox", { name: "Find a source" }).fill("Lamp oil");
+  await page.getByRole("button", { name: "Add “Lamp oil” as a new source" }).click();
+  const title = page.getByRole("textbox", { name: "Title of the book" });
+  await expect(title).toHaveValue("Lamp oil");
+  await title.fill("Lamp oil and bread");
+  // The server gets it, and the answer does not come back.
+  await page.route("**/api/sources", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  const save = page.getByRole("dialog").getByRole("button", { name: "Save" });
+  await save.click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible();
+  await page.unroute("**/api/sources");
+  await context.setOffline(true);
+  await save.click();
+  await expect(save).toBeEnabled();
+  await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible();
+  await expect(title).toHaveValue("Lamp oil and bread");
+  await context.setOffline(false);
+  await save.click();
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Page" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(text(page).locator("p").first()).toHaveText(/^They met on a Sunday\.\u2060$/);
+  await expect(lines(page)).toHaveText([/^1\. Lamp Oil and Bread/i]);
+  await saved(page);
+  const response = await page.request.get("/api/sources");
+  const { sources } = (await response.json()) as { sources: { fields: { title?: string } }[] };
+  expect(sources.filter(({ fields }) => fields.title === "Lamp oil and bread")).toHaveLength(1);
+});
+
+test("a note in one's own words, and the place of a source, from the menu", async ({ page }) => {
+  await openPlain(page);
+  await goBefore(page, "They sang.");
+  await cite(page, "Explanatory note");
+  const field = details(page).getByRole("textbox", { name: "Words of the footnote" });
+  await expect(field).toBeFocused();
+  await expect(text(page).getByRole("img")).toHaveCount(0);
+  await page.keyboard.type("Without a piano.");
+  await expect(note(page, "Footnote 1")).toBeVisible();
+  await expect(lines(page)).toHaveText(["1. Without a piano."]);
+  await page.keyboard.press("Escape");
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.type(" Loudly.");
+  await expect(text(page).locator("p").nth(1)).toHaveText(/^They sang\.\u2060 Loudly\.$/);
+  await cite(page, "Source needed");
+  await page.keyboard.type(" Then");
+  await expect(text(page).locator("p").nth(1)).toHaveText(/ Loudly\.\u2060 Then$/);
+  await saved(page);
+  // Left empty, it is not there.
+  await cite(page, "Explanatory note");
+  await page.keyboard.press("Escape");
+  await expect(text(page)).toBeFocused();
+  await expect(text(page).getByRole("img")).toHaveCount(2);
+});
+
+test("on a phone with its keyboard open, all of Cite is in reach", async ({ page, browser }) => {
+  const problems: string[] = [];
+  const context = await browser.newContext({
+    ...{ storageState: await page.context().storageState(), hasTouch: true, isMobile: true },
+    ...{ baseURL: new URL(page.url()).origin, viewport: { width: 390, height: 844 } },
+  });
+  watchFor(context, problems);
+  const phone = await context.newPage();
+  await openPlain(phone);
+  // So much is left above the keys.
+  await phone.setViewportSize({ width: 390, height: 430 });
+  await goBefore(phone, "They met");
+  await phone.getByRole("button", { name: "Cite", exact: true }).tap();
+  if (folder !== "") await phone.screenshot({ path: `${folder}/cite-phone-menu.png` });
+  for (const item of await phone.getByRole("menuitem").all())
+    await expect(item).toBeInViewport({ ratio: 1 });
+  const small = () =>
+    phone.locator("button:visible, [role=option]:visible, select:visible").evaluateAll((all) =>
+      all
+        .map((one) => ({ name: one.textContent, box: one.getBoundingClientRect() }))
+        .filter(({ box }) => box.width < 44 || box.height < 44)
+        .map(({ name }) => name),
+    );
+  expect(await small()).toEqual([]);
+  await phone.getByRole("menuitem", { name: "Cite a source" }).tap();
+  const search = phone.getByRole("combobox", { name: "Find a source" });
+  await expect(search).toBeFocused();
+  await expect(search).toBeInViewport({ ratio: 1 });
+  await search.fill("harb");
+  await expect(found(phone)).toBeInViewport({ ratio: 1 });
+  expect(await small()).toEqual([]);
+  await found(phone).tap();
+  const place = phone.getByRole("dialog").getByRole("textbox", { name: "Page" });
+  await expect(place).toBeFocused();
+  await place.fill("12");
+  const done = phone.getByRole("button", { name: "Put the footnote in" });
+  await done.scrollIntoViewIfNeeded();
+  await expect(done).toBeInViewport({ ratio: 1 });
+  expect(await overflow(phone)).toBe(0);
+  await done.tap();
+  await expect(note(phone, "Footnote 1")).toBeInViewport();
+  await expect(text(phone)).toBeFocused();
+  await context.close();
+  expect(problems).toEqual([]);
+});
+
+for (const scheme of ["light", "dark", "contrast"])
+  for (const [width, height] of [
+    [390, 844],
+    [820, 1180],
+    [1280, 800],
+  ] as const)
+    test(`Cite in ${scheme} at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((chosen) => {
+        const viewing = JSON.stringify({ scheme: chosen, followDevice: false });
+        localStorage.setItem("clc.viewing.last", viewing);
+      }, scheme);
+      await open(page);
+      await page.evaluate((chosen) => {
+        document.documentElement.dataset.scheme = chosen;
+      }, scheme);
+      let number = 0;
+      const look = async (name: string) => {
+        await page.waitForTimeout(50);
+        expect(await axeViolations(page)).toEqual([]);
+        expect(await overflow(page)).toBe(0);
+        const path = `${folder}/cite-${++number}-${name}-${scheme}-${width}.png`;
+        if (folder !== "") await page.screenshot({ path });
+      };
+      await goBefore(page, "They sang.");
+      await page.getByRole("button", { name: "Cite", exact: true }).click();
+      await look("menu");
+      await page.getByRole("menuitem", { name: "Cite a source" }).click();
+      await look("find");
+      await page.getByRole("combobox", { name: "Find a source" }).fill("Lamp oil");
+      await look("none");
+      await page.getByRole("button", { name: /^Add “Lamp oil”/ }).click();
+      await expect(page.getByRole("textbox", { name: "Title of the book" })).toBeVisible();
+      await look("new");
+      await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+      await expect(page.getByRole("dialog").getByRole("textbox", { name: "Page" })).toBeFocused();
+      await look("page");
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await cite(page, "Explanatory note");
+      await look("words");
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Editing", exact: true }).click();
+      await look("editing");
+      // All that is above the page is in one row.
+      if (width !== 390)
+        expect((await page.locator(".tools").boundingBox())?.height).toBeLessThan(70);
+    });

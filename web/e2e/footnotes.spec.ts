@@ -478,4 +478,11 @@ test("two notes side by side are two numbers, each with room for a finger", asyn
   );
   expect(four && five && five.x - (four.x + four.width)).toBeGreaterThanOrEqual(3);
   if (folder !== "") await page.screenshot({ path: `${folder}/footnotes-beside.png` });
+  // Only there, and not where words are between them.
+  await put(page, 3, 7, "cursor");
+  await page.keyboard.type("on");
+  const margin = await text(page)
+    .getByRole("img", { name: "Footnote 5", exact: true })
+    .evaluate((one) => getComputedStyle(one).marginInlineStart);
+  expect(margin).toBe("0px");
 });
