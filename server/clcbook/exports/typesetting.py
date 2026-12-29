@@ -137,7 +137,7 @@ def result(folder: Path, code: int) -> Typeset:
     """What the process made, given the code with which it ended."""
     try:
         done: dict[str, Any] = json.loads((folder / "done.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    except FileNotFoundError, ValueError:  # it is not there, or was cut off
         done = {}
     if code != 0 or "pages" not in done:
         _log.error("typesetting ended with code %s: %s", code, done.get("error", "no reason given"))
@@ -196,7 +196,9 @@ def main(folder: Path, kind: Kind) -> int:
         done = _compile(folder, kind)
     except Exception as error:
         done = {"error": _place(error)}
-    (folder / "done.json").write_text(json.dumps(done), encoding="utf-8")
+    part = folder / "done.json.part"
+    part.write_text(json.dumps(done), encoding="utf-8")
+    part.replace(folder / "done.json")
     return 1 if "error" in done else 0
 
 

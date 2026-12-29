@@ -40,7 +40,16 @@ def chunks(page: PageObject) -> list[Chunk]:
 
 def squash(text: str) -> str:
     """Without what the breaking of lines adds or takes away: spaces and hyphens."""
-    return re.sub(r"[\s\u00ad\u200b\u2010-]", "", text)
+    return re.sub(r"[\s\u00ad\u2010-]", "", text)
+
+
+def lines(page: PageObject, left: float) -> list[str]:
+    """What is printed on each line of a page, from the top, without what begins before `left`."""
+    rows: dict[int, str] = {}
+    for c in sorted(chunks(page), key=lambda c: c.x):
+        if c.x >= left:
+            rows[round(c.y)] = rows.get(round(c.y), "") + c.text
+    return [rows[y].strip() for y in sorted(rows, reverse=True)]
 
 
 def page_texts(pdf: PdfReader) -> list[str]:

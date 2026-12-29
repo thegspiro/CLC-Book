@@ -7,24 +7,79 @@
 
 // ---------------------------------------------------------------- words
 
-// A word longer than any real one may be divided anywhere, so that it stays inside the page.
-#let long-word = regex("[^\\s\u{200b}—–-]{25,}")
+// The string in pieces, each with whether it matches the pattern.
+#let split(s, pattern) = {
+  let pieces = ()
+  let at = 0
+  for found in s.matches(pattern) {
+    pieces.push((s.slice(at, found.start), false))
+    pieces.push((found.text, true))
+    at = found.end
+  }
+  pieces + ((s.slice(at), false),)
+}
+
+#let address = regex("(?:https?://|www\\.)\\S+")
+
+// Typst divides long words with a hyphen, and addresses after their signs. Only what it would
+// not divide, and what is longer than any word, may be divided here. The places are held by
+// U+200B until say() puts an empty box there: as a character it would be in the file,
+// where a search meets it.
+#let may-break = "\u{200b}"
+#let stretch = regex("[\\p{L}\\p{M}\\p{N}]{31,}|[^\\s\\p{L}\\p{M}\\p{N}\u{200b}]{31,}")
+#let stuck = regex("(?:[^\\s\u{200b}—–/?-]|[/?–-]\\p{N}){36,}")
+#let sign = regex("[^\\s\\p{L}\\p{M}\\p{N}\u{200b}]")
+
+#let divided(s) = {
+  s
+    .replace(stretch, found => found.text.clusters().join(may-break))
+    .replace(sign, found => found.text + may-break)
+}
 
 #let words(s) = {
-  s
+  let s = s
     .replace("\t", " ")
     .replace(regex("\r\n|[\r\u{b}\u{c}\u{85}\u{2028}\u{2029}]"), "\n")
-    .replace(long-word, found => found.text.clusters().join("\u{200b}"))
+  if not s.contains(stuck) and not s.contains(stretch) { return s }
+  split(s, address)
+    .map(((it, is-address)) => {
+      if not is-address {
+        it.replace(stuck, found => divided(found.text)).replace(stretch, found => divided(found.text))
+      } else if it.contains(stretch) { divided(it) } else { it }
+    })
+    .join()
+}
+
+// Years such as 1897–1898 stay on one line, in a box: a character that forbids the division
+// would be in the file, where a search meets it. What is too long for years is left alone.
+#let range = regex("[^\\s—–-]*\\p{N}(?:–\\p{N}[^\\s—–-]*)+")
+
+// The words as content. A note that follows them goes into the box of the years it stands on,
+// because a line can end after a box.
+#let say(s, note: none) = {
+  let s = words(s)
+  if not s.contains(range) and not s.contains(may-break) { return [#s#note] }
+  let pieces = split(s, address).map(((it, is-address)) => {
+    if is-address { ((it, false),) } else { split(it, range) }
+  }).join().filter(((it, _)) => it != "")
+  for (index, (it, is-range)) in pieces.enumerate() {
+    let boxed = is-range and it.len() <= 40
+    let it = it.split(may-break).join(box())
+    if index + 1 == pieces.len() { it += note }
+    if boxed { box(it) } else { it }
+  }
 }
 
 // A title is one line of words, wherever it was broken.
-#let title-words(s) = words(s.replace(regex("\\s+"), " ").trim())
-#let titled(s) = if s.trim() == "" { "Untitled" } else { title-words(s) }
+#let title-words(s) = s.replace(regex("\\s+"), " ").trim()
+#let title-of(piece) = if piece.title.trim() == "" { "Untitled" } else { piece.title }
 
 #let runs(all) = {
-  for run in all {
+  for (index, run) in all.enumerate() {
+    let after-text = index > 0 and all.at(index - 1).t == "text"
     if run.t == "text" {
-      let it = [#words(run.s)]
+      let next = all.at(index + 1, default: (t: none))
+      let it = say(run.s, note: if next.t == "note" { footnote(runs(next.runs)) })
       if run.b { it = strong(it) }
       if run.i { it = emph(it) }
       it
@@ -32,7 +87,7 @@
       linebreak()
     } else if run.t == "needed" {
       "[source needed]"
-    } else if run.t == "note" {
+    } else if run.t == "note" and not after-text {
       footnote(runs(run.runs))
     }
   }
@@ -138,7 +193,7 @@
   v(drop)
   if look.side == left { bar }
   if label-text != none { block(below: 1.82em, (look.label)(label-text)) }
-  if title != "" { block((look.title)(title-words(title))) }
+  if title != "" { block((look.title)(say(title-words(title)))) }
   if look.after-title != none { block(above: 1.3em, look.after-title) }
 }
 
@@ -151,10 +206,10 @@
   })
   // What the list of chapters beside a PDF shows.
   let name = if part {
-    label-of(piece) + ". " + titled(piece.title)
+    label-of(piece) + ". " + title-words(title-of(piece))
   } else if label-text != none {
-    str(piece.number) + ". " + titled(piece.title)
-  } else { titled(piece.title) }
+    str(piece.number) + ". " + title-words(title-of(piece))
+  } else { title-words(title-of(piece)) }
   counter(footnote).update(0)
   [#heading(level: 1, name)#place-of(index)]
   blocks(piece.blocks, gap)

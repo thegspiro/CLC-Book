@@ -33,11 +33,11 @@
   set par(leading: 0.6em, spacing: 1.2em)
   v(1.3in)
   if look.side == left { bar }
-  block(below: 2.4em, (look.book-title)(title-words(book.title)))
-  if book.subtitle.trim() != "" { par(emph(title-words(book.subtitle))) }
+  block(below: 2.4em, (look.book-title)(say(title-words(book.title))))
+  if book.subtitle.trim() != "" { par(emph(say(title-words(book.subtitle)))) }
   if book.author.trim() != "" {
     v(2.4em)
-    par(title-words(book.author))
+    par(say(title-words(book.author)))
   }
 })
 
@@ -45,9 +45,11 @@
 
 #let contents-line(piece, index) = {
   let part = piece.kind == "part"
-  let title = titled(piece.title)
+  let title = say(title-words(title-of(piece)))
   let line = if part { (look.contents-part)(title) } else { title }
-  let leader = if look.leader { h(0.6em) + box(width: 1fr, repeat(gap: 0.35em, justify: false)[.]) }
+  // Set from the right, so that the dots of all lines stand under one another.
+  let dots = align(right, repeat(gap: 0.35em, justify: false)[.])
+  let leader = if look.leader { h(0.6em) + box(width: 1fr, dots) }
   let number = if piece.kind == "chapter" and piece.number != none { str(piece.number) }
   block(
     width: 100%,

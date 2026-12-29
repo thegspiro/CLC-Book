@@ -29,6 +29,7 @@ _INVISIBLE = frozenset(
     for code in range(first, last + 1)
 )
 _CONTROL_SPACES = frozenset("\t\n\v\f\r\x85")
+_OGHAM_SPACE = "\u1680"  # the one space that is a stroke
 _NO_BREAK_HYPHEN, _HYPHEN = "\u2011", "\u2010"
 
 
@@ -49,7 +50,7 @@ def _has(look: str) -> frozenset[str]:
 def _prints(char: str, before: str, has: frozenset[str]) -> bool:
     if char in has or char in _INVISIBLE or char in _CONTROL_SPACES:
         return True
-    if unicodedata.category(char).startswith("Z"):
+    if unicodedata.category(char).startswith("Z") and char != _OGHAM_SPACE:
         return True
     # Typst looks for a stand-in in the same three ways.
     if char == _NO_BREAK_HYPHEN:

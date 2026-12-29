@@ -8,11 +8,12 @@ import logging
 import re
 import struct
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any, Literal, cast
 
 import pytest
-from pypdf import PageObject, PdfReader
+from pypdf import PdfReader
 
 from clcbook.exports.characters import missing
 from clcbook.exports.looks import LOOKS, PAGE_SIZES
@@ -26,7 +27,7 @@ from clcbook.exports.typesetting import (
     result,
     start,
 )
-from tests.pdfs import boxes, chunks, font_of, fonts, page_of, page_texts, squash
+from tests.pdfs import boxes, chunks, font_of, fonts, lines, page_of, page_texts, squash
 
 every_look = pytest.mark.parametrize("look", LOOKS)
 
@@ -100,15 +101,6 @@ def body(pdf: PdfReader) -> str:
     )
 
 
-def body_lines(page: PageObject) -> list[str]:
-    """The lines between the margins, from the top."""
-    rows: dict[int, str] = {}
-    for c in sorted(chunks(page), key=lambda c: c.x):
-        if c.x > LEFT - 2 and 66 < c.y < 720:
-            rows[round(c.y)] = rows.get(round(c.y), "") + c.text
-    return [rows[y].strip() for y in sorted(rows, reverse=True)]
-
-
 # --- the words come back as typed
 
 SIGNS = [
@@ -160,7 +152,8 @@ def test_spaces_tabs_and_new_lines_in_a_text_keep_the_words_apart(tmp_path: Path
 
 @every_look
 def test_every_character_the_look_has_prints_in_every_style(tmp_path: Path, look: str) -> None:
-    every = [chr(code) for code in range(0x21, 0x3000) if chr(code).isprintable()]
+    codes = map(chr, range(0x21, 0x3001))
+    every = [char for char in codes if char.isprintable() or unicodedata.category(char)[0] == "Z"]
     lacking = set(missing(look, every))
     there = [char for char in every if char not in lacking]
     assert len(there) > 800
@@ -360,6 +353,18 @@ def test_the_contents_name_the_page_where_each_piece_opens(tmp_path: Path, look:
     assert opens[2] > opens[1] + 1
 
 
+@pytest.mark.parametrize("look", ["open", "old_style"])
+def test_the_dots_of_the_contents_end_in_one_column(tmp_path: Path, look: str) -> None:
+    pdf = draft(tmp_path, book(*parts_and_pages(), look=look, contents=True))
+    last_dot: dict[int, float] = {}
+    for c in chunks(pdf.pages[0]):
+        if c.text.strip() == ".":
+            last_dot[round(c.y)] = max(c.x, last_dot.get(round(c.y), 0))
+    ends = last_dot.values()
+    assert len(ends) == 7
+    assert max(ends) - min(ends) < 0.1
+
+
 @every_look
 def test_lines_are_numbered_from_1_and_every_page_has_the_date(tmp_path: Path, look: str) -> None:
     pdf = draft(tmp_path, book(*parts_and_pages(), look=look, title_page=True, contents=True))
@@ -416,7 +421,7 @@ def test_no_heading_or_single_line_is_left_at_the_edge_of_a_page(tmp_path: Path,
     pdf = draft(tmp_path, book(*pieces, look=look))
     turned = 0
     for page in pdf.pages:
-        read = body_lines(page)
+        read = lines(page, LEFT - 2)[1:-1]  # without the date and the page's number
         assert read[-1] not in ("SECTION", "TOPIC")
         assert read[1:2] != ["SECTION"]  # the last line of a paragraph, alone at the top
         turned += read[0] in ("SECTION", line)
@@ -506,6 +511,84 @@ def test_a_long_title_and_a_long_word_stay_inside_the_page(tmp_path: Path, look:
     for page in pdf.pages:
         for c in chunks(page):
             assert c.x + 2.0 * len(c.text.strip()) < 612, c.text
+
+
+def nested_in_lists(block: Block, depth: int = 6) -> Block:
+    for _ in range(depth):
+        block = numbered([block])
+    return block
+
+
+@every_look
+@pytest.mark.parametrize("word", ["abcdefghij" * 30, "a.b_c@" * 50, "1-2/" * 75, "...." * 75])
+def test_what_cannot_fit_is_divided_even_six_lists_deep(
+    tmp_path: Path, look: str, word: str
+) -> None:
+    pieces = [chapter(1, word, nested_in_lists(p(word))), chapter(2, "", p("www.a.org/" + word))]
+    pdf = draft(tmp_path, book(*pieces, look=look))
+    assert squash(body(pdf)).count(squash(word)) == 3
+    assert "\u200b" not in body(pdf)
+    for page in pdf.pages:
+        for c in chunks(page):
+            assert c.x + 2.0 * len(c.text.strip()) < 612, c.text
+
+
+ADDRESS = (
+    "https://www.examplearchive.org/collections/quarry-road/letters?box=12&folder=7&page_id=20931"
+)
+
+
+@every_look
+@pytest.mark.parametrize("address", [ADDRESS, ADDRESS.removeprefix("https://")])
+def test_an_address_is_divided_only_after_its_signs_and_holds_nothing_hidden(
+    tmp_path: Path, look: str, address: str
+) -> None:
+    # Words of different lengths before it, so that lines end at many places in it.
+    pieces = [
+        chapter(None, "", p("ab " * n + address, note("cd " * n + address))) for n in range(24)
+    ]
+    pdf = draft(tmp_path, book(*pieces, look=look))
+    divided = 0
+    for page in pdf.pages:
+        whole = "".join(lines(page, LEFT - 2))
+        assert "\u200b" not in whole and "\u2060" not in whole
+        assert whole.count(address) == 2
+        for line in lines(page, LEFT - 2):
+            # What stands on this line of the address, if the rest is on the next.
+            for end in range(4, len(address)):
+                if line.endswith((" " + address[:end], ". " + address[:end])):
+                    divided += 1
+                    assert not address[end - 1].isalnum(), line
+    assert divided > 24
+
+
+@every_look
+def test_long_words_are_divided_with_a_hyphen(tmp_path: Path, look: str) -> None:
+    word = "antidisestablishmentarianism"
+    pieces = [chapter(None, "", p("ab " * n + word)) for n in range(24)]
+    ends = []
+    for page in draft(tmp_path, book(*pieces, look=look)).pages:
+        read = lines(page, LEFT - 2)[1:-1]
+        assert "\u200b" not in "".join(read)
+        ends += [line for line in read[:-1] if "anti" in line]
+    assert ends and all(line[-1] in "-\u2010\u00ad" for line in ends), ends
+
+
+@every_look
+@pytest.mark.parametrize("years", ["1897–1898", "1897-1898", "(1897–98),", "2026-12-29"])  # noqa: RUF001
+def test_a_range_of_numbers_stays_on_one_line(tmp_path: Path, look: str, years: str) -> None:
+    pieces = [
+        chapter(None, "", p("x" * n + " " + "in the years " * 5 + years, note("n"), " and later"))
+        for n in range(1, 30)
+    ]
+    pdf = draft(tmp_path, book(*pieces, look=look))
+    begun = 0
+    for page in pdf.pages:
+        read = lines(page, LEFT - 2)
+        assert [line for line in read if years + "1" in line], read  # with the note's number
+        assert not re.search("[\u200b\u2060]", "".join(read))
+        begun += any(years in line and "years " not in line for line in read)
+    assert begun  # some would have been divided
 
 
 @every_look
@@ -627,6 +710,13 @@ def test_it_works_from_any_folder_and_leaves_nothing_else(
     Path("work").mkdir()
     assert run(Path("work"), book(chapter(1, "T", p("x")))).pages == 1
     assert {file.name for file in Path("work").iterdir()} == {"book.json", "book.pdf", "done.json"}
+
+
+@pytest.mark.parametrize("written", ["", '{"pages": 3, "warn'])
+def test_a_result_that_was_cut_off_is_a_failure(tmp_path: Path, written: str) -> None:
+    (tmp_path / "done.json").write_text(written)
+    with pytest.raises(TypesettingError):
+        result(tmp_path, 0)
 
 
 @pytest.mark.parametrize("change", [{"look": "none"}, {"date": "someday"}, {"title": 5}])
