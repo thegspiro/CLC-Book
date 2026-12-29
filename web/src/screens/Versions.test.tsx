@@ -5,6 +5,7 @@ import { App } from "../App";
 import "../screens/Versions"; // or they would be loaded while the clock of the tests stands still
 import "../screens/Write";
 import { fakeServer, kept, me, setWidth } from "../testing";
+import { restores } from "../writing/restores";
 import { sample } from "../writing/sample";
 import { block, heading, line, words } from "../writing/sampleText";
 import type { PieceText, Version, VersionText } from "../writing/types";
@@ -22,6 +23,7 @@ afterEach(() => {
   process.env.TZ = zone;
   vi.useRealTimers();
   unsaved.clear();
+  for (const one of restores.all()) restores.close(one);
 });
 
 const p = (text: string) => line(words(text));
@@ -342,8 +344,10 @@ test("a version of a piece that is part of this now becomes a loose piece instea
     "POST /versions/3/as-loose-piece": () => {
       const [missions] = loose.loose;
       if (missions === undefined) throw new Error("no loose piece");
-      loose.loose = [...loose.loose, { ...missions, id: 77 }];
+      // Someone else has just made one too.
+      loose.loose = [{ ...missions, id: 76 }, ...loose.loose, { ...missions, id: 77 }];
       loose.can_undo = { id: 9, code: "add" };
+      loose.made = { piece_id: 77, heading_id: null };
       return { piece_id: 77, outline: loose };
     },
   });
@@ -352,6 +356,80 @@ test("a version of a piece that is part of this now becomes a loose piece instea
   expect(link("Open it").getAttribute("href")).toBe("/write/77");
   expect(screen.queryByRole("button", { name: "Restore this version" })).toBeNull();
   expect(server.count("POST /versions/3/as-loose-piece")).toBe(1);
+});
+
+test("if the answer to that was lost, no piece is named that may be another one", async () => {
+  const loose = sample();
+  const server = open("/write/11/versions?version=3", {
+    "POST /versions/3/as-loose-piece": () => {
+      const [missions] = loose.loose;
+      if (missions === undefined) throw new Error("no loose piece");
+      loose.loose = [{ ...missions, id: 76 }, ...loose.loose, { ...missions, id: 77 }];
+      loose.can_undo = { id: 9, code: "add" };
+      server.routes["GET /outline"] = loose;
+      return { error: "unavailable", status: 503 };
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Make a loose piece" }));
+  const said = await screen.findByText(/not certain which loose piece was made/);
+  expect(said.textContent).toContain("The version is still here.");
+  expect(screen.queryByRole("link", { name: "Open it" })).toBeNull();
+});
+
+const second = { ...me, user_key: "b", display_name: "Second Person" };
+/** Another window of this browser has signed someone else in. */
+const switchTo = (server: ReturnType<typeof open>) => {
+  server.session.is = "b";
+  server.routes["GET /me"] = second;
+};
+const isSecond = () => screen.findByText("Second Person", {}, { timeout: 5_000 });
+
+test("after someone else signed in elsewhere, nothing is restored in their name", async () => {
+  const server = open("/write/11/versions?version=5");
+  await screen.findByRole("button", { name: "Restore this version" });
+  switchTo(server);
+  fireEvent.click(button("Restore this version"));
+  await isSecond();
+  expect(server.names["POST /pieces/11/editing"]).toBe("a");
+  expect(server.count("POST /pieces/11/restore")).toBe(0);
+});
+
+test("nor by a restore that has begun, and whose page was left", async () => {
+  let answer: (what: object) => void = () => undefined;
+  const server = open("/write/11/versions?version=5", {
+    "POST /pieces/11/editing": () => new Promise<object>((resolve) => (answer = resolve)),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  await settle(100);
+  fireEvent.click(link("Settings"));
+  await settle(100);
+  switchTo(server);
+  answer({ token: "t", piece: hall });
+  await isSecond();
+  expect(server.names["POST /pieces/11/restore"]).toBe("a");
+  expect(screen.queryByText(/restored/)).toBeNull(); // that is for its owner to read
+  expect(restores.all()).toMatchObject([
+    { user: "a", error: expect.stringMatching(/was not restored\. Someone else/) as string },
+  ]);
+});
+
+test("nor is a version named or its name taken away", async () => {
+  const server = open("/write/11/versions?version=5");
+  fireEvent.click(await screen.findByRole("button", { name: "More" }));
+  switchTo(server);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Take the name away" }));
+  await isSecond();
+  expect(server.names["PATCH /versions/5"]).toBe("a");
+});
+
+test("nor is the text as it is now named", async () => {
+  const server = open("/write/11/versions");
+  fireEvent.click(await screen.findByRole("button", { name: "Name the text as it is now" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Mine" } });
+  switchTo(server);
+  fireEvent.click(button("Save the name"));
+  await isSecond();
+  expect(server.names["POST /pieces/11/versions"]).toBe("a");
 });
 
 test("what is in the trash can be read, but not restored or named", async () => {

@@ -37,19 +37,40 @@ export function takeFor(userKey: string): void {
   kept = { changed: 0, all: [] };
 }
 
-/** When they sign out. The other tabs are told of it by the empty list. */
+/**
+ * When they sign out, in whatever form they were kept. The other tabs are told of it by the empty
+ * list.
+ */
 export function forgetTaken(userKey: string): void {
   takeFor(userKey);
-  if (now().all.length > 0) keep([]);
+  if (now().all.length > 0 || recall(NAME, owner) !== null) keep([]);
 }
 
-const isKept = (value: unknown): value is Kept =>
-  typeof value === "object" && value !== null && "all" in value && Array.isArray(value.all);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isRecordOf = (value: unknown, isGood: (one: unknown) => boolean) =>
+  isRecord(value) && Object.values(value).every(isGood);
+const isNumber = (value: unknown) => typeof value === "number" && Number.isFinite(value);
+
+const isTaken = (value: unknown): value is Taken =>
+  isRecord(value) &&
+  isRecordOf(value.notes, (note) => typeof note === "string") &&
+  isRecordOf(value.cut, isNumber) &&
+  isRecordOf(
+    value.pasted,
+    (one) => isRecord(one) && typeof one.at === "string" && isNumber(one.rest),
+  );
+
+/** Another version of this page may have kept them in another form. Those are as if forgotten. */
+function read(value: unknown): Kept | null {
+  if (!isRecord(value) || !isNumber(value.changed) || !Array.isArray(value.all)) return null;
+  return { changed: value.changed as number, all: value.all.filter(isTaken) };
+}
 
 /** Where the browser keeps nothing, what this tab has is all there is. */
 function now(): Kept {
-  const stored = recall(NAME, owner);
-  if (isKept(stored) && stored.changed > kept.changed) kept = stored;
+  const stored = read(recall(NAME, owner));
+  if (stored !== null && stored.changed > kept.changed) kept = stored;
   return kept;
 }
 
@@ -68,6 +89,9 @@ export const noteTaken = (id: string): string | undefined =>
 /** The newest cut with any of these marks. */
 export const cutWith = (ids: ReadonlySet<string>): Taken | undefined =>
   now().all.find(({ cut }) => Object.keys(cut).some((id) => ids.has(id)));
+
+/** What was cut or copied, also if there are no marks in it. */
+export const allTaken = (): readonly Taken[] => now().all;
 
 export const cuts = () => now().all.filter(({ cut }) => Object.keys(cut).length > 0);
 

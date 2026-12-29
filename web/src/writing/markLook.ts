@@ -14,7 +14,7 @@ import { kinds, privateKinds, type PrivateKind } from "./kinds";
 import { isWhole, kindOf, markedLines, sectionMarks, type MarkedLine } from "./marking";
 import { NOTED } from "./notes";
 import { placeAt } from "./reading";
-import { cuts, cutWith, noteTaken, setPasted, take } from "./taken";
+import { allTaken, cuts, cutWith, noteTaken, setPasted, take } from "./taken";
 
 // --- the look
 
@@ -210,6 +210,15 @@ function notesIn(content: Fragment): Map<string, string> {
   return notes;
 }
 
+/** Those of its sections too. */
+function allNotesIn(content: Fragment): Map<string, string> {
+  const notes = notesIn(content);
+  content.descendants((node) => {
+    if (node.type.name === "heading") notes.set(node.attrs.id as string, node.attrs.note as string);
+  });
+  return notes;
+}
+
 /** On how much of it each mark is. */
 function sizesIn(content: Fragment): Map<string, number> {
   const sizes = new Map<string, number>();
@@ -225,10 +234,7 @@ function sizesIn(content: Fragment): Map<string, number> {
 
 /** For the clipboard, which any program can read: that there are notes, which are kept here. */
 function withoutNotes(slice: Slice, isCut: boolean): Slice {
-  const notes = Object.fromEntries(notesIn(slice.content));
-  slice.content.descendants((node) => {
-    if (node.type.name === "heading") notes[node.attrs.id as string] = node.attrs.note as string;
-  });
+  const notes = Object.fromEntries(allNotesIn(slice.content));
   const cut = isCut ? Object.fromEntries(sizesIn(slice.content)) : {};
   if (Object.keys(notes).length > 0) take({ notes, cut, pasted: {} });
   return rewritten(slice, { note: (_, note) => (note === "" ? "" : NOTED) });
@@ -265,31 +271,38 @@ function afterUndo(before: Node, now: Node): void {
   }
 }
 
-/** What was pasted and is deleted again can be pasted once more, or its notes would be lost. */
+/**
+ * What was pasted and is deleted again can be pasted once more, or its notes would be lost. They
+ * are then as they were last, also those of sections without a mark.
+ */
 function afterDeleting(done: readonly Transaction[], before: Node, now: Node): void {
   const went = new Set<string>();
   for (const { mapping, docs } of done)
     mapping.maps.forEach((map, index) => {
       map.forEach((from, to) => {
         const old = to > from ? docs[index]?.slice(from, to).content : undefined;
-        for (const id of old === undefined ? [] : notesIn(old).keys()) went.add(id);
+        for (const id of old === undefined ? [] : allNotesIn(old).keys()) went.add(id);
       });
     });
   if (went.size === 0) return;
   const sizes = sizesIn(now.content);
-  for (const one of cuts()) {
-    const kept = Object.entries(one.pasted).filter(
+  const last = allNotesIn(before.content);
+  for (const one of allTaken()) {
+    const all = Object.entries(one.pasted);
+    const kept = all.filter(
       ([id, { at, rest }]) => at !== here() || !went.has(id) || (sizes.get(id) ?? 0) > rest,
     );
-    if (kept.length < Object.keys(one.pasted).length)
-      setPasted(one, Object.fromEntries(kept), notesIn(before.content));
+    const isNewer = Object.entries(one.notes).some(
+      ([id, note]) => went.has(id) && last.has(id) && last.get(id) !== note,
+    );
+    if (kept.length < all.length || isNewer) setPasted(one, Object.fromEntries(kept), last);
   }
 }
 
 /** What is pasted, with the marks that it is to have. */
 function pastedHere(slice: Slice, { state, dom }: EditorView): Slice {
   const { doc, selection } = state;
-  const there = notesIn(doc.content);
+  const there = allNotesIn(doc.content);
   const marks = notesIn(slice.content);
   let isMissing = false as boolean;
   const known = cutWith(new Set(marks.keys()));
@@ -310,8 +323,9 @@ function pastedHere(slice: Slice, { state, dom }: EditorView): Slice {
   if (known !== undefined) setPasted(known, pasted, there);
   else if (marks.size > 0) {
     // Cut in another browser, or too long ago. From here on it is like one that was cut here.
-    const notes = [...notesIn(own.content)].filter(
-      ([id, note]) => note !== "" || marks.get(id) === "",
+    const were = allNotesIn(slice.content);
+    const notes = [...allNotesIn(own.content)].filter(
+      ([id, note]) => note !== "" || were.get(id) === "",
     );
     take({ notes: Object.fromEntries(notes), cut, pasted });
   }
@@ -349,7 +363,7 @@ function moving() {
       if (view.dragging === null) return pastedHere(slice, view);
       // Dropped, it is still at its old place too, until the next moment.
       const own = how === "drag" ? slice : rewritten(slice, { gone: everything });
-      return withNotes(own, notesIn(view.state.doc.content), () => undefined);
+      return withNotes(own, allNotesIn(view.state.doc.content), () => undefined);
     },
   };
 }

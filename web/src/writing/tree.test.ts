@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { outline, piece, sample, section, topic } from "./sample";
-import { landed, moved, moveWords, rowsOf, trashed, without, changed } from "./tree";
+import { landed, madeBy, moved, moveWords, rowsOf, trashed, without, changed } from "./tree";
 import type { OutlineData } from "./types";
 
 const book = ["front", "body", "back"] as const;
@@ -131,10 +131,25 @@ test("a new title for a section, and a section gone", () => {
 test("finds what a row became", () => {
   const before = sample();
   const across = moved(before, home, { piece_id: 12 }) as OutlineData;
-  expect(landed(before, across, home)).toBe("12.findingahome");
+  expect(landed({ before, after: across }, home)).toBe("12.findingahome");
   const made = { ...without(before, home), loose: [piece(99, "Finding a home")] };
-  expect(landed(before, made, home)).toBe("99");
-  expect(landed(before, without(before, home), home)).toBeNull();
+  expect(landed({ before, after: made }, home)).toBe("99");
+  expect(landed({ before, after: without(before, home) }, home)).toBeNull();
+});
+
+test("what a change made is what the server says, and without its answer never a guess", () => {
+  const before = sample();
+  const blank = piece(98, "Blank");
+  const own = { ...before, loose: [...before.loose, piece(99, "Mine")] };
+  const both = { ...own, front: [...own.front, blank] };
+  expect(madeBy({ before, after: both, made: "99" })).toBe("99");
+  expect(madeBy({ before, after: own, made: null })).toBeNull();
+  expect(madeBy({ before, after: own })).toBe("99");
+  expect(madeBy({ before, after: both })).toBeNull();
+  // A section goes by its own id.
+  const across = moved({ ...before, front: [blank] }, home, { piece_id: 12 }) as OutlineData;
+  expect(landed({ before, after: across }, home)).toBe("12.findingahome");
+  expect(landed({ before, after: both, made: "99" }, { piece_id: 77 })).toBe("99");
 });
 
 test("says where something went", () => {

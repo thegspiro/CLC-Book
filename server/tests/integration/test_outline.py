@@ -147,7 +147,7 @@ def order(outline: Json, place: str = "body") -> list[Any]:
 def timeless(outline: Json) -> Json:
     """The outline without what a change and its undo rightly leave changed."""
     kept = json.loads(json.dumps(outline))
-    del kept["can_undo"], kept["put_back_in"]
+    del kept["can_undo"], kept["put_back_in"], kept["made"]
 
     def clean(entry: Json) -> None:
         for name in ("revision", "updated_at", "trashed_at", "removed_at"):
@@ -202,6 +202,56 @@ def two(admin: Writer) -> tuple[int, int]:
     )
 
 
+# --- what was made
+
+
+def test_the_answer_names_what_was_made(admin: Writer, two: tuple[int, int]) -> None:
+    """By its new id. It is never for the page to guess, as others add things too."""
+    one, second = two
+
+    def made(answer: Json) -> tuple[int, str | None] | None:
+        found = answer["made"]
+        return found and (found["piece_id"], found["heading_id"])
+
+    known = set(everything(admin.db))
+
+    def is_new(answer: Json) -> None:
+        """The one piece that was not there before."""
+        (piece_id,) = everything(admin.db).keys() - known
+        known.add(piece_id)
+        assert piece_id in order(answer, "loose") + order(answer) + order(answer, "trash")
+        assert made(answer) == (piece_id, None)
+
+    piece = {"kind": "page", "place": "loose", "title": "New"}
+    answer = admin.ask("POST", "/pieces", piece)
+    is_new(answer)
+    loose = answer["made"]["piece_id"]
+    answer = admin.ask("POST", "/sections", {"piece_id": second, "title": "New", "level": 1})
+    section = answer["body"][1]["sections"][-1]["id"]
+    assert made(answer) == (second, section)
+    # What becomes something else.
+    is_new(admin.move(one, A, place="loose"))
+    is_new(split(admin, one, C))
+    answer = admin.move(loose, piece_id=second)
+    assert made(answer) == (second, answer["body"][-1]["sections"][-1]["id"])
+    answer = admin.move(second, E, piece_id=one)
+    assert made(answer) == (one, E)
+    # In the trash it is a piece of its own, and out of it a section again.
+    answer = admin.ask("POST", "/trash", {"item": item(one, E)})
+    is_new(answer)
+    (in_trash,) = order(answer, "trash")
+    assert made(admin.ask("POST", "/put-back", {"item": item(in_trash)})) == (one, E)
+    # Nothing new.
+    answer = admin.ask("PATCH", "/items", {"item": item(one), "title": "Other"})
+    assert made(answer) is None
+    assert made(admin.outline()) is None
+    assert made(admin.undo()) is None
+
+
+def split(admin: Writer, piece_id: int, heading_id: str) -> Json:
+    return admin.ask("POST", "/reshape", {"item": item(piece_id), "split_before": heading_id})
+
+
 # --- reading
 
 
@@ -211,6 +261,7 @@ def test_an_empty_outline(admin: Writer) -> None:
         "can_undo": None,
         "totals": {"words": 0, "chapters": 0, "come_back": 0},
         "put_back_in": None,
+        "made": None,
     }
 
 
@@ -1602,7 +1653,7 @@ def test_random_changes_lose_nothing_and_can_all_be_undone(admin: Writer, seed: 
             assert timeless(admin.outline()) == states[-1][0]
             continue
         outline = answer.json()
-        assert {**outline, "put_back_in": None} == admin.outline()
+        assert {**outline, "put_back_in": None, "made": None} == admin.outline()
         check_all(admin.db)
         if "title" in body:
             expected[WORD.findall(body["title"])[-1]] += 1

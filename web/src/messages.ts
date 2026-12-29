@@ -13,6 +13,7 @@ export const messages = {
   server_error: "Something went wrong on the server. Try again in a few minutes.",
   unavailable: "The server is not ready. Try again in a minute.",
   busy: "The server is busy. Try again in a moment.",
+  other_person: "Someone else has signed in in this browser.",
   not_signed_in: "You were signed out. Sign in again to carry on.",
   not_allowed: "Your account cannot do this. Ask the person who runs the book.",
   bad_setup_link: "This setup link has been used or has expired. Ask for a new one.",

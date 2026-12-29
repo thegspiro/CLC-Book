@@ -1,6 +1,6 @@
 /** Bringing an earlier version back, or naming the present text, with no word of it left behind. */
 
-import { api, ApiError } from "../api";
+import { ApiError, apiFor } from "../api";
 import { messageFor } from "../messages";
 import { codeOf } from "../session";
 import { NOT_SAVED, type Desks } from "./desks";
@@ -36,10 +36,12 @@ export interface Restored {
  * the text first, and is in the version that the server keeps. No other window can save meanwhile,
  * and an older text that is sent later is refused, and becomes a version too.
  *
+ * It is done for `userKey`, also if someone else has signed in meanwhile: the server then refuses.
  * Throws `open_elsewhere` if it is open in another place and `take` is false.
  */
 export async function restore(
   desks: Desks,
+  userKey: string,
   id: number,
   version_id: number,
   take: boolean,
@@ -48,8 +50,9 @@ export async function restore(
   try {
     return await desks.replaceText(id, take, async (token) => {
       isAsked = true;
-      const { kept } = await api.post<PieceText & Restored>(`/pieces/${id}/restore`, {
-        ...{ version_id, token },
+      const { kept } = await apiFor(userKey).post<PieceText & Restored>(`/pieces/${id}/restore`, {
+        version_id,
+        token,
       });
       return { kept };
     });

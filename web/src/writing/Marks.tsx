@@ -189,7 +189,13 @@ export function MarkStrip({ mark, ...actions }: Actions & { mark: MarkPlace }) {
 /** More than these are shown when they are asked for. */
 const FEW = 12;
 
-function Places({ places, now }: { places: BookPlace[]; now: ReadonlySet<string> }) {
+/** The marks at the cursor, in the piece that is open. One may be in another piece too. */
+interface Now {
+  piece: number;
+  marks: ReadonlySet<string>;
+}
+
+function Places({ places, now }: { places: BookPlace[]; now: Now }) {
   const [all, setAll] = useState(false);
   const shown = all ? places : places.slice(0, FEW);
   return (
@@ -200,7 +206,7 @@ function Places({ places, now }: { places: BookPlace[]; now: ReadonlySet<string>
             <Link
               to={`/write/${piece_id}#${id}`}
               className="place-marked"
-              aria-current={now.has(id) ? "location" : undefined}
+              aria-current={now.piece === piece_id && now.marks.has(id) ? "location" : undefined}
             >
               <MarkIcon kind={kind} />
               <span dir="auto">
@@ -228,7 +234,7 @@ function Places({ places, now }: { places: BookPlace[]; now: ReadonlySet<string>
 }
 
 /** Under the chapters: what to come back to, and in Editing all three kinds with their counts. */
-export function MarkList(props: { book: BookMarks; editing: boolean; now: ReadonlySet<string> }) {
+export function MarkList(props: { book: BookMarks; editing: boolean; now: Now }) {
   const { book, editing, now } = props;
   const { places, counts, state, again } = book;
   const [open, setOpen] = useState<PrivateKind | null>(null);

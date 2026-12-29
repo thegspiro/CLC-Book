@@ -25,10 +25,10 @@ import type { Locks, Release } from "./locks";
 import { createSaver, meaningOf, type Clock, type Saver, type SaveState } from "./saving";
 import type { Doc, PieceText, Version } from "./types";
 
+/** Whatever changes something is refused with `other_person` if someone else is signed in now. */
 export interface WritingServer {
   open: (id: number, device: string, take: boolean) => Promise<{ token: string; piece: PieceText }>;
   read: (id: number) => Promise<PieceText>;
-  /** Refuses with `other_person` if someone else is signed in now. */
   save: (
     id: number,
     token: string,
@@ -36,7 +36,6 @@ export interface WritingServer {
     text: Doc,
     signal?: AbortSignal,
   ) => Promise<{ revision: number }>;
-  /** The same: it would be kept in the name of whoever is signed in. */
   setAside: (id: number, text: Doc, signal?: AbortSignal) => Promise<Version>;
   leave: (id: number, token: string, closing?: boolean) => Promise<void>;
 }

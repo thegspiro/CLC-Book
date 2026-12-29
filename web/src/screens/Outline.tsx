@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useMe } from "../session";
 import { Button } from "../ui/Button";
@@ -14,22 +14,24 @@ import { AddForm, type Adding } from "../writing/AddForm";
 import * as changes from "../writing/changes";
 import { useFolded } from "../writing/folded";
 import { MoveTo } from "../writing/MoveTo";
-import { useOutline, type Outcome } from "../writing/outline";
+import { useOutline } from "../writing/outline";
 import { PieceTable, type RowActions, type RowLook } from "../writing/PieceTable";
 import { canMoveTo, may, places, possible, type MoveAs } from "../writing/places";
 import {
   everyPiece,
   findPiece,
-  firstNew,
   flat,
   holderName,
   isPart,
+  itemOf,
   landed,
+  madeBy,
   moveWords,
   numbered,
   rowsOf,
   shelves,
   titled,
+  type Outcome,
   type Row,
 } from "../writing/tree";
 import type { Item, OutlineData, Target, Trashed } from "../writing/types";
@@ -68,10 +70,6 @@ type Question =
   | { kind: "move"; row: Row; as: MoveAs }
   | { kind: "delete for good"; piece: Trashed };
 
-const itemOf = (key: string): Item => {
-  const [piece, heading] = key.split(".");
-  return { piece_id: Number(piece), ...(heading === undefined ? {} : { heading_id: heading }) };
-};
 const noteOf = (item: Item) => item.heading_id ?? `${item.piece_id}`;
 
 const holding = (): Held => ({ element: document.activeElement });
@@ -236,10 +234,10 @@ export function Outline() {
     begin(made.waits && `${made.waits.words} ${nameOfRow(row)}`);
     const held = holding();
     const shown = made.apply?.(outline) ?? outline;
-    const soon = shown === outline ? null : landed(outline, shown, row.item);
+    const soon = shown === outline ? null : landed({ before: outline, after: shown }, row.item);
     if (soon !== null) goTo(soon, part, held);
     const outcome = await change(made, (outcome) => {
-      const key = landed(outcome.before, outcome.after, row.item);
+      const key = landed(outcome, row.item);
       if (key === null && into !== null) joinNotes(outcome.before, row, into);
       follow(outcome, noteOf(row.item), key);
     });
@@ -249,7 +247,7 @@ export function Outline() {
       return;
     }
     const { before, after } = outcome;
-    const key = landed(before, after, row.item);
+    const key = landed(outcome, row.item);
     setNow(key);
     goLater(held, key !== null ? [{ key, part }] : into === null ? [] : [{ key: into.key, part }]);
     setSaid(words(before, after, key));
@@ -271,9 +269,13 @@ export function Outline() {
     if (next === undefined) setWanted({ places: [], orTop: true, held, late: false });
     else goTo(next.key, "title", held);
     void change(changes.trash(row.item, row.title), (outcome) => {
-      const { trash: was } = outcome.before;
-      const made = outcome.after.trash.find((one) => !was.some((other) => other.id === one.id));
-      follow(outcome, noteOf(row.item), made === undefined ? null : `${made.id}`);
+      const was = new Set(outcome.before.trash.map(({ id }) => id));
+      const fresh = outcome.after.trash.filter(({ id }) => !was.has(id));
+      // Without the answer, only if nobody else has put something there meanwhile.
+      const guess = fresh.length === 1 ? `${fresh[0]?.id}` : null;
+      const { piece_id, heading_id } = row.item;
+      const key = heading_id === undefined ? `${piece_id}` : (outcome.made ?? guess);
+      follow(outcome, noteOf(row.item), key);
     }).then((outcome) => {
       if (outcome === null) goLater(held, orNeighbor(row, "menu"));
       else setSaid(`${nameOfRow(row)} is in the trash`);
@@ -314,7 +316,7 @@ export function Outline() {
   const putBack = (piece: Trashed) => {
     begin(`Putting back ${titled(piece.title)}`);
     const held = holding();
-    const rowNow = ({ before, after }: Outcome) => firstNew(before, after) ?? `${piece.id}`;
+    const rowNow = (outcome: Outcome) => landed(outcome, { piece_id: piece.id }) ?? `${piece.id}`;
     void change(changes.putBack(piece.id, piece.title), (outcome) => {
       follow(outcome, `${piece.id}`, rowNow(outcome));
     }).then((outcome) => {
@@ -450,7 +452,7 @@ export function Outline() {
       if (isOpen) setQuestion({ ...open, failed: true });
       return false;
     }
-    const key = firstNew(outcome.before, outcome.after);
+    const key = madeBy(outcome);
     if (isOpen) {
       setQuestion(null);
       // Someone who goes on typing gets the row, where no key does anything.
@@ -655,17 +657,6 @@ export function Outline() {
     },
     isAskedFor: (...given) => latest.current.isAskedFor(...given),
   }));
-
-  // The browser asks before the page is closed over a note that is not saved.
-  useEffect(() => {
-    const ask = (event: BeforeUnloadEvent) => {
-      if (notes.size + drafts.titles.size > 0) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", ask);
-    return () => {
-      window.removeEventListener("beforeunload", ask);
-    };
-  }, [notes, drafts]);
 
   const { dragged, landing, handlers } = useDragging(outline, rows, (row, to) => {
     move(row, to, "title");

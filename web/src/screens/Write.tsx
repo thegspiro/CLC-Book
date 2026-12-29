@@ -463,15 +463,6 @@ function WritePiece({ id }: { id: number }) {
     drafts.sending.add(`${id}`);
     note.later(words);
   }, [isBack, drafts, id, note]);
-  useEffect(() => {
-    const ask = (event: BeforeUnloadEvent) => {
-      if (drafts.notes.has(`${id}`)) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", ask);
-    return () => {
-      window.removeEventListener("beforeunload", ask);
-    };
-  }, [drafts, id]);
   const about: About =
     heading !== null
       ? {
@@ -587,7 +578,7 @@ function WritePiece({ id }: { id: number }) {
   const list = (
     <>
       <ChapterList rows={rows} current={current} piece={id} onFold={onFold} />
-      <MarkList book={book} editing={isEditing} now={new Set(place.marks)} />
+      <MarkList book={book} editing={isEditing} now={{ piece: id, marks: new Set(place.marks) }} />
     </>
   );
   const panel =
@@ -698,6 +689,9 @@ function WritePiece({ id }: { id: number }) {
                 editable={may(role, "work in a chapter") && opened.is === "open"}
                 kind={kind}
                 onRename={(words) => void change(changes.rename(item, words))}
+                onTyping={(isTyping) => {
+                  drafts.typing = isTyping;
+                }}
                 onDone={() => {
                   if (editor === null) return;
                   const { doc, tr } = editor.state;
@@ -833,7 +827,9 @@ function WritePiece({ id }: { id: number }) {
           {...{ id, here: { ...here, openAgain } }}
           error={
             error ??
-            (notesMissing ? "The private notes stayed in the browser where you cut this." : null)
+            (notesMissing
+              ? "The private notes stayed in the browser where you cut or copied this."
+              : null)
           }
           clearError={() => {
             if (error === null) setNotesMissing(false);

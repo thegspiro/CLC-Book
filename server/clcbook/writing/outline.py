@@ -274,6 +274,12 @@ class Outline:
         self._moved: set[int] = set()
         self._went: dict[Spot, Spot] = {}
         self._by_ids: dict[str, Any] | None = None
+        self._added: Spot | None = None
+
+    @property
+    def made(self) -> Spot | None:
+        """What was added, or what became something with another id, by the id it has now."""
+        return self._added or next(iter(self._went.values()), None)
 
     # --- finding, and refusing
 
@@ -521,6 +527,7 @@ class Outline:
         whole = headings.Whole(title, PieceStatus.NOT_STARTED, "", EMPTY)
         piece = self._make(kind, whole, None if kind == PieceKind.PART else EMPTY)
         self._place(piece, place, part_id, before)
+        self._added = (piece.id, None)
         self._finish("add")
 
     def add_from_version(self, version_id: int) -> int:
@@ -534,6 +541,7 @@ class Outline:
         whole = headings.Whole(version.title, PieceStatus.NOT_STARTED, "", text)
         piece = self._make(PieceKind.PAGE, whole, text)
         self._place(piece, Place.LOOSE, None, None)
+        self._added = (piece.id, None)
         self._finish("add")
         return piece.id
 
@@ -543,10 +551,11 @@ class Outline:
         blocks = headings.new_section(level, new_id(), title)
         text, ids = _insert(text_of(piece), blocks, before)
         self.write(piece, text)
+        self._added = (piece.id, next(iter(ids.values())))
         self._by_ids = {
             "way": "unadd",
             "piece": piece.id,
-            "heading": next(iter(ids.values())),
+            "heading": self._added[1],
             "added": fingerprint(blocks),
         }
         self._finish("add")

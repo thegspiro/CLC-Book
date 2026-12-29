@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { api } from "../api";
+import { api, apiFor } from "../api";
 import { messageFor } from "../messages";
-import { codeOf, useMe, useSession } from "../session";
+import { codeOf, isEnded, useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Float } from "../ui/Float";
@@ -27,7 +27,7 @@ import { may } from "../writing/places";
 import { notRestored, restore, settled, Unsure } from "../writing/restore";
 import type { RestoredNews } from "../writing/Restored";
 import { restores } from "../writing/restores";
-import { firstNew, numbered, titled } from "../writing/tree";
+import { numbered, titled } from "../writing/tree";
 import type { Doc, PieceText, Version, VersionText } from "../writing/types";
 import { WaitingWords } from "../writing/UnsentWords";
 import { useDesks } from "../writing/useDesks";
@@ -220,7 +220,9 @@ const upperFirst = (words: string) => words.charAt(0).toUpperCase() + words.slic
 
 function PieceVersions({ id }: { id: number }) {
   const { role, user_key } = useMe();
-  const { signedOut } = useSession();
+  const { ended } = useSession();
+  // Also for what goes on after the page was left, or after someone else has signed in.
+  const own = apiFor(user_key);
   const { change } = useOutline();
   const desks = useDesks();
   const navigate = useNavigate();
@@ -326,7 +328,7 @@ function PieceVersions({ id }: { id: number }) {
     setBusy(true);
     setSaid(null);
     try {
-      let { kept } = await restore(desks, id, version.id, take);
+      let { kept } = await restore(desks, user_key, id, version.id, take);
       if (kept === null && lost.current !== null) {
         const before = lost.current;
         // The first try has done it after all, and only its answer was lost.
@@ -344,9 +346,11 @@ function PieceVersions({ id }: { id: number }) {
     } catch (cause) {
       const code = codeOf(cause);
       if (cause instanceof Unsure) lost.current ??= known;
-      if (code === "not_signed_in" || code === "other_person") signedOut(true);
-      if (isLeft()) restores.tell({ ...outcome, error: notRestored(`“${outcome.title}”`, cause) });
-      else if (code === "not_signed_in" || code === "other_person") {
+      if (isEnded(code)) ended(code);
+      // For someone else the page goes, and its owner reads this when they are back.
+      if (isLeft() || code === "other_person")
+        restores.tell({ ...outcome, error: notRestored(`“${outcome.title}”`, cause) });
+      else if (code === "not_signed_in") {
         // The sign-in says it.
       } else if (code === "open_elsewhere" && !take) {
         const piece = await api.get<PieceText>(`/pieces/${id}`).catch(() => null);
@@ -360,18 +364,27 @@ function PieceVersions({ id }: { id: number }) {
     if (!isGone.current) setBusy(false);
   };
   const setName = async (one: Version, name: string | null) => {
-    renamed(await api.patch<Version>(`/versions/${one.id}`, { name }));
+    renamed(await own.patch<Version>(`/versions/${one.id}`, { name }));
   };
   const saveName = async (name: string) => {
     if (ask?.is !== "name") return;
-    if (ask.version !== null) await setName(ask.version, name);
+    try {
+      await saveNameOf(ask.version, name);
+    } catch (cause) {
+      if (codeOf(cause) === "other_person") ended("other_person");
+      throw cause; // the dialog says it
+    }
+    setSaid({ news: `Kept as “${name}”.` });
+  };
+  /** Null is the text now. */
+  const saveNameOf = async (which: Version | null, name: string) => {
+    if (which !== null) await setName(which, name);
     else {
       // The words that are still on their way belong to the text now.
       await settled(desks, id);
-      await api.post(`/pieces/${id}/versions`, { name, device: deviceName() });
+      await own.post(`/pieces/${id}/versions`, { name, device: deviceName() });
       await reload().catch(() => undefined);
     }
-    setSaid({ news: `Kept as “${name}”.` });
   };
   const takeName = async (one: Version, name: string | null) => {
     try {
@@ -379,7 +392,7 @@ function PieceVersions({ id }: { id: number }) {
       setSaid(name === null ? { news: `The name “${one.name}” was taken away.`, undo: one } : null);
     } catch (cause) {
       const code = codeOf(cause);
-      if (code === "not_signed_in") signedOut(true);
+      if (isEnded(code)) ended(code);
       else setSaid({ error: `The name was not changed. ${messageFor(code)}` });
     }
   };
@@ -387,10 +400,15 @@ function PieceVersions({ id }: { id: number }) {
     setBusy(true);
     const outcome = await change(looseFrom(one.id, one.title));
     setBusy(false);
-    const key = outcome === null ? null : firstNew(outcome.before, outcome.after);
-    if (key === null)
+    if (outcome === null)
       setSaid({ error: "The loose piece was not made. The version is still here. Try again." });
-    else setSaid({ news: "It is a loose piece now.", made: Number(key) });
+    else if (typeof outcome.made === "string")
+      setSaid({ news: "It is a loose piece now.", made: Number(outcome.made) });
+    else
+      setSaid({
+        error:
+          "The connection was lost, so it is not certain which loose piece was made. Look in the outline. The version is still here.",
+      });
   };
   const copy = async (one: VersionText) => {
     const isCopied = await copyWords(one.text);

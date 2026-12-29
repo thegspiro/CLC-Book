@@ -6,6 +6,7 @@
 
 import { getSchema, Mark, Node, type Extensions } from "@tiptap/core";
 import { Dropcursor, Gapcursor, UndoRedo } from "@tiptap/extensions";
+import { Cursor } from "./cursor";
 import { isId } from "./ids";
 import { Keys } from "./keys";
 import { isKind, privateKinds, type PrivateKind } from "./kinds";
@@ -235,6 +236,7 @@ export const extensions: Extensions = [
   Keys,
   Repair,
   MarkLook,
+  Cursor,
   UndoRedo,
   Gapcursor,
   Dropcursor.configure({ color: false, width: 3, class: "drop-line" }),
