@@ -31,7 +31,16 @@ import { setHeading, typeIn } from "../writing/commands";
 import { elementAt, showCursor, toMark } from "../writing/cursor";
 import { Editor } from "../writing/Editor";
 import { forgetPlace, keepPlace, placeIn } from "../writing/lastPlace";
-import { markSection, marksOf, placeOf, removeMark, setNote, stopHere } from "../writing/marking";
+import { ask } from "../writing/asked";
+import {
+  markSection,
+  marksOf,
+  placeOf,
+  removeMark,
+  setNote,
+  stopHere,
+  type MarkPlace,
+} from "../writing/marking";
 import {
   MarkList,
   MarkPanel,
@@ -146,6 +155,8 @@ function WritePiece({ id }: { id: number }) {
   const [place, setPlace] = useState<Place>({
     ...{ heading_id: null, marks: [], in_title: false, note: null },
   });
+  /** The mark or note that was made or pressed last, until the cursor moves. */
+  const [asked, setAsked] = useState<string | null>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set([id]));
   const [stuck, setStuck] = useState<Stuck | null>(null);
   /** What the person should know once, though nothing went wrong with the text. */
@@ -516,6 +527,7 @@ function WritePiece({ id }: { id: number }) {
   /** Shows the note of a mark that the cursor is at, to write in at once. */
   const openNote = (mark: string, focus = true) => {
     flushSync(() => {
+      if (editor !== null) ask(editor, mark);
       settle.current();
       setNoteOf(isShown("details") && !isFocus ? null : mark);
     });
@@ -587,11 +599,18 @@ function WritePiece({ id }: { id: number }) {
     toText();
   };
   const notes = useNotes(editor);
-  const noteHere = noteIn(text, place.note);
-  const [only] = atCursor;
+  const isAsked = (mark: MarkPlace) => mark.id === asked;
+  const isOfSection = ofSection.some(isAsked);
+  const marksHere = isOfSection ? [] : atCursor;
+  const noteHere = isOfSection || atCursor.some(isAsked) ? null : noteIn(text, place.note);
+  const [only] = marksHere;
   const detailsTitle =
     (newNote.panel === null ? noteHere?.title : newNote.title) ??
-    (only === undefined ? headingTitle : atCursor.length === 1 ? titleOf(only) : "Your marks here");
+    (only === undefined
+      ? headingTitle
+      : marksHere.length === 1
+        ? titleOf(only)
+        : "Your marks here");
   const markActions = {
     editable,
     onNote: (mark: string, words: string, visit: number) => {
@@ -657,7 +676,7 @@ function WritePiece({ id }: { id: number }) {
   const panel =
     newNote.panel !== null ? (
       newNote.panel
-    ) : noteHere !== null || atCursor.length > 0 ? (
+    ) : noteHere !== null || marksHere.length > 0 ? (
       <>
         {noteHere !== null && editor !== null && text !== null && place.note !== null && (
           <NotePanel
@@ -673,7 +692,9 @@ function WritePiece({ id }: { id: number }) {
             }}
           />
         )}
-        {atCursor.length > 0 && <MarkPanel marks={atCursor} title={about.title} {...markActions} />}
+        {marksHere.length > 0 && (
+          <MarkPanel marks={marksHere} title={about.title} {...markActions} />
+        )}
       </>
     ) : (
       piece !== null && (
@@ -803,8 +824,9 @@ function WritePiece({ id }: { id: number }) {
                   if (opened.is === "open") opened.desk.changed(() => doc.toJSON() as object);
                   soon();
                 }}
-                onPlace={(next) => {
+                onPlace={(next, asked) => {
                   setPlace(next);
+                  setAsked(asked);
                   soon();
                 }}
                 onMarks={onMarks}
@@ -814,6 +836,7 @@ function WritePiece({ id }: { id: number }) {
                   const at = editor === null ? null : placeOf(editor.state.doc, note);
                   if (editor !== null && at !== null && noteAt(editor.state)?.attrs.id !== note)
                     editor.commands.setTextSelection(at);
+                  if (editor !== null) ask(editor, note);
                   if (!isShown("details") || isFocus) setSheet("details");
                 }}
                 onNotesMissing={() => {

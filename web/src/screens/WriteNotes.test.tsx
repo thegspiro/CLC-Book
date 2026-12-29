@@ -573,6 +573,81 @@ test("a mark and a footnote are taken out from their details, and the cursor sta
   await printed(`1. ${RIVERS}, 12.`);
 });
 
+/** Without the mark buttons, which have names like those of what they make. */
+const shows = (name: string | RegExp) => screen.queryByRole("heading", { name, level: 2 }) !== null;
+
+test("right after a footnote, a mark that is made is what the details show, until the cursor moves", async () => {
+  open();
+  await goTo("cold00000000");
+  expect(shows("Footnote 2")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Editing" }));
+  for (const [name, field] of [
+    ["Come back", "What is left to do"],
+    ["Re-edit", "Note to yourself"],
+    ["I like this", "Note to yourself"],
+  ] as const) {
+    fireEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name }));
+    await settle(400);
+    expect(shows(name)).toBe(true);
+    expect(details().queryByRole("button", { name: "Add words" })).toBeNull();
+    // Its note is written, and that moves no cursor.
+    typeIn(details().getByRole("textbox", { name: field }), "Ask");
+    await settle(400);
+    expect(shows(name)).toBe(true);
+    // A press on the number shows the footnote again, where the cursor is already.
+    fireEvent.click((await text()).querySelector('[data-note-id="cold00000000"]') as Element);
+    await settle();
+    expect(shows("Footnote 2")).toBe(true);
+    // And one on the mark shows the mark.
+    const kind = { "Come back": "comeBack", "Re-edit": "reEdit", "I like this": "like" }[name];
+    fireEvent.click((await text()).querySelector(`.mark-label-${kind}`) as Element);
+    await settle();
+    expect(shows(name)).toBe(true);
+    await goTo("sunday000000");
+    expect(shows("Footnote 1")).toBe(true);
+    await goTo("cold00000000");
+    expect(shows("Footnote 2")).toBe(true);
+    fireEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name }));
+    await settle(400);
+    expect(shows("Footnote 2")).toBe(true); // it is taken off again
+  }
+});
+
+test("Stop here right after a footnote shows its note, also where the place was one already", async () => {
+  open();
+  await goTo("cold00000000");
+  const field = () => details().queryByRole("textbox", { name: "What is left to do" });
+  press("Stop here");
+  expect(shows("Come back here")).toBe(true);
+  expect(document.activeElement).toBe(field());
+  const { state, view } = await editor();
+  const at = state.selection.from;
+  // Between the two the cursor is at both.
+  act(() => {
+    view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, at - 1)));
+  });
+  await settle(400);
+  expect(shows("Footnote 2")).toBe(true);
+  press("Stop here");
+  expect(shows("Come back here")).toBe(true);
+  expect(document.activeElement).toBe(field());
+});
+
+test.each([24, 51])("the same in the sheet with the details, at %d rem", async (rem) => {
+  setWidth(rem);
+  setDeviceFinger(true);
+  open();
+  await goTo("cold00000000");
+  fireEvent.click(screen.getByRole("button", { name: "Editing" }));
+  await settle();
+  fireEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name: "Come back" }));
+  await settle(400);
+  press(/details$/i);
+  const sheet = within(screen.getByRole("dialog", { name: "Come back" }));
+  expect(sheet.getByRole("textbox", { name: "What is left to do" })).toBeTruthy();
+  expect(sheet.queryByRole("button", { name: "Add words" })).toBeNull();
+});
+
 test("one that is not checked says so, and only This is right changes that", async () => {
   const unsure = footnote("a", cited(rivers.id, "12"));
   unsure.attrs.unsure = true;

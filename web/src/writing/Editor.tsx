@@ -1,6 +1,7 @@
 import type { Editor as TextEditor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { useLayoutEffect, useRef } from "react";
+import { askedIn } from "./asked";
 import { makeEditor } from "./makeEditor";
 import { placeAt, type Place } from "./reading";
 import type { Doc } from "./types";
@@ -12,7 +13,8 @@ interface Props {
   label: string;
   /** After every change. The text itself is never changed afterwards, so it can be kept. */
   onChange: (text: Node) => void;
-  onPlace: (place: Place) => void;
+  /** Where the cursor is, and which mark or note there was asked for last. */
+  onPlace: (place: Place, asked: string | null) => void;
   /** Private marks were pressed: on their label, or on the box of a place to come back to. */
   onMarks: (ids: string[]) => void;
   /** A footnote, or a source that is needed, was pressed. */
@@ -52,9 +54,11 @@ export function Editor(props: Props) {
     let place = "";
     const tellPlace = () => {
       const now = placeAt(editor.state.doc, editor.state.selection);
-      if (JSON.stringify(now) === place) return;
-      place = JSON.stringify(now);
-      latest.current.onPlace(now);
+      const asked = askedIn(editor.state);
+      const all = JSON.stringify([now, asked]);
+      if (all === place) return;
+      place = all;
+      latest.current.onPlace(now, asked);
     };
     editor.on("transaction", ({ transaction, appendedTransactions }) => {
       const changed = [transaction, ...appendedTransactions].some((one) => one.docChanged);
