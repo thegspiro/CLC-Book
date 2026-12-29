@@ -41,10 +41,28 @@ _FORBIDDEN = re.compile("[\0-\x08\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _OTHER_SPACE = re.compile("[\n\x0b\x0c\r]")
 _SOURCE_NEEDED = "[source needed]"
 _SCENE_BREAK = "* * *"
+# How the marks of a text look. The last three are only in what the formatter of citations gives.
+# Word wants them in this order.
+_LOOKS = {
+    "bold": "<w:b/>",
+    "italic": "<w:i/>",
+    "smallCaps": "<w:smallCaps/>",
+    "superscript": '<w:vertAlign w:val="superscript"/>',
+    "subscript": '<w:vertAlign w:val="subscript"/>',
+}
 _POINT = 12_700  # in the units of a drawing
 _PICTURE_HEIGHT = 0.85  # of the page at most, so that a caption still fits under it
 _NO_SIZE = (288.0, 216.0)
 _SAME_DATE = (1980, 1, 1, 0, 0, 0)
+
+
+@dataclass(frozen=True)
+class TitlePage:
+    """The first page of a book. It has no number, and what is empty leaves no gap."""
+
+    title: str
+    subtitle: str = ""
+    author: str = ""
 
 
 @dataclass(frozen=True)
@@ -77,7 +95,7 @@ class Bibliography:
     entries: Sequence[list[Node]]
 
 
-type Item = Piece | PartTitle | Contents | Index | Credits | Bibliography
+type Item = Piece | TitlePage | PartTitle | Contents | Index | Credits | Bibliography
 
 
 def write(
@@ -107,7 +125,7 @@ def _clean(words: str) -> str:
 
 def _run(words: str, marks: Sequence[Node] = ()) -> str:
     kinds = {mark["type"] for mark in marks}
-    look = ("<w:b/>" if "bold" in kinds else "") + ("<w:i/>" if "italic" in kinds else "")
+    look = "".join(xml for kind, xml in _LOOKS.items() if kind in kinds)
     inside = "<w:tab/>".join(
         f'<w:t xml:space="preserve">{escape(piece)}</w:t>' if piece else ""
         for piece in _clean(words).split("\t")
@@ -200,9 +218,10 @@ class _Writer:
         for position, item in enumerate(self.items):
             self.position = position
             if self.paragraphs:
-                self.paragraphs[-1].section = self.section()
+                self.paragraphs[-1].section = self.section(self.items[position - 1])
             self.item(item)
-        body = "".join(paragraph.xml() for paragraph in self.paragraphs) + self.section()
+        body = "".join(paragraph.xml() for paragraph in self.paragraphs)
+        body += self.section(self.items[-1] if self.items else None)
         is_updated = any(isinstance(item, Contents | Index) for item in self.items)
         separators = "".join(
             f'<w:footnote w:type="{kind}" w:id="{number}"><w:p><w:r><w:{kind}/></w:r></w:p>'
@@ -248,7 +267,8 @@ class _Writer:
                 archive.writestr(information, content)
         return result.getvalue()
 
-    def section(self) -> str:
+    def section(self, item: Item | None) -> str:
+        """The end of the section that this item is."""
         page = self.layout
         sizes = {
             name: round(points * 20)
@@ -263,8 +283,10 @@ class _Writer:
             )
         }
         margins = " ".join(f'w:{name}="{size}"' for name, size in sizes.items())
+        is_numbered = not isinstance(item, TitlePage)
+        footer = '<w:footerReference w:type="default" r:id="rFooter"/>' if is_numbered else ""
         return (
-            '<w:sectPr><w:footerReference w:type="default" r:id="rFooter"/>'
+            f"<w:sectPr>{footer}"
             '<w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr>'
             '<w:type w:val="nextPage"/>'
             f'<w:pgSz w:w="{round(page.width * 20)}" w:h="{round(page.height * 20)}"/>'
@@ -281,6 +303,11 @@ class _Writer:
     def item(self, item: Item) -> None:
         if isinstance(item, Piece):
             self.piece(item)
+        elif isinstance(item, TitlePage):
+            self.add("Title", _run(item.title))
+            for style, words in (("Subtitle", item.subtitle), ("Author", item.author)):
+                if words.strip():
+                    self.add(style, _run(words))
         elif isinstance(item, PartTitle):
             self.add("PartTitle", _run(item.title))
         elif isinstance(item, Contents):
