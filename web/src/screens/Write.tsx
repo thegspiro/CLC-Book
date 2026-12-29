@@ -29,7 +29,7 @@ import { copyWords } from "../writing/copyWords";
 import { ChapterList } from "../writing/ChapterList";
 import { setHeading, typeIn } from "../writing/commands";
 import { Editor } from "../writing/Editor";
-import { forgetPlace, keepPlace, lastPlace } from "../writing/lastPlace";
+import { forgetPlace, keepPlace, placeIn } from "../writing/lastPlace";
 import { markSection, marksOf, placeOf, removeMark, setNote, stopHere } from "../writing/marking";
 import {
   MarkList,
@@ -187,7 +187,10 @@ function WritePiece({ id }: { id: number }) {
     if (now === null || now.isDestroyed) return;
     setText(now.state.doc);
     if (opened.is === "open")
-      keepPlace(user_key, { piece: id, position: now.state.selection.head });
+      keepPlace(user_key, {
+        ...{ piece: id, position: now.state.selection.head, size: now.state.doc.content.size },
+        revision: here.revision(),
+      });
   };
   const settle = useRef(settleText);
   useLayoutEffect(() => {
@@ -286,10 +289,9 @@ function WritePiece({ id }: { id: number }) {
     const { doc, tr } = made.state;
     const asked = hash === "" ? null : positionOf(doc, hash.slice(1));
     const mark = hash === "" || asked !== null ? null : placeOf(doc, hash.slice(1));
-    const last = lastPlace(user_key);
-    let at = asked === null ? (mark ?? 0) : asked + 1;
-    if (asked === null && mark === null && last?.piece === id)
-      at = Math.min(last.position, doc.content.size);
+    const { size } = doc.content;
+    const last = placeIn(user_key, { piece: id, revision: here.revision(), size });
+    const at = asked === null ? (mark ?? last ?? 0) : asked + 1;
     made.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
     // Whoever has gone somewhere else while it was opening stays there.
     const active = document.activeElement;
@@ -426,10 +428,6 @@ function WritePiece({ id }: { id: number }) {
       ...[key, title, number, depth, sections, folded],
     ]),
   );
-  const rowsNow = useRef(freshRows);
-  useLayoutEffect(() => {
-    rowsNow.current = freshRows;
-  });
   const rows = useMemo(() => freshRows, [listed]);
   const [onFold] = useState(() => (which: number) => {
     setUnfolded((open) => {

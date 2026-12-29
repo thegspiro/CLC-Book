@@ -36,6 +36,8 @@ export function useOpenPiece(id: number) {
   /** Who has it now, when it was taken over from here. */
   const [holder, setHolder] = useState<PieceText["editing"]>(null);
   const desk = useRef<Desk | null>(null);
+  /** Of a text that is only read. */
+  const readAt = useRef(0);
   const gone = useRef(false);
 
   /** Unless another visit to the page has it by now. */
@@ -63,12 +65,6 @@ export function useOpenPiece(id: number) {
   };
 
   const open = async (take: boolean) => {
-    const here = desks.here(id);
-    if (here !== undefined) {
-      show(here);
-      void here.saver.flush();
-      return;
-    }
     setBusy(true);
     try {
       const { desk: found, back } = await desks.open(id, take, {
@@ -93,6 +89,7 @@ export function useOpenPiece(id: number) {
   const read = async (code: string) => {
     try {
       const piece = await api.get<PieceText>(`/pieces/${id}`);
+      readAt.current = piece.revision;
       setOpened(
         canShow(piece.text)
           ? { is: "elsewhere", piece, code }
@@ -176,6 +173,8 @@ export function useOpenPiece(id: number) {
     forgetBack: () => {
       setBack(null);
     },
+    /** Of the text that is shown, also while it is only just coming to the screen. */
+    revision: () => desk.current?.saver.revision() ?? readAt.current,
     flush: () => desk.current?.saver.flush() ?? Promise.resolve(true),
     keep: () => desk.current?.saver.keep() ?? Promise.resolve(true),
     retry: () => desk.current?.saver.retry(),

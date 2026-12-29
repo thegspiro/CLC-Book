@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -1392,3 +1392,40 @@ for (let seed = firstSeed; seed <= lastSeed; seed++)
       expect([`${run.for}`, "shown"], `${run.letters} in ${where}: ${story}`).toContain(where);
     }
   }, 30_000);
+
+test("the cursor is where it was left only in the text that it was left in", async () => {
+  const at = async () => (await editor()).state.selection.head;
+  const { content } = hall.text as { content: object[] };
+  const visit = async (revision: number, blocks = content, stored?: object) => {
+    cleanup(); // which notes the place once more
+    if (stored !== undefined) localStorage.setItem("clc.write.last.a", JSON.stringify(stored));
+    const piece = { ...hall, revision, text: { type: "doc", content: blocks } };
+    open("/write/11", { "POST /pieces/11/editing": { token: "t", piece } });
+    return at();
+  };
+  open();
+  await goTo("wet Sunday");
+  const position = await at();
+  const { size } = (await editor()).state.doc.content;
+  const left = { piece: 11, position, revision: 4, size };
+  expect(await visit(4)).toBe(position);
+  expect(await visit(5, content, left)).toBe(position); // its last words were saved after that
+  expect(await visit(6, content, left)).toBe(1);
+  expect(await visit(3, content, left)).toBe(1);
+  expect(
+    await visit(5, [p("Another text, and as long as it has to be for that place.")], left),
+  ).toBe(1);
+  // As it was stored before there was a revision with it, and what makes no sense.
+  expect(await visit(4, content, { piece: 11, position })).toBe(1);
+  expect(await visit(4, content, { ...left, position: size + 9 })).toBe(1);
+});
+
+test("the place goes with the text as it was last saved", async () => {
+  open();
+  await goTo("wet Sunday");
+  await type("very ");
+  await settle(5_000);
+  expect(lastPlace("a")).toMatchObject({ piece: 11, revision: 4 });
+  await goTo("out of tune");
+  expect(lastPlace("a")).toMatchObject({ piece: 11, revision: 5 });
+});
