@@ -1054,6 +1054,30 @@ test("a look that is not saved waits for its own person when someone else signs 
   expect(screen.queryByText(stillHere)).toBeNull();
 });
 
+test("a look that came back leaves what someone else has saved meanwhile", async () => {
+  const server = serve({});
+  await open("/export/layout", "The look of your book");
+  await screen.findByLabelText("Title");
+  type("Title", "Mine alone");
+  signsIn(server, second);
+  fireEvent.click(button("Save"));
+  await arrives("Second Admin");
+  await toLook();
+  server.routes["GET /exports/layout"] = { ...layout, page_size: "7x10", author: "Of the second" };
+  await firstIsBack(server);
+  expect((await toLook()).value).toBe("Mine alone");
+  expect(look(/^7 × 10 inches/).checked).toBe(true);
+  expect(screen.getByLabelText<HTMLInputElement>("Author").value).toBe("Of the second");
+  let body: unknown;
+  server.routes["PUT /exports/layout"] = (given) => {
+    body = given;
+    return layout;
+  };
+  fireEvent.click(button("Save"));
+  await screen.findByRole("heading", { level: 1, name: "Export" });
+  expect(body).toMatchObject({ title: "Mine alone", page_size: "7x10", author: "Of the second" });
+});
+
 test("a look that came back is forgotten when it is left, or changed back", async () => {
   const server = await handedOver();
   await toLook();

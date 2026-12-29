@@ -193,6 +193,16 @@ const chosenOf = ({ look, page_size, title, subtitle, author }: BookLook): BookL
 
 const areSame = (one: BookLook, other: BookLook) =>
   JSON.stringify(chosenOf(one)) === JSON.stringify(chosenOf(other));
+/** What of it is not as it is in each of the others. */
+const changesOf = (now: BookLook, others: readonly BookLook[]): Partial<BookLook> => {
+  const look = chosenOf(now);
+  const names = Object.keys(look) as (keyof BookLook)[];
+  return Object.fromEntries(
+    names
+      .filter((name) => others.some((other) => other[name] !== look[name]))
+      .map((name) => [name, look[name]]),
+  );
+};
 
 export function ExportLook() {
   const { layout, error, load } = useBookLayout();
@@ -203,14 +213,15 @@ export function ExportLook() {
   const saving = useAction();
   /** What was saved last on this page. */
   const [saved, setSaved] = useState<BookLook | null>(null);
-  const [now, setNow] = useState(() => lookOf(user_key));
-  /** What is there was changed before someone else had signed in here. */
-  const [isBack, setBack] = useState(now !== null);
+  const [now, setNow] = useState<BookLook | null>(null);
+  /** What was changed before someone else had signed in here. The rest is as it is saved by now. */
+  const [kept] = useState(() => lookOf(user_key));
+  const [isBack, setBack] = useState(kept !== null);
   /** What is on its way. */
   const [sent, setSent] = useState<BookLook | null>(null);
   const [news, setNews] = useState<string | null>(null);
   const base = saved ?? layout;
-  const chosen = now ?? base;
+  const chosen = now ?? (base && { ...base, ...kept });
   // While a save is on its way, what was saved before it may be so no longer.
   const isDirty =
     chosen !== null &&
@@ -219,12 +230,11 @@ export function ExportLook() {
   if (isBack && base !== null && !isDirty) setBack(false);
   // It goes with this page only if the person wants that, and not when someone else signs in.
   const isLeaving = useRef(false);
-  const isRead = base !== null;
   useLayoutEffect(() => {
-    if (!isRead) return;
-    if (isDirty && now !== null) keepLook(user_key, now);
+    if (chosen === null || base === null) return;
+    if (isDirty) keepLook(user_key, changesOf(chosen, sent === null ? [base] : [base, sent]));
     else dropLook(user_key);
-  }, [isRead, isDirty, now, user_key]);
+  }, [chosen, base, sent, isDirty, user_key]);
   useLayoutEffect(
     () => () => {
       if (isLeaving.current) dropLook(user_key);
@@ -272,7 +282,7 @@ export function ExportLook() {
         setSent(null);
       }
       const kept = lookOf(user_key);
-      if (kept !== null && areSame(kept, body)) dropLook(user_key);
+      if (kept !== null && areSame({ ...body, ...kept }, body)) dropLook(user_key);
       if (isGone.current) return;
       setSaved(body);
       const { chosen, go, leave } = latest.current;
