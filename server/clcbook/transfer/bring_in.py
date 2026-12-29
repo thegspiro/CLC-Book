@@ -8,19 +8,20 @@ must be in this order: Outline() commits, and would let go of whatever was held 
 What was made stands in imports.pieces, also after it was taken out:
 
     pieces   [{id, title, revision, taken_out}]: as they were when they were made
-    sources  {key: revision}: the sources as the import left them. One that has another revision
-             now was edited by a person, and is used as it is
+    sources  {key: revision}: the sources as this import and those before it left them. One that
+             has another revision now was edited by a person, and is used as it is
 """
 
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.audit import record
 from clcbook.errors import ApiError
-from clcbook.models import Import, Piece, PieceKind, Place, User
+from clcbook.models import Import, Piece, PieceKind, Place, Source, User
 from clcbook.sources import store as sources
 from clcbook.transfer import store
 from clcbook.transfer.answers import Answers, as_source, chain, stored
@@ -36,13 +37,13 @@ def bring_in(db: Session, user: User, import_id: int, now: datetime, ip: str | N
     outline = Outline(db, user, now, ip)
     held = store.hold(db, import_id)
     found = store.read(db, held)
-    made: Json = held.pieces or {"pieces": [], "sources": {}}
+    before: list[Json] = held.pieces["pieces"] if held.pieces else []
     if held.brought_in_at is not None:
-        return _named(made["pieces"])
-    if any(each["taken_out"] and _is_back(outline, each["id"]) for each in made["pieces"]):
+        return _named(before)
+    if any(each["taken_out"] and _is_back(outline, each["id"]) for each in before):
         raise ApiError(409, "put_back")  # by undoing, for one, and then it would be there twice
     answers = stored(db, import_id, newest=True)
-    adding = _Adding(db, outline.user_id, now, ip, dict(made["sources"]))
+    adding = _Adding(db, outline.user_id, now, ip, _left_by_imports(db))
     source_ids = adding.add(found, answers)
     pieces = incoming(found, answers, source_ids)
     try:
@@ -84,6 +85,15 @@ def _is_in_trash(piece: Piece) -> bool:
 # --- the sources
 
 
+def _left_by_imports(db: Session) -> dict[str, int]:
+    """The revision that each source had when an import last wrote it. A revision only grows."""
+    left: dict[str, int] = {}
+    for made in db.scalars(select(Import.pieces).where(Import.pieces.is_not(None))):
+        for key, revision in made["sources"].items():
+            left[key] = max(revision, left.get(key, 0))
+    return left
+
+
 class _Adding:
     """Puts into the library what the book needs there."""
 
@@ -115,14 +125,27 @@ class _Adding:
         return ids
 
     def _source(self, work: Json, answer: Json, is_cited: bool) -> int:
-        if "source_id" in answer:
-            return int(answer["source_id"])
-        if "fields" not in answer and work["source_id"] is not None:
-            return int(work["source_id"])
+        source_id = answer.get("source_id", work["source_id"])
+        if source_id is not None and "fields" not in answer:
+            if not is_cited:
+                self._list(source_id)
+            return int(source_id)
         says = answer if "fields" in answer else work
         # Citing lists it. What nothing cites would be in no bibliography without this.
         content = sources.Content(says["kind"], says["fields"], "", always_listed=not is_cited)
         return self._made(work["key"], content)
+
+    def _list(self, source_id: int) -> None:
+        """What is in the library may be there for its footnotes only. This one stood in the
+        bibliography of the file, and is cited nowhere in it."""
+        source = self.db.get_one(Source, source_id)
+        if source.removed_at is not None or source.always_listed:
+            return
+        content = sources.Content(source.kind, source.fields, source.note, always_listed=True)
+        was = source.revision
+        source = sources.save(self.db, source.id, was, content, self.user_id, self.now)
+        if self.made.get(source.made_key) == was:
+            self.made[source.made_key] = source.revision
 
     def _made(self, key: str, content: sources.Content) -> int:
         """Makes it, or finds the one of an earlier time. If nobody has edited that one since, it

@@ -667,6 +667,84 @@ def test_the_next_file_after_the_first_was_brought_in(
     assert [note["parts"][0]["source_id"] for note in in_book(db, one["id"])] == [source_id] * 2
 
 
+SHORT_BOOK = (
+    cited("John Smith, _Barns of the North_ (Dunmere: Mill Press, 1950), 45."),
+    cited("Ann Roe, _Mills_ (Dunmere: Mill Press, 1961), 9."),
+    cited("I heard this from my father."),
+    cited("Hob Vance, _Wells_ (Dunmere: Mill Press, 1972), 3."),
+)
+
+
+def short_file(*notes: str) -> io.BytesIO:
+    """A chapter with these footnotes, and one entry of a bibliography."""
+    line = "".join(run(f" word {number}") + note_ref(number) for number in range(1, len(notes) + 1))
+    entry = cited("Smith, John. _Barns of the North_. Dunmere: Mill Press, 1950.").replace(
+        "<w:pPr>", '<w:pPr><w:pStyle w:val="BibliographyText"/>'
+    )
+    body = par("One", "Heading1") + par(line) + par("Bibliography", "PlainTitle") + entry
+    return word_file(body, dict(enumerate(notes, 1)))
+
+
+def test_a_file_with_less_in_it_does_not_lose_the_answers_for_the_whole_one(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    barns, _, father, _ = SHORT_BOOK
+    first = admin.read(settings, short_file(*SHORT_BOOK))
+    for number in (0, 1, 3):
+        admin.confirm(first, number)
+    admin.answer(first, ("note", admin.found(first)["notes"][2]["id"], {"as": "words"}))
+    # One chapter of it, sent by mistake. There an answer is taken back, and another one given.
+    part = admin.read(settings, short_file(barns, father))
+    notes = [note["id"] for note in admin.found(part)["notes"]]
+    assert {each["item"] for each in admin.found(part)["answers"]} == set(notes)
+    admin.answer(part, ("note", notes[1], None))
+    admin.confirm(part, 0, suffix="for more")
+    found = admin.found(admin.read(settings, short_file(*SHORT_BOOK)))
+    given = {each["item"]: each["value"] for each in found["answers"]}
+    ids = [note["id"] for note in found["notes"]]
+    assert given.keys() == {ids[0], ids[1], ids[3]}
+    assert given[ids[0]]["suffix"] == "for more"
+
+
+def test_an_entry_that_is_in_the_library_stays_in_the_bibliography(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    first = admin.read(settings, short_file(*SHORT_BOOK))
+    admin.confirm(first, 0)
+    admin.bring(first)
+    admin.out(first)
+    assert not admin.library()["Barns of the North"].always_listed  # a footnote cited it
+    second = admin.read(settings, short_file(SHORT_BOOK[2]))
+    assert admin.found(second)["works"][0]["source_id"] is not None
+    admin.bring(second)
+    [barns] = admin.library().values()
+    assert barns.always_listed
+    # What a person has taken out of the library stays out.
+    admin.out(second)
+    third = admin.read(settings, short_file(SHORT_BOOK[2]))
+    assert admin.http.post(f"/api/sources/{barns.id}/remove").status_code == 200
+    admin.bring(third)
+    [barns] = admin.library().values()
+    assert barns.removed_at is not None
+
+
+def test_a_source_that_an_earlier_import_changed_was_not_edited_by_a_person(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    def corrected(import_id: int, title: str) -> None:
+        key = admin.found(import_id)["works"][0]["key"]
+        admin.answer(import_id, ("work", key, {"kind": "book", "fields": {"title": title}}))
+        admin.bring(import_id)
+        admin.out(import_id)
+
+    first = admin.read(settings, short_file(*SHORT_BOOK))
+    corrected(first, "Not Yet Right")
+    corrected(first, "Still Not Right")
+    second = admin.read(settings, short_file(*SHORT_BOOK))
+    corrected(second, "Now It Is Right")
+    assert admin.library().keys() == {"Now It Is Right"}
+
+
 def test_an_empty_file(admin: Importer, db: Session, settings: Settings) -> None:
     ready = admin.read(settings, word_file(""))
     assert admin.bring(ready) == {"pieces": []}

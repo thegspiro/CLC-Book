@@ -30,8 +30,8 @@ def work(key: str, words: str = "", source_id: int | None = None, **more: Any) -
     return made | {"origin": "footnote", "words": words or key, "sure": True} | more
 
 
-def proposal(note: str, work: str | None = None) -> Json:
-    made: Json = {"note": note, "piece": 0, "group": "probable", "work": work, "locator": None}
+def proposal(note: str, work: str | None = None, locator: Json | None = None) -> Json:
+    made: Json = {"note": note, "piece": 0, "group": "probable", "work": work, "locator": locator}
     return made | {"left_over": ""}
 
 
@@ -263,6 +263,32 @@ def test_with_one_more_of_the_same_words_no_footnote_gets_the_source_of_another(
         proposals=[proposal(C, W), proposal(M, W), proposal(N, X)],
     )
     assert carried(old, given, new, {}) == {("note", C): as_source(W)}
+
+
+def test_a_short_footnote_that_means_something_else_now_is_not_confirmed() -> None:
+    """The words are the same, as often as before, but what stands before them is not."""
+    other_page = PAGE | {"value": "47"}
+    works = [work(W), work(X)]
+    given: Answers = {("note", A): as_source(W, locator=PAGE)}
+    old = found(doc(p(typed(A, "Ibid."))), works=works, proposals=[proposal(A, W, PAGE)])
+
+    def next_file(work: str | None, locator: Json | None) -> Answers:
+        proposals = [proposal(M, work, locator)]
+        new = found(doc(p(typed(M, "Ibid."))), works=works, proposals=proposals)
+        return carried(old, given, new, {})
+
+    assert next_file(X, PAGE) == {}
+    assert next_file(W, other_page) == {}
+    assert next_file(None, None) == {}
+    assert next_file(W, PAGE) == {("note", M): as_source(W, locator=PAGE)}
+
+
+def test_what_was_chosen_against_the_proposal_goes_along_if_that_is_as_it_was() -> None:
+    works = [work(W), work(X)]
+    given: Answers = {("note", A): as_source(X, locator=PAGE)}
+    old = found(doc(p(typed(A, "Smith, 45."))), works=works, proposals=[proposal(A, W)])
+    new = found(doc(p(typed(M, "Smith, 45."))), works=works, proposals=[proposal(M, W)])
+    assert carried(old, given, new, {}) == {("note", M): as_source(X, locator=PAGE)}
 
 
 def test_a_work_that_is_in_the_library_by_now_is_found_there() -> None:
