@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { onBack } from "../leaving";
+import { typedAhead } from "../writing/typedAhead";
 
 /** The router numbers its pages, which tells how far away the browser has gone. */
 const placeIn = (state: unknown) => {
@@ -69,6 +70,12 @@ export function useStay(isDirty: boolean) {
     },
     stay: () => {
       setGo(null);
+      // Letters typed on the way to a chapter have no way any more.
+      typedAhead.cancel();
+    },
+    leave: () => {
+      setGo(null);
+      go?.();
     },
   };
 }

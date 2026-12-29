@@ -1,10 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useAction } from "../action";
 import { apiFor } from "../api";
 import { BookLayout } from "../exports/BookLayout";
 import { Checks } from "../exports/Checks";
-import { LookPages, useVisit } from "../exports/LookPages";
+import { LookPages, usePages, useVisit } from "../exports/LookPages";
 import { Past } from "../exports/Past";
 import type { BookLayout as Layouts, BookLook, Pdf } from "../exports/types";
 import { useBookLayout } from "../exports/useBookLayout";
@@ -32,7 +32,7 @@ import { useDesks, useNews } from "../writing/useDesks";
 
 export function Export() {
   const { user_key } = useMe();
-  const { outline, error, drafts, reload } = useOutline();
+  const { outline, error, drafts, reload, busy } = useOutline();
   const news = useNews();
   const navigate = useNavigate();
   const { state } = useLocation() as { state: unknown };
@@ -51,6 +51,14 @@ export function Export() {
   /** What is not saved, while the question about it is open. */
   const [unsaved, setUnsaved] = useState<string[] | null>(null);
   const id = useId();
+
+  // How many times all changes of the outline have been answered: the book is another one then.
+  const [wasBusy, setWasBusy] = useState(busy);
+  const [saves, setSaves] = useState(0);
+  if (wasBusy !== busy) {
+    setWasBusy(busy);
+    if (!busy) setSaves(saves + 1);
+  }
 
   const make = () =>
     void making.run(async () => {
@@ -71,7 +79,11 @@ export function Export() {
     else make();
   };
   const problem = isEmpty
-    ? "Choose at least one chapter first."
+    ? outline !== null
+      ? "Choose at least one chapter first."
+      : error === null
+        ? "The outline is still being opened. Choose from it when it is there."
+        : "The outline could not be opened, so there is nothing to choose from yet. Try again above, or make a PDF of the whole book."
     : making.error === null
       ? null
       : `The PDF was not begun. ${exportMessage(making.error)}`;
@@ -92,7 +104,7 @@ export function Export() {
           <Checks
             {...{ scope, outline }}
             // What was on its way may be saved now, and is in the book then.
-            now={`${news.waiting.length}`}
+            now={`${news.waiting.map(({ piece }) => piece).join()} ${saves}`}
           />
           <section className="export-part export-choice" aria-labelledby={id}>
             <h2 id={id}>What to include</h2>
@@ -177,36 +189,92 @@ const chosenOf = ({ look, page_size, title, subtitle, author }: BookLook): BookL
   ...{ look, page_size, title: tidy(title), subtitle: tidy(subtitle), author: tidy(author) },
 });
 
+const areSame = (one: BookLook, other: BookLook) =>
+  JSON.stringify(chosenOf(one)) === JSON.stringify(chosenOf(other));
+
 export function ExportLook() {
   const { layout, error, load } = useBookLayout();
-  const [now, setNow] = useState<BookLook | null>(null);
-  const chosen = now ?? layout;
-  const isDirty =
-    now !== null &&
-    layout !== null &&
-    JSON.stringify(chosenOf(now)) !== JSON.stringify(chosenOf(layout));
-  const { go, ask, stay } = useStay(isDirty);
-  const { hold } = useSession();
+  const { user_key } = useMe();
+  const { hold, state, askToSignIn } = useSession();
   const desks = useDesks();
+  const navigate = useNavigate();
+  const saving = useAction();
+  /** What was saved last on this page. */
+  const [saved, setSaved] = useState<BookLook | null>(null);
+  const [now, setNow] = useState<BookLook | null>(null);
+  /** What is on its way. */
+  const [sent, setSent] = useState<BookLook | null>(null);
+  const [news, setNews] = useState<string | null>(null);
+  const base = saved ?? layout;
+  const chosen = now ?? base;
+  const isDirty = chosen !== null && base !== null && !areSame(chosen, base);
+  /** Nothing would be lost by leaving, unless the server refuses it. */
+  const isOnItsWay = sent !== null && chosen !== null && areSame(chosen, sent);
+  const { go, ask, stay, leave } = useStay(isDirty);
   const [signOut, setSignOut] = useState<(() => void) | null>(null);
   // If the session ends, the page stays, with the sign-in over it.
   const dirty = useRef(isDirty);
   useEffect(() => {
     dirty.current = isDirty;
   }, [isDirty]);
-  useEffect(() => hold(() => dirty.current), [hold]);
+  useEffect(() => hold(() => dirty.current, "hand"), [hold]);
 
-  const askForWords = (leave: () => void) => {
-    if (desks.isAtRisk()) setSignOut(() => leave);
-    else leave();
+  // As it is when the answer comes, and not when Save was pressed.
+  const latest = useRef({ chosen, go, leave });
+  useLayoutEffect(() => {
+    latest.current = { chosen, go, leave };
+  });
+  const isGone = useRef(false);
+  useEffect(() => {
+    isGone.current = false;
+    return () => {
+      isGone.current = true;
+    };
+  }, []);
+  /** The person was asked whether to leave meanwhile, and wants to be here. */
+  const stays = useRef(false);
+
+  const save = (body: BookLook) => {
+    if (state.status === "in" && state.expired !== undefined) {
+      askToSignIn(true);
+      return;
+    }
+    stays.current = false;
+    setNews(null);
+    setSent(body);
+    void saving.run(async () => {
+      try {
+        await apiFor(user_key).put("/exports/layout", body);
+      } finally {
+        setSent(null);
+      }
+      if (isGone.current) return;
+      setSaved(body);
+      const { chosen, go, leave } = latest.current;
+      if (chosen !== null && !areSame(chosen, body))
+        setNews(
+          "The look is saved as it was when you pressed Save. What you changed after that is not saved yet.",
+        );
+      else if (go !== null) leave();
+      else if (stays.current) setNews("The look is saved.");
+      else void navigate("/export", { state: { lookSaved: true } });
+    });
+  };
+  const stayHere = () => {
+    stays.current = true;
+    stay();
+  };
+  const askForWords = (then: () => void) => {
+    if (desks.isAtRisk()) setSignOut(() => then);
+    else then();
   };
   return (
     <Layout
       menu
       account
-      askBeforeSignOut={(leave) => {
+      askBeforeSignOut={(signOut) => {
         const then = () => {
-          askForWords(leave);
+          askForWords(signOut);
         };
         if (isDirty) ask(then);
         else then();
@@ -226,22 +294,36 @@ export function ExportLook() {
             </Notice>
           )
         ) : (
-          <LookForm layout={layout} now={chosen} onChange={setNow} />
+          <LookForm
+            {...{ layout, news }}
+            now={chosen}
+            onChange={(next) => {
+              setNow(next);
+              // What is said of a save is of what is there then.
+              if (sent === null) setNews(null);
+            }}
+            busy={saving.busy}
+            error={saving.error}
+            onSave={save}
+          />
         )}
       </div>
       {go !== null && (
-        <Dialog title="Leave without saving?" onClose={stay}>
-          <p>What you changed on this page is not saved, and is lost when you leave it.</p>
+        <Dialog
+          key={`${isOnItsWay}`}
+          title={isOnItsWay ? "It is still being saved" : "Leave without saving?"}
+          onClose={stayHere}
+        >
+          <p>
+            {isOnItsWay
+              ? "You go on by yourself as soon as it is saved. If you leave now, it is most likely saved too, but nothing tells you if it is not."
+              : sent !== null
+                ? "What you changed since you pressed Save is not saved, and is lost when you leave this page."
+                : "What you changed on this page is not saved, and is lost when you leave it."}
+          </p>
           <div className="actions">
-            <Button
-              onClick={() => {
-                stay();
-                go();
-              }}
-            >
-              Leave without saving
-            </Button>
-            <Button kind="main" data-focus="" onClick={stay}>
+            <Button onClick={leave}>{isOnItsWay ? "Leave now" : "Leave without saving"}</Button>
+            <Button kind="main" data-focus="" onClick={stayHere}>
               Stay here
             </Button>
           </div>
@@ -261,15 +343,20 @@ export function ExportLook() {
   );
 }
 
-function LookForm(props: { layout: Layouts; now: BookLook; onChange: (now: BookLook) => void }) {
-  const { layout, now, onChange } = props;
-  const { user_key } = useMe();
+function LookForm(props: {
+  layout: Layouts;
+  now: BookLook;
+  onChange: (now: BookLook) => void;
+  busy: boolean;
+  error: string | null;
+  news: string | null;
+  onSave: (look: BookLook) => void;
+}) {
+  const { layout, now, onChange, busy, error, news, onSave } = props;
   const { outline } = useOutline();
-  const { busy, error, run } = useAction();
   const [tooLong, setTooLong] = useState<readonly string[]>([]);
-  const navigate = useNavigate();
   const form = useRef<HTMLFormElement>(null);
-  const visit = useVisit();
+  const pages = usePages(layout.looks, now.page_size, useVisit());
   const id = useId();
   useEffect(() => {
     if (tooLong.length > 0) form.current?.querySelector<HTMLElement>("[aria-invalid]")?.focus();
@@ -279,11 +366,7 @@ function LookForm(props: { layout: Layouts; now: BookLook; onChange: (now: BookL
     const body = chosenOf(now);
     const wrong = fields.filter((field) => isTooLong(body[field]));
     setTooLong(wrong);
-    if (wrong.length > 0) return;
-    void run(async () => {
-      await apiFor(user_key).put("/exports/layout", body);
-      void navigate("/export", { state: { lookSaved: true } });
-    });
+    if (wrong.length === 0) onSave(body);
   };
   const field = (name: (typeof fields)[number], label: string, hint: string) => (
     <Field
@@ -333,9 +416,11 @@ function LookForm(props: { layout: Layouts; now: BookLook; onChange: (now: BookL
       <fieldset className="plain">
         <legend>Look</legend>
         <p className="quiet">
-          {outline !== null && !isShown(outline)
-            ? "The pages show a made-up story, until a chapter of yours has 50 words."
-            : "These are pages of your own book."}
+          {outline === null
+            ? "\u00a0" // its line is kept, and it is said when it is known
+            : isShown(outline)
+              ? "These are pages of your own book."
+              : "The pages show a made-up story, until a chapter of yours has 50 words."}
         </p>
         <div className="looks">
           {layout.looks.map((look) => (
@@ -355,7 +440,7 @@ function LookForm(props: { layout: Layouts; now: BookLook; onChange: (now: BookL
                 <Icon name="check" />
               </label>
               <p id={`${id}-${look}-about`}>{lookAbout(look)}</p>
-              <LookPages look={look} size={now.page_size} visit={visit} />
+              <LookPages look={look} pages={pages} />
             </div>
           ))}
         </div>
@@ -365,6 +450,7 @@ function LookForm(props: { layout: Layouts; now: BookLook; onChange: (now: BookL
           <p>{`Nothing was saved. ${exportMessage(error)}`}</p>
         </Notice>
       )}
+      <p role="status">{news}</p>
       <div className="actions">
         <Button kind="main" type="submit" busy={busy}>
           Save

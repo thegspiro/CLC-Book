@@ -47,8 +47,10 @@ interface Session {
   ended: (code: string) => void;
   /** What then becomes of an open page if it is someone else's. Returns the way to call it off. */
   whenOther: (arrive: () => void) => () => void;
-  /** Keeps the page when the session ends, until it is let go of, or if this is so just then. */
-  hold: (onlyIf?: () => boolean) => () => void;
+  /** Keeps the page when the session ends, until it is let go of, or if this is so just then. `by` "hand": to be saved with a button. */
+  hold: (onlyIf?: () => boolean, by?: "hand") => () => void;
+  /** Whether something is held that is not sent by itself when the person is back. */
+  needsSave: () => boolean;
   /** Whether something that only this window has would be lost with the page. */
   isAtRisk: () => boolean;
   /** Hides the page from someone else who has signed in. Returns whether it is still about them. */
@@ -74,9 +76,9 @@ const Context = createContext<Session | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ status: "unknown" });
-  const holds = useRef(new Set<{ onlyIf: (() => boolean) | undefined }>());
-  const hold = useCallback((onlyIf?: () => boolean) => {
-    const one = { onlyIf };
+  const holds = useRef(new Set<{ onlyIf: (() => boolean) | undefined; by: "hand" | undefined }>());
+  const hold = useCallback((onlyIf?: () => boolean, by?: "hand") => {
+    const one = { onlyIf, by };
     holds.current.add(one);
     return () => {
       holds.current.delete(one);
@@ -137,6 +139,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     whenOther,
     hold,
     isAtRisk: () => [...holds.current].some(({ onlyIf }) => onlyIf?.() ?? false),
+    needsSave: () =>
+      [...holds.current].some(({ onlyIf, by }) => by === "hand" && (onlyIf?.() ?? true)),
     askToSignIn(ask) {
       setState((now) =>
         now.status === "in" && now.expired !== undefined

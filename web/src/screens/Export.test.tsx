@@ -2,9 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import type { BookLayout, Check, Pdf } from "../exports/types";
-import { forgetChoices } from "../exports/WhatToInclude";
+import { forgetChoices, groupsOf } from "../exports/WhatToInclude";
 import { emptyOutline, fakeServer, me } from "../testing";
-import { sample } from "../writing/sample";
+import { piece, sample } from "../writing/sample";
+import { typedAhead } from "../writing/typedAhead";
 import { unsaved, unsavedOf } from "../writing/unsaved";
 
 const site = { public_origin: "https://book.example.org" };
@@ -299,7 +300,7 @@ test("only two answers in a row say that nothing makes PDFs", async () => {
   expect(screen.getByText(words)).toBeTruthy();
   expect(document.querySelector(".command")?.textContent).toBe("docker compose up -d");
   server.now.stalled = false;
-  await seconds(2);
+  await seconds(15);
   expect(screen.queryByText(words)).toBeNull();
 });
 
@@ -368,6 +369,147 @@ test("someone else who has signed in gets their own page, and nothing is made", 
   expect(server.now.exports).toEqual([]);
 });
 
+test("two are deleted at once, each with its own button waiting", async () => {
+  const answers: (() => void)[] = [];
+  const slow = () =>
+    new Promise<null>((resolve) => {
+      answers.push(() => {
+        resolve(null);
+      });
+    });
+  const server = serve({
+    pdfs: [pdf(2), pdf(1)],
+    routes: { "DELETE /exports/2": slow, "DELETE /exports/1": slow },
+  });
+  await open();
+  const list = region("Your PDFs");
+  const buttons = await list.findAllByRole("button", { name: /^Delete/ });
+  for (const one of buttons) {
+    fireEvent.click(one);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    expect(one.getAttribute("aria-disabled")).toBe("true");
+  }
+  await waitFor(() => {
+    expect(server.count("DELETE /exports/1")).toBe(1);
+  });
+  answers[1]?.();
+  await waitFor(() => {
+    expect(list.getAllByRole("listitem")).toHaveLength(1);
+  });
+  expect(buttons[0]?.getAttribute("aria-disabled")).toBe("true");
+  answers[0]?.();
+  expect(await screen.findByText(/There are none yet/)).toBeTruthy();
+});
+
+test("nothing is said of the PDFs of others", async () => {
+  const theirs = { by: "Test Contributor" };
+  const server = serve({
+    pdfs: [pdf(2, { ...theirs, state: "running" }), pdf(1, { state: "running" })],
+  });
+  await open();
+  await screen.findAllByText("Being made");
+  vi.useFakeTimers();
+  server.now.exports = [pdf(2, theirs), pdf(1, { state: "running" })];
+  see(false);
+  see(true);
+  await seconds(0);
+  expect(screen.getAllByText("Being made")).toHaveLength(1);
+  expect(screen.queryByText(/is ready/)).toBeNull();
+  server.now.exports = [pdf(2, theirs), pdf(1)];
+  await seconds(2);
+  expect(screen.getByText(/Your PDF is ready/)).toBeTruthy();
+});
+
+test("while nothing makes PDFs it is asked less often", async () => {
+  const server = serve({ pdfs: [pdf(1, { state: "waiting" })] });
+  server.now.stalled = true;
+  await open();
+  await screen.findByText("Being made");
+  vi.useFakeTimers();
+  see(false);
+  see(true);
+  await seconds(0);
+  const asked = server.count("GET /exports");
+  await seconds(14);
+  expect(server.count("GET /exports")).toBe(asked);
+  await seconds(1);
+  expect(server.count("GET /exports")).toBe(asked + 1);
+});
+
+test("a file that is gone is said in its row", async () => {
+  const server = serve({
+    pdfs: [pdf(1)],
+    routes: { "GET /exports/1/file": { error: "file_gone", status: 404 } },
+  });
+  await open();
+  const link = await region("Your PDFs").findByRole("link", { name: /^Download/ });
+  fireEvent.click(link);
+  expect(
+    await region("Your PDFs").findByText(/no longer on the server. Make it again/),
+  ).toBeTruthy();
+  server.routes["GET /exports/1/file"] = {};
+  fireEvent.click(link);
+  await waitFor(() => {
+    expect(region("Your PDFs").queryByText(/no longer on the server/)).toBeNull();
+  });
+});
+
+test("a part called Chapters is a part like any other", () => {
+  const book = sample();
+  const [one] = book.body;
+  if (one?.kind !== "part") throw new Error("no part");
+  one.title = "Chapters";
+  book.body = [one, piece(50, "By itself", [], { kind: "chapter", number: 3 })];
+  const before = structuredClone(book);
+  const groups = groupsOf(book);
+  expect(book).toEqual(before);
+  expect(groups.map(({ name, pieces }) => [name, pieces.map(({ id }) => id)])).toEqual([
+    ["Before the chapters", [1]],
+    ["Chapters", [11, 12]],
+    ["Chapters", [50]],
+    ["Loose pieces", [30]],
+  ]);
+  expect(groupsOf(book)).toEqual(groups);
+});
+
+test("without the outline nobody is told to choose from it", async () => {
+  let answer: (value: object) => void = () => undefined;
+  serve({
+    routes: { "GET /outline": () => new Promise<object>((resolve) => (answer = resolve)) },
+  });
+  await open();
+  fireEvent.click(screen.getByRole("radio", { name: "Only some chapters" }));
+  fireEvent.click(button("Make PDF"));
+  expect(screen.getByRole("alert").textContent).toContain("still being opened");
+  expect(screen.queryByText(/Choose at least one/)).toBeNull();
+  await act(async () => {
+    answer({ error: "unavailable", status: 503 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.getByText(/could not be opened, so there is nothing to choose/)).toBeTruthy();
+  expect(screen.queryByText(/Choose at least one/)).toBeNull();
+});
+
+test("the checks are read again when a change of the outline is saved", async () => {
+  let answer: (value: object) => void = () => undefined;
+  const server = serve({
+    routes: {
+      "PATCH /outline/items": () => new Promise<object>((resolve) => (answer = resolve)),
+    },
+  });
+  await open("/outline", "Outline");
+  fireEvent.change(await screen.findByLabelText("Status of Breaking ground"), {
+    target: { value: "done" },
+  });
+  fireEvent.click(screen.getByRole("link", { name: "Export" }));
+  await screen.findByText("Nothing needs another look");
+  const asked = server.count("POST /exports/checks");
+  answer(sample());
+  await waitFor(() => {
+    expect(server.count("POST /exports/checks")).toBe(asked + 1);
+  });
+});
+
 // --- the look
 
 const look = (name: RegExp) => screen.getByRole<HTMLInputElement>("radio", { name });
@@ -410,18 +552,56 @@ test("a title that is too long is said at its field", async () => {
   expect(server.count("PUT /exports/layout")).toBe(0);
 });
 
-test("each look has two pages, of the page size that is chosen", async () => {
+/** The pages come one after another. */
+const page = (which: string) => screen.findByAltText(`The ${which}`);
+const srcOf = (image: HTMLElement) => new URL((image as HTMLImageElement).src).pathname;
+
+test("each look has two pages, one asked for after another, of the size that is chosen", async () => {
   serve({});
   await open("/export/layout", "The look of your book");
-  const first = await screen.findByAltText("The first page in Old style");
-  const at = (image: HTMLElement) => new URL((image as HTMLImageElement).src);
-  expect(at(first).pathname).toBe("/api/exports/pages/old_style/6x9/1");
+  expect(srcOf(await page("first page in Plain and open"))).toBe("/api/exports/pages/open/6x9/1");
+  expect(screen.getAllByRole("img")).toHaveLength(1);
+  for (const which of [
+    ...[
+      "first page in Plain and open",
+      "first page in Old style",
+      "first page in Clean and modern",
+    ],
+    ...["second page in Plain and open", "second page in Old style"],
+  ])
+    fireEvent.load(await page(which));
   expect(screen.getAllByRole("img")).toHaveLength(6);
+  expect(await screen.findByText(/pages of your own book/)).toBeTruthy();
+});
+
+test("sizes that are passed over quickly are not asked for", async () => {
+  serve({});
+  await open("/export/layout", "The look of your book");
+  await page("first page in Plain and open");
+  vi.useFakeTimers();
   fireEvent.click(look(/^7 × 10 inches/));
-  expect(at(screen.getByAltText("The first page in Old style")).pathname).toBe(
-    "/api/exports/pages/old_style/7x10/1",
-  );
-  expect(screen.getByText(/pages of your own book/)).toBeTruthy();
+  await seconds(0.1);
+  expect(screen.queryAllByRole("img")).toEqual([]);
+  fireEvent.click(look(/^5.5 × 8.5 inches/));
+  await seconds(1);
+  const [image, ...more] = screen.getAllByRole("img");
+  expect(more).toEqual([]);
+  expect(image && srcOf(image)).toBe("/api/exports/pages/open/5.5x8.5/1");
+});
+
+test("whose pages they are is only said once it is known", async () => {
+  let answer: (value: object) => void = () => undefined;
+  serve({
+    routes: { "GET /outline": () => new Promise<object>((resolve) => (answer = resolve)) },
+  });
+  await open("/export/layout", "The look of your book");
+  await screen.findByLabelText("Title");
+  expect(screen.queryByText(/pages of your own book|made-up story/)).toBeNull();
+  await act(async () => {
+    answer(sample());
+    await Promise.resolve();
+  });
+  expect(await screen.findByText(/pages of your own book/)).toBeTruthy();
 });
 
 test("a book without enough words says that the pages are not its own", async () => {
@@ -432,16 +612,141 @@ test("a book without enough words says that the pages are not its own", async ()
 
 test("a page that cannot be shown says why, and can be tried again", async () => {
   const server = serve({});
-  server.routes["GET /exports/pages/open/6x9/2"] = { error: "not_found", status: 404 };
-  server.routes["GET /exports/pages/modern/6x9/1"] = { error: "busy", status: 503 };
+  server.routes["GET /exports/pages/open/6x9/1"] = { error: "typesetting_failed", status: 500 };
   await open("/export/layout", "The look of your book");
-  fireEvent.error(await screen.findByAltText("The second page in Plain and open"));
+  fireEvent.error(await page("first page in Plain and open"));
+  expect(await screen.findByText(/There may be something unusual/)).toBeTruthy();
+  expect(screen.queryByAltText("The first page in Plain and open")).toBeNull();
+  // The next ones do not wait for it.
+  fireEvent.load(await page("first page in Old style"));
+  fireEvent.load(await page("first page in Clean and modern"));
+  server.routes["GET /exports/pages/open/6x9/2"] = { error: "not_found", status: 404 };
+  fireEvent.error(await page("second page in Plain and open"));
   expect(await screen.findByText("There is no second page")).toBeTruthy();
-  fireEvent.error(screen.getByAltText("The first page in Clean and modern"));
-  expect(await screen.findByText(/The server is busy/)).toBeTruthy();
-  expect(screen.queryByAltText("The first page in Clean and modern")).toBeNull();
   fireEvent.click(button(/^Try again/));
-  expect(screen.getByAltText("The first page in Clean and modern")).toBeTruthy();
+  expect(await page("first page in Plain and open")).toBeTruthy();
+});
+
+test("while the server is busy a page is asked for again by itself, a few times", async () => {
+  const server = serve({});
+  const route = "GET /exports/pages/open/6x9/1";
+  server.routes[route] = { error: "busy", status: 503 };
+  await open("/export/layout", "The look of your book");
+  const first = "The first page in Plain and open";
+  await screen.findByAltText(first);
+  vi.useFakeTimers();
+  for (let n = 1; n <= 4; n++) {
+    fireEvent.error(screen.getByAltText(first));
+    await seconds(0);
+    expect(server.count(route)).toBe(n);
+    expect(screen.queryByText(/The server is busy/)).toBeNull();
+    await seconds(5);
+  }
+  fireEvent.error(screen.getByAltText(first));
+  await seconds(0);
+  expect(screen.getByText(/The server is busy/)).toBeTruthy();
+  await seconds(60);
+  expect(server.count(route)).toBe(5);
+});
+
+/** The form, with a save whose answer waits. */
+async function saving() {
+  let answer: (value: object) => void = () => undefined;
+  const server = serve({
+    routes: { "PUT /exports/layout": () => new Promise<object>((resolve) => (answer = resolve)) },
+  });
+  await open("/export/layout", "The look of your book");
+  fireEvent.change(await screen.findByLabelText("Title"), { target: { value: "One" } });
+  fireEvent.click(button("Save"));
+  await waitFor(() => {
+    expect(server.count("PUT /exports/layout")).toBe(1);
+  });
+  const settle = (value: object = layout) =>
+    act(async () => {
+      answer(value);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  return { server, settle };
+}
+const title = () => screen.getByRole("heading", { level: 1 }).textContent;
+
+test("what is typed after Save stays, and is not saved yet", async () => {
+  const { server, settle } = await saving();
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "One and two" } });
+  await settle();
+  expect(title()).toBe("The look of your book");
+  expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("One and two");
+  expect(screen.getByText(/What you changed after that is not saved yet/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  expect(screen.getByRole("dialog", { name: "Leave without saving?" })).toBeTruthy();
+  fireEvent.click(button("Stay here"));
+  // What was sent is the saved one now.
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "One" } });
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Viewing" })).toBeTruthy();
+  expect(server.count("PUT /exports/layout")).toBe(1);
+});
+
+test("whoever has gone on while it is saved is not taken back", async () => {
+  const { settle } = await saving();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  const dialog = within(screen.getByRole("dialog", { name: "It is still being saved" }));
+  expect(dialog.queryByText(/lost/)).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Leave now" }));
+  await screen.findByRole("heading", { level: 1, name: "Viewing" });
+  await settle();
+  expect(title()).toBe("Viewing");
+});
+
+test("whoever waits for it goes on where they wanted to", async () => {
+  const { settle } = await saving();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  await settle();
+  expect(await screen.findByRole("heading", { level: 1, name: "Viewing" })).toBeTruthy();
+});
+
+test("if it then fails, the question is the usual one", async () => {
+  const { settle } = await saving();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  await settle({ error: "unavailable", status: 503 });
+  expect(screen.getByRole("dialog", { name: "Leave without saving?" })).toBeTruthy();
+});
+
+test("whoever stays while it is saved stays", async () => {
+  const { settle } = await saving();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  fireEvent.click(button("Stay here"));
+  await settle();
+  expect(title()).toBe("The look of your book");
+  expect(screen.getByText("The look is saved.")).toBeTruthy();
+});
+
+test("Stay here calls off the letters typed on the way to a chapter", async () => {
+  const cancel = vi.spyOn(typedAhead, "cancel");
+  serve({});
+  await open("/export/layout", "The look of your book");
+  fireEvent.change(await screen.findByLabelText("Title"), { target: { value: "One" } });
+  fireEvent.click(screen.getByRole("link", { name: "Write" }));
+  cancel.mockClear();
+  fireEvent.click(button("Stay here"));
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+test("signed out with a look that is not saved: it says that Save is needed", async () => {
+  const server = serve({});
+  await open("/export/layout", "The look of your book");
+  fireEvent.change(await screen.findByLabelText("Title"), { target: { value: "One" } });
+  server.routes["PUT /exports/layout"] = { error: "not_signed_in", status: 401 };
+  fireEvent.click(button("Save"));
+  const dialog = await screen.findByRole("dialog", { name: "Sign in to go on" }, { timeout: 4000 });
+  expect(dialog.textContent).toContain("press Save when you are back");
+  expect(dialog.textContent).not.toContain("saved as soon as");
+  // Put off, and Save asks for it again.
+  fireEvent.click(button("Not now"));
+  fireEvent.click(button("Save"));
+  expect(
+    await screen.findByRole("dialog", { name: "Sign in to go on" }, { timeout: 4000 }),
+  ).toBeTruthy();
 });
 
 test("leaving with something that is not saved asks", async () => {

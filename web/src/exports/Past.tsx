@@ -1,8 +1,7 @@
-import { useId, useRef, useState } from "react";
-import { useAction } from "../action";
-import { apiFor, ApiError } from "../api";
+import { useEffect, useId, useRef, useState } from "react";
+import { api, apiFor } from "../api";
 import { exportMessage, failureMessage } from "../messages";
-import { useMe } from "../session";
+import { codeOf, isEnded, useMe, useSession } from "../session";
 import { Button } from "../ui/Button";
 import { Command } from "../ui/Command";
 import { Dialog } from "../ui/Dialog";
@@ -27,25 +26,31 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [asked, setAsked] = useState<Pdf | null>(null);
-  const [going, setGoing] = useState<number | null>(null);
-  const deleting = useAction();
+  const { ended } = useSession();
+  const [going, setGoing] = useState<ReadonlySet<number>>(new Set());
+  const [notDeleted, setNotDeleted] = useState<string | null>(null);
 
-  const drop = (pdf: Pdf) => {
+  const drop = async ({ id: pdf }: Pdf) => {
     setAsked(null);
-    setGoing(pdf.id);
-    void deleting.run(async () => {
-      try {
-        await apiFor(user_key).delete(`/exports/${pdf.id}`);
-      } catch (cause) {
-        // Someone else was quicker.
-        if (!(cause instanceof ApiError) || cause.code !== "not_found") throw cause;
-      }
+    setNotDeleted(null);
+    setGoing((now) => new Set([...now, pdf]));
+    let code: string | null = null;
+    try {
+      await apiFor(user_key).delete(`/exports/${pdf}`);
+    } catch (cause) {
+      code = codeOf(cause);
+    }
+    setGoing((now) => new Set([...now].filter((one) => one !== pdf)));
+    if (code !== null && isEnded(code)) ended(code);
+    // If it was not found, someone else was quicker.
+    else if (code !== null && code !== "not_found") setNotDeleted(code);
+    else {
       const active = document.activeElement;
-      const isThere = active === document.body || active?.closest(`[data-pdf="${pdf.id}"]`);
-      remove(pdf.id);
+      const isThere = active === document.body || active?.closest(`[data-pdf="${pdf}"]`);
+      remove(pdf);
       // Its button goes with it.
       if (isThere) heading.current?.focus();
-    });
+    }
   };
 
   return (
@@ -70,9 +75,9 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
           <Button onClick={() => void ask()}>Look again</Button>
         </Notice>
       )}
-      {deleting.error !== null && (
+      {notDeleted !== null && (
         <Notice tone="error">
-          <p>{`The PDF was not deleted. ${exportMessage(deleting.error)}`}</p>
+          <p>{`The PDF was not deleted. ${exportMessage(notDeleted)}`}</p>
         </Notice>
       )}
       {pdfs === null && error === null && (
@@ -91,7 +96,7 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
             <Row
               key={pdf.id}
               pdf={pdf}
-              busy={deleting.busy && going === pdf.id}
+              busy={going.has(pdf.id)}
               onDelete={() => {
                 setAsked(pdf);
               }}
@@ -114,7 +119,7 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
           <div className="actions">
             <Button
               onClick={() => {
-                drop(asked);
+                void drop(asked);
               }}
             >
               Delete
@@ -135,8 +140,42 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
   );
 }
 
+/**
+ * Why a download fails, which the browser does not tell. The link does the work by itself, and
+ * this looks at the same time whether the file is there.
+ */
+function useRefused(pdf: number) {
+  const { signedOut } = useSession();
+  const [why, setWhy] = useState<string | null>(null);
+  const looking = useRef<AbortController>(undefined);
+  useEffect(
+    () => () => {
+      looking.current?.abort();
+    },
+    [],
+  );
+  const look = () => {
+    looking.current?.abort();
+    const { signal } = (looking.current = new AbortController());
+    api.find(`/exports/${pdf}/file`, signal).then(
+      () => {
+        if (!signal.aborted) setWhy(null);
+      },
+      (cause: unknown) => {
+        if (signal.aborted) return;
+        const code = codeOf(cause);
+        if (code === "not_signed_in") signedOut(true);
+        // Of one PDF, and not of what was chosen.
+        else setWhy(code === "not_found" ? "file_gone" : code);
+      },
+    );
+  };
+  return { why, look };
+}
+
 function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () => void }) {
   const { display_name } = useMe();
+  const { why, look } = useRefused(pdf.id);
   const { state, error, created_at, by, pages, bytes, notices } = pdf;
   const what = contentsOf(pdf.pieces);
   const when = local(created_at);
@@ -164,6 +203,7 @@ function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () =>
             ].join(", ")}
           </p>
         )}
+        {why !== null && <p role="alert">{`It was not downloaded. ${exportMessage(why)}`}</p>}
         {notices.map((notice) => (
           <p key={notice}>
             {noticeWords[notice] ?? "Look over its pages before you rely on them."}
@@ -173,7 +213,12 @@ function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () =>
       <div className="actions">
         {state === "done" && (
           // `download` keeps this page if the server has to refuse.
-          <a className="button button-plain" href={`/api/exports/${pdf.id}/file`} download="">
+          <a
+            className="button button-plain"
+            href={`/api/exports/${pdf.id}/file`}
+            download=""
+            onClick={look}
+          >
             Download{which}
           </a>
         )}

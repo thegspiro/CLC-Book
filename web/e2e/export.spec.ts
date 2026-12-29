@@ -185,6 +185,24 @@ test("words on their way are named first", async ({ page, setupUrl, stack }) => 
   await page.unroute("**/api/pieces/3/text");
 });
 
+test("a file that is gone is said in its row", async ({ page, setupUrl, stack }) => {
+  await setUp(page, setupUrl);
+  await writeBook(stack.database, smallBook);
+  await page.goto("/export");
+  await page.getByRole("button", { name: "Make PDF" }).click();
+  await expect(pdfs(page).getByText(/\d+ pages, /)).toBeVisible({ timeout: 30_000 });
+  // While it is there, only its first byte is asked for besides.
+  const isThere = page.waitForResponse(async (answer) => {
+    return (await answer.request().allHeaders()).range === "bytes=0-0";
+  });
+  await download(page);
+  expect((await isThere).status()).toBe(206);
+  await sql(`USE ${stack.database}; UPDATE exports SET sha256 = REPEAT('a', 32);`);
+  await page.getByRole("link", { name: /^Download/ }).click();
+  await expect(pdfs(page).getByText(/no longer on the server. Make it again/)).toBeVisible();
+  await expect(heading(page, "Export")).toBeVisible();
+});
+
 test("a contributor makes PDFs and does not change the look", async ({ page, setupUrl, stack }) => {
   await setUp(page, setupUrl);
   await writeBook(stack.database, smallBook);
