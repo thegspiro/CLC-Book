@@ -28,6 +28,7 @@ import * as changes from "../writing/changes";
 import { copyWords } from "../writing/copyWords";
 import { ChapterList } from "../writing/ChapterList";
 import { setHeading, typeIn } from "../writing/commands";
+import { showCursor } from "../writing/cursor";
 import { Editor } from "../writing/Editor";
 import { forgetPlace, keepPlace, placeIn } from "../writing/lastPlace";
 import { markSection, marksOf, placeOf, removeMark, setNote, stopHere } from "../writing/marking";
@@ -250,15 +251,14 @@ function WritePiece({ id }: { id: number }) {
             if (selection instanceof TextSelection && !selection.empty)
               editor.view.dispatch(tr.setSelection(TextSelection.near(selection.$to, -1)));
             typeIn(editor, words);
-            editor.view.dispatch(editor.state.tr.scrollIntoView());
+            showCursor(editor.view);
             focusText();
           },
     keepClear: () => {
       if (editor === null) return;
       const { top } = editor.view.coordsAtPos(editor.state.selection.head);
       // Whoever reads somewhere else is not taken away from there.
-      if (top > 0 && top < window.innerHeight)
-        editor.view.dispatch(editor.state.tr.scrollIntoView());
+      if (top > 0 && top < window.innerHeight) showCursor(editor.view);
     },
   };
 

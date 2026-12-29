@@ -316,6 +316,11 @@ for (const [width, height] of [
       one.focus({ preventScroll: true });
     });
     await page.keyboard.type("for two");
+    // The browser tells of the last move of the cursor in its own time, which can be only now.
+    // From then on the editor takes the text for left, and does not scroll by itself.
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
     await line.evaluate((one) => {
       one.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     });
