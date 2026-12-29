@@ -1,9 +1,10 @@
-/** The PDFs there are, asked for again and again for as long as one is being made. */
+/** The PDFs and Word files there are, asked for again and again for as long as one is being made. */
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { codeOf, useMe, useSession } from "../session";
 import type { Pdf, PdfList } from "./types";
+import { kindName } from "./words";
 
 const AGAIN_MS = 2_000;
 /** While nothing makes them, which only someone at the server can change. */
@@ -35,9 +36,14 @@ export function useExports() {
     const waited = new Set(latest.current.filter(isUnfinished).map(({ id }) => id));
     const isMine = ({ id, by }: Pdf) => own.current.has(id) || by === display_name;
     const ended = now.filter((one) => waited.has(one.id) && !isUnfinished(one) && isMine(one));
-    if (ended.some(({ state }) => state === "failed"))
-      setSaid("A PDF could not be made. Under Your PDFs it says why.");
-    else if (ended.length > 0) setSaid("Your PDF is ready. It is under Your PDFs, below.");
+    const failed = ended.find(({ state }) => state === "failed");
+    const [first] = ended;
+    if (failed !== undefined)
+      setSaid(`A ${kindName(failed.layout)} could not be made. Under Your files it says why.`);
+    else if (first !== undefined && ended.every(({ layout }) => layout === first.layout))
+      setSaid(`Your ${kindName(first.layout)} is ready. It is under Your files, below.`);
+    else if (first !== undefined)
+      setSaid("Your files are ready. They are under Your files, below.");
   };
   const ask = async () => {
     const mine = ++turn.current;
@@ -70,7 +76,7 @@ export function useExports() {
       document.removeEventListener("visibilitychange", look);
     };
   }, []);
-  // At first, and when the person is back, as others make PDFs too.
+  // At first, and when the person is back, as others make some too.
   const isHere = isVisible && session.status === "in" && session.expired === undefined;
   useEffect(() => {
     if (isHere) void latestAsk.current();
@@ -96,7 +102,7 @@ export function useExports() {
     add: (made: Pdf) => {
       turn.current += 1;
       own.current.add(made.id);
-      setSaid("Your PDF is being made. It comes under Your PDFs, below.");
+      setSaid(`Your ${kindName(made.layout)} is being made. It comes under Your files, below.`);
       show([made, ...latest.current.filter(({ id }) => id !== made.id)]);
       setAnswers((before) => before + 1);
     },

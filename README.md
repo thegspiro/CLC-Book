@@ -14,7 +14,7 @@ A private, self-hosted platform for writing a church history. Design and build p
 
 If a start fails, `docker compose logs migrate` says why in one line. `docker compose run --rm -e CLCBOOK_DEBUG=1 migrate` shows the whole error, which can quote the database, so do not post it in public.
 
-The `worker` service makes the PDFs. It runs the same image as `api`, and need not be stopped for a restore. The PDFs are in the folder `exports` of `DATA_PATH`, beside a small text file that stays when they are deleted, so that a backup does not take the empty folder for a drive that is not mounted.
+The `worker` service makes the PDFs and Word files. It runs the same image as `api`, and need not be stopped for a restore. They are in the folder `exports` of `DATA_PATH`, beside a small text file that stays when they are deleted, so that a backup does not take the empty folder for a drive that is not mounted.
 
 The `backup` service saves everything each night; `ops/backup/backup.sh` says what is kept where. **To get the book back, follow [docs/restore.md](docs/restore.md).**
 

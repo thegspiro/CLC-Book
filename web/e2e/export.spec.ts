@@ -34,7 +34,7 @@ async function download(page: Page) {
   return { name: file.suggestedFilename(), ...(await readPdf(await file.path())) };
 }
 
-const pdfs = (page: Page) => page.getByRole("region", { name: "Your PDFs" });
+const pdfs = (page: Page) => page.getByRole("region", { name: "Your files" });
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 /** Goes on until this has the focus. */
 async function tabTo(page: Page, role: "button" | "link", name: string | RegExp, key = "Tab") {
@@ -92,6 +92,28 @@ test("only some, Review, and the way back", async ({ page, setupUrl, stack }) =>
     .click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText(/There are none yet/)).toBeVisible();
+});
+
+test("a Word file, with its note and the way to it", async ({ page, setupUrl, stack }) => {
+  await setUp(page, setupUrl);
+  await writeBook(stack.database, markedBook);
+  await page.goto("/export");
+  await page.getByRole("radio", { name: "Word file" }).check();
+  await page.getByRole("button", { name: "Make Word file" }).click();
+  await expect(pdfs(page).getByText(/^Word file, /)).toBeVisible();
+  await expect(pdfs(page).getByText(/^\d+ KB$/)).toBeVisible({ timeout: 30_000 });
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("link", { name: /^Download/ }).click(),
+  ]);
+  expect(file.suggestedFilename()).toMatch(/Word file, \d{4}-\d\d-\d\d\.docx$/);
+  const script = [
+    "import sys, zipfile",
+    "print(zipfile.ZipFile(sys.argv[1]).read('word/document.xml').decode())",
+  ].join("\n");
+  const inside = await run(python, ["-I", "-c", script, await file.path()]);
+  expect(inside).toContain("On a wet Sunday");
+  expect(inside).not.toContain("Say who doubted it"); // a private note
 });
 
 const book = (family: string, title: string, year: number, more: object = {}) => ({
@@ -269,7 +291,9 @@ test("without what makes them, it says so and what to do", async ({ page, setupU
   await page.goto("/export");
   await page.getByRole("button", { name: "Make PDF" }).click();
   await expect(pdfs(page).getByText("Being made")).toBeVisible();
-  const words = page.getByText(/The part of the server that makes PDFs is not running/);
+  const words = page.getByText(
+    /The part of the server that makes PDFs and Word files is not running/,
+  );
   await expect(words).toHaveCount(0);
   await sql(`USE ${stack.database}; UPDATE jobs SET created_at = created_at - INTERVAL 2 MINUTE;`);
   await expect(words).toBeVisible();

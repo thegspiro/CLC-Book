@@ -4474,6 +4474,11 @@ dialog .source-save-bar {
   border-radius: 50%;
 }
 
+/* Under the name of a choice, and not under its button. */
+.tick-about {
+  padding: 0 0 0.375rem 2.25rem;
+}
+
 .choose-pieces {
   border: var(--hairline);
 }

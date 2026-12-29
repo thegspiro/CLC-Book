@@ -13,7 +13,7 @@ import {
 import type { OutlineData } from "../writing/types";
 import type { Unsaved } from "../writing/unsaved";
 import { count, counted } from "../writing/words";
-import type { Check, CheckPlace, Pdf, Scope } from "./types";
+import type { Check, CheckPlace, Kind, Pdf, Scope } from "./types";
 
 const looks: Record<string, { name: string; about: string }> = {
   open: { name: "Plain and open", about: "Wide spaces, and chapter titles in the middle" },
@@ -38,6 +38,9 @@ export function listed(names: readonly string[]): string {
   const shown = more > 0 ? [...names.slice(0, 3), `${count(more)} more`] : names;
   return new Intl.ListFormat("en-US").format(shown);
 }
+
+const kinds: Record<Kind, string> = { draft: "PDF", word: "Word file" };
+export const kindName = (kind: Kind) => kinds[kind];
 
 export function contentsOf({ pieces, only }: Pick<Pdf, "pieces" | "only">): string {
   if (only === "bibliography") return "The bibliography";
@@ -83,8 +86,12 @@ function missing(characters: string[]): string {
   return `${count(characters.length)} characters that this look does not have. Each would print as an empty box. Another look may have them.`;
 }
 
-/** One line for each check, in the server's order. The two kinds of marks share one. */
-export function checkLines(checks: readonly Check[]): CheckLine[] {
+/**
+ * One line for each check, in the server's order. The two kinds of marks share one. Word takes a
+ * character that its font does not have from another font, so there none is missing.
+ */
+export function checkLines(all: readonly Check[], kind: Kind = "draft"): CheckLine[] {
+  const checks = all.filter(({ code }) => kind !== "word" || code !== "missing_characters");
   const back = checks.find(({ code }) => code === "come_back");
   const edit = checks.find(({ code }) => code === "re_edit");
   const lines: CheckLine[] = [];

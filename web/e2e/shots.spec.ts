@@ -573,7 +573,7 @@ for (const scheme of ["Light", "Dark", "High contrast"])
         await page.waitForTimeout(300);
         await page.screenshot({ path: `${folder}/export-${name}-${look}-${width}.png`, fullPage });
       };
-      const list = page.getByRole("region", { name: "Your PDFs" });
+      const list = page.getByRole("region", { name: "Your files" });
       const review = page.getByRole("button", { name: /^Review/ }).first();
       await page.goto("/export");
       await expect(page.getByRole("link", { name: /^Review The book has no title/ })).toBeVisible();

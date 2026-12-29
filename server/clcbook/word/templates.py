@@ -115,6 +115,9 @@ def styles(layout: Layout) -> str:
             f'{keep}{single.format(2400, 240)}{center}<w:outlineLvl w:val="0"/>',
             bold + _size(size * 2),
         )
+        + _style("Title", "Title", f"{single.format(2400, 480)}{center}", _size(size * 2.2))
+        + _style("Subtitle", "Subtitle", title, "<w:i/>" + _size(size * 1.2))
+        + _style("Author", "Author", f"{single.format(720, 0)}{center}", _size(size * 1.2))
         + _style(
             "Quote",
             "Quote",

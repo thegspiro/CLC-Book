@@ -38,7 +38,7 @@ Not included
 - Cover design. Printers take the cover as a separate file.
 - An e-book.
 - Several people typing in the same chapter at the same moment.
-- Writing with no internet connection. A dropped connection will not lose your work, but starting offline is not supported.
+- Writing with no internet connection. A dropped connection will not lose your work, but starting offline is not supported. This is also so for the book as an app on a phone, tablet, or computer, which is the same site in a window of its own.
 - A drawn family tree chart, or storage for scanned documents.
 
 What would make this a failure, even if everything works
