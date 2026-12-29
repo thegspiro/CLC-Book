@@ -83,7 +83,7 @@ esac
 ok "the database has no published port"
 
 # 5
-for service in api web backup; do
+for service in api web worker backup; do
     # shellcheck disable=SC2016
     users=$(dc exec -T "$service" sh -c \
         'for p in /proc/[0-9]*; do awk "/^Uid:/ { print \$2 }" "$p/status" 2>/dev/null; done; true')
@@ -91,7 +91,13 @@ for service in api web backup; do
     if echo "$users" | grep -qx 0; then fail "a $service process runs as root"; fi
 done
 [ "$(dc exec -T api id -u)" = "$app_uid" ] || fail "api does not run as APP_UID"
-ok "api, web and backup do not run as root"
+id=$(dc ps -q worker)
+docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.Config.User}}
+{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}
+{{range .Mounts}}{{.Destination}}={{.RW}} {{end}}' "$id" >"$tmp/worker"
+printf 'true [ALL] %s\n%s_db \n/data=true \n' "$app_uid:$app_gid" "$project" |
+    diff - "$tmp/worker" >&2 || fail "the worker is not closed down"
+ok "api, web, worker and backup do not run as root, and the worker reaches only what it needs"
 
 # 6
 check_headers page
@@ -291,7 +297,6 @@ fi
 ok "web cannot reach the database"
 
 # 15
-version=$(sql "SELECT version_num FROM alembic_version")
 sql "UPDATE alembic_version SET version_num = '9999'" || fail "change the version"
 dc restart api >/dev/null 2>&1 || fail "restart api"
 said() {
@@ -302,9 +307,51 @@ wait_for 60 said || fail "api does not say why it stops"
 if dc run --rm -T migrate >"$tmp/migrate.out" 2>&1; then fail "migrate accepts it"; fi
 grep -q "another version of the server" "$tmp/migrate.out" || fail "what migrate says"
 if grep -q Traceback "$tmp/migrate.out"; then fail "migrate shows a traceback"; fi
-sql "UPDATE alembic_version SET version_num = '$version'" || fail "put the version back"
+sql "UPDATE alembic_version SET version_num = '$head'" || fail "put the version back"
 dc up -d --wait --wait-timeout 300 || fail "recovery"
 ok "a database at the wrong migration stops the server with a plain message"
+
+# 15, after the worker had to stand aside
+pdf_is() {
+    [ "$(send pdfs GET /exports)" = 200 ] || fail "the PDFs are not listed"
+    grep -q "\"state\":\"$1\"" "$tmp/pdfs.body"
+}
+pdf_ends() { ! pdf_is waiting && ! pdf_is running; }
+# has_pdf ID: it comes down, and is the file in the data folder
+has_pdf() {
+    [ "$(send pdf GET "/exports/$1/file")" = 200 ] || fail "the PDF does not come down"
+    [ "$(header pdf content-type)" = application/pdf ] || fail "it is not sent as a PDF"
+    check_headers pdf
+    [ "$(head -c 5 "$tmp/pdf.body")" = %PDF- ] || fail "it is not a PDF"
+    [ -e "$tmp/data/exports/$(sha256sum <"$tmp/pdf.body" | cut -d ' ' -f 1).pdf" ] ||
+        fail "its file is not in the data folder"
+}
+sql "INSERT INTO pieces (id, kind, place, position, title, note, text, updated_at)
+    VALUES (2, 'chapter', 'body', 1, 'Small', '', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',
+        UTC_TIMESTAMP(6)),
+    (3, 'chapter', 'body', 2, 'Long', '', CONCAT('{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}',
+        REPEAT(CONCAT(',{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"',
+            REPEAT('stone river ', 80), '\"}]}'), 2000), ']}'), UTC_TIMESTAMP(6))" || fail "add chapters"
+[ "$(send asked POST /exports -d '{"layout":"draft","piece_ids":[2]}')" = 201 ] ||
+    fail "a PDF cannot be asked for: $(cat "$tmp/asked.body")"
+wait_for 60 pdf_ends || fail "no PDF within a minute: $(cat "$tmp/pdfs.body")"
+pdf_is "done" || fail "the PDF failed: $(cat "$tmp/pdfs.body")"
+has_pdf 1
+# Killed from inside, which Docker takes for a crash, in the middle of the long one, which takes seconds.
+[ "$(send asked POST /exports -d '{"layout":"draft","piece_ids":[3]}')" = 201 ] ||
+    fail "a second PDF cannot be asked for"
+wait_for 60 pdf_is running || fail "the long PDF is not begun"
+dc exec -T worker python -c 'import os; os.kill(-1, 9)' >/dev/null 2>&1 || true
+pdf_is running || fail "the worker was not in the middle of it"
+restarted() { [ "$(docker inspect -f '{{.RestartCount}}' "$(dc ps -q worker)")" -ge 1 ]; }
+wait_for 30 restarted || fail "the worker does not come back"
+# It is free again after two minutes. The test does not wait for them.
+sql "UPDATE jobs SET seen_at = seen_at - INTERVAL 3 MINUTE WHERE state = 'running'"
+wait_for 180 pdf_ends || fail "the PDF is not made after the restart: $(cat "$tmp/pdfs.body")"
+if pdf_is failed; then fail "the PDF failed after the restart: $(cat "$tmp/pdfs.body")"; fi
+has_pdf 2
+[ "$(sql 'SELECT tries FROM jobs WHERE id = 2')" = 2 ] || fail "it was not begun twice"
+ok "a PDF is made, comes down and is kept, also if the worker is killed in the middle of it"
 
 # 16
 mkdir "$tmp/locked"
@@ -322,7 +369,7 @@ ok "a folder with the wrong owner is named, with the fix"
 # 17
 dc logs --no-color >"$tmp/logs"
 if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi
-for service in db api web backup; do
+for service in db api web worker backup; do
     id=$(dc ps -q "$service")
     if docker inspect -f '{{.State.Health}}' "$id" | grep -q -e "$db_password" -e "$root_password"
     then fail "a password is in $service's health output"; fi
@@ -335,7 +382,13 @@ for service in db api web backup; do
     *) fail "$service may gain privileges" ;;
     esac
 done
-ok "no password in logs or health output; restarts, log limits and no new privileges are set"
+for service in db api web worker; do
+    expected=0
+    [ "$service" != worker ] || expected=500
+    [ "$(dc exec -T "$service" cat /proc/1/oom_score_adj)" = "$expected" ] ||
+        fail "$service: what goes first when memory runs out"
+done
+ok "no password in logs or health output; the worker goes first if memory runs out; restarts, log limits and no new privileges are set"
 
 # 18, last: it takes the stack down
 for setting in DB_PATH DATA_PATH BACKUP_PATH; do

@@ -136,6 +136,7 @@ def test_again_and_back(name: str, old: Session, alembic: Alembic) -> None:
     old.commit()
     alembic.upgrade("0003")
     assert dump(old) == once
+    old.rollback()  # the way back drops tables, which waits for whoever has read `users`
     alembic.downgrade("0002")
     assert dump(old) == once
     heads = [json.loads(step["undo"]).get("head", "none") for step in rows["outline_steps"]]

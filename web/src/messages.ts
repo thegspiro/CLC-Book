@@ -46,6 +46,21 @@ export const messages = {
     "This was changed in another place, so it was not saved. Press Save again to choose which is right.",
   source_removed:
     "This source was removed, so it was not saved. What you typed is still here. Put the source back first.",
+  too_many_exports: "Ten PDFs are not finished yet. Wait until one of them is done, or delete one.",
+  file_gone: "This PDF is no longer on the server. Make it again.",
+  // Why a PDF was not made.
+  gave_up:
+    "The server stopped each of the three times it tried. Make one with only some chapters, to find the chapter it stops at.",
+  took_too_long:
+    "It took too long. Make it in two or more parts, with some of the chapters in each.",
+  typesetting_failed:
+    "Its pages could not be laid out. Make a PDF of one chapter at a time to find where it stops, and look there for something unusual.",
+  no_room:
+    "There is no room left on the server’s drive. Delete PDFs you no longer need, or make room on the drive, then make it again.",
+  needs_sources:
+    "A footnote names a source, and those cannot be printed yet. Leave out the chapters that have such footnotes for now.",
+  pieces_gone:
+    "A chapter was deleted, or became part of another, before this was made. Look over your choice and make it again.",
   // Made by the web server in front of it.
   slow_down: "There were too many tries. Wait a minute, then try again.",
   // Made in the browser, or by something between it and the server.
@@ -68,4 +83,20 @@ export function outlineMessage(code: string): string {
   if (code === "not_found") return "It is no longer there. This is the outline as it is now.";
   if (code === "changed_since") return "The outline has changed since. This is how it is now.";
   return messageFor(code);
+}
+
+/** The same for the screen that makes PDFs, where a chapter that was chosen may be gone. */
+export function exportMessage(code: string): string {
+  if (code === "not_found")
+    return "Something you chose is no longer in the book. Look over your choice and try again.";
+  if (code === "bad_title") return "Make the title, the subtitle, and the author shorter.";
+  return messageFor(code);
+}
+
+/** Why a PDF in the list was not made. It does not try again by itself. */
+export function failureMessage(code: string): string {
+  const isKnown = Object.hasOwn(messages, code) && code !== "server_error";
+  return isKnown
+    ? messageFor(code)
+    : "Something went wrong on the server. Make it again in a few minutes.";
 }

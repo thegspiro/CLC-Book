@@ -1,4 +1,4 @@
-# The server, used by both the migrate and api services. Build from the repository's root.
+# The server, used by the migrate, api and worker services. Build from the repository's root.
 # "toolchain" and "node-toolchain" are the stages to replace if a build machine needs its own
 # certificates or mirrors.
 FROM python:3.14-slim AS toolchain
@@ -22,6 +22,8 @@ RUN uv sync --locked --no-install-project
 COPY server/alembic.ini ./
 COPY server/clcbook clcbook
 COPY server/migrations migrations
+COPY typeset/book typeset/book
+COPY typeset/fonts typeset/fonts
 # The root filesystem is read-only when this runs, so bytecode is made now.
 RUN uv sync --locked \
     && .venv/bin/python -m compileall -q clcbook migrations \

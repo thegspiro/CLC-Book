@@ -17,6 +17,7 @@
     BACKUP_LOCK=clcbook_backup
     DATABASE_LOCK=clcbook_database
     SERVER_LOCK=clcbook_server
+    WORKER_LOCK=clcbook_worker
     # A table that is there from before the database is emptied until a restore is complete. The
     # server, the migrations and the backups all refuse a database that has it.
     UNFINISHED=restore_unfinished

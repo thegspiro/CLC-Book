@@ -30,6 +30,9 @@ interface Stack {
   /** As for an update, or when the power goes. */
   stopServer(): Promise<void>;
   startServer(): Promise<void>;
+  /** The process that makes the PDFs, for when it is not there. */
+  stopWorker(): Promise<void>;
+  startWorker(): void;
 }
 
 function freePort(): Promise<number> {
@@ -124,8 +127,20 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
         api = null;
         if (running !== null) await stop(running);
       };
+      let maker: ChildProcess | null = null;
+      const startWorker = () => {
+        maker ??= spawn(python, ["-m", "clcbook.cli", "work"], {
+          ...{ cwd: server, env, stdio: "inherit" },
+        });
+      };
+      const stopWorker = async () => {
+        const running = maker;
+        maker = null;
+        if (running !== null) await stop(running);
+      };
       try {
         await startServer();
+        startWorker();
         const site = await preview({
           root: web,
           logLevel: "error",
@@ -140,10 +155,12 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
           await use({
             origin,
             database,
-            ...{ setupLink, startServer, stopServer },
+            ...{ setupLink, startServer, stopServer, startWorker, stopWorker },
             async newAdmin() {
               await startServer(); // if the test before ended without it
+              startWorker();
               const tables = [
+                ...["exports", "jobs", "book_layout"],
                 // What went into another piece or part goes with it.
                 ...["outline_steps", "piece_versions", "pieces"],
                 ...["source_versions", "sources", "citation_settings"],
@@ -158,6 +175,7 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
           await site.close();
         }
       } finally {
+        await stopWorker();
         await stopServer();
         await sql(`DROP DATABASE ${database}`);
         await rm(data, { recursive: true });

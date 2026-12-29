@@ -67,7 +67,7 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
   // How many changes were sent or answered. An answer to reading from before one is too old.
   const changes = useRef(0);
 
-  useEffect(() => hold(() => isOnlyHere(user_key), true), [hold, user_key]);
+  useEffect(() => hold(() => isOnlyHere(user_key), { asksItself: true }), [hold, user_key]);
   useEffect(() => {
     window.addEventListener("beforeunload", askToStay); // and it stays there
   }, []);

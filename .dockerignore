@@ -11,6 +11,8 @@
 !server/migrations
 !server/pyproject.toml
 !server/uv.lock
+!typeset/book
+!typeset/fonts
 !web/csp.ts
 !web/index.html
 !web/package-lock.json

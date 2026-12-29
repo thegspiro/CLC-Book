@@ -1,4 +1,4 @@
-import { longBook, markedBook, smallBook, writeBook, writtenBook } from "./books";
+import { longBook, longChapter, markedBook, smallBook, writeBook, writtenBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { sql } from "./run";
 import { addSources } from "./sources";
@@ -557,4 +557,115 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await page.goto(`/sources/${ids[2]}`);
       await expect(page.getByText("The preview could not be loaded")).toBeVisible();
       await shot("no-preview", false);
+    });
+
+for (const scheme of ["Light", "Dark", "High contrast"])
+  for (const [width, height] of sizes)
+    test(`Export in ${scheme} at ${width}`, async ({ page, setupUrl, stack }) => {
+      test.setTimeout(120_000);
+      await setUp(page, setupUrl);
+      await page.setViewportSize({ width, height });
+      await page.goto("/settings");
+      await page.getByRole("radio", { name: scheme, exact: true }).check();
+      const look = scheme.toLowerCase().replace(" ", "-");
+      const shot = async (name: string, fullPage = true) => {
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: `${folder}/export-${name}-${look}-${width}.png`, fullPage });
+      };
+      const list = page.getByRole("region", { name: "Your PDFs" });
+      const review = page.getByRole("button", { name: /^Review/ }).first();
+      await page.goto("/export");
+      await expect(page.getByRole("link", { name: /^Review The book has no title/ })).toBeVisible();
+      await shot("empty");
+      await writeBook(stack.database, markedBook);
+      await page.goto("/export");
+      await review.waitFor();
+      await page.getByRole("button", { name: "Make PDF" }).click();
+      await expect(list.getByText("Being made")).toBeVisible();
+      await shot("making");
+      await expect(list.getByText(/\d+ pages, /)).toBeVisible({ timeout: 30_000 });
+      await page.getByRole("radio", { name: "Only some chapters" }).check();
+      await page.getByRole("checkbox", { name: "1. A rented hall" }).check();
+      await page.waitForTimeout(600);
+      await review.click();
+      await shot("some");
+
+      // What the server says only now and then.
+      const places = [{ piece_id: null, heading_id: null, title: "", excerpt: "漢 字 א" }];
+      const one = { piece_id: 6, heading_id: null, title: "The new building", excerpt: "" };
+      await page.route("**/api/exports/checks", (route) =>
+        route.fulfill({
+          json: {
+            checks: [
+              { code: "source_needed", count: 1, places: [one] },
+              { code: "missing_characters", count: 1, places },
+            ],
+          },
+        }),
+      );
+      const pdf = {
+        ...{ layout: "draft", created_at: "2026-12-29T10:00:00Z", by: "Another Person" },
+        ...{ title: "", pieces: null, pages: null, bytes: null, notices: [], may_delete: true },
+      };
+      await page.route(/\/api\/exports$/, (route) =>
+        route.fulfill({
+          json: {
+            stalled: true,
+            exports: [
+              { ...pdf, id: 3, state: "waiting", error: null },
+              { ...pdf, id: 2, state: "failed", error: "gave_up" },
+              { ...pdf, id: 1, state: "done", error: null, pages: 212, bytes: 1_200_000 },
+            ].map((each) => (each.id === 1 ? { ...each, notices: ["check_pages"] } : each)),
+          },
+        }),
+      );
+      await page.goto("/export");
+      await expect(page.getByText("docker compose up -d")).toBeVisible();
+      await shot("trouble");
+      await list
+        .getByRole("button", { name: /^Delete/ })
+        .last()
+        .click();
+      await shot("delete", false);
+      await page.unroute(/\/api\/exports$/);
+      await page.unroute("**/api/exports/checks");
+
+      /** They come one after another. */
+      const areThere = (pages: number) =>
+        expect
+          .poll(
+            () =>
+              page
+                .locator(".look-page img")
+                .evaluateAll(
+                  (all) =>
+                    all.filter((one) => one instanceof HTMLImageElement && one.naturalWidth > 0)
+                      .length,
+                ),
+            { timeout: 60_000 },
+          )
+          .toBe(pages);
+      await sql(`USE ${stack.database}; DELETE FROM pieces;`);
+      await writeBook(stack.database, longChapter);
+      await page.goto("/export/layout");
+      await page.getByAltText("The first page in Old style").waitFor();
+      await areThere(6);
+      await shot("look");
+      await sql(`USE ${stack.database}; DELETE FROM pieces;`);
+      await writeBook(stack.database, markedBook); // its first chapter fits on one page
+      await page.reload();
+      await page.getByAltText("The first page in Old style").waitFor();
+      await page.route("**/api/exports/pages/modern/**", (route) =>
+        route.fulfill({ status: 503, json: { error: "busy" } }),
+      );
+      await page.getByLabel("Title", { exact: true }).fill("A Hall of Our Own");
+      await page.getByRole("radio", { name: "5.5 × 8.5 inches" }).check();
+      await expect(page.getByRole("button", { name: /^Try again/ })).toHaveCount(2, {
+        timeout: 60_000,
+      });
+      await areThere(2); // the first of the other two looks
+      await shot("look-problem");
+      await page.getByRole("link", { name: "Settings" }).click();
+      await shot("look-leave", false);
     });

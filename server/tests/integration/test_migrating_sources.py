@@ -14,14 +14,16 @@ from clcbook.models import CitationSettings, Source, SourceVersion
 from tests.integration.book_0002 import STORED, dump, load
 from tests.integration.conftest import Alembic, make_user
 from tests.integration.test_migrations import (
-    EXPECTED_TABLES,
+    ACCOUNT_TABLES,
     SOURCE_TABLES,
+    WRITING_TABLES,
     schema_differences,
     tables,
     version_number,
 )
 
 THIS, BEFORE = "0004", "0003"
+EARLIER_TABLES = ACCOUNT_TABLES | set(WRITING_TABLES)
 NOW = datetime(2026, 3, 1, 12, 0, 0, 123456, tzinfo=UTC)
 CONTENT: dict[str, Any] = {
     "kind": "book",
@@ -70,7 +72,7 @@ def everything(db: Session) -> Any:
     rows = dump(db)
     made = {
         table: db.execute(text(f"SHOW CREATE TABLE {table}")).one()[1]
-        for table in sorted(EXPECTED_TABLES - SOURCE_TABLES)
+        for table in sorted(EARLIER_TABLES)
     }
     db.rollback()
     return rows, made
@@ -124,8 +126,9 @@ def test_a_downgrade_that_stops_partway_can_be_run_again_or_taken_back(
         assert version_number(engine) == BEFORE
         # And up again, for the second time round.
         alembic.upgrade(THIS)
-        assert schema_differences(engine) == []
     assert everything(writing) == before
+    alembic.upgrade("head")
+    assert schema_differences(engine) == []
 
 
 @pytest.mark.parametrize("table", ["sources", "source_versions"])
@@ -169,7 +172,7 @@ def test_the_downgrade_discards_sources_when_told_to(
     db.commit()
     monkeypatch.setenv("ALLOW_DATA_LOSS", "yes")
     alembic.downgrade(BEFORE)
-    assert tables(engine) == (EXPECTED_TABLES - SOURCE_TABLES) | {"alembic_version"}
+    assert tables(engine) == EARLIER_TABLES | {"alembic_version"}
     assert db.scalar(text("SELECT COUNT(*) FROM users")) == 1
 
 

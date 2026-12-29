@@ -19,6 +19,9 @@ from sqlalchemy.exc import SQLAlchemyError
 DATABASE_LOCK = "clcbook_database"
 # Held by the server for as long as it runs, and by a restore, so that never both do.
 SERVER_LOCK = "clcbook_server"
+# Held by the worker for the seconds in which it touches the database, and by a restore
+# throughout. So the worker need not be stopped for one: see clcbook/exports/worker.py.
+WORKER_LOCK = "clcbook_worker"
 
 # How often the server looks whether it still has its lock.
 _LOOK_SECONDS = 5.0

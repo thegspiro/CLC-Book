@@ -7,6 +7,7 @@ from fastapi import Depends, Request
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 from clcbook.config import Settings
 
@@ -20,11 +21,13 @@ _SESSION_SETUP = (
 )
 
 
-def make_engine(settings: Settings, *, timeout: float | None = None) -> Engine:
+def make_engine(settings: Settings, *, timeout: float | None = None, pooled: bool = True) -> Engine:
     """An engine for these settings. It connects when first used, not here.
 
     With `timeout`, each answer has to come within that many seconds. Only the wait for MySQL
-    at startup sets it: a request or a migration may rightly take long.
+    at startup and the worker set it: a request or a migration may rightly take long.
+
+    With `pooled=False`, a connection that is closed is really closed, and not kept for later.
     """
     password = settings.db_password.get_secret_value()
     url = URL.create(
@@ -38,6 +41,7 @@ def make_engine(settings: Settings, *, timeout: float | None = None) -> Engine:
     )
     return create_engine(
         url,
+        poolclass=None if pooled else NullPool,
         pool_pre_ping=True,
         pool_recycle=POOL_RECYCLE_SECONDS,
         # Leaves SQLAlchemy's list of bound values out of errors and logs. MySQL's own error

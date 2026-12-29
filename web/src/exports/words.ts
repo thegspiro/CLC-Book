@@ -1,0 +1,170 @@
+/** What the Export screen says, in words. */
+
+import type { News } from "../writing/desks";
+import {
+  everyPiece,
+  findHeading,
+  findPiece,
+  flat,
+  isPart,
+  numbered,
+  titled,
+} from "../writing/tree";
+import type { OutlineData } from "../writing/types";
+import type { Unsaved } from "../writing/unsaved";
+import { count, counted } from "../writing/words";
+import type { Check, CheckPlace, Pdf, Scope } from "./types";
+
+const looks: Record<string, { name: string; about: string }> = {
+  open: { name: "Plain and open", about: "Wide spaces, and chapter titles in the middle" },
+  old_style: { name: "Old style", about: "Letters like those of old books, and a small ornament" },
+  modern: { name: "Clean and modern", about: "Plain headings, set to the left" },
+};
+export const lookName = (look: string) => looks[look]?.name ?? look;
+export const lookAbout = (look: string) => looks[look]?.about ?? "";
+
+/** "6x9" */
+export const sizeName = (size: string) => `${size.replace("x", " × ")} inches`;
+
+export function sizeOf(bytes: number): string {
+  const megabytes = bytes / 1_000_000;
+  if (megabytes < 1) return `${count(Math.max(1, Math.round(bytes / 1000)))} KB`;
+  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(megabytes)} MB`;
+}
+
+/** The first three, and how many more there are. */
+export function listed(names: readonly string[]): string {
+  const more = names.length - 3;
+  const shown = more > 0 ? [...names.slice(0, 3), `${count(more)} more`] : names;
+  return new Intl.ListFormat("en-US").format(shown);
+}
+
+export const contentsOf = (pieces: Pdf["pieces"]) =>
+  pieces === null ? "The whole book" : listed(pieces.map(({ title }) => titled(title)));
+
+// --- the checks
+
+export interface CheckLine {
+  key: string;
+  words: string;
+  /** Those that are missing, to be shown after the words. */
+  characters: string[];
+  count: number;
+  /** `about` says which of two kinds it is, where a line has both. */
+  places: (CheckPlace & { about: string | null })[];
+}
+
+const wordsFor: Record<string, (count: number) => string> = {
+  source_needed: (n) =>
+    n === 1
+      ? "1 place where a source is needed. It prints as [source needed]."
+      : `${count(n)} places where a source is needed. They print as [source needed].`,
+  unsure_note: (n) => `${counted(n, "footnote")} you are not sure of`,
+  nothing_written: (n) =>
+    n === 1
+      ? "1 chapter or page with nothing written in it"
+      : `${count(n)} chapters or pages with nothing written in them`,
+  no_title: () => "The book has no title yet",
+};
+
+function missing(characters: string[]): string {
+  if (characters.length === 1)
+    return "1 character that this look does not have. It would print as an empty box. Another look may have it.";
+  return `${count(characters.length)} characters that this look does not have. Each would print as an empty box. Another look may have them.`;
+}
+
+/** One line for each check, in the server's order. The two kinds of marks share one. */
+export function checkLines(checks: readonly Check[]): CheckLine[] {
+  const back = checks.find(({ code }) => code === "come_back");
+  const edit = checks.find(({ code }) => code === "re_edit");
+  const lines: CheckLine[] = [];
+  if (back !== undefined || edit !== undefined) {
+    const [first, second] = [back?.count ?? 0, edit?.count ?? 0];
+    const both = first > 0 && second > 0;
+    const named = (check: Check | undefined, about: string) =>
+      (check?.places ?? []).map((place) => ({
+        ...{ ...place, about: both ? about : null },
+        excerpt: excerptOf(place.excerpt, "marks"),
+      }));
+    lines.push({
+      ...{ key: "marks", characters: [], count: first + second },
+      words: both
+        ? `${counted(first, "place")} to come back to and ${count(second)} to re-edit`
+        : first > 0
+          ? `${counted(first, "place")} to come back to`
+          : `${counted(second, "place")} to re-edit`,
+      places: [...named(back, "To come back to"), ...named(edit, "To re-edit")],
+    });
+  }
+  for (const { code, count: all, places } of checks) {
+    if (code === "come_back" || code === "re_edit") continue;
+    const characters =
+      code === "missing_characters"
+        ? [...new Set(places.flatMap(({ excerpt }) => excerpt.split(" ").filter(Boolean)))]
+        : [];
+    lines.push({
+      ...{ key: code, characters, count: all },
+      words:
+        characters.length > 0
+          ? missing(characters)
+          : (wordsFor[code]?.(all) ?? `${counted(all, "place")} to look at`),
+      places: places.map((place) => ({
+        ...{ ...place, about: null },
+        excerpt: excerptOf(place.excerpt, code),
+      })),
+    });
+  }
+  return lines;
+}
+
+/** The server cuts words off at this many characters, also in the middle of one. */
+const EXCERPT_LENGTH = 80;
+
+/** With three dots where it was cut. Beside a source that is needed stand the words before it. */
+export function excerptOf(excerpt: string, code: string): string {
+  const words = excerpt.trim();
+  if (Array.from(excerpt).length < EXCERPT_LENGTH) return words;
+  return code === "source_needed"
+    ? `…${words.replace(/^\S+\s+/, "")}`
+    : `${words.replace(/\s+\S+$/, "")}…`;
+}
+
+/** "1. A rented hall, Finding a home" */
+export function placeName(outline: OutlineData | null, place: CheckPlace): string {
+  const { piece_id, heading_id, title } = place;
+  if (piece_id === null) return "The title page";
+  const entry = outline === null ? undefined : findPiece(outline, piece_id)?.entry;
+  const name = entry === undefined || isPart(entry) ? titled(title) : numbered(entry);
+  if (heading_id === null || outline === null) return name;
+  const heading = findHeading(outline, { piece_id, heading_id });
+  return heading === undefined ? name : `${name}, ${titled(heading.title)}`;
+}
+
+// --- what is not saved
+
+/** Names what this window or this browser has and the server does not, of what would be printed. */
+export function unsavedIn(
+  drafts: Unsaved,
+  { waiting, offers }: News,
+  outline: OutlineData | null,
+  scope: Scope,
+): string[] {
+  const inBook = (outline === null ? [] : everyPiece(outline)).filter(({ entry, shelf }) =>
+    scope === null ? shelf !== "loose" && shelf !== "aside" : scope.includes(entry.id),
+  );
+  const isIn = (id: number) => outline === null || inBook.some(({ entry }) => entry.id === id);
+  // The others are with the earlier versions, and the person was told.
+  const lost = offers.filter(({ version }) => version === null);
+  const texts = [...waiting, ...lost].filter(({ piece }) => isIn(piece));
+  const parts = scope !== null || outline === null ? [] : outline.body.filter(isPart);
+  const titles = [...parts, ...inBook.flatMap(({ entry }) => [entry, ...flat(entry)])].filter(
+    ({ id }) => drafts.titles.has(`${id}`),
+  );
+  return [
+    ...new Set([
+      ...texts.map(({ title }) => `“${titled(title)}”`),
+      ...titles.map(({ title }) => `the title of “${titled(title)}”`),
+      ...(drafts.onTheirWay > 0 || drafts.typing ? ["the outline"] : []),
+    ]),
+  ];
+}

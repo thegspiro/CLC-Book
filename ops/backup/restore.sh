@@ -14,7 +14,7 @@
 # Whether the server is running is asked of the database. The server holds a named lock there
 # for as long as it runs, and this script takes the same lock and keeps it. So neither can start
 # while the other is at work, wherever it was started from, and a lock left by one that crashed
-# is freed by MySQL.
+# is freed by MySQL. The worker beside the server steps aside by itself, for a lock of its own.
 set -eu
 # shellcheck source=ops/backup/common.sh
 . /usr/local/lib/clcbook/common.sh
@@ -165,6 +165,10 @@ fi
 open_session || give_up "$why"
 lock "$SERVER_LOCK" 5 ||
     give_up "${why:-The book is still running, and must be stopped first. Run: docker compose stop api}"
+# The worker, which makes the PDFs, need not be stopped. It has its lock for moments only, and
+# stands aside while this script has it.
+lock "$WORKER_LOCK" 30 ||
+    give_up "${why:-A PDF is still being stored. Try again in a minute. If this comes again, run: docker compose stop worker}"
 if ! lock "$BACKUP_LOCK" 0; then
     [ -z "$why" ] || give_up "$why"
     echo "A backup is being made. Waiting for it to finish ..."
@@ -181,7 +185,7 @@ test_backup
 nobody_else() {
     tries=0
     while :; do
-        still_holds "$SERVER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || return 1
+        still_holds "$SERVER_LOCK" "$WORKER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || return 1
         ask "SELECT COUNT(*) FROM performance_schema.processlist
             WHERE user = SUBSTRING_INDEX(USER(), '@', 1)
             AND id NOT IN (CONNECTION_ID(), $session_id)" || return 1
@@ -337,6 +341,13 @@ for table in login_sessions challenges setup_links; do
         ask "DELETE FROM $table" || give_up "$why"
     fi
 done
+# A PDF that was being made is begun again. If the backup has the very job that the worker is at now,
+# the worker would find its claim there, and store pages of the book as it was before. The try is
+# given back, as it was not the job that ended it.
+if has_line jobs "$work/now"; then
+    ask "UPDATE jobs SET state = 'waiting', claim = NULL, seen_at = NULL,
+        tries = GREATEST(tries, 1) - 1 WHERE state = 'running'" || give_up "$why"
+fi
 # Nor may a page that is still open take what comes now for what it knows. So the texts and
 # the sources get new numbers, and whatever is made from here on gets an id that nothing had
 # before. The seconds since 2025 serve for both. An older backup may have no sources, or no texts
@@ -359,7 +370,7 @@ ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),
         FROM information_schema.columns
         WHERE table_schema = DATABASE() AND extra LIKE '%auto_increment%'" || give_up "$why"
 ask "$answer" || give_up "$why"
-still_holds "$SERVER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || give_up "$why"
+still_holds "$SERVER_LOCK" "$WORKER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || give_up "$why"
 ask "DROP TABLE $UNFINISHED" || give_up "$why"
 
 settled=yes

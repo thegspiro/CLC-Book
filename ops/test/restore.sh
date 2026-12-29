@@ -8,8 +8,6 @@ test_name=restore
 # shellcheck source=ops/test/common.sh
 . "$(dirname -- "$0")/common.sh"
 
-newest=0004 # the revision of the last migration
-
 # Stand-ins that the backup containers find before the real programs: a clock that can be set,
 # and a mysqldump that writes down how it was started and can be held up half-way.
 mkdir "$tmp/bin" "$tmp/say" "$tmp/state" "$tmp/tests" "$tmp/next"
@@ -320,6 +318,8 @@ sql "SET NAMES utf8mb4;
     INSERT INTO source_versions (source_id, revision, kind, fields, note, always_listed, created_at,
         created_by) SELECT id, 1, 'other', fields, note, 0, created_at, 1 FROM sources;
     INSERT INTO citation_settings VALUES (1, '17', NOW(6), 1)"
+person pdf 2 || fail "no PDF is made"
+person pdfs >"$tmp/pdfs"
 must_back_up
 good=$(find "$backups/daily" -name '*.gz' -printf '%f\n')
 contents >"$tmp/book"
@@ -353,7 +353,36 @@ ok "on a new machine everything is back: rows, texts, files, passkey, and no old
 
 dc stop backup >/dev/null 2>&1 # from here on, only when asked
 
-# 4
+# 4, while a PDF is being made: only the server is stopped for a restore
+worker_since() { docker inspect -f '{{.State.StartedAt}} {{.State.Running}}' "$(dc ps -q worker)"; }
+worker_since >"$tmp/worker"
+person pdf 2 || fail "no PDF is made after a restore"
+[ "$(person pdfs | wc -l)" = 2 ] || fail "the second PDF is not listed"
+as_root "find /t/data/exports -name '*.pdf' -delete"
+person ask 3 || fail "the PDF of the long chapter cannot be asked for"
+last_job_runs() { [ "$(sql 'SELECT state FROM jobs ORDER BY id DESC LIMIT 1')" = running ]; }
+wait_for 60 last_job_runs || fail "the PDF of the long chapter is not begun"
+dc stop api >/dev/null 2>&1
+begin_restore "$good" "press Enter"
+# From here on the worker is kept out, so this cannot change before the book is replaced.
+last_job_runs || fail "the PDF was finished before the restore"
+echo restore >&7
+end_restore
+[ "$code" = 0 ] || fail "restore: $(cat "$tmp/restore.out")"
+# What the worker had begun is dropped, and only then can nothing come late.
+# shellcheck disable=SC2016  # the shell in the container fills it in
+dropped() { dc exec -T worker sh -c '[ -z "$(find /tmp -maxdepth 1 -name "clcbook-*")" ]'; }
+wait_for 120 dropped || fail "the worker goes on with a PDF that is gone"
+contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
+up api web
+person sign-in >/dev/null || fail "the passkey does not sign in"
+person pdfs | diff "$tmp/pdfs" - >&2 || fail "not the PDFs of the day of the backup"
+worker_since | diff "$tmp/worker" - >&2 || fail "the worker was stopped"
+grep -q ' true$' "$tmp/worker" || fail "the worker does not run"
+files "$data" | diff "$tmp/files" - >&2 || fail "the files are not the same"
+ok "a restore while a PDF is being made keeps nothing of it, and brings back the PDFs of that day, with their files"
+
+# 5
 refused "$good" "docker compose stop api"
 dc stop api >/dev/null 2>&1
 zcat "$backups/daily/$good" >"$tmp/dump.sql"
@@ -365,7 +394,7 @@ head -n 60 "$tmp/dump.sql" | damaged short.sql.gz
 refused short.sql.gz "the line that ends every complete copy is missing"
 printf 'hello\n-- Dump completed on 2026-01-01\n' | damaged other.sql.gz
 refused other.sql.gz "not a copy of the book"
-sed "s/^INSERT INTO \`alembic_version\` VALUES ('$newest')/INSERT INTO \`alembic_version\` VALUES ('9999')/" \
+sed "s/^INSERT INTO \`alembic_version\` VALUES ('$head')/INSERT INTO \`alembic_version\` VALUES ('9999')/" \
     "$tmp/dump.sql" | damaged newer.sql.gz
 refused newer.sql.gz "made by a newer version"
 # As when root copies one with plain cp. It must not pass for a damaged file.
@@ -382,7 +411,7 @@ done
 as_root 'rm -r /t/backup/by-root'
 refused ../data/x.sql.gz "has to be in"
 refused nothing.sql.gz "There is no backup named"
-[ "$(count "$backups/before-restore" '*')" = 0 ] || fail "something was saved for nothing"
+[ "$(count "$backups/before-restore" '*')" = 1 ] || fail "something was saved for nothing" # that of 4
 as_root 'rm /t/backup/daily/cut.sql.gz /t/backup/daily/short.sql.gz /t/backup/daily/other.sql.gz /t/backup/daily/newer.sql.gz'
 contents >"$tmp/before"
 if restore "$good" no; then fail "restores without being told to"; fi
@@ -396,7 +425,7 @@ restore_says "called off"
 as_root 'rm -r /t/backup/by-root'
 ok "refused while the server runs, or if the file is damaged, cut, unreadable, foreign or newer; can be called off"
 
-# 5, a restore that fails half-way
+# 6, a restore that fails half-way
 sql "UPDATE users SET display_name = 'Newer Name'"
 sql "CREATE TABLE only_in_newer (id INT PRIMARY KEY)"
 contents >"$tmp/newer"
@@ -431,7 +460,7 @@ contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 no_page_goes_on "$number" # a second restore of the same backup
 ok "a restore that fails half-way is known as such everywhere, and its way back works as printed"
 
-# 6, no file may stand in the way of the writing
+# 7, no file may stand in the way of the writing
 dc stop api >/dev/null 2>&1
 as_root 'chown 0:0 "/t/backup/files/.odd/empty" && chmod 600 "/t/backup/files/.odd/empty"'
 rm "$data/.odd/empty" "$data/photos/1910 – façade/שלום 😀.jpg"
@@ -474,7 +503,7 @@ must_restore "$good"
 if grep -q "No uploaded files" "$tmp/restore.out"; then fail "says so with the files there"; fi
 ok "files that cannot be copied back are named, and the writing is restored all the same"
 
-# 7, cut off while it loads: by Ctrl-C, which sends INT, and by a crash
+# 8, cut off while it loads: by Ctrl-C, which sends INT, and by a crash
 load_held() { [ -e "$tmp/say/held" ]; }
 for signal in INT KILL; do
     rm -f "$tmp/say/held"
@@ -500,9 +529,11 @@ for signal in INT KILL; do
 done
 ok "a restore that is cut off while it loads, by Ctrl-C or a crash, can be repeated or undone"
 
-# 8, the locks, and what another run is busy with
+# 9, the locks, and what another run is busy with
 begin_restore "$good" "press Enter"
-sql "KILL $(sql "SELECT id FROM performance_schema.processlist WHERE user = 'clcbook'")"
+[ "$(sql "SELECT IS_USED_LOCK('clcbook_worker') = IS_USED_LOCK('clcbook_server')")" = 1 ] ||
+    fail "the worker is not kept out"
+sql "KILL $(sql "SELECT IS_USED_LOCK('clcbook_server')")"
 echo restore >&7
 end_restore
 [ "$code" = 1 ] || fail "restore goes on without its locks: $(cat "$tmp/restore.out")"
@@ -516,7 +547,7 @@ begin_restore "$good" "press Enter"
 echo restore >&7
 copying() { [ -e "$tmp/say/copying" ]; }
 wait_for 60 copying || fail "the copying was not held up: $(cat "$tmp/restore.out")"
-sql "KILL $(sql "SELECT id FROM performance_schema.processlist WHERE user = 'clcbook'")"
+sql "KILL $(sql "SELECT IS_USED_LOCK('clcbook_server')")"
 rm "$tmp/say/hold-copy"
 end_restore
 [ "$code" = 1 ] || fail "restore goes on without its locks: $(cat "$tmp/restore.out")"
@@ -545,7 +576,7 @@ contents | diff "$tmp/book" - >&2 || fail "the database changed"
 as_root "cat /t/made >'/t/backup/daily/$good'"
 ok "a lost lock is noticed, and a backup that is running can neither be harmed nor do harm"
 
-# 9, MySQL itself cannot start
+# 10, MySQL itself cannot start
 mkdir -p "$tmp/site/ops"
 cp "$root/ops/setting.sh" "$tmp/site/ops/"
 cp "$tmp/env" "$tmp/site/.env"
@@ -573,10 +604,10 @@ contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 [ "$(person sign-in)" = 'Ἀθηνᾶ 😀 שָׁלוֹם' ] || fail "the passkey does not sign in"
 ok "when MySQL cannot start, the backups can still be listed, and an empty one takes its place"
 
-# 10, a backup from before migration 0003, as the version of that time left it: the draft of a
+# 11, a backup from before migration 0003, as the version of that time left it: the draft of a
 # piece that is hidden in a hidden one, and a step that does not say what went where. It has none of
 # the tables made since.
-[ "$(sql 'SELECT version_num FROM alembic_version')" = "$newest" ] || fail "the version"
+[ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version"
 sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}';
     INSERT INTO pieces (id, kind, place, position, title, note, text, came_from, updated_at) VALUES
         (11, 'chapter', 'body', 1, 'One', '', JSON_ARRAY_APPEND(@text, '\$.content', JSON_OBJECT(
@@ -592,9 +623,9 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
-    DROP TABLE citation_settings, source_versions, sources;
+    DROP TABLE exports, jobs, book_layout, citation_settings, source_versions, sources;
     UPDATE alembic_version SET version_num = '0002'"
-# A day long past here and in 11: on the day of $good, this backup would take its place.
+# A day long past here and in 12: on the day of $good, this backup would take its place.
 clock "2001-02-03 12:00"
 must_back_up
 dc stop api >/dev/null 2>&1
@@ -602,9 +633,9 @@ must_restore db-2001-02-03.sql.gz
 [ "$(sql 'SELECT version_num FROM alembic_version')" = 0002 ] || fail "the old version"
 up api web
 dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration did not run"
-[ "$(sql 'SELECT version_num FROM alembic_version')" = "$newest" ] || fail "the version after"
+[ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after"
 [ "$(sql 'SELECT COUNT(*) FROM sources')" = 0 ] || fail "the tables made since"
-ids_go_on sources source_versions
+ids_go_on sources source_versions jobs exports
 [ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
     "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
 [ "$(sql "SELECT \`undo\`->'\$.went' FROM outline_steps WHERE id = 99")" = "[]" ] || fail "the step"
@@ -615,27 +646,29 @@ up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From before there were any texts. A page of those that were written since is still open.
-sql "DROP TABLE citation_settings, source_versions, sources, outline_steps, piece_versions, pieces;
+sql "DROP TABLE exports, jobs, book_layout, citation_settings, source_versions, sources,
+        outline_steps, piece_versions, pieces;
     UPDATE alembic_version SET version_num = '0001'"
 must_back_up
 dc stop api >/dev/null 2>&1
 must_restore db-2001-02-03.sql.gz
 up api web
-[ "$(sql 'SELECT version_num FROM alembic_version')" = "$newest" ] || fail "the version after 0001"
-ids_go_on pieces piece_versions outline_steps sources source_versions
+[ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0001"
+ids_go_on pieces piece_versions outline_steps sources source_versions jobs exports
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
-sql "DELETE FROM source_versions; DELETE FROM sources; DROP TABLE citation_settings, source_versions;
+sql "DELETE FROM source_versions; DELETE FROM sources;
+    DROP TABLE exports, jobs, book_layout, citation_settings, source_versions;
     UPDATE alembic_version SET version_num = '0003'"
 must_back_up
 dc stop api >/dev/null 2>&1
 must_restore db-2001-02-03.sql.gz
 up api web
-[ "$(sql 'SELECT version_num FROM alembic_version')" = "$newest" ] || fail "the version after 0003"
-ids_go_on sources source_versions
+[ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0003"
+ids_go_on sources source_versions jobs exports
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
@@ -643,7 +676,30 @@ contents | diff "$tmp/book" - >&2 || fail "the database is not the same after 00
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 ok "backups from before migrations 0002 to 0004, or from amid one, are restored and updated"
 
-# 11, an older backup under a newer version, which here is this one with one more migration
+# A backup made while a PDF is being made. The worker may still be at it when that is restored, so
+# it must not find its claim again.
+person sign-in >/dev/null || fail "the passkey does not sign in"
+dc stop worker >/dev/null 2>&1
+person ask 2 || fail "a PDF cannot be asked for"
+last_job() { sql "SELECT state, claim IS NULL, seen_at IS NULL, tries FROM jobs ORDER BY id DESC LIMIT 1"; }
+sql "UPDATE jobs SET state = 'running', claim = RANDOM_BYTES(16), seen_at = NOW(6), tries = 1
+    WHERE state = 'waiting'"
+[ "$(last_job)" = "running	0	0	1" ] || fail "the PDF is not begun: $(last_job)"
+must_back_up
+dc stop api >/dev/null 2>&1
+must_restore db-2001-02-03.sql.gz
+[ "$(last_job)" = "waiting	1	1	0" ] || fail "the PDF is not begun again: $(last_job)"
+up api web worker
+last_job_is_done() { [ "$(sql 'SELECT state FROM jobs ORDER BY id DESC LIMIT 1')" = "done" ]; }
+wait_for 60 last_job_is_done || fail "the PDF is not made after the restore: $(last_job)"
+dc stop api >/dev/null 2>&1
+must_restore "$good"
+up api web
+contents | diff "$tmp/book" - >&2 || fail "the database is not the same after that"
+as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
+ok "a PDF that was being made when the backup was taken is begun again after a restore"
+
+# 12, an older backup under a newer version, which here is this one with one more migration
 cat >"$tmp/next/test_only.py" <<END
 """Test only: one more."""
 
@@ -651,7 +707,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "test_only"
-down_revision = "$newest"
+down_revision = "$head"
 branch_labels = None
 depends_on = None
 
@@ -700,7 +756,7 @@ up api web
 as_root 'rm /t/backup/daily/db-2001-02-04.sql.gz'
 ok "an older backup is brought up to date under a newer version, and a newer one is refused"
 
-# 12
+# 13
 as_root "find /t/backup -mindepth 1 -delete"
 night=0
 while [ "$night" -lt 20 ]; do # 20 January to 8 February
@@ -736,7 +792,7 @@ must_back_up
 as_root 'rm /t/backup/daily/db-1970-01-03.sql.gz /t/backup/monthly/db-1970-01.sql.gz'
 ok "14 nights and each month are kept, by number and not by age"
 
-# 13, what must not count as a backup
+# 14, what must not count as a backup
 clock "2026-03-21 03:00 UTC"
 must_back_up
 files "$backups/daily" >"$tmp/daily"
@@ -769,7 +825,7 @@ as_root "chown -R $app_uid:$app_gid /t/backup"
 must_back_up
 ok "an empty or unmigrated database, a stopped one, and a closed folder are failures that cost nothing"
 
-# 14
+# 15
 printf 'a picturE' >"$data/photos/1910 – façade/שלום 😀.jpg"
 backup_fails
 status_is false "is not the same as its backup copy"
@@ -808,7 +864,35 @@ as_root 'rmdir /t/data && mv /t/away /t/data'
 must_back_up
 ok "a file that differs from its copy is reported, and neither is touched; nothing is deleted"
 
-# 15
+# 16, the only file is a PDF, and it is deleted in the book
+up worker web
+person sign-in >/dev/null || fail "the passkey does not sign in"
+person delete-pdfs || fail "the PDFs of before cannot be deleted"
+# Not the folder itself: the server and the worker have it open.
+as_root 'mkdir /t/away && find /t/data -mindepth 1 -maxdepth 1 -exec mv -t /t/away {} +'
+person pdf 2 || fail "no PDF is made"
+note=exports/about-this-folder.txt
+pdf=$(cd "$data" && find . -type f -name '*.pdf')
+[ "$(files "$data" | wc -l)" = 2 ] || fail "not a PDF and its note: $(files "$data")"
+must_back_up
+cmp "$data/$pdf" "$backups/files/$pdf" || fail "the PDF is not backed up"
+cmp "$data/$note" "$backups/files/$note" || fail "the note is not backed up"
+person delete-pdfs || fail "the PDF cannot be deleted"
+[ "$(cd "$data" && find . -type f)" = "./$note" ] || fail "not only the note: $(files "$data")"
+must_back_up
+status_is true null
+[ -e "$backups/files/$pdf" ] || fail "a file was deleted from the backups"
+# Folders alone, as a start makes them, are still a drive that is not mounted.
+rm "$data/$note"
+[ -d "$data/exports" ] || fail "the folder of the PDFs is gone"
+backup_fails
+status_is false "The folder $data is empty"
+as_root 'find /t/data -mindepth 1 -delete && find /t/away -mindepth 1 -maxdepth 1 -exec mv -t /t/data {} + &&
+    rmdir /t/away'
+must_back_up
+ok "deleting the last PDF is no failure, and a folder without any file still is one"
+
+# 17
 held() { [ -e "$tmp/say/held" ]; }
 begin_and_hold() {
     rm -f "$tmp/say/held"
@@ -838,7 +922,7 @@ must_back_up
 [ -e "$backups/daily/db-2026-03-23.sql.gz" ] || fail "no backup after that"
 ok "one at a time; a killed or stopped backup leaves nothing that looks real, and blocks nobody"
 
-# 16, on a real file system of 1 MB
+# 18, on a real file system of 1 MB
 sql "CREATE TABLE bulk (id INT PRIMARY KEY AUTO_INCREMENT, bytes BLOB)"
 sql "INSERT INTO bulk (bytes) VALUES $(printf '(RANDOM_BYTES(1024)),%.0s' $(seq 1 1999))(RANDOM_BYTES(1024))"
 cat >"$tmp/small.yaml" <<END
@@ -874,7 +958,7 @@ grep -q '"last_success": "2026-03-23T' "$tmp/copy/status.json" || fail "$(cat "$
 [ "$(state_of "$tmp/copy" 0)" = failed ] || fail "a full drive is not a failure"
 ok "with the drive full, yesterday's backup survives, nothing looks like a backup, and it is said"
 
-# 17, so full that not even that can be written
+# 19, so full that not even that can be written
 in_small 'cat >/backups/status.json' <<END
 {
   "finished_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
@@ -897,7 +981,7 @@ COMPOSE_FILE=$this_version
 sql "DROP TABLE bulk"
 ok "when even the status cannot be written, it turns late"
 
-# 18, the nightly service and the clock
+# 20, the nightly service and the clock
 night() {
     # shellcheck disable=SC2016
     dc run --rm -T --no-deps -e TZ="$1" backup sh -c '

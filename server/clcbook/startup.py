@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import traceback
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,11 @@ _REFUSED = frozenset({1044, 1045, 1049})
 # No book has so many people. After a restore the ids are seconds since 2025, which are more.
 _HIGH_ID = 1_000_000
 # The tables that the first backups did not have, and whose ids a page can hold.
-_MADE_LATER = ("pieces", "piece_versions", "outline_steps", "sources", "source_versions")
+_MADE_LATER = (
+    *("pieces", "piece_versions", "outline_steps"),
+    *("sources", "source_versions"),
+    *("jobs", "exports"),
+)
 
 OTHER_VERSION = (
     "The database was last changed by another version of the server. Run the version that "
@@ -134,17 +139,29 @@ def restore_problem(connection: Connection) -> str | None:
     )
 
 
+@cache
+def _revisions() -> tuple[frozenset[str], frozenset[str]]:
+    """The newest migrations and all of them. Read once, as the worker asks every 2 seconds."""
+    scripts = ScriptDirectory.from_config(_config())
+    known = frozenset(script.revision for script in scripts.walk_revisions())
+    return frozenset(scripts.get_heads()), known
+
+
 def schema_problem(engine: Engine) -> str | None:
     """Why this code must not use the database as it stands."""
-    scripts = ScriptDirectory.from_config(_config())
     with engine.connect() as connection:
-        unfinished = restore_problem(connection)
-        if unfinished is not None:
-            return unfinished
-        current = set(MigrationContext.configure(connection).get_current_heads())
-    if current == set(scripts.get_heads()):
+        return schema_problem_on(connection)
+
+
+def schema_problem_on(connection: Connection) -> str | None:
+    """The same, on a connection that is already open, as one that holds a lock."""
+    unfinished = restore_problem(connection)
+    if unfinished is not None:
+        return unfinished
+    heads, known = _revisions()
+    current = set(MigrationContext.configure(connection).get_current_heads())
+    if current == heads:
         return None
-    known = {script.revision for script in scripts.walk_revisions()}
     return NOT_UP_TO_DATE if current <= known else OTHER_VERSION
 
 
