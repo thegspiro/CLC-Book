@@ -21,6 +21,7 @@ set -eu
 
 MIGRATIONS=/usr/local/share/clcbook/migrations
 AFTER_RESTORE=/usr/local/share/clcbook/after-restore.sql
+AFTER_RESTORE_SOURCES=/usr/local/share/clcbook/after-restore-sources.sql
 RUN="docker compose run --rm restore"
 SAVED=before-restore
 
@@ -336,15 +337,22 @@ for table in login_sessions challenges setup_links; do
         ask "DELETE FROM $table" || give_up "$why"
     fi
 done
-# Nor may a page that is still open take what comes now for what it knows. So the texts get new
-# numbers, and whatever is made from here on gets an id that nothing had before. The seconds
-# since 2025 serve for both. A backup from before the writing part has no texts, and the
-# update that adds them does the same (_ids_after_accounts in server/clcbook/startup.py).
+# Nor may a page that is still open take what comes now for what it knows. So the texts and
+# the sources get new numbers, and whatever is made from here on gets an id that nothing had
+# before. The seconds since 2025 serve for both. An older backup may have no sources, or no texts
+# either, and the update that adds their tables gives those their ids (_ids_after_restore in
+# server/clcbook/startup.py).
 ask "SELECT GREATEST(CAST(UNIX_TIMESTAMP() AS SIGNED) - 1735689600, 1)" || give_up "$why"
 if has_line pieces "$work/now"; then
     ask "$(cat "$AFTER_RESTORE")" || give_up "$why"
 fi
 fresh=$answer
+# Its table is made after that of the sources. Without it, an update was cut off between the two,
+# so there are no sources yet, and the next start makes the rest.
+if has_line source_versions "$work/now"; then
+    ask "$(cat "$AFTER_RESTORE_SOURCES")" || give_up "$why"
+    [ "$answer" -le "$fresh" ] || fresh=$answer
+fi
 # MySQL itself sees to it that an id is above all that are there.
 ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),
             '\` AUTO_INCREMENT = $fresh;')

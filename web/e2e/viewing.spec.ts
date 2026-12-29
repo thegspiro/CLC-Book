@@ -43,6 +43,8 @@ for (const width of [390, 820, 1280])
     await check();
     await page.getByLabel("I have saved or printed this code").check();
     await page.getByRole("button", { name: "Continue" }).click();
+    // The screen before it has a "Sign out" too, which only asks.
+    await page.getByRole("heading", { name: "Outline", exact: true }).waitFor();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
     await check();
@@ -119,7 +121,7 @@ for (const width of [390, 1280])
       .locator(".bar a, .bar button")
       .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.left]));
     const sorted = places.toSorted(([a = 0, b = 0], [c = 0, d = 0]) => a - c || b - d);
-    expect(places).toHaveLength(3);
+    expect(places).toHaveLength(4);
     expect(places).toEqual(sorted);
   });
 

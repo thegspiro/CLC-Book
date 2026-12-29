@@ -1,5 +1,9 @@
 # Nothing goes to the builds unless it is named here, so no .env file or working note can.
 *
+!citations/package-lock.json
+!citations/package.json
+!citations/src
+!citations/styles/*.json
 !ops/backup
 !ops/nginx
 !server/alembic.ini
@@ -16,4 +20,5 @@
 !web/tsconfig.json
 !web/vite.config.ts
 !web/write-csp.ts
+citations/src/*.test.ts
 **/__pycache__

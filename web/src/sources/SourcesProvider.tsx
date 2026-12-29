@@ -1,0 +1,136 @@
+/** The sources of the book, shared by the screens that show them. */
+
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { codeOf, isEnded, useMe, useSession } from "../session";
+import { useOnce } from "../useOnce";
+import { isOnlyHere } from "./drafts";
+import { sourcesServer } from "./server";
+import type { Content, Edition, Kind, Source, Version } from "./types";
+
+/** What was done last, and the source with which it can be undone. */
+interface News {
+  words: string;
+  undo?: number;
+}
+
+interface Shared {
+  /** All of them, also those that were removed. Null until they are read. */
+  sources: Source[] | null;
+  edition: Edition;
+  /** The code of what went wrong with reading them. */
+  error: string | null;
+  /** Whether they are being read. */
+  busy: boolean;
+  /** Answers with them as they are now, or with null if they cannot be read. */
+  reload: () => Promise<Source[] | null>;
+  // Each of these throws an ApiError if it is not done.
+  make: (key: string, content: Content) => Promise<Source>;
+  save: (id: number, revision: number, content: Content) => Promise<Source>;
+  remove: (id: number) => Promise<Source>;
+  putBack: (id: number) => Promise<Source>;
+  setEdition: (edition: Edition) => Promise<void>;
+  versions: (id: number) => Promise<Version[]>;
+  /** What the list was narrowed to, for whoever comes back to it. */
+  narrowed: { words: string; kind: Kind | "" };
+  narrow: (to: { words: string; kind: Kind | "" }) => void;
+  news: News | null;
+  tell: (news: News | null) => void;
+}
+
+const Context = createContext<Shared | null>(null);
+
+/** Before the window closes over words that are nowhere else, on every page. */
+const askToStay = (event: BeforeUnloadEvent) => {
+  if (isOnlyHere()) event.preventDefault();
+};
+
+/** Those that are the same stay the same objects, so that a form that shows one stays as it is. */
+function renewed(before: Source[] | null, now: Source[]): Source[] {
+  const known = new Map(before?.map((one) => [one.id, one]));
+  return now.map((one) => {
+    const old = known.get(one.id);
+    return old !== undefined && JSON.stringify(old) === JSON.stringify(one) ? old : one;
+  });
+}
+
+export function SourcesProvider({ children }: { children: ReactNode }) {
+  const { user_key } = useMe();
+  const { ended, hold } = useSession();
+  const [server] = useState(() => sourcesServer(user_key));
+  const [sources, setSources] = useState<Source[] | null>(null);
+  const [edition, showEdition] = useState<Edition>("18");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [narrowed, narrow] = useState<Shared["narrowed"]>({ words: "", kind: "" });
+  const [news, tell] = useState<News | null>(null);
+  const reading = useRef<Promise<Source[] | null> | null>(null);
+  // How many changes were sent or answered. An answer to reading from before one is too old.
+  const changes = useRef(0);
+
+  useEffect(() => hold(() => isOnlyHere(user_key), true), [hold, user_key]);
+  useEffect(() => {
+    window.addEventListener("beforeunload", askToStay); // and it stays there
+  }, []);
+
+  const read = async (): Promise<Source[] | null> => {
+    setBusy(true);
+    try {
+      let asked: number;
+      let answer: Awaited<ReturnType<typeof server.read>>;
+      do {
+        asked = changes.current;
+        answer = await server.read();
+      } while (asked !== changes.current);
+      const now = answer.sources;
+      setSources((before) => renewed(before, now));
+      showEdition(answer.edition);
+      setError(null);
+      return now;
+    } catch (cause) {
+      const code = codeOf(cause);
+      if (isEnded(code)) ended(code);
+      else setError(code);
+      return null;
+    } finally {
+      setBusy(false);
+      reading.current = null;
+    }
+  };
+  const change = async <T,>(work: Promise<T>, show: (answer: T) => void): Promise<T> => {
+    changes.current += 1;
+    try {
+      const answer = await work;
+      show(answer);
+      return answer;
+    } finally {
+      changes.current += 1;
+    }
+  };
+  const showOne = (one: Source) => {
+    setSources((all) => all && [...all.filter(({ id }) => id !== one.id), one]);
+  };
+
+  const shared: Shared = {
+    ...{ sources, edition, error, busy, narrowed, narrow, news, tell },
+    reload: () => (reading.current ??= read()),
+    make: (key, content) => change(server.make(key, content), showOne),
+    save: (id, revision, content) => change(server.save(id, revision, content), showOne),
+    remove: (id) => change(server.remove(id), showOne),
+    putBack: (id) => change(server.putBack(id), showOne),
+    setEdition: async (chosen) => {
+      await change(server.setEdition(chosen), (answer) => {
+        showEdition(answer.edition);
+      });
+    },
+    versions: server.versions,
+  };
+  return <Context value={shared}>{children}</Context>;
+}
+
+/** The sources, asked for anew whenever a screen that uses them opens. */
+export function useSources(): Shared {
+  const shared = useContext(Context);
+  if (shared === null) throw new Error("useSources needs a SourcesProvider");
+  useOnce(shared.reload);
+  return shared;
+}
