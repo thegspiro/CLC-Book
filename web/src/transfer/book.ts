@@ -230,11 +230,15 @@ export function chapterPlan(book: Book, piece: number, suffixes: ReadonlyMap<str
 }
 
 /** What an answer is about, in the middle of a sentence. */
-export function aboutAnswer(book: Book, { kind, item }: Answer): string {
+export function aboutAnswer(book: Book, { kind, item, value }: Answer): string {
   if (kind === "title") return `the title of “${nameOfPiece(book, Number(item))}”`;
   if (kind === "work") {
     const work = book.works.find(({ key }) => key === item);
-    return work === undefined ? "a source" : `the source “${nameOfWork(work)}”`;
+    const name = work === undefined ? "a source" : `the source “${nameOfWork(work)}”`;
+    // As when that was done in another window meanwhile.
+    return value !== null && "skip" in value
+      ? `${name}, which cannot be left out while a footnote is confirmed for it`
+      : name;
   }
   if (kind === "note") {
     const seen = book.notes.find(({ id }) => id === item);

@@ -80,6 +80,7 @@ export const found = (more: Partial<Found> = {}): Found => ({
 export const sent = (more: Partial<Import> = {}): Import => ({
   ...{ id: 7, file_name: "My book.docx", bytes: 2_500_000, received: 2_500_000 },
   ...{ state: "ready", error: null, created_at: "2026-12-29T10:00:00Z", brought_in_at: null },
+  stayed: [],
   ...more,
 });
 

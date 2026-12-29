@@ -146,11 +146,12 @@ function Finished(props: {
         const stayed = await server.takeOut(now.id);
         onOut(stayed);
         void reload();
-        show({ ...now, state: "ready", brought_in_at: null });
+        show({ ...now, state: "ready", brought_in_at: null, stayed: inBook(stayed) });
       }}
     />
   );
 }
+const inBook = (stayed: readonly Stayed[]) => stayed.filter(({ in_trash }) => !in_trash);
 const asMap = (found: Found) =>
   new Map(
     found.answers.flatMap(({ kind, item, value }) =>
@@ -431,10 +432,13 @@ function Checking(props: {
         <BringIn
           book={book}
           typed={typedFor(user_key, now.id).length}
+          here={now.stayed}
           stayed={stayed ?? []}
           onBringIn={bringIn}
           onTakeOut={async () => {
-            onOut(await server.takeOut(now.id));
+            const left = await server.takeOut(now.id);
+            onOut(left);
+            show({ ...now, stayed: inBook(left) });
             void outline.reload();
           }}
           onClose={() => {

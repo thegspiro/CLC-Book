@@ -46,15 +46,16 @@ export function BringIn(props: {
   book: Book;
   /** How many sources have something typed that was not saved. */
   typed: number;
-  /** What was not taken out the last time. */
+  /** What was not taken out, and is still in the outline. */
+  here: readonly Stayed[];
+  /** What was not taken out just now, also if it is in the trash. */
   stayed: readonly Stayed[];
   onBringIn: () => Promise<void>;
   onTakeOut: () => Promise<void>;
   onClose: () => void;
 }) {
-  const { book, typed, stayed, onBringIn, onTakeOut, onClose } = props;
+  const { book, typed, here, stayed, onBringIn, onTakeOut, onClose } = props;
   const [isOut, setOut] = useState(false);
-  const here = stayed.filter(({ in_trash }) => !in_trash);
   const { busy, error, run } = useAction();
   const open = openIn(book);
   const isTooLong = book.found.doubts.some(({ kind }) => kind === "long_note");

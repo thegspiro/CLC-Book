@@ -8,6 +8,8 @@ must be in this order: Outline() commits, and would let go of whatever was held 
 What was made stands in imports.pieces, also after it was taken out:
 
     pieces   [{id, title, revision, taken_out}]: as they were when they were made
+    earlier  the same, for what was made and taken out, or stayed, before these. It is there from
+             the second time on, until all of it is in `pieces` when these are taken out too
     sources  {key: revision}: the sources as this import and those before it left them. One that
              has another revision now was edited by a person, and is used as it is
 """
@@ -17,7 +19,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from clcbook.audit import record
 from clcbook.errors import ApiError
@@ -61,6 +63,7 @@ def bring_in(db: Session, user: User, import_id: int, now: datetime, ip: str | N
             }
             for piece_id, piece in zip(ids, pieces, strict=True)
         ],
+        "earlier": [each for each in before if each["id"] in outline.pieces],
         "sources": adding.made,
     }
     detail = {"import_id": str(import_id), "pieces": str(len(ids))}
@@ -240,7 +243,8 @@ def take_out(db: Session, user: User, import_id: int, now: datetime, ip: str | N
     out: list[int] = []
     stayed: dict[int, Json] = {}
     pieces: list[Json] = []
-    for made in held.pieces["pieces"]:
+    earlier = held.pieces.get("earlier", [])
+    for at, made in enumerate([*earlier, *held.pieces["pieces"]]):
         piece = outline.pieces.get(made["id"])
         if piece is None or (made["taken_out"] and _is_in_trash(piece)):
             pieces.append(made)
@@ -250,16 +254,39 @@ def take_out(db: Session, user: User, import_id: int, now: datetime, ip: str | N
         if is_out:
             out.append(piece.id)
         else:
-            there = _where_it_is(outline, piece)
+            there = _where_it_is(outline.pieces, piece)
             in_trash = _is_in_trash(there)
+            if in_trash and at < len(earlier):
+                continue  # that was said the last time, or is somebody's answer to it
             stayed[there.id] = {"id": there.id, "title": there.title, "in_trash": in_trash}
     outline.take_out(out)
     if held.brought_in_at is not None or out:
         detail = {"import_id": str(import_id), "pieces": str(len(out)), "stayed": str(len(stayed))}
         record(db, "import_taken_out", outline.user_id, ip, detail)
     held.brought_in_at = None
-    held.pieces = held.pieces | {"pieces": pieces}
+    held.pieces = {"pieces": pieces, "earlier": [], "sources": held.pieces["sources"]}
     return list(stayed.values())
+
+
+def still_there(db: Session, held: Import) -> list[Json]:
+    """What stayed when the import was taken out, and is in the outline now: {id, title,
+    in_trash}. Bringing it in, or having brought it in again, makes it stand there twice."""
+    if held.pieces is None:
+        return []
+    made = held.pieces.get("earlier", [])
+    if held.brought_in_at is None:
+        made = held.pieces["pieces"]
+    stayed = [each["id"] for each in made if not each["taken_out"]]
+    if not stayed:
+        return []
+    # Without the texts, as this is asked for with every look at the import.
+    pieces = {piece.id: piece for piece in db.scalars(select(Piece).options(defer(Piece.text)))}
+    places = [_where_it_is(pieces, pieces[each]) for each in stayed if each in pieces]
+    return [
+        {"id": piece.id, "title": piece.title, "in_trash": False}
+        for piece in dict.fromkeys(places)
+        if not _is_in_trash(piece)
+    ]
 
 
 def _was_changed(piece: Piece, made: Mapping[str, Any]) -> bool:
@@ -270,9 +297,9 @@ def _was_changed(piece: Piece, made: Mapping[str, Any]) -> bool:
     return is_hidden(piece) or not is_same
 
 
-def _where_it_is(outline: Outline, piece: Piece) -> Piece:
+def _where_it_is(pieces: Mapping[int, Piece], piece: Piece) -> Piece:
     """The piece, or the one that it went into, which has its words now."""
     if not is_hidden(piece):
         return piece
-    origins = {key: other.came_from for key, other in outline.pieces.items()}
-    return outline.pieces[holder_of(origins, piece.id)]
+    origins = {key: other.came_from for key, other in pieces.items()}
+    return pieces[holder_of(origins, piece.id)]

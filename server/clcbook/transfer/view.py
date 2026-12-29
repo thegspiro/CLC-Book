@@ -20,7 +20,7 @@ from clcbook.writing.document import (
     FOOTNOTE_LENGTH,
     Node,
     count_words,
-    needed,
+    last_sentence,
     notes,
     plain_text,
     textblocks,
@@ -195,25 +195,44 @@ def _lines(piece: Piece) -> Iterator[list[Node]]:
 
 
 def _words_before(piece: Piece) -> dict[str, str]:
-    """The end of the sentence before each footnote and each mark, by its id.
-
-    needed() knows how to find it. So it is given the same lines with a source needed in the
-    place of each.
-    """
-    lines = []
-    seen: set[str] = set()
+    """The end of the sentence before each footnote and each mark, by its id. If nothing is
+    before it in its paragraph, the words after it."""
+    result: dict[str, str] = {}
     for line in _lines(piece):
-        content: list[Node] = []
+        opening: str | None = None
+        before = ""  # enough of the end to tell whether the sentence is longer than is shown
         for node in line:
             for place_id in _places(node):
-                if place_id not in seen:
-                    seen.add(place_id)
-                    attrs = {"id": place_id, "note": ""}
-                    content.append({"type": "sourceNeeded", "attrs": attrs})
+                if place_id in result:
+                    continue
+                said = _end_of(last_sentence(before))
+                if not said:
+                    if opening is None:
+                        opening = _beginning_of(plain_text(line, " ").strip())
+                    said = opening
+                result[place_id] = said
             if node["type"] in ("text", "hardBreak"):
-                content.append(node)
-        lines.append({"type": "paragraph", "content": content})
-    return {found.id: found.excerpt for found in needed({"type": "doc", "content": lines})}
+                before = (before + plain_text([node], " "))[-2 * EXCERPT_LENGTH :]
+    return result
+
+
+def _end_of(words: str) -> str:
+    """At most as much of the end as an excerpt has, from the beginning of a word."""
+    if len(words) <= EXCERPT_LENGTH:
+        return words
+    end = words[-EXCERPT_LENGTH:]
+    if not words[-EXCERPT_LENGTH - 1].isspace():
+        end = end.partition(" ")[2].strip() or end  # one long word is cut all the same
+    return f"\u2026 {end.strip()}"
+
+
+def _beginning_of(words: str) -> str:
+    if len(words) <= EXCERPT_LENGTH:
+        return words
+    beginning = words[:EXCERPT_LENGTH]
+    if not words[EXCERPT_LENGTH].isspace():
+        beginning = beginning.rpartition(" ")[0].strip() or beginning
+    return f"{beginning.strip()} \u2026"
 
 
 def _places(node: Node) -> Iterator[str]:

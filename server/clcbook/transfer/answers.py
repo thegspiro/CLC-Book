@@ -141,6 +141,12 @@ class Checker:
                 _bad()
         elif value.keys() != {"skip"} or value["skip"] is not True:
             _bad()
+        after = answers | {("work", key): value}
+        if is_skipped(after, key) and any(
+            kind == "note" and note["as"] == "source" and key in chain(after, note["work"])
+            for (kind, _), note in answers.items()
+        ):
+            _bad()  # a person has confirmed a footnote for it, as in another window
         return value
 
     def _note(self, answers: Answers, note_id: str, value: Json) -> Json:
@@ -227,6 +233,8 @@ def carry_over(db: Session, sent: Import, found: Saved, now: datetime) -> None:
         if len(settled) == len(found.works) + len(footnotes_of(found)):
             break
     for (kind, item), value in answers.items():
+        if kind == "note" and value["as"] == "source" and is_skipped(answers, value["work"]):
+            continue  # of two files, each with one of these, and no footnote cites what is skipped
         db.add(
             ImportAnswer(
                 import_id=sent.id,

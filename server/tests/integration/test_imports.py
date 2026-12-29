@@ -198,6 +198,7 @@ def test_a_file_in_pieces(admin: Sender, db: Session, settings: Settings) -> Non
         "error": None,
         "created_at": begun["created_at"],
         "brought_in_at": None,
+        "stayed": [],
     }
     assert admin.put(import_id, 0, whole[:1000]) == {"received": 1000}
     assert admin.put(import_id, 0, whole[:1000]) == {"received": 1000}  # its answer was lost

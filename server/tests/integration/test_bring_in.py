@@ -377,13 +377,16 @@ def test_works_that_are_the_same_skipped_or_in_the_library(
     assert cited_ids == [kept_id, None, kept_id, None]
 
 
-def test_a_skipped_work_that_a_footnote_cites_is_added(
-    admin: Importer, db: Session, ready: int
-) -> None:
+def test_a_work_that_a_footnote_cites_is_not_skipped(admin: Importer, ready: int) -> None:
     key = admin.confirm(ready, 0)
-    admin.answer(ready, ("work", key, {"skip": True}))
+    skip = ("work", key, {"skip": True})
+    assert admin.answer(ready, skip, status=422) == {"error": "bad_answer"}
+    note = admin.found(ready)["notes"][0]["id"]
+    # In the order in which they are given.
+    assert admin.answer(ready, skip, ("note", note, None), status=422) == {"error": "bad_answer"}
+    admin.answer(ready, ("note", note, None), skip)
     admin.bring(ready)
-    assert not admin.library()["Barns of the North"].always_listed
+    assert "Barns of the North" not in admin.library()
 
 
 def test_a_source_that_is_removed_meanwhile(
@@ -568,6 +571,46 @@ def test_what_was_changed_since_stays_and_is_named(
     assert len(admin.outline()["body"]) == 4 + 8
 
 
+def test_what_stayed_is_known_for_as_long_as_it_is_in_the_book(
+    admin: Importer, db: Session, ready: int
+) -> None:
+    def there() -> list[Any]:
+        return [(each["id"], each["title"], each["in_trash"]) for each in admin.current()["stayed"]]
+
+    one, two, _ = (each["id"] for each in admin.bring(ready)["pieces"])
+    admin.write(one, p("Written since"))
+    admin.ask("PATCH", "/items", {"item": item(two), "note": "Ask Ann"})
+    assert there() == []  # nothing was taken out, and it is all as it should be
+    admin.out(ready)
+    assert there() == [(one, "One", False), (two, "Two", False)]
+    admin.ask("PATCH", "/items", {"item": item(one), "title": "Mine"})
+    admin.ask("POST", "/trash", {"item": item(two)})
+    assert there() == [(one, "Mine", False)]
+    again = [each["id"] for each in admin.bring(ready)["pieces"]]
+    assert admin.bring(ready)["pieces"][0]["id"] == again[0]
+    assert there() == [(one, "Mine", False)]
+    admin.write(again[1], p("Written too"))
+    stayed = [each["id"] for each in admin.out(ready)["stayed"] if not each["in_trash"]]
+    assert stayed == [one, again[1]] == [each[0] for each in there()]
+    here = admin.add("Written here")
+    admin.move(one, piece_id=here)  # its words are in that one now
+    assert there() == [(here, "Written here", False), (again[1], "Two", False)]
+    for piece_id in (here, again[1]):
+        admin.ask("POST", "/trash", {"item": item(piece_id)})
+    assert there() == []
+
+
+def test_what_was_put_back_after_a_second_time_goes_out_too(
+    admin: Importer, db: Session, ready: int
+) -> None:
+    first = [each["id"] for each in admin.bring(ready)["pieces"]]
+    admin.out(ready)
+    admin.bring(ready)
+    admin.ask("POST", "/put-back", {"item": item(first[0])})
+    assert admin.out(ready) == {"stayed": []}
+    assert order(admin.outline()) == []
+
+
 def test_a_chapter_that_was_saved_in_the_editor_stays(
     admin: Importer, db: Session, ready: int
 ) -> None:
@@ -704,6 +747,17 @@ def test_a_file_with_less_in_it_does_not_lose_the_answers_for_the_whole_one(
     ids = [note["id"] for note in found["notes"]]
     assert given.keys() == {ids[0], ids[1], ids[3]}
     assert given[ids[0]]["suffix"] == "for more"
+
+
+def test_what_two_files_say_against_each_other_is_not_carried_over(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    first = admin.read(settings, short_file(*SHORT_BOOK))
+    key = admin.confirm(first, 0)
+    part = admin.read(settings, short_file(SHORT_BOOK[2]))
+    admin.answer(part, ("work", key, {"skip": True}))
+    given = admin.found(admin.read(settings, short_file(*SHORT_BOOK)))["answers"]
+    assert given == [{"kind": "work", "item": key, "value": {"skip": True}}]
 
 
 def test_an_entry_that_is_in_the_library_stays_in_the_bibliography(

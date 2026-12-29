@@ -839,3 +839,32 @@ test("what stayed in the outline would be there twice, and it says so", async ()
   inDialog().getByText(/would be in your outline twice/);
   inDialog().getByText("The first winter");
 });
+
+test("what stayed is known after the page was opened anew too", async () => {
+  const stayed = [{ id: 1, title: "The first winter", in_trash: false }];
+  const server = serve(sent({ stayed }), undefined, {
+    "POST /imports/7/take-out": () => ({ stayed: [] }),
+  });
+  await open();
+  press("Bring it in");
+  inDialog().getByText(/would be in your outline twice/);
+  inDialog().getByText("The first winter");
+  // It can be brought in all the same.
+  fireEvent.click(inDialog().getByRole("button", { name: "Bring it in" }));
+  await title("Your book is in the outline");
+  expect(server.count("POST /imports/7/bring-in")).toBe(1);
+});
+
+test("why a source is not left out is said", async () => {
+  serve(sent(), undefined, {
+    "PUT /imports/7/answers": (body) =>
+      (body as { answers: unknown[] }).answers.length === 0
+        ? { answers: [] }
+        : { status: 422, error: "bad_answer" },
+  });
+  await open("/import/sources", "Sources");
+  fireEvent.click(row(/^Weirs/).getByRole("button", { name: /^Leave it out/ }));
+  await screen.findByText(
+    /It was about the source “Weirs”, which cannot be left out while a footnote is confirmed for it\./,
+  );
+});

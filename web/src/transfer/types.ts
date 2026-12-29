@@ -17,6 +17,8 @@ export interface Import {
   error: string | null;
   created_at: string;
   brought_in_at: string | null;
+  /** What was left when it was taken out, and is still in the outline. */
+  stayed: Stayed[];
 }
 
 export interface Piece {

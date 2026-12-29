@@ -36,8 +36,18 @@ class NewImport(BaseModel):
     bytes: Annotated[int, Field(ge=0)]
 
 
+class BroughtIn(BaseModel):
+    id: int
+    title: str
+
+
+class Stayed(BroughtIn):
+    in_trash: bool  # somebody had put it there before
+
+
 class ImportOut(BaseModel):
-    """`received` is how many of the bytes are here. The next piece begins there."""
+    """`received` is how many of the bytes are here. The next piece begins there. `stayed` is what
+    was left when it was taken out, and is still in the outline: see bring_in.still_there()."""
 
     id: int
     file_name: str
@@ -47,6 +57,7 @@ class ImportOut(BaseModel):
     error: str | None
     created_at: datetime
     brought_in_at: datetime | None
+    stayed: list[Stayed]
 
 
 class CurrentOut(BaseModel):
@@ -84,6 +95,7 @@ def _view(db: Session, data_dir: FilePath, found: Import) -> ImportOut:
         error=error,
         created_at=found.created_at,
         brought_in_at=found.brought_in_at,
+        stayed=[Stayed(**piece) for piece in bring_in.still_there(db, found)],
     )
 
 
@@ -223,11 +235,6 @@ def put_answers(import_id: PathId, body: NewAnswers, db: DbSession, user: Admin)
     return AnswersOut(answers=view.answers_view(now_there))
 
 
-class BroughtIn(BaseModel):
-    id: int
-    title: str
-
-
 class BroughtInOut(BaseModel):
     pieces: list[BroughtIn]
 
@@ -236,10 +243,6 @@ class BroughtInOut(BaseModel):
 def bring_it_in(import_id: PathId, request: Request, db: DbSession, user: Admin) -> BroughtInOut:
     pieces = bring_in.bring_in(db, user, import_id, datetime.now(UTC), client_ip(request))
     return BroughtInOut(pieces=[BroughtIn(**piece) for piece in pieces])
-
-
-class Stayed(BroughtIn):
-    in_trash: bool  # somebody had put it there before
 
 
 class TakenOutOut(BaseModel):

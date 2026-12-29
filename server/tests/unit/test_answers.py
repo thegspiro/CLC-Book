@@ -156,6 +156,17 @@ def test_no_footnote_is_confirmed_as_a_skipped_work() -> None:
     assert ask("note", A, as_source(Y), answers) == as_source(Y)
 
 
+def test_no_work_is_skipped_that_a_footnote_is_confirmed_for() -> None:
+    answers: Answers = {("note", A): as_source(W), ("work", W): {"same_as": X}}
+    skip = {"skip": True}
+    assert ask("work", X, skip, answers) == "bad_answer"
+    assert ask("work", Y, skip, answers) == skip
+    answers["work", Y] = skip
+    assert ask("work", X, {"same_as": Y}, answers) == "bad_answer"
+    assert ask("work", X, {"same_as": Z}, answers) == {"same_as": Z}
+    assert ask("work", X, skip, answers | {("note", A): {"as": "words"}}) == skip
+
+
 # --- the texts
 
 
@@ -341,6 +352,25 @@ def test_what_is_before_a_footnote_or_a_sign(tmp_path: Path) -> None:
     seen = found_view(found(text, signs=[M, N]), {}, tmp_path)
     assert [note.before for note in seen.notes] == ["The end", "The end and more", "After it"]
     assert [sign.before for sign in seen.signs] == ["It was", "The end and more"]
+
+
+def test_what_is_before_is_cut_at_a_word_and_says_so(tmp_path: Path) -> None:
+    def before(*line: Any) -> str:
+        [note] = found_view(found(doc(p(*line))), {}, tmp_path).notes
+        return note.before
+
+    long = "elephant " * 30
+    said = before(f"Short. The {long}ends", typed(A, "a"))
+    assert said.startswith("\u2026 elephant ") and said.endswith(" elephant ends")
+    assert 70 < len(said) <= 82
+    # Exactly as long as it may be, and where a word begins just at the cut.
+    assert before(f"First. {'W' * 80}", typed(A, "a")) == "W" * 80
+    assert before(f"Aa {'w' * 80}", typed(A, "a")) == f"\u2026 {'w' * 80}"
+    # One that has no space in it, as an address, is cut all the same.
+    assert before("w" * 200, typed(A, "a")) == f"\u2026 {'w' * 80}"
+    # The words after it are cut at their end.
+    said = before(typed(A, "a"), long)
+    assert said.startswith("elephant ") and said.endswith(" elephant \u2026")
 
 
 def test_a_footnote_that_is_too_long_is_reported(tmp_path: Path) -> None:
