@@ -219,6 +219,23 @@ test("Stop here in Focus opens a note, which Escape closes before it leaves Focu
   expect(JSON.stringify(server.bodies["PUT /pieces/11/text"])).toContain("Begin with the rain");
 });
 
+test("in Focus Escape is for a title that is being changed first, and then for Focus", async () => {
+  open();
+  await text();
+  fireEvent.click(view("Focus"));
+  await settle();
+  const title = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Title/ });
+  title.focus();
+  fireEvent.change(title, { target: { value: "A hired hall" } });
+  press("Escape");
+  await settle();
+  expect(title.value).toBe("A rented hall");
+  expect(button("Leave focus")).toBeTruthy();
+  press("Escape");
+  await settle();
+  expect(screen.queryByRole("button", { name: "Leave focus" })).toBeNull();
+});
+
 test("Stop here opens its note in the panel, and Finished takes it away", async () => {
   open();
   await goTo("Before anything");
@@ -362,6 +379,35 @@ test("a whole section is marked from its panel", async () => {
   expect(await stored()).not.toContain('"kind":"reEdit"');
 });
 
+test("what was finished in a chapter is not listed once that chapter was left", async () => {
+  const server = open({ "PUT /pieces/13/text": { revision: 2, words: 3, saved_at: "" } });
+  await goTo("Before");
+  await settle(200);
+  const list = () => within(chapters().getByRole("region", { name: "Come back to" }));
+  fireEvent.click(await list().findByRole("link", { name: /The roof/ }));
+  await waitFor(() => {
+    expect(location.pathname).toBe("/write/13");
+  });
+  await settle(200);
+  fireEvent.click(details().getByRole("button", { name: "Finished" }));
+  await settle(3000);
+  expect(server.count("PUT /pieces/13/text")).toBe(1);
+  const now = sample(); // with nothing to come back to
+  const [, part] = now.body;
+  if (part?.kind === "part" && part.chapters[0]) part.chapters[0].revision = 2;
+  server.routes["GET /outline"] = now;
+  fireEvent.click(chapters().getByRole("link", { name: /A rented hall/ }));
+  await waitFor(() => {
+    expect(location.pathname).toBe("/write/11");
+  });
+  await settle(3000);
+  expect(
+    list()
+      .getAllByRole("link")
+      .map((one) => one.textContent),
+  ).toEqual(["Finding a homeIn spring they moved."]);
+});
+
 test("what to come back to is listed across the book, and leads there", async () => {
   const server = open();
   await goTo("Before");
@@ -496,6 +542,31 @@ test("on a phone: a note over the page, and all three views in reach", async () 
       name: "Remove mark",
     }),
   ).toBeTruthy();
+});
+
+test("choosing the style that a paragraph has already changes nothing", async () => {
+  open();
+  const { state } = await editor();
+  const before = state.doc.toJSON() as object;
+  const choose = async (now: string, name: string) => {
+    fireEvent.click(button(`Style: ${now}`));
+    fireEvent.click(screen.getByRole("menuitemradio", { name }));
+    await settle();
+  };
+  await goTo("The first gathering");
+  await choose("Section", "Section");
+  expect((await editor()).getJSON()).toEqual(before);
+  await goTo("In spring");
+  let last = "Body";
+  for (const name of ["Quote", "Bulleted list", "Numbered list", "Topic"]) {
+    await choose(last, name);
+    const once = (await editor()).getJSON();
+    await choose(name, name);
+    expect((await editor()).getJSON()).toEqual(once);
+    last = name;
+  }
+  await choose("Topic", "Body");
+  expect((await editor()).getJSON().content.at(-1)?.type).toBe("paragraph");
 });
 
 test("the keys are listed where the styles are", async () => {

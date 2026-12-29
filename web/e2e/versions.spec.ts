@@ -637,6 +637,43 @@ test("2,000 versions are listed soon, and most of them folded", async ({ page, s
   expect(ms).toBeLessThan(4_000);
 });
 
+test("of a version only the title and the text are printed, and of a comparison only the words", async ({
+  page,
+}) => {
+  /** What would be on paper beside the title, the text and the compared words. */
+  const others = () =>
+    page.evaluate(() => {
+      const seen: string[] = [];
+      for (const one of document.querySelectorAll<HTMLElement>("body *")) {
+        const isPage = one.closest(".text, .reading-title, .compared") !== null;
+        if (isPage && one.closest(".diff-note, button, .stop, .mark-labels") === null) continue;
+        const own = [...one.childNodes].some((n) => n.nodeType === 3 && n.nodeValue?.trim());
+        const isShown = one.checkVisibility({ visibilityProperty: true });
+        if (isShown && (own || one.matches("input, textarea, button, img, svg")))
+          seen.push(`${one.className}: ${one.textContent.slice(0, 60)}`);
+      }
+      return seen;
+    });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ media: "screen" });
+    await page.goto("/write/3/versions?version=70");
+    await page.getByText("2 private notes").click();
+    await expect(page.getByText("Check the title").first()).toBeVisible();
+    await page.emulateMedia({ media: "print" });
+    expect(await others(), `a version at ${width}`).toEqual([]);
+    await expect(page.locator(".reading-title")).toBeVisible();
+    await expect(page.locator(".text").getByText("On a wet Sunday")).toBeVisible();
+
+    await page.emulateMedia({ media: "screen" });
+    await page.goto("/write/3/versions?version=70&with=now");
+    await expect(page.locator(".diff-note").first()).toBeVisible();
+    await page.emulateMedia({ media: "print" });
+    expect(await others(), `a comparison at ${width}`).toEqual([]);
+    await expect(page.locator(".words-added", { hasText: "cold" })).toBeVisible();
+  }
+});
+
 test("after midnight the days have their new names, and the focus and the place stay", async ({
   page,
 }) => {

@@ -366,6 +366,57 @@ test("on paper nothing is left of the room for the names", async ({ page }) => {
   expect(await boxes()).toEqual(plain);
 });
 
+test("only the title and the text are printed, and no note from anywhere", async ({ page }) => {
+  /** All words and boxes that would be on paper, but for the text itself. */
+  const others = () =>
+    page.evaluate(() => {
+      const seen: string[] = [];
+      for (const one of document.querySelectorAll<HTMLElement>("body *")) {
+        if (one.closest(".text, .page-title h1") !== null) continue;
+        const own = [...one.childNodes].some((n) => n.nodeType === 3 && n.nodeValue?.trim());
+        const isShown = one.checkVisibility({ visibilityProperty: true });
+        if (isShown && (own || one.matches("input, textarea, button, img, svg")))
+          seen.push(`${one.className}: ${one.textContent.slice(0, 60)}`);
+      }
+      return seen;
+    });
+  const check = async (what: string) => {
+    await page.emulateMedia({ media: "print" });
+    expect(await others(), what).toEqual([]);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(text(page).getByText("In spring they moved.")).toBeVisible();
+    await expect(text(page).locator(".mark-labels:visible, .stop-box:visible")).toHaveCount(0);
+    await page.emulateMedia({ media: "screen" });
+  };
+  await openPiece(page);
+  const list = chapters(page).getByRole("region", { name: "Come back to" });
+  await expect(list.getByText("Look up the final cost")).toBeVisible();
+  await check("Writing");
+  await list.getByRole("link", { name: /second winter/ }).click();
+  await expect(details(page).getByLabel("What is left to do")).toHaveValue(/second winter/);
+  await check("the note beside the text");
+  await button(page, "Editing").click();
+  await chapters(page)
+    .getByRole("button", { name: /^Come back to/ })
+    .click();
+  await check("Editing");
+  await button(page, "Focus").click();
+  await button(page, "Stop here").click();
+  await expect(page.locator(".mark-strip")).toBeVisible();
+  await check("Focus, with the note over the page");
+  await button(page, "Leave focus").click();
+  for (const [width, name] of [
+    [390, "Chapters"],
+    [820, "Show details"],
+  ] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    await button(page, name).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await check(`the panel over the page at ${width}`);
+    await page.keyboard.press("Escape");
+  }
+});
+
 test("the server reads the marks of a text as the page does", async ({ page }) => {
   await openPiece(page);
   const answer = await page.request.get("/api/outline/marks");
