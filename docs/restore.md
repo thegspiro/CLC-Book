@@ -80,7 +80,7 @@ Passkeys and the recovery code are now those from the day of the backup. If you 
 
 You need two things from the old one:
 
-- the **backup folder**, which holds the folders `daily`, `monthly` and `files`
+- the **backup folder**, which holds the folders `daily`, `monthly` and `files`. Take all that is in it
 - the **settings file**, which is named `.env`
 
 **1. Install Docker and get the platform**, as in steps 1 and 2 of [the install guide](install.md), but stop there. Do not start it, and do not make a new setup link. Then go to the platform's folder, as in step 1 of Part 1.
@@ -138,6 +138,10 @@ docker compose build
 ```
 
 While the repository is public, GitHub asks nothing. If it asks for a `Username`, the repository is private, and you need a key, as in [step 2 of the install guide](install.md#2-get-the-program).
+
+**`The file ... highest-number is damaged`.** That file in the backup folder holds one number, which keeps pages from before a restore from writing over newer words. Nothing was changed. Delete the file, and do the restore again. This one time, reload every page of the book that is still open, on every device, before you write anything new.
+
+**`The next number for the texts would be ..., which is too high`.** Most likely the server's clock is wrong. Type `date` to see what it says, set it right, and do the restore again.
 
 **`There are no backups in ...`** The backup folder is empty, or its drive is not connected. Check `BACKUP_PATH` in `.env`, and look into that folder: it should hold a folder named `daily`.
 

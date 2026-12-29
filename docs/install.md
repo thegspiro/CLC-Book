@@ -533,6 +533,8 @@ docker compose up -d --wait
 
 You should see: the list from the first start. Sign in again.
 
+A restore by an older version can lack the protection against pages that were open before it. So first reload every page of the book that is still open, on every device, and only then write.
+
 A backup that was made **after** the update cannot be restored here. The restore refuses it with `This backup was made by a newer version`, and changes nothing. It can be used again once you have updated.
 
 To go forward again later, when the book is open and works, follow [Updating](#updating) from the beginning. It will say `STOP` once, because the copy from the first time is still there, and what to do then.

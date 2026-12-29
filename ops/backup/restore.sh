@@ -23,6 +23,14 @@ MIGRATIONS=/usr/local/share/clcbook/migrations
 AFTER_RESTORE=/usr/local/share/clcbook/after-restore.sql
 RUN="docker compose run --rm restore"
 SAVED=before-restore
+# Holds one number: no restore of this book has given out a higher one. It is outside the
+# database, so it is still there if that is half empty, or lost.
+HIGHEST=highest-number
+# No text is saved so often, and no table gets so many rows, between two restores. It is also what
+# _HIGH_ID in server/clcbook/startup.py goes by.
+LEAP=1000000
+# The column for it ends at 2147483647, and the texts are still to be saved after this.
+LAST_NUMBER=2146000000
 
 if [ "$#" -gt 1 ]; then
     complain "Usage: $RUN FILE"
@@ -195,6 +203,45 @@ nobody_else() {
 }
 nobody_else || give_up "$why"
 
+# The number from the earlier restores. It goes into SQL, so it has to be one.
+used=0
+if [ -e "$BACKUPS/$HIGHEST" ]; then
+    if ! used=$(cat "$BACKUPS/$HIGHEST" 2>"$work/highest.err"); then
+        explain "$work/highest.err"
+        give_up "$why"
+    fi
+    case $used in
+    '' | *[!0-9]* | ???????????*)
+        give_up "The file $BACKUP_PATH/$HIGHEST is damaged: it should hold one number and nothing else. Look for its name in docs/restore.md, under \"If something looks different\"."
+        ;;
+    esac
+fi
+
+# new_number SQL: puts in $fresh a number that is at least this, and a leap above every id and
+# every text's number in the database, and keeps it for the next restore before it is used. The
+# tables may be of any version, half there, or gone.
+new_number() {
+    ask "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()
+        AND table_name = 'pieces' AND column_name = 'revision'" || return 1
+    revisions=0
+    [ "$answer" = 0 ] || revisions="(SELECT COALESCE(MAX(revision), 0) FROM pieces)"
+    ask "SET SESSION information_schema_stats_expiry = 0;
+        SELECT GREATEST($1, $revisions + $LEAP,
+            CAST(COALESCE(MAX(auto_increment), 0) AS SIGNED) + $LEAP)
+        FROM information_schema.tables WHERE table_schema = DATABASE()" || return 1
+    fresh=$answer
+    if [ "$fresh" -gt "$LAST_NUMBER" ]; then
+        why="The next number for the texts would be $fresh, which is too high. Check the date and time of the server, and the number in the file $BACKUP_PATH/$HIGHEST."
+        return 1
+    fi
+    if ! { mkdir -p "$BACKUPS/partial" && printf '%s\n' "$fresh" >"$partial"; } \
+        2>"$work/highest.err"; then
+        explain "$work/highest.err"
+        return 1
+    fi
+    publish "$partial" "$BACKUPS/$HIGHEST"
+}
+
 # --- A copy of how it is now ---
 
 list_tables "$work/now" || give_up "$why"
@@ -294,6 +341,11 @@ fi
 
 # The copying can have taken hours, in which the locks may have been lost.
 nobody_else || give_up "$why"
+# A page that is still open must not take what comes now for what it knows. So the texts get a new
+# number, and whatever is made from here on gets an id that nothing had before. One number serves
+# for both: the seconds since 2025, or more if the clock does not go beyond what was given out.
+# It is taken while the present tables are still there to be asked.
+new_number "CAST(UNIX_TIMESTAMP() AS SIGNED) - 1735689600, $used + $LEAP" || give_up "$why"
 echo "Restoring the database. Do not stop this ..."
 touched=yes
 # The mark comes first and goes last, so a restore that is cut off at any moment is known as one.
@@ -336,15 +388,13 @@ for table in login_sessions challenges setup_links; do
         ask "DELETE FROM $table" || give_up "$why"
     fi
 done
-# Nor may a page that is still open take what comes now for what it knows. So the texts get new
-# numbers, and whatever is made from here on gets an id that nothing had before. The seconds
-# since 2025 serve for both. A backup from before the writing part has no texts, and the
-# update that adds them does the same (_ids_after_accounts in server/clcbook/startup.py).
-ask "SELECT GREATEST(CAST(UNIX_TIMESTAMP() AS SIGNED) - 1735689600, 1)" || give_up "$why"
+# The new number, which has to be above those in the backup too: on a new server nothing else tells
+# of them. A backup from before the writing part has no texts, and the update that adds them goes
+# on from the ids given here (_ids_after_accounts in server/clcbook/startup.py).
+new_number "$fresh" || give_up "$why"
 if has_line pieces "$work/now"; then
-    ask "$(cat "$AFTER_RESTORE")" || give_up "$why"
+    ask "SET @fresh = $fresh; $(cat "$AFTER_RESTORE")" || give_up "$why"
 fi
-fresh=$answer
 # MySQL itself sees to it that an id is above all that are there.
 ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),
             '\` AUTO_INCREMENT = $fresh;')

@@ -1,7 +1,8 @@
 """Pages and drafts from before a restore, when the book has gone on without them.
 
-A restore is done here as ops/backup/restore.sh does it: the rows of the backup, and then
-after-restore.sql, which is read from there. ops/test/restore.sh tests the script itself.
+A restore is done here as ops/backup/restore.sh does it: a number above all that are there, the
+rows of the backup, and then after-restore.sql, which is read from there. ops/test/restore.sh tests
+the script itself, and with it how the number is found.
 """
 
 import random
@@ -14,7 +15,7 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import CursorResult, Engine, insert, select, text, update
+from sqlalchemy import Engine, insert, select, text, update
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
@@ -28,6 +29,7 @@ from tests.unit.test_document import doc, p
 
 AFTER = Path(__file__).parents[3] / "ops" / "backup" / "after-restore.sql"
 TABLES = ("pieces", "piece_versions", "outline_steps")
+LEAP = 1_000_000  # as in restore.sh
 
 
 @pytest.fixture
@@ -62,10 +64,18 @@ def back_up(db: Session) -> Backup:
     return Backup(rows, next_ids)
 
 
-def restore(db: Session, backup: Backup, later: int = 0) -> None:
-    """`later` is how many seconds from now it is done."""
+def highest(backup: Backup) -> int:
+    revisions = [row["revision"] for row in backup.rows["pieces"]]
+    return max(0, *revisions, *(next_id or 1 for next_id in backup.next_ids.values()))
+
+
+def restore(db: Session, backup: Backup, clock: int | None = None) -> None:
+    """`clock` is what the server's clock says, in seconds since 2025. If it is wrong, it may say
+    the same at each restore, or go back."""
+    if clock is None:
+        clock = int(time.time()) - 1_735_689_600
+    fresh = max(clock, highest(back_up(db)) + LEAP, highest(backup) + LEAP)
     db.rollback()
-    db.execute(text(f"SET TIMESTAMP = {int(time.time()) + later}"))
     db.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
     for name in TABLES:
         db.execute(text(f"TRUNCATE TABLE {name}"))
@@ -73,16 +83,12 @@ def restore(db: Session, backup: Backup, later: int = 0) -> None:
             db.execute(insert(Base.metadata.tables[name]), backup.rows[name])
         db.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = {backup.next_ids[name]}"))
     db.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
-    fresh = None
+    db.execute(text(f"SET @fresh = {fresh}"))
     for statement in AFTER.read_text().split(";"):
         if statement.strip():
-            result = db.execute(text(statement))
-            if isinstance(result, CursorResult) and result.returns_rows:
-                fresh = result.scalar()
-    assert isinstance(fresh, int)
+            db.execute(text(statement))
     for name in TABLES:
         db.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = {fresh}"))
-    db.execute(text("SET TIMESTAMP = DEFAULT"))
     db.commit()
     db.expire_all()
 
@@ -121,14 +127,16 @@ def test_the_page_that_had_the_piece_at_the_backup_is_refused(admin: Author, ahe
     assert doc(p("at the backup")) in kept
 
 
-def test_the_same_backup_restored_twice(admin: Author) -> None:
+@pytest.mark.parametrize("passed", [10, 1, 0, -3600])
+def test_the_same_backup_restored_twice(admin: Author, passed: int) -> None:
+    """Also if the clock says the same the second time, or went back."""
     one = admin.chapter("One", p("a"))
     backup = back_up(admin.db)
-    restore(admin.db, backup)
+    restore(admin.db, backup, 70_000_000)
     between = admin.open(one)
     first = admin.read(one)["revision"]
     assert admin.save(one, between, first, p("ab"))["revision"] == first + 1
-    restore(admin.db, backup, later=10)
+    restore(admin.db, backup, 70_000_000 + passed)
     token = admin.open(one)
     second = admin.read(one)["revision"]
     admin.save(one, token, second, p("a second time"))
@@ -167,7 +175,7 @@ def test_what_was_in_the_trash_has_its_30_days_anew(admin: Author) -> None:
 
 
 def test_a_clock_that_is_behind(admin: Author) -> None:
-    """The numbers still go on from the highest there is, and not by the same step twice."""
+    """The numbers still go on from the highest there is."""
     one = admin.chapter("One", p("a"))
     ahead = 2_000_000_000
     admin.db.execute(update(Piece).values(revision=ahead))
@@ -265,7 +273,7 @@ class Story:
         self.author, self.db, self.chance = author, author.db, random.Random(seed)
         self.windows: list[Window] = []
         self.backups: list[Backup] = []
-        self.count = self.later = 0
+        self.count = 0
 
     def pieces(self) -> list[int]:
         self.db.rollback()
@@ -355,8 +363,7 @@ class Story:
         elif what == "back up":
             self.backups.append(back_up(self.db))
         elif what == "restore":
-            self.later += 10
-            restore(self.db, self.chance.choice(self.backups), self.later)
+            restore(self.db, self.chance.choice(self.backups), 70_000_000)  # a clock that stands
 
 
 @pytest.mark.parametrize("seed", (2, 6, 10, 11))
