@@ -592,8 +592,13 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await shot("some");
 
       // What the server says only now and then.
-      const places = [{ piece_id: null, heading_id: null, title: "", excerpt: "漢 字 א" }];
-      const one = { piece_id: 6, heading_id: null, title: "The new building", excerpt: "" };
+      const places = [
+        { piece_id: null, heading_id: null, source_id: null, title: "", excerpt: "漢 字 א" },
+      ];
+      const one = {
+        ...{ piece_id: 6, heading_id: null, source_id: null },
+        ...{ title: "The new building", excerpt: "" },
+      };
       await page.route("**/api/exports/checks", (route) =>
         route.fulfill({
           json: {
@@ -638,7 +643,7 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await shot("delete", false);
       await page.getByRole("button", { name: "Keep it" }).click();
 
-      const beside = { piece_id: 3, heading_id: null, title: "A rented hall" };
+      const beside = { piece_id: 3, heading_id: null, source_id: 7, title: "A rented hall" };
       await page.route("**/api/exports/checks", (route) =>
         route.fulfill({
           json: {
@@ -646,12 +651,15 @@ for (const scheme of ["Light", "Dark", "High contrast"])
               {
                 ...{ code: "source_removed", count: 2 },
                 places: [
-                  { ...beside, excerpt: "her brother spent the first hour tuning it." },
-                  { ...one, excerpt: "It cost more than they had" },
+                  { ...beside, excerpt: "A Hall of Our Own" },
+                  { ...one, source_id: 7, excerpt: "A Hall of Our Own" },
                 ],
               },
               { code: "source_missing", count: 1, places: [one] },
-              { code: "missing_characters", count: 1, places },
+              {
+                ...{ code: "missing_characters", count: 1 },
+                places: places.map((place) => ({ ...place, source_id: 8, title: "Rented Rooms" })),
+              },
             ],
           },
         }),

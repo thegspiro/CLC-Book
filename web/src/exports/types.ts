@@ -28,9 +28,12 @@ export interface PdfList {
 }
 
 export interface CheckPlace {
-  /** Null for the title page, and for the bibliography when only that is made. */
+  /** Null for a source that is only in the bibliography, and for the title page. */
   piece_id: number | null;
   heading_id: string | null;
+  /** The source it is about, if it is about one. */
+  source_id: number | null;
+  /** The piece's, or the source's if there is no piece. */
   title: string;
   excerpt: string;
 }

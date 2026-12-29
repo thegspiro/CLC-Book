@@ -171,7 +171,7 @@ test("a cited source is in its footnote and in the bibliography, which can be ma
   const removed = await page.request.post(`/api/sources/${source}/remove`, { headers });
   expect(removed.ok()).toBe(true);
   await page.reload();
-  const review = page.getByRole("link", { name: /^Review 1 footnote cites a source that was/ });
+  const review = page.getByRole("link", { name: /^Review ?1 place cites a source that was/ });
   await expect(review).toHaveAttribute("href", "/write/1");
   await page.getByRole("radio", { name: "Only the bibliography" }).check();
   await page.getByRole("button", { name: "Make PDF" }).click();
@@ -183,6 +183,25 @@ test("a cited source is in its footnote and in the bibliography, which can be ma
   expect(alone.text).toContain("Lunde, Thomas. Rented Rooms.");
   expect(alone.text).not.toContain("Eleven people");
   expect(alone.text).not.toContain(note);
+});
+
+test("a missing character in a source that is only listed always leads to that source", async ({
+  page,
+  setupUrl,
+  stack,
+}) => {
+  await setUp(page, setupUrl);
+  await writeBook(stack.database, smallBook);
+  const [source = 0] = await addSources(page, [
+    book("Lunde", "Rented Rooms 漢", 1961, { always_listed: true }),
+  ]);
+  await page.goto("/export");
+  const review = page.getByRole("link", { name: /^Review ?1 character/ });
+  await expect(review).toHaveAttribute("href", `/sources/${source}`);
+  await page.getByRole("radio", { name: "Only the bibliography" }).check();
+  await expect(review).toHaveAttribute("href", `/sources/${source}`);
+  await review.click();
+  await expect(heading(page, "Rented Rooms 漢")).toBeVisible();
 });
 
 test("a new look, a new page size, and the next PDF has its letters", async ({

@@ -17,8 +17,8 @@ const MOST_SHOWN = 12;
 /** Where the words of the title page are changed, which only an admin can do. */
 const TITLE_PAGE = "/export/layout";
 
-function hrefOf({ piece_id, heading_id }: CheckPlace, only: Only | null): string {
-  if (piece_id === null) return only === null ? TITLE_PAGE : "/sources";
+function hrefOf({ piece_id, heading_id, source_id }: CheckPlace): string {
+  if (piece_id === null) return source_id === null ? TITLE_PAGE : `/sources/${source_id}`;
   return addressOf({ piece_id, ...(heading_id === null ? {} : { heading_id }) });
 }
 
@@ -29,7 +29,7 @@ export function Checks(props: {
   now: string;
 }) {
   const { scope, only, outline, now } = props;
-  const { checks, of, error, isReading, again } = useChecks(scope, only, now);
+  const { checks, error, isReading, again } = useChecks(scope, only, now);
   const id = useId();
   const isNothing = scope?.length === 0;
   const lines = checks === null ? null : checkLines(checks);
@@ -59,7 +59,7 @@ export function Checks(props: {
       ) : (
         <ul className="checks" aria-busy={isReading}>
           {lines.map((line) => (
-            <Line key={line.key} {...{ line, outline }} only={of} />
+            <Line key={line.key} {...{ line, outline }} />
           ))}
           {lines.length === 0 && (
             <li className="check check-well">
@@ -73,8 +73,7 @@ export function Checks(props: {
   );
 }
 
-function Line(props: { line: CheckLine; outline: OutlineData | null; only: Only | null }) {
-  const { line, outline, only } = props;
+function Line({ line, outline }: { line: CheckLine; outline: OutlineData | null }) {
   const { words, characters, places } = line;
   const isAdmin = may(useMe().role, "arrange the book");
   const [isOpen, setOpen] = useState(false);
@@ -83,7 +82,7 @@ function Line(props: { line: CheckLine; outline: OutlineData | null; only: Only 
   const more = characters.length - MOST_SHOWN;
   const about = <span className="sr-only">{` ${words}`}</span>;
   // What is said about the title page is changed where the title is.
-  const href = first === undefined ? TITLE_PAGE : hrefOf(first, only);
+  const href = first === undefined ? TITLE_PAGE : hrefOf(first);
   const canGo = isAdmin || href !== TITLE_PAGE;
   return (
     <li>
@@ -125,7 +124,7 @@ function Line(props: { line: CheckLine; outline: OutlineData | null; only: Only 
         <ul id={id} className="check-places">
           {places.map((place, at) => (
             <li key={at}>
-              <Place {...{ place, outline, only, isAdmin }} about={place.about} />
+              <Place {...{ place, outline, isAdmin }} about={place.about} />
             </li>
           ))}
           {line.count > places.length && (
@@ -142,15 +141,14 @@ const AskAdmin = () => <p className="quiet">The person who runs the book can cha
 function Place(props: {
   place: CheckPlace;
   outline: OutlineData | null;
-  only: Only | null;
   isAdmin: boolean;
   about: string | null;
 }) {
-  const { place, outline, only, isAdmin, about } = props;
-  const href = hrefOf(place, only);
+  const { place, outline, isAdmin, about } = props;
+  const href = hrefOf(place);
   const inside = (
     <>
-      <span className="check-place-name">{placeName(outline, place, only)}</span>
+      <span className="check-place-name">{placeName(outline, place)}</span>
       {about !== null && <span className="quiet">{about}</span>}
       {place.excerpt !== "" && (
         <span className="check-excerpt" dir="auto">

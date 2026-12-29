@@ -10,7 +10,6 @@ const CALM_MS = 300;
 
 interface Found {
   key: string;
-  only: Only | null;
   checks: readonly Check[] | null;
   /** The code of what went wrong. */
   error: string | null;
@@ -40,13 +39,13 @@ export function useChecks(scope: Scope, only: Only | null, now: string) {
         .post<{ checks: Check[] }>("/exports/checks", JSON.parse(chosen) as object)
         .then(
           ({ checks }) => {
-            if (isCurrent) setFound({ key, only, checks, error: null });
+            if (isCurrent) setFound({ key, checks, error: null });
           },
           (cause: unknown) => {
             if (!isCurrent) return;
             const code = codeOf(cause);
             if (isEnded(code)) onEnded.current(code);
-            else setFound({ key, only, checks: null, error: code });
+            else setFound({ key, checks: null, error: code });
           },
         );
     }, wait);
@@ -54,7 +53,7 @@ export function useChecks(scope: Scope, only: Only | null, now: string) {
       isCurrent = false;
       clearTimeout(timer);
     };
-  }, [chosen, isNothing, only, key, user_key]);
+  }, [chosen, isNothing, key, user_key]);
   // A mark may have been taken away in another window.
   useEffect(() => {
     const look = () => {
@@ -68,8 +67,6 @@ export function useChecks(scope: Scope, only: Only | null, now: string) {
   return {
     /** Of what was chosen before, until the answer is there, so that the page does not jump. */
     checks: found?.checks ?? null,
-    /** What these checks are of. */
-    of: found?.only ?? null,
     error: found?.error ?? null,
     isReading: found?.key !== key,
     again: () => {

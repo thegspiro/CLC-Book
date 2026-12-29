@@ -21,7 +21,7 @@ const pdf = (id: number, more: Partial<Pdf> = {}): Pdf => ({
   ...more,
 });
 const place = (piece_id: number | null, excerpt = "", heading_id: string | null = null) => ({
-  ...{ piece_id, heading_id, excerpt, title: "A rented hall" },
+  ...{ piece_id, heading_id, source_id: null, excerpt, title: "A rented hall" },
 });
 const contributor = { ...me, user_key: "c", display_name: "Test Contributor", role: "contributor" };
 
@@ -170,19 +170,46 @@ test("a source that was removed or is missing leads to the chapter of its footno
       {
         code: "source_removed",
         count: 2,
-        places: [place(11, "the first winter", "findingahome"), place(12)],
+        places: [
+          { ...place(11, "Rented Rooms", "findingahome"), source_id: 7 },
+          { ...place(12, "Rented Rooms"), source_id: 7 },
+        ],
       },
-      { code: "source_missing", count: 1, places: [place(11, "a piano", "findingahome")] },
+      {
+        code: "source_missing",
+        count: 1,
+        places: [{ ...place(11, "a piano", "findingahome"), source_id: 99 }],
+      },
     ],
   });
   await open();
   const checks = region("Before you print");
-  const link = await checks.findByRole("link", { name: /^Review ?1 footnote cites/ });
+  const link = await checks.findByRole("link", { name: /^Review ?1 place cites/ });
   expect(link.getAttribute("href")).toBe("/write/11#findingahome");
-  fireEvent.click(checks.getByRole("button", { name: /^Review ?2 footnotes cite/ }));
+  fireEvent.click(checks.getByRole("button", { name: /^Review ?2 places cite/ }));
   const first = checks.getByRole("link", { name: /Finding a home/ });
   expect(first.getAttribute("href")).toBe("/write/11#findingahome");
-  expect(first.textContent).toContain("the first winter");
+  expect(first.textContent).toContain("Rented Rooms");
+});
+
+test("a missing character in a source that no footnote cites leads to that source", async () => {
+  const rooms = { ...place(null, "漢"), source_id: 7, title: "Rented Rooms" };
+  serve({
+    who: contributor,
+    checks: [
+      { code: "missing_characters", count: 2, places: [rooms, place(null, "字")] },
+      { code: "something_new", count: 1, places: [rooms] },
+    ],
+  });
+  await open();
+  const checks = region("Before you print");
+  const only = await checks.findByRole("link", { name: /^Review ?1 place to look at/ });
+  expect(only.getAttribute("href")).toBe("/sources/7");
+  fireEvent.click(checks.getByRole("button", { name: /^Review ?2 characters/ }));
+  const link = checks.getByRole("link", { name: /^Rented Rooms/ });
+  expect(link.getAttribute("href")).toBe("/sources/7");
+  // The other one is about the title page, which only an admin changes.
+  expect(checks.getByText("The title page").closest("a")).toBeNull();
 });
 
 test("the bibliography alone has checks of its own, and stays chosen", async () => {
@@ -191,7 +218,11 @@ test("the bibliography alone has checks of its own, and stays chosen", async () 
       "POST /exports/checks": (body) => ({
         checks: [
           "only" in (body as object)
-            ? { code: "missing_characters", count: 1, places: [place(null, "漢")] }
+            ? {
+                code: "missing_characters",
+                count: 1,
+                places: [{ ...place(null, "漢"), source_id: 7 }],
+              }
             : { code: "no_title", count: 1, places: [] },
         ],
       }),
@@ -208,7 +239,7 @@ test("the bibliography alone has checks of its own, and stays chosen", async () 
     screen.getByRole<HTMLInputElement>("radio", { name: "Only the bibliography" });
   fireEvent.click(radio());
   const link = await checks.findByRole("link", { name: /^Review ?1 character/ });
-  expect(link.getAttribute("href")).toBe("/sources");
+  expect(link.getAttribute("href")).toBe("/sources/7");
   expect(server.bodies["POST /exports/checks"]).toEqual({ piece_ids: null, only: "bibliography" });
   expect(screen.queryByRole("group", { name: "Which ones" })).toBeNull();
   fireEvent.click(screen.getByRole("link", { name: "Settings" }));
