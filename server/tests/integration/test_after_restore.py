@@ -168,31 +168,62 @@ def add_piece(db: Session) -> int:
     return piece.id
 
 
-def test_a_backup_from_before_the_writing(alembic: Alembic, engine: Engine) -> None:
+def next_ids(engine: Engine) -> dict[str, int]:
+    """The id that each table gives next, without giving it."""
+    with engine.connect() as connection:
+        connection.execute(text("SET SESSION information_schema_stats_expiry = 0"))
+        rows = connection.execute(
+            text(
+                "SELECT table_name, COALESCE(auto_increment, 1) FROM information_schema.tables "
+                "WHERE table_schema = DATABASE()"
+            )
+        )
+        found: dict[str, int] = {name: next_id for name, next_id in rows.all()}
+    return {name: found[name] for name in TABLES}
+
+
+# How far the update came before it was cut off, if it was: nothing done, the tables made, all of
+# them made, and one of them raised.
+@pytest.mark.parametrize("cut_off_at", ["0001", "0002", "head", "raised"])
+def test_a_backup_from_before_the_writing(
+    alembic: Alembic, engine: Engine, cut_off_at: str
+) -> None:
     """The restore finds no pieces to renumber, and then the update makes the tables."""
     alembic.upgrade("0001")
     with Session(engine) as session:
         session.add(make_user())
         session.commit()
+        # restore.sh does this to every table there is.
+        session.execute(text("ALTER TABLE users AUTO_INCREMENT = 60000000"))
+    alembic.upgrade("head" if cut_off_at == "raised" else cut_off_at)
+    if cut_off_at == "raised":
+        with engine.connect() as connection:
+            connection.execute(text("ALTER TABLE pieces AUTO_INCREMENT = 60000005"))
     assert finish(start("migrate")).returncode == 0
+    ids = next_ids(engine)
+    assert min(ids.values()) >= 60_000_000
     with Session(engine) as session:
-        piece = Piece(
-            kind="chapter", place="body", position=0, title="", updated_at=datetime.now(UTC)
-        )
-        session.add(piece)
-        session.commit()
-        assert piece.id > 1_000_000
+        assert add_piece(session) == ids["pieces"]
+    # Once is enough.
+    assert finish(start("migrate")).returncode == 0
+    assert next_ids(engine) == ids | {"pieces": ids["pieces"] + 1}
+
+
+def test_pieces_that_count_from_1_go_on_so(alembic: Alembic, engine: Engine) -> None:
+    alembic.upgrade("head")
+    with Session(engine) as session:
+        assert add_piece(session) == 1
+        session.execute(text("ALTER TABLE users AUTO_INCREMENT = 60000000"))
+    assert finish(start("migrate")).returncode == 0
+    assert next_ids(engine)["pieces"] == 2
 
 
 def test_a_new_book_counts_from_1(engine: Engine) -> None:
-    assert finish(start("migrate")).returncode == 0
+    for _ in range(2):
+        assert finish(start("migrate")).returncode == 0
+    assert set(next_ids(engine).values()) == {1}
     with Session(engine) as session:
-        piece = Piece(
-            kind="chapter", place="body", position=0, title="", updated_at=datetime.now(UTC)
-        )
-        session.add(piece)
-        session.commit()
-        assert piece.id == 1
+        assert add_piece(session) == 1
 
 
 # --- any order of events
