@@ -245,8 +245,12 @@ function useSteps(changes: number) {
     };
     let wasClear = isClear();
     let frame = 0;
+    const sizeNow = () => `${innerWidth} ${innerHeight}`;
+    let size = sizeNow();
     const onScroll = () => {
-      if (frame === 0) wasClear = isClear();
+      // Safari may tell of a scroll in the new size before it tells of the size. That is not
+      // somebody who goes elsewhere.
+      if (frame === 0 && size === sizeNow()) wasClear = isClear();
     };
     const onResize = () => {
       cancelAnimationFrame(frame);
@@ -256,6 +260,7 @@ function useSteps(changes: number) {
           frame = 0;
           if (wasClear && !isClear()) own.scrollIntoView({ block: "start" });
           wasClear = isClear();
+          size = sizeNow();
         });
       });
     };
