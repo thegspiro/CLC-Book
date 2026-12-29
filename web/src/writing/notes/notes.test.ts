@@ -321,6 +321,28 @@ test("an arrow goes past a note with one press, also where the letters run the o
   expect(cursor()).toBe(hebrew);
 });
 
+test("text that the browser puts in the place of a selected note goes after it", () => {
+  start(line(words("One"), footnote("a", said(words("b"))), words("two")));
+  const typed = (from: number, to: number, text: string) =>
+    editor.view.someProp("handleTextInput", (handle) =>
+      handle(editor.view, from, to, text, () => editor.state.tr.insertText(text, from, to)),
+    ) === true;
+  editor.commands.setNodeSelection(4);
+  expect(typed(4, 5, "x")).toBe(true);
+  expect(reads()).toBe("One[*]xtwo");
+  expect(cursor()).toBe(6);
+  // Moving the cursor was too late for it.
+  editor.commands.setNodeSelection(4);
+  select(5);
+  expect(typed(4, 5, "y")).toBe(true);
+  expect(reads()).toBe("One[*]yxtwo");
+  // Selected with a word, it is written over with the word, and one letter is only a letter.
+  select(3, 5);
+  expect(typed(3, 5, "z")).toBe(false);
+  select(3);
+  expect(typed(2, 3, "z")).toBe(false);
+});
+
 test("what is typed or pasted while a note is selected comes after it, and Enter divides there", () => {
   const choose = () => {
     start(heading(1, "Zero", "zero"), line(words("One"), needed("a", "why"), words("two")));

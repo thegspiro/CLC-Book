@@ -232,6 +232,36 @@ export function toAfterNote(view: EditorView): void {
   view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, state.selection.to)));
 }
 
+/**
+ * Text that was put in the place of a note goes after it, unless the note was selected together
+ * with words. Safari has chosen the place before it says that text comes, as from the list of
+ * emoji or a voice, so moving the cursor then is too late there.
+ */
+function textAfterNote(view: EditorView, from: number, to: number, text: string): boolean {
+  const { doc, selection } = view.state;
+  if (selection instanceof TextSelection && !selection.empty) return false;
+  if (to !== from + 1 || !isNote(doc.nodeAt(from))) return false;
+  const insert = () => {
+    const tr = view.state.tr.insertText(text, to);
+    return tr.setSelection(TextSelection.create(tr.doc, to + text.length)).scrollIntoView();
+  };
+  // Whatever else looks at what is typed gets to see it, at its new place.
+  if (view.someProp("handleTextInput", (handle) => handle(view, to, to, text, insert)) !== true)
+    view.dispatch(insert());
+  return true;
+}
+
+/** The same for more than one line of text, and for a line break, which are not seen as text. */
+function linesAfterNote(view: EditorView, { inputType, data }: InputEvent): boolean {
+  const isBreak = inputType === "insertLineBreak";
+  const isLines = inputType === "insertText" && data !== null && /[\r\n]/.test(data);
+  if (!(isBreak || isLines) || !view.editable || !isSelected(view.state)) return false;
+  toAfterNote(view);
+  if (isLines) return view.pasteText(data);
+  const key = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true });
+  return view.someProp("handleKeyDown", (handle) => handle(view, key)) === true;
+}
+
 const RIGHT_TO_LEFT =
   /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
 
@@ -284,6 +314,7 @@ function keys(): Plugin {
         if (isLetter || !isNamed || key === "Enter" || key === "Dead") toAfterNote(view);
         return false;
       },
+      handleTextInput: textAfterNote,
       handleDOMEvents: {
         compositionstart: (view) => {
           toAfterNote(view);
@@ -296,6 +327,10 @@ function keys(): Plugin {
         // Where no key is named, as from most keyboards on a screen, a list of emoji, or a voice.
         beforeinput: (view, event) => {
           const { inputType, cancelable } = event;
+          if (cancelable && linesAfterNote(view, event)) {
+            event.preventDefault();
+            return true;
+          }
           if (inputType.startsWith("insert") && inputType !== "insertFromDrop") toAfterNote(view);
           const way = /^delete.*(Backward|Forward)$/.exec(inputType)?.[1];
           if (way === undefined || !cancelable || !view.editable || view.composing) return false;

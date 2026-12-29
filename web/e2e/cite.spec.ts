@@ -64,7 +64,8 @@ const goAfter = (page: Page, words: string, isSelected = false) =>
         if (index !== -1) at = pos + index;
       });
       const to = at + words.length;
-      editor.commands.focus();
+      // Its command would take the focus a moment later, and from whatever has it by then.
+      editor.view.focus();
       editor.commands.setTextSelection({ from: isSelected ? at : to, to });
     },
     [words, isSelected] as const,

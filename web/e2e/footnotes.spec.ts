@@ -501,6 +501,18 @@ test("words that come without a key are put after a selected note", async ({ pag
   await put(page, 5, 0, "note");
   await page.keyboard.insertText("on");
   expect((await reads(page))[5]).toBe("[*]on");
+  // More than one line of it, and a line break.
+  await put(page, 1, 11, "note");
+  await page.keyboard.insertText("one\ntwo");
+  expect((await reads(page)).slice(1, 3)).toEqual(["Second line[*]one", "two"]);
+  await put(page, 3, 0, "note");
+  await text(page).evaluate((dom) => {
+    const init = { inputType: "insertLineBreak", bubbles: true, cancelable: true };
+    dom.dispatchEvent(new InputEvent("beforeinput", init));
+  });
+  const line = text(page).locator("p").nth(3);
+  await expect(line.getByRole("img")).toHaveCount(1);
+  await expect(line.locator("br:not(.ProseMirror-trailingBreak)")).toHaveCount(1);
 });
 
 test("what is drawn for a number is in no text, no copy and no search", async ({
