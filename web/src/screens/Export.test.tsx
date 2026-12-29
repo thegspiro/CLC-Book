@@ -26,7 +26,19 @@ const place = (piece_id: number | null, excerpt = "", heading_id: string | null 
 });
 const contributor = { ...me, user_key: "c", display_name: "Test Contributor", role: "contributor" };
 
+/** As with words of a chapter in a browser that lets a page keep nothing. */
+const words = vi.hoisted(() => ({ areAtRisk: false }));
+vi.mock("../writing/useDesks", async (original) => {
+  const real = await original<typeof import("../writing/useDesks")>();
+  const useDesks = () => {
+    const desks = real.useDesks();
+    return { ...desks, isAtRisk: () => words.areAtRisk || desks.isAtRisk() };
+  };
+  return { ...real, useDesks };
+});
+
 afterEach(() => {
+  words.areAtRisk = false;
   vi.useRealTimers();
   unsaved.clear();
   forgetChoices();
@@ -950,15 +962,17 @@ test("signed out with a look that is not saved: it says that Save is needed", as
   ).toBeTruthy();
 });
 
+/** Whether the window closes without a question. */
+const leaves = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return !event.defaultPrevented;
+};
+
 test("leaving with something that is not saved asks", async () => {
   serve({});
   await open("/export/layout", "The look of your book");
   await screen.findByLabelText("Title");
-  const leaves = () => {
-    const event = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(event);
-    return !event.defaultPrevented;
-  };
   expect(leaves()).toBe(true);
   fireEvent.change(screen.getByLabelText("Author"), { target: { value: "Test Author" } });
   expect(leaves()).toBe(false);
@@ -1121,6 +1135,55 @@ test("a session that ends, and someone else who then signs in, take nothing away
   expect(screen.getByText(stillHere)).toBeTruthy();
 });
 
+test("the window asks before it closes over what someone else has not saved", async () => {
+  const server = await handedOver();
+  expect(leaves()).toBe(false);
+  await toLook();
+  expect(leaves()).toBe(false);
+  await firstIsBack(server);
+  await toLook();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  fireEvent.click(button("Leave without saving"));
+  await screen.findByRole("heading", { level: 1, name: "Viewing" });
+  expect(leaves()).toBe(false); // the second one has something there too
+  act(forgetLooks);
+  expect(leaves()).toBe(true);
+});
+
+test("what is saved after someone else is there does not come back with the rest", async () => {
+  let answer = () => {};
+  const server = serve({
+    routes: {
+      "PUT /exports/layout": () =>
+        new Promise((done) => {
+          answer = () => {
+            done(null);
+          };
+        }),
+      "GET /exports/pages/open/6x9/1": { error: "not_signed_in", status: 401 },
+    },
+  });
+  await open("/export/layout", "The look of your book");
+  await screen.findByLabelText("Title");
+  type("Title", "Saved by the first");
+  fireEvent.click(button("Save"));
+  type("Subtitle", "Written after that");
+  fireEvent.error(screen.getByRole("img", { name: /^The first page in Plain and open/ }));
+  await screen.findByRole("dialog", { name: "Sign in to go on" }, { timeout: 4000 });
+  signsIn(server, second);
+  fireEvent.focus(window);
+  await arrives("Second Admin");
+  await act(async () => {
+    answer();
+    await Promise.resolve();
+  });
+  server.routes["GET /exports/layout"] = { ...layout, title: "Saved by the second" };
+  await toLook();
+  await firstIsBack(server);
+  expect((await toLook()).value).toBe("Saved by the second");
+  expect(screen.getByLabelText<HTMLInputElement>("Subtitle").value).toBe("Written after that");
+});
+
 test("a look that is saved by now is not said to be unsaved", async () => {
   const server = await handedOver();
   await toLook();
@@ -1133,13 +1196,18 @@ test("a look that is saved by now is not said to be unsaved", async () => {
   expect(screen.queryByText(stillHere)).toBeNull();
 });
 
-test("signing out without saving forgets it", async () => {
+test.each([false, true])("signing out without saving forgets it (%s)", async (areAtRisk) => {
   const server = serve({ routes: { "POST /auth/sign-out": null } });
   await open("/export/layout", "The look of your book");
   await screen.findByLabelText("Title");
   type("Title", "Mine alone");
   fireEvent.click(button("Sign out"));
+  words.areAtRisk = areAtRisk; // which asks once more
   fireEvent.click(button("Leave without saving"));
+  if (areAtRisk) {
+    const asks = within(screen.getByRole("dialog", { name: "Your last words are not saved" }));
+    fireEvent.click(asks.getByRole("button", { name: "Sign out" }));
+  }
   await screen.findByRole("button", { name: "Sign in" });
   cleanup();
   signsIn(server, me);
