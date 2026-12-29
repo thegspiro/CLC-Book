@@ -35,7 +35,8 @@ class _Content(_Request):
     def content(self) -> store.Content:
         try:
             fields = clean(self.kind, self.fields)
-        except FieldsError:
+            self.note.encode()  # refuses half a character, which the database cannot take
+        except FieldsError, UnicodeEncodeError:
             raise ApiError(422, "bad_source") from None
         if len(self.note) > NOTE_LENGTH or "\0" in self.note:
             raise ApiError(422, "bad_source")

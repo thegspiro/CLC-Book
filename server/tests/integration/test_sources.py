@@ -232,6 +232,7 @@ def test_a_key_that_is_none_is_refused(admin: Person, key: str) -> None:
         {"fields": {"title": "half \ud83d"}},
         {"note": "x" * 20_001},
         {"note": "a\0b"},
+        {"note": "half \ud83d"},
     ],
 )
 def test_what_is_no_source_is_refused(admin: Person, content: Json) -> None:
@@ -243,7 +244,7 @@ def test_what_is_no_source_is_refused(admin: Person, content: Json) -> None:
 
 @pytest.mark.parametrize(
     "content",
-    [{"always_listed": 1}, {"note": None}, {"kind": 1}, {"more": 1}, {"note": "half \ud83d"}],
+    [{"always_listed": 1}, {"note": None}, {"kind": 1}, {"more": 1}],
 )
 def test_what_no_page_sends_is_refused(admin: Person, content: Json) -> None:
     made = admin.add(OTHER_KEY)
