@@ -2,6 +2,7 @@
 
 import copy
 import json
+import subprocess
 from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any
@@ -10,8 +11,11 @@ import pytest
 
 from clcbook.exports import book
 from clcbook.exports.book import PieceNotFound, checks, chosen, first_words, to_blocks
+from clcbook.exports.printed import printed_strings
 from clcbook.exports.typesetting import Block, Run
 from clcbook.models import BookLayout, Piece, PieceKind, Place, Source
+from clcbook.sources.fields import DATES, KINDS, NAMES, TEXTS
+from clcbook.sources.formatter import CITATIONS_DIR
 from clcbook.writing.document import Doc, count_words, textblocks, without_private
 from tests.unit.test_document import (
     CASES,
@@ -497,6 +501,32 @@ def test_characters_that_only_a_cited_source_has() -> None:
     assert found_in(noted, sources=sources) == {"missing_characters": [in_text, of_source]}
     # Some chapters are printed without the bibliography.
     assert found_in(noted, sources=sources, whole=False) == {"missing_characters": [in_text]}
+
+
+def test_what_a_source_keeps_from_another_kind_is_not_looked_at() -> None:
+    fields = {"title": "Minutes", "archive_collection": "漢", "recipient": [{"family": "字"}]}
+    text_ = doc(p("x", footnote(cite(1))))
+    kept = [source(1, fields=fields), source(2, fields=fields, always_listed=True)]
+    assert found_in(piece(1, text=text_), sources=kept) == {}
+    assert found_in(piece(1, text=text_), sources=kept, only="bibliography") == {}
+    held = [source(2, kind="archive", fields=fields, always_listed=True)]
+    assert found_in(piece(1), sources=held) == {
+        "missing_characters": [place("Minutes", "漢 字", id_=None, source_id=2)]
+    }
+    # With nothing else to name it by, it is named by what its kind does not print.
+    nameless = [source(2, fields={"container-title": "漢"}, always_listed=True)]
+    assert "missing_characters" in found_in(piece(1), sources=nameless)
+
+
+def test_the_fields_that_are_printed_are_those_of_the_formatter() -> None:
+    kinds = json.dumps((CITATIONS_DIR / "src" / "kinds.ts").as_uri())
+    script = f"import {{ FIELDS_OF }} from {kinds}; console.log(JSON.stringify(FIELDS_OF))"
+    node_ = ["node", "--input-type=module", "-e", script]
+    answer = json.loads(subprocess.run(node_, check=True, capture_output=True).stdout)
+    assert answer.keys() == set(KINDS)
+    every = {name: name for name in (*TEXTS, *NAMES, *DATES)}
+    for kind, fields in answer.items():
+        assert set(printed_strings(kind, every)) == set(fields), kind
 
 
 def test_the_checks_of_the_bibliography_alone() -> None:
