@@ -978,8 +978,65 @@ restored_anew
 go_on_writing
 new_machine # with the backup folder of the old one
 restored_anew
-# What the file holds goes into SQL, so it has to be a number.
+# The number cannot be kept: the book comes back all the same, and what to do then is said.
+number_not_kept() {
+    restore_says "The number $number could not be kept in $backups/highest-number"
+    restore_says "Reload every page of the book that is still open, on every device, before you write"
+}
+go_on_writing
+cat >"$tmp/read-only.yaml" <<END
+services:
+  restore:
+    volumes:
+      - $backups:/backups:ro
+END
+new_machine
 cp "$backups/highest-number" "$tmp/made"
+COMPOSE_FILE=$COMPOSE_FILE:$tmp/read-only.yaml
+restored_anew
+number_not_kept
+COMPOSE_FILE=$this_version
+cmp "$tmp/made" "$backups/highest-number" >&2 || fail "the number was changed"
+# A restore that was not finished, and by now the drive for the backups is full.
+go_on_writing
+rm -f "$tmp/say/held"
+touch "$tmp/say/hold"
+begin_restore "$good" "press Enter"
+echo restore >&7
+wait_for 60 load_held || fail "the load was not held up: $(cat "$tmp/restore.out")"
+docker kill "$project-typed" >/dev/null
+end_restore
+rm "$tmp/say/hold"
+cat >"$tmp/full.yaml" <<END
+services:
+  restore:
+    volumes:
+      - full:/backups
+volumes:
+  full:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=2m,uid=$app_uid,gid=$app_gid,mode=750" }
+END
+COMPOSE_FILE=$COMPOSE_FILE:$tmp/full.yaml
+# This one keeps it mounted.
+full=$(dc run -d -T --entrypoint sleep restore 3600)
+docker exec -i "$full" sh -c "mkdir /backups/daily && cat >/backups/daily/$good" <"$backups/daily/$good"
+docker exec -i "$full" sh -c 'cat >/backups/highest-number' <"$backups/highest-number"
+docker exec "$full" sh -c 'cat /dev/zero >/backups/full 2>/dev/null; true'
+restored_anew
+number_not_kept
+restore_says "no room left on the drive that holds $backups"
+docker rm -f "$full" >/dev/null
+COMPOSE_FILE=$this_version
+go_on_writing
+restored_anew # with the number from before the drive was full
+if grep -q "could not be kept" "$tmp/restore.out"; then fail "says so of a number that was kept"; fi
+# As an editor may leave it, on Windows too.
+go_on_writing
+printf ' \t%s \r\n\r\n' "$(cat "$backups/highest-number")" >"$tmp/made"
+as_root 'cat /t/made >/t/backup/highest-number'
+new_machine
+restored_anew
+# What the file holds goes into SQL, so it has to be a number.
 for wrong in "" "1; DROP TABLE users" "-5" "12
 34" 12345678901; do
     printf '%s\n' "$wrong" >"$backups/highest-number"
@@ -988,7 +1045,9 @@ for wrong in "" "1; DROP TABLE users" "-5" "12
 done
 echo 9999999999 >"$backups/highest-number"
 refused "$good" "which is too high"
-as_root 'cat /t/made >/t/backup/highest-number'
+as_root 'rm /t/backup/highest-number && mkdir /t/backup/highest-number'
+refused "$good" "highest-number is a folder"
+as_root 'rmdir /t/backup/highest-number'
 # A backup from before there were any texts, on a new server whose clock is at its beginning.
 # Nothing there tells of a high number, but the update has to see that this was a restore.
 sql "DROP TABLE outline_steps, piece_versions, pieces;
@@ -998,7 +1057,7 @@ must_back_up
 zcat "$backups/daily/db-2026-04-12.sql.gz" | sed 's/ AUTO_INCREMENT=[0-9]* / AUTO_INCREMENT=5 /' \
     >"$tmp/dump.sql"
 gzip -c "$tmp/dump.sql" >"$tmp/made"
-as_root 'cat /t/made >/t/backup/daily/db-2026-04-12.sql.gz; rm /t/backup/highest-number'
+as_root 'cat /t/made >/t/backup/daily/db-2026-04-12.sql.gz; rm -f /t/backup/highest-number'
 new_machine
 stand_at -1735689500
 must_restore db-2026-04-12.sql.gz
@@ -1008,7 +1067,7 @@ dc run --rm -T migrate >"$tmp/migrate.out" 2>&1 || fail "migrate: $(cat "$tmp/mi
 [ "$(next_id pieces)" -ge "$number" ] || fail "the next piece: $(next_id pieces)"
 rm "$tmp/say/mysql-now"
 real_clock
-ok "nor is a number given twice after a restore that was cut off, or on a new server"
+ok "nor is a number given twice after a cut-off restore or on a new server, and one that cannot be kept stops nobody"
 
 dc logs --no-color >"$tmp/logs"
 if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi
