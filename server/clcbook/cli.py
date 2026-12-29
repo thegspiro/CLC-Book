@@ -2,10 +2,14 @@
 
 import argparse
 import os
+import signal
 import sys
+import threading
+import time
 from collections.abc import Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
+from types import FrameType
 from urllib.request import ProxyHandler, build_opener
 
 import uvicorn
@@ -20,6 +24,7 @@ from clcbook.auth.tokens import create_setup_link
 from clcbook.auth.transactions import log
 from clcbook.config import Settings
 from clcbook.db import make_engine
+from clcbook.exports.worker import ALIVE, HANDLERS, work
 from clcbook.locks import DATABASE_LOCK, ServerLock
 from clcbook.models import Role, User
 from clcbook.startup import (
@@ -37,6 +42,8 @@ _NO_SUCH_TABLE = 1146
 SERVER_WAIT_SECONDS = 10
 # How long requests under way may take to finish when the server is told to stop.
 STOP_SECONDS = 20
+# How old the file that the worker touches may be before it counts as stuck.
+ALIVE_SECONDS = 60
 
 
 class CommandError(Exception):
@@ -111,14 +118,14 @@ def _settings() -> Settings:
         raise CommandError(f"Settings are missing or wrong: {', '.join(names)}") from None
 
 
-def _check_folders(settings: Settings, *, write_backups: bool) -> None:
+def _check_folders(settings: Settings, *, write_backups: bool | None) -> None:
+    """`write_backups` is None for what does not use the backup folder at all."""
     uid, gid = os.getuid(), os.getgid()
     if uid == 0:
         raise CommandError("The server does not run as root. Set APP_UID and APP_GID.")
-    folders = (
-        (settings.data_dir, "DATA_PATH", True),
-        (settings.backup_dir, "BACKUP_PATH", write_backups),
-    )
+    folders = [(settings.data_dir, "DATA_PATH", True)]
+    if write_backups is not None:
+        folders.append((settings.backup_dir, "BACKUP_PATH", write_backups))
     for path, setting, write in folders:
         # Compose passes the folder's name on the host, which is the one to repair.
         host_path = os.environ.get(setting) or str(path)
@@ -189,6 +196,33 @@ def _health(port: int) -> None:
         raise CommandError(problem)
 
 
+def _work(check_folders: bool) -> None:
+    settings = _settings()
+    if check_folders:
+        _check_folders(settings, write_backups=None)
+    wait_for_database(settings)
+    stop = threading.Event()
+
+    def told_to_stop(_signal: int, _frame: FrameType | None) -> None:
+        # From another thread: this one may be just inside stop.wait(), with the lock that
+        # stop.set() needs, and would then wait for itself for ever.
+        threading.Thread(target=stop.set).start()
+
+    signal.signal(signal.SIGTERM, told_to_stop)
+    signal.signal(signal.SIGINT, told_to_stop)
+    work(settings, HANDLERS, stop, ALIVE)
+
+
+def _work_health() -> None:
+    """For Compose: the worker goes round. Why it does no work, if so, is in its log."""
+    try:
+        age = time.time() - ALIVE.stat().st_mtime
+    except OSError:
+        raise CommandError("The worker is not running.") from None
+    if age > ALIVE_SECONDS:
+        raise CommandError("The worker is stuck, or has stopped.")
+
+
 def _run(name: str) -> None:
     settings = _settings()
     engine = make_engine(settings)
@@ -227,6 +261,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     serve.add_argument("--port", required=True, type=int)
     health = commands.add_parser("health", help="check a running server and its database")
     health.add_argument("--port", required=True, type=int)
+    worker = commands.add_parser("work", help="make the PDFs that are asked for")
+    worker.add_argument(
+        "--check-folders",
+        action="store_true",
+        help="first check that the data folder can be used",
+    )
+    worker.add_argument("--health", action="store_true", help="check a running worker instead")
     arguments = parser.parse_args(argv)
     try:
         if arguments.command == "setup-link":
@@ -235,6 +276,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             _migrate(arguments.check_folders)
         elif arguments.command == "serve":
             _serve(arguments.host, arguments.port, arguments.check_folders)
+        elif arguments.command == "work":
+            if arguments.health:
+                _work_health()
+            else:
+                _work(arguments.check_folders)
         else:
             _health(arguments.port)
     except (CommandError, StartupError) as error:

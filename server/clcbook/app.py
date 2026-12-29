@@ -21,6 +21,9 @@ from clcbook.auth.transactions import AuthError
 from clcbook.config import Settings
 from clcbook.db import make_engine
 from clcbook.errors import ApiError
+from clcbook.exports import routes as exports
+from clcbook.exports.pictures import Pictures
+from clcbook.sources import routes as sources
 from clcbook.writing import routes as writing
 
 MAX_BODY_BYTES = 1024 * 1024
@@ -195,6 +198,7 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.engine = make_engine(settings)  # connects on first use
+    app.state.pictures = Pictures()
     app.add_exception_handler(HTTPException, _http_error)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, _invalid_request)  # type: ignore[arg-type]
     app.add_exception_handler(ApiError, _api_error)  # type: ignore[arg-type]
@@ -218,6 +222,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(backups.router)
     app.include_router(writing.router)
     app.include_router(writing.texts_router)
+    app.include_router(sources.router)
+    app.include_router(exports.router)
     check_guards(app)
     return app
 

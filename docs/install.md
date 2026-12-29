@@ -287,11 +287,12 @@ You should see: many lines, and at the end a list like this, in some order:
  ✔ Container clcbook-db-1       Healthy
  ✔ Container clcbook-migrate-1  Exited
  ✔ Container clcbook-api-1      Healthy
+ ✔ Container clcbook-worker-1   Healthy
  ✔ Container clcbook-web-1      Healthy
  ✔ Container clcbook-backup-1   Healthy
 ```
 
-`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done.
+`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done. `worker` makes the PDFs of your book.
 
 **2. Ask the site itself.**
 
@@ -467,13 +468,13 @@ docker image prune -f && docker builder prune -f
 
 You should see: `Total reclaimed space`, or `Total`, and a number.
 
-**The first update that lets you write** changes how the database is built. Step 3 does that by itself, and there is no new setting. So do not skip the backup in step 1: with it you can go back, and without it you cannot. To see that it was done:
+**The first update that lets you write, the first that keeps your sources, and the first that makes PDFs** each change how the database is built. Step 3 does that by itself, and there is no new setting. So do not skip the backup in step 1: with it you can go back, and without it you cannot. To see that it was done:
 
 ```sh
 docker compose logs migrate
 ```
 
-You should see: `Ran migration 0003: Hidden pieces`, and above it `Ran migration 0002: Writing` if your version was from before that one. Then read [what to know when you write](#what-to-know-when-you-write).
+You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources` and `Exports`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs. Then read [what to know when you write](#what-to-know-when-you-write).
 
 If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
 
@@ -500,10 +501,10 @@ You should see: the list from [the first start](#5-start-it), with `Healthy`. Yo
 
 ```sh
 git checkout 3f9c2ab
-docker compose up -d --build --wait
+docker compose up -d --build --wait --remove-orphans
 ```
 
-The first command prints a long note about a `detached HEAD`. That is right: it means that you are looking at an older version.
+The first command prints a long note about a `detached HEAD`. That is right: it means that you are looking at an older version. `--remove-orphans` at the end of the second one removes parts that the older version does not have, such as `worker`, so that none of them is left running beside your book. Your book and your PDFs stay in their folders.
 
 Then you should see one of two things:
 
@@ -618,6 +619,7 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 ## Good to know
 
+- **The PDFs that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too. A small text file, `about-this-folder.txt`, comes with the first PDF. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
 - **If you lose a device, remove its passkey.** Go to **Settings**, **Passkeys**, on another device. That shuts the lost one out: its passkey no longer works, and every browser but the one you are using is signed out. Your other passkeys still work, so you can sign in there again.
 - **Making a new recovery code signs nobody out.** It only makes the old printed code useless. Using a recovery code or a setup link does sign out every other browser, but it removes no passkey.
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.
@@ -626,6 +628,6 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 ### How much memory it takes
 
-We measured it on a test machine with an almost empty book. Running and at rest, the whole book took about 570 MB, of which the database took 475 MB. While a new version was being built beside the running book, the whole machine, with its own system and the test programs, stayed just under 2 GB.
+We measured it on a test machine with an almost empty book. Running and at rest, the whole book took about 650 MB, of which the database took 460 MB. While a new version was being built beside the running book, the whole machine, with its own system and the test programs, stayed just under 2 GB. Making a PDF takes more for a moment: for a book of 150,000 words, on 500 pages, about 750 MB on top, for some seconds. A single, very long chapter can take several GB for a moment.
 
-So a machine with 1 GB is too small. One with 2 GB would be tight, above all during an update. With 4 GB there is room to spare. On Unraid, that is what it adds to everything else you run. Many pictures need room on the drive, not more memory.
+So a machine with 1 GB is too small. One with 2 GB would be tight, above all during an update or while a long PDF is made. With 4 GB there is room to spare. On Unraid, that is what it adds to everything else you run. Many pictures need room on the drive, not more memory.

@@ -35,7 +35,9 @@ ACCOUNT_TABLES = {
     "setup_links",
     "audit_log",
 }
-EXPECTED_TABLES = ACCOUNT_TABLES | set(WRITING_TABLES)
+SOURCE_TABLES = {"sources", "source_versions", "citation_settings"}
+EXPORT_TABLES = ("jobs", "exports", "book_layout")
+EXPECTED_TABLES = ACCOUNT_TABLES | set(WRITING_TABLES) | SOURCE_TABLES | set(EXPORT_TABLES)
 
 
 def tables(engine: Engine) -> set[str]:
@@ -123,7 +125,7 @@ def test_every_time_keeps_microseconds(alembic: Alembic, engine: Engine) -> None
                 "WHERE table_schema = DATABASE() AND data_type = 'datetime'"
             )
         ).all()
-    assert precisions == [6] * 20
+    assert precisions == [6] * 30
 
 
 def test_downgrade_refuses_to_discard_accounts(
@@ -384,6 +386,10 @@ def test_downgrade_refuses_to_discard_writing(alembic: Alembic, db: Session, tab
         alembic.downgrade("0001")
     db.rollback()
     assert db.scalar(text(f"SELECT COUNT(*) FROM {table}")) == 1
+    db.rollback()
+    # The tables made since were empty and went first. The way up makes them again.
+    assert set(inspect(db.get_bind()).get_table_names()) >= ACCOUNT_TABLES | set(WRITING_TABLES)
+    alembic.upgrade("head")
     assert set(inspect(db.get_bind()).get_table_names()) >= EXPECTED_TABLES
 
 

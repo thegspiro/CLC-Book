@@ -145,3 +145,13 @@ test("whatever changes something says for whom, and reading and signing in do no
   const changing = ["POST a", "PUT a", "PATCH a", "DELETE a"];
   expect(names()).toEqual([...changing, "GET null", "GET null", "POST null"]);
 });
+
+test("a file is only looked for, and why it is not there is told", async () => {
+  const { signal } = new AbortController();
+  const fetch = answer("%", { status: 206 });
+  await expect(api.find("/exports/1/file", signal)).resolves.toBeUndefined();
+  const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+  expect(new Headers(init.headers).get("Range")).toBe("bytes=0-0");
+  answer('{"error":"file_gone"}', { status: 404 });
+  await expect(api.find("/exports/1/file", signal)).rejects.toMatchObject({ code: "file_gone" });
+});
