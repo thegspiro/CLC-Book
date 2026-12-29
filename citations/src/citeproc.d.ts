@@ -25,6 +25,19 @@ declare module "citeproc" {
     names: number[];
     givens: number[][];
   }
+  /** What citeproc holds while it tells the sources of one short form apart. */
+  export interface TellingApart {
+    /** Those still to be told apart, each list with its settings. */
+    lists: [Disambiguation, unknown[]][];
+    base: Disambiguation;
+    betterbase: Disambiguation;
+    clashes: number[];
+    modeindex: number;
+    gnameset: number;
+    gname: number;
+    initGivens: boolean;
+    evalScan: (this: TellingApart, maxed: boolean) => void;
+  }
   type ShortForm = (
     this: Engine,
     item: { id: string },
@@ -49,6 +62,7 @@ declare module "citeproc" {
     Engine: new (system: System, style: XmlNode, language: string, force: boolean) => Engine;
     Output: { Formats: Record<string, OutputFormat> };
     getAmbiguousCite: ShortForm;
+    Disambiguation: { prototype: TellingApart };
     cloneAmbigConfig: (config: Disambiguation) => Disambiguation;
     parseXml: (xml: string) => XmlNode;
     debug: (message: string) => void;
