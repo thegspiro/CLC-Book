@@ -35,10 +35,10 @@ fieldset {
   padding: 0;
 }
 
-/* Safari leaves it as wide as it was when the window gets narrower, unless the limit changes. */
-legend {
-  max-width: calc(100vw - 2.5rem);
-}
+/*
+ * No fieldset is a grid itself, but only something in it: Safari then leaves the legend as wide as
+ * it was when the window gets narrower, and the page scrolls sideways.
+ */
 
 p {
   text-wrap: pretty;
@@ -544,10 +544,13 @@ form {
 }
 
 .schemes {
-  display: grid;
-  gap: 0.875rem;
   min-width: 0;
   border: 0;
+}
+
+.scheme-choices {
+  display: grid;
+  gap: 0.875rem;
 }
 
 .schemes legend {
@@ -3297,12 +3300,8 @@ dialog::backdrop {
 }
 
 @media (width >= 60rem) {
-  .schemes {
+  .scheme-choices {
     grid-template-columns: repeat(3, 1fr);
-  }
-
-  .schemes legend {
-    grid-column: 1 / -1;
   }
 
   .scheme {
@@ -3810,11 +3809,14 @@ html:has(.sources ~ .float) {
 }
 
 .source-edition {
-  display: grid;
-  gap: 0.25rem;
   max-width: 42rem;
   margin-top: 1rem;
   border: 0;
+}
+
+.source-edition-rows {
+  display: grid;
+  gap: 0.25rem;
 }
 
 .source-edition legend,
@@ -3906,11 +3908,14 @@ html:has(.sources ~ .float) {
 }
 
 .source-names {
+  min-width: 0;
+  border: 0;
+}
+
+.source-name-rows {
   display: grid;
   justify-items: start;
   gap: 0.25rem;
-  min-width: 0;
-  border: 0;
 }
 
 .source-name {
