@@ -552,18 +552,26 @@ test("left while it is restored: what came of it is said on the page that is the
     await expect.poll(gaps).toBeGreaterThanOrEqual(0);
   }
   // Nor does the change go under them when a tablet or a phone is turned.
-  for (const [wide, high] of [
-    [1180, 820],
-    [844, 390],
-  ] as const)
-    for (const key of ["Alt+ArrowUp", "Alt+ArrowDown"]) {
-      await page.setViewportSize({ width: high, height: wide });
-      await page.keyboard.press(key);
-      await expect.poll(gaps).toBeGreaterThanOrEqual(0);
-      await page.setViewportSize({ width: wide, height: high });
-      await page.waitForTimeout(300);
-      expect(await gaps(), `${key}, turned to ${wide}`).toBeGreaterThanOrEqual(0);
-    }
+  const turn = async (order: string) => {
+    for (const [wide, high] of [
+      [1180, 820],
+      [844, 390],
+    ] as const)
+      for (const key of ["Alt+ArrowUp", "Alt+ArrowDown"]) {
+        await page.setViewportSize({ width: high, height: wide });
+        await page.keyboard.press(key);
+        await expect.poll(gaps).toBeGreaterThanOrEqual(0);
+        await page.setViewportSize({ width: wide, height: high });
+        await page.waitForTimeout(300);
+        expect(await gaps(), `${key}, turned to ${wide}, ${order}`).toBeGreaterThanOrEqual(0);
+      }
+  };
+  await turn("as it comes");
+  // In Safari a scroll in the new size can come before the word that it is new.
+  await page.evaluate(() => {
+    window.addEventListener("resize", () => window.dispatchEvent(new Event("scroll")));
+  });
+  await turn("a scroll first");
 });
 
 for (const [width, height] of [
