@@ -3,7 +3,7 @@ import { api } from "../api";
 import { whenCalm } from "../calm";
 import { codeOf, isEnded, useSession } from "../session";
 import { canShow } from "./canShow";
-import type { Desk } from "./desks";
+import { NOT_WANTED, type Desk } from "./desks";
 import { askToKeep } from "./drafts";
 import type { SaveState } from "./saving";
 import type { Doc, PieceText } from "./types";
@@ -38,13 +38,19 @@ export function useOpenPiece(id: number) {
   const desk = useRef<Desk | null>(null);
   const gone = useRef(false);
 
+  /** Unless another visit to the page has it by now. */
+  const letGo = (found: Desk) => {
+    if (found.watcher !== null && found.watcher !== setSaving) return;
+    found.watcher = null;
+    void desks.close(found);
+  };
   const show = (found: Desk) => {
     if (gone.current) {
-      void desks.close(found);
+      letGo(found);
       return;
     }
     if (!canShow(found.read())) {
-      void desks.close(found);
+      letGo(found);
       setOpened({ is: "problem", code: "cannot_show" });
       return;
     }
@@ -65,11 +71,15 @@ export function useOpenPiece(id: number) {
     }
     setBusy(true);
     try {
-      const { desk: found, back } = await desks.open(id, take);
+      const { desk: found, back } = await desks.open(id, take, {
+        watch: setSaving,
+        isGone: () => gone.current,
+      });
       show(found);
       if (back !== null) setBack(back);
     } catch (cause) {
       const code = codeOf(cause);
+      if (code === NOT_WANTED) return;
       if (code === "open_elsewhere" || code === "still_writing") await read(code);
       else fail(code);
     } finally {
@@ -101,6 +111,7 @@ export function useOpenPiece(id: number) {
       old.watcher = null;
       await desks.close(old);
       setBusy(false);
+      if (gone.current) return;
       if (desks.here(id) === old) {
         old.watcher = setSaving;
         setSaving(old.saver.state());
@@ -111,9 +122,9 @@ export function useOpenPiece(id: number) {
     await open(take);
   };
 
-  const latest = useRef({ open, openAgain });
+  const latest = useRef({ open, openAgain, letGo });
   useEffect(() => {
-    latest.current = { open, openAgain };
+    latest.current = { open, openAgain, letGo };
   });
   useEffect(() => {
     gone.current = false;
@@ -124,10 +135,8 @@ export function useOpenPiece(id: number) {
     return () => {
       gone.current = true;
       const last = desk.current;
-      if (last === null) return;
-      last.watcher = null;
       desk.current = null;
-      void desks.close(last);
+      if (last !== null) latest.current.letGo(last);
     };
   }, [desks]);
 

@@ -63,11 +63,12 @@ npx playwright install chromium
 E2E_PYTHON="$(cd ../server && pwd)/.venv/bin/python" npm run e2e
 ```
 
-The containers. Each builds the stack, starts it from empty folders in its own throwaway project, and checks it from outside. `stack.sh` takes a few minutes. `restore.sh` loses a book in many ways and gets it back, which takes about ten.
+The containers. Each builds the stack, starts it from empty folders in its own throwaway project, and checks it from outside. `stack.sh` takes a few minutes. `restore.sh` loses a book in many ways and gets it back, which takes about ten. `book.sh` writes a book in a real browser, loses it, restores it, and looks for every word, in about two. It needs `npm ci` in `web` and a Chromium, as the browser tests do; its story is `web/e2e/book.spec.ts`.
 
 ```sh
 shellcheck -x ops/*.sh ops/test/*.sh ops/backup/*.sh
 sh ops/test/stack.sh
+sh ops/test/book.sh
 sh ops/test/restore.sh
 ```
 

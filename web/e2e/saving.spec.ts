@@ -3,7 +3,7 @@ import type { BrowserContext, Page, Route } from "@playwright/test";
 import type { ApiError } from "../src/api";
 import { ModelServer } from "../src/writing/modelServer";
 import { longChapter, writeBook, writtenBook } from "./books";
-import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
+import { addReader, axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
 import { sql } from "./run";
 
 /** Every way in which a save can go wrong, against the real server. */
@@ -298,13 +298,7 @@ test("a different person signs in there: they see nothing of it, and it waits fo
   const first = await newDevice();
   const theirs = await page.context().newPage();
   const cdp = await page.context().newCDPSession(theirs);
-  await cdp.send("WebAuthn.enable");
-  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      ...{ protocol: "ctap2", transport: "internal", hasResidentKey: true },
-      ...{ hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
-    },
-  });
+  const authenticatorId = await addReader(cdp);
   await theirs.goto(link);
   await theirs.getByRole("button", { name: "Create passkey" }).click();
   await theirs.getByLabel("I have saved or printed this code").check();

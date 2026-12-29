@@ -7,6 +7,7 @@ const shapes = {
     </>
   ),
   down: <path d="M5 8l5 5 5-5" />,
+  up: <path d="M5 12l5-5 5 5" />,
   right: <path d="M8 5l5 5-5 5" />,
   flag: <path d="M5 18V3h10.5l-2.5 3.5 2.5 3.5H5" />,
   pencil: <path d="M3.5 16.5l.8-3.6L13.6 3.6l2.8 2.8-9.3 9.3zM11.6 5.6l2.8 2.8" />,

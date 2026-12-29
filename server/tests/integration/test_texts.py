@@ -1488,11 +1488,13 @@ def test_restoring(admin: Author, one: int) -> None:
     assert found["editing"]["mine"] is True
     kept = admin.versions(one)[0]
     assert (kept["reason"], kept["by"], kept["words"]) == ("restore", "Test admin", 1)
+    assert found["kept"] == kept  # so that the way back can be named
     now = admin.call("GET", f"/versions/{kept['id']}")
     assert (now["text"], now["title"]) == (doc(p("now")), "Uno")
     admin.no_save("changed_since", one, token, 2, p("old window"))
     # Again, as after a lost answer: nothing more happens.
-    assert admin.restore(one, old["id"], token=token)["revision"] == 3
+    again = admin.restore(one, old["id"], token=token)
+    assert (again["revision"], again["kept"]) == (3, None)
     assert len(admin.versions(one)) == 2
     # The title too, if asked.
     assert admin.restore(one, old["id"], token=token, title=True)["title"] == "One"

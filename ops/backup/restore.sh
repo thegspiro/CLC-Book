@@ -20,6 +20,7 @@ set -eu
 . /usr/local/lib/clcbook/common.sh
 
 MIGRATIONS=/usr/local/share/clcbook/migrations
+AFTER_RESTORE=/usr/local/share/clcbook/after-restore.sql
 RUN="docker compose run --rm restore"
 SAVED=before-restore
 
@@ -335,6 +336,21 @@ for table in login_sessions challenges setup_links; do
         ask "DELETE FROM $table" || give_up "$why"
     fi
 done
+# Nor may a page that is still open take what comes now for what it knows. So the texts get new
+# numbers, and whatever is made from here on gets an id that nothing had before. The seconds
+# since 2025 serve for both. A backup from before the writing part has no texts, and the
+# update that adds them does the same (_ids_after_accounts in server/clcbook/startup.py).
+ask "SELECT GREATEST(CAST(UNIX_TIMESTAMP() AS SIGNED) - 1735689600, 1)" || give_up "$why"
+if has_line pieces "$work/now"; then
+    ask "$(cat "$AFTER_RESTORE")" || give_up "$why"
+fi
+fresh=$answer
+# MySQL itself sees to it that an id is above all that are there.
+ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),
+            '\` AUTO_INCREMENT = $fresh;')
+        FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND extra LIKE '%auto_increment%'" || give_up "$why"
+ask "$answer" || give_up "$why"
 still_holds "$SERVER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || give_up "$why"
 ask "DROP TABLE $UNFINISHED" || give_up "$why"
 

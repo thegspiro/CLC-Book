@@ -122,7 +122,7 @@ function One({ source, mayChange }: { source: Source; mayChange: boolean }) {
           </Button>
         )}
       </div>
-      <Title of={id}>{title}</Title>
+      <Title about={`${id}`}>{title}</Title>
       {removed && (
         <Notice tone="attention">
           <p>
