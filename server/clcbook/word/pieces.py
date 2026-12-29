@@ -1,0 +1,307 @@
+"""Builds the text of one piece out of its lines."""
+
+import re
+from dataclasses import replace
+
+from clcbook.word.atoms import (
+    Atom,
+    Bookmark,
+    Doubtful,
+    Found,
+    Indexing,
+    Line,
+    Linking,
+    Picturing,
+    Signed,
+    is_blank,
+    plain,
+    settle,
+)
+from clcbook.word.model import (
+    Book,
+    Doubt,
+    IndexMark,
+    Link,
+    Picture,
+    Piece,
+    Sign,
+    Spot,
+)
+from clcbook.word.parts import Part, has_picture, is_caption, is_heading, rank, without_label
+from clcbook.word.signs import turn_signs
+from clcbook.writing.document import EMPTY, MAX_LIST_DEPTH, STATUSES, Block, Node, new_id
+from clcbook.writing.headings import title_of
+
+_SCENE = re.compile(r"\s*(?:[*~\u2022\u00b7\u00a7\u2042#]\s*)+|\s*(?:[-\u2013\u2014_=]\s*){3,}")
+_PAGE_BY_HAND = re.compile(
+    r"\b(?:see|refer to|read more|more)\b[^.;]{0,80}\bpages?\s+\d+", re.IGNORECASE
+)
+_QUOTE_INDENT = 360  # a quarter of an inch
+_NOTE_BESIDE = "Finish this footnote"
+
+
+def words_in(nodes: list[Node]) -> str:
+    return "".join(
+        node["text"] if node["type"] == "text" else " " if node["type"] == "hardBreak" else ""
+        for node in nodes
+    )
+
+
+def note_words(node: Node) -> str:
+    """The words of a footnote or of a source needed."""
+    if node["type"] == "footnote":
+        return words_in([each for part in node["attrs"]["parts"] for each in part["content"]])
+    return str(node["attrs"]["note"])
+
+
+def _with_stops(atoms: list[Atom]) -> list[Atom]:
+    """The atoms with a stop beside each footnote that has a sign among its words.
+
+    The words of the note itself stay exactly as they were typed.
+    """
+    result: list[Atom] = []
+    for atom in atoms:
+        result.append(atom)
+        note = atom.value
+        if isinstance(note, dict) and note["type"] == "footnote" and "##" in note_words(note):
+            attrs = {"id": new_id(), "note": _NOTE_BESIDE}
+            result.append(Atom("between", Signed(attrs["id"], "##")))
+            result.append(Atom("node", {"type": "stop", "attrs": attrs}))
+    return result
+
+
+def _is_quote(line: Line) -> bool:
+    if any("quot" in name or name == "block text" for name in line.style.names):
+        return True
+    return line.indent >= _QUOTE_INDENT and "list" not in "".join(line.style.names[:1])
+
+
+class Maker:
+    """Adds one piece to the book. The book has its texts, and what links lead to comes later."""
+
+    def __init__(self, book: Book, topics: set[tuple[int, int]]) -> None:
+        self.book = book
+        self.topics = topics
+        self.number = len(book.pieces)
+        self.places: dict[str, Spot] = {}  # by bookmark
+        self.shots: dict[str, Picture] = {}  # by a bookmark on the caption
+        self.links: list[Linking] = []  # as many as the piece has, in the same order
+        self._blocks: list[Block] = []
+        self._count = 0  # of paragraphs and headings
+        self._carried: list[Node] = []  # from the title to the first words
+        self._lists: list[tuple[int, Block]] = []  # the open one, and those open in it
+        self._list_id = ""  # of the outermost open one
+        self._numbered: set[str] = set()  # the numbered lists so far
+        self._fresh: list[Picture] = []  # those that a caption here would belong to
+        self._excused: list[Picture] = []  # those that share the caption of another
+
+    def make(self, part: Part, lines: list[Line]) -> None:
+        self.piece = Piece(part.place, "", {"type": "doc", "content": self._blocks})
+        self.book.pieces.append(self.piece)
+        if part.head is not None:
+            self._title(part.head)
+        above: Line | None = None  # a caption that waits for the picture below it
+        for position, line in enumerate(lines):
+            if is_caption(line):
+                below = lines[position + 1] if position + 1 < len(lines) else None
+                if (
+                    not self._fresh
+                    and not has_picture(line)
+                    and below is not None
+                    and has_picture(below)
+                    and is_blank(below.atoms)
+                ):
+                    above = line
+                else:
+                    self._caption(line)
+            elif is_blank(line.atoms):
+                self._pictures(line)
+                if above is not None:
+                    self._caption(above)
+                above = None
+            else:
+                self._words(line)
+        if self._carried:
+            self._add_paragraph([])
+        if not self._blocks:
+            self._blocks += [dict(block) for block in EMPTY["content"]]
+        for shown in self.piece.pictures:
+            if not shown.caption and not any(shown is each for each in self._excused):
+                self._doubt("no_caption", shown.description or shown.original, shown.at)
+
+    def _doubt(self, kind: str, words: str, at: Spot | None = None) -> None:
+        self.book.doubts.append(Doubt(kind, words, self.number, at))
+
+    # --- the title
+
+    def _title(self, head: Line) -> None:
+        nodes, found = settle(_with_stops(turn_signs(head.atoms)))
+        words = words_in(nodes)
+        title, is_whole = title_of(words)
+        self.piece.title = title if words.strip() else ""
+        for each in found:
+            in_text = each.note or isinstance(each.what, Signed | Picturing)
+            offset = min(each.offset, len(title))
+            self._beside(
+                [each],
+                Spot(0, each.offset if each.note else 0, each.note)
+                if in_text
+                else Spot(-1, offset),
+            )
+        for shown in self.piece.pictures:
+            shown.alone = True
+        self._fresh = []
+        if not is_whole:
+            self._doubt("long_title", title)
+            self._add_paragraph(nodes)
+            return
+        marked: set[str] = set()
+        for node in nodes:
+            if node["type"] in ("footnote", "sourceNeeded"):
+                self._doubt("note_in_title", note_words(node))
+            # A title is plain, so a mark on its words becomes a stop with the same id.
+            for mark in node.get("marks", []):
+                if mark["type"] == "comeBack" and mark["attrs"]["id"] not in marked:
+                    marked.add(mark["attrs"]["id"])
+                    self._carried.append({"type": "stop", "attrs": mark["attrs"]})
+            if "attrs" in node:
+                self._carried.append(node)
+
+    # --- what stands beside the words
+
+    def _beside(self, found: list[Found], spot: Spot | None = None) -> None:
+        """Gives what was found in a line its place: here, or all of it at this spot."""
+        for each in found:
+            what = each.what
+            at = spot or Spot(self._count, each.offset, each.note)
+            if isinstance(what, Indexing):
+                self.piece.index_marks.append(IndexMark(at, what.entry, what.sub, what.see))
+            elif isinstance(what, Linking):
+                self.links.append(what)
+                self.piece.links.append(Link(at, what.shown, what.kind, what.address))
+            elif isinstance(what, Bookmark):
+                self.places.setdefault(what.name.lower(), at)
+            elif isinstance(what, Doubtful):
+                self._doubt(what.kind, what.words, at)
+            elif isinstance(what, Signed):
+                self.piece.signs.append(Sign(at, what.mark_id, what.was))
+            elif isinstance(what, Picturing):
+                shown = replace(what.picture, at=at)
+                self.piece.pictures.append(shown)
+                self._fresh.append(shown)
+
+    def _pictures(self, line: Line) -> None:
+        """A line of pictures only: they stand before the next block."""
+        self._fresh = []
+        self._beside(settle(line.atoms)[1], Spot(self._count))
+        for shown in self._fresh:
+            shown.alone = True
+
+    def _caption(self, line: Line) -> None:
+        nodes, found = settle(without_label(line.atoms))
+        own = [each for each in found if isinstance(each.what, Picturing)]
+        if own:
+            self._fresh = []
+            self._beside(own, Spot(self._count))
+            for shown in self._fresh:
+                shown.alone = True
+        if not self._fresh:
+            self._doubt("caption_alone", words_in(nodes), Spot(self._count))
+            self._words(line)
+            return
+        *others, shown = self._fresh
+        shown.caption = nodes
+        if others:
+            self._doubt("shared_caption", words_in(nodes), shown.at)
+            self._excused += others
+        for each in found:
+            if isinstance(each.what, Bookmark):
+                self.shots.setdefault(each.what.name.lower(), shown)
+        self._beside([each for each in found if each not in own], shown.at)
+        if "##" in words_in(nodes):
+            self._doubt("sign", words_in(nodes), shown.at)
+        self._fresh = []
+
+    # --- the words
+
+    def _words(self, line: Line) -> None:
+        self._fresh = []
+        if _SCENE.fullmatch(plain(line.atoms)) and "##" not in plain(line.atoms):
+            nodes, found = settle(line.atoms)
+            if all(node["type"] in ("text", "hardBreak") for node in nodes):
+                self._beside(found, Spot(self._count))
+                self._lists = []
+                self._blocks.append({"type": "sceneBreak"})
+                return
+        nodes, found = settle(_with_stops(turn_signs(line.atoms)))
+        self._typed_pages(nodes, found)
+        self._beside(found)
+        if is_heading(line):
+            attrs: Node = {
+                "level": 2 if rank(line) in self.topics else 1,
+                "id": new_id(),
+                "status": STATUSES[0],
+                "note": "",
+                "marks": [],
+            }
+            self._lists = []
+            self._blocks.append({"type": "heading", "attrs": attrs} | self._content(nodes))
+        elif line.form is not None:
+            self._item(line, nodes)
+        elif _is_quote(line):
+            self._lists = []
+            if not self._blocks or self._blocks[-1]["type"] != "blockquote":
+                self._blocks.append({"type": "blockquote", "content": []})
+            self._blocks[-1]["content"].append({"type": "paragraph"} | self._content(nodes))
+        else:
+            self._add_paragraph(nodes)
+
+    def _content(self, nodes: list[Node]) -> Node:
+        """The content of the next paragraph or heading, with what the title left for the first."""
+        self._count += 1
+        nodes, self._carried = self._carried + nodes, []
+        return {"content": nodes} if nodes else {}
+
+    def _add_paragraph(self, nodes: list[Node]) -> None:
+        self._lists = []
+        self._blocks.append({"type": "paragraph"} | self._content(nodes))
+
+    def _item(self, line: Line, nodes: list[Node]) -> None:
+        kind = "bulletList" if line.form == "bullet" else "orderedList"
+        level = line.list_level
+        while self._lists and self._lists[-1][0] > level:
+            self._lists.pop()
+        if self._lists and self._lists[-1][0] == level:
+            goes_on = self._lists[-1][1]["type"] == kind
+            if len(self._lists) == 1 and kind == "orderedList" and line.list_id != self._list_id:
+                goes_on = False
+            if not goes_on:
+                self._lists.pop()
+        if not self._lists or (self._lists[-1][0] < level and len(self._lists) < MAX_LIST_DEPTH):
+            opened: Block = {"type": kind, "content": []}
+            if self._lists:
+                self._lists[-1][1]["content"][-1]["content"].append(opened)
+            else:
+                self._blocks.append(opened)
+                self._list_id = line.list_id
+                if kind == "orderedList" and line.list_id in self._numbered:
+                    self._doubt("list_restarts", words_in(nodes), Spot(self._count))
+            self._lists.append((level, opened))
+        if kind == "orderedList":
+            self._numbered.add(line.list_id)
+        paragraph = {"type": "paragraph"} | self._content(nodes)
+        self._lists[-1][1]["content"].append({"type": "listItem", "content": [paragraph]})
+
+    def _typed_pages(self, nodes: list[Node], found: list[Found]) -> None:
+        """Reports pages of this book that were typed by hand, in the words and in each note."""
+        said = [(None, words_in(nodes))]
+        said += [
+            (node["attrs"]["id"], note_words(node)) for node in nodes if node["type"] == "footnote"
+        ]
+        for note, words in said:
+            linked = any(
+                each.note == note and isinstance(each.what, Linking) and each.what.kind == "page"
+                for each in found
+            )
+            if not linked and (typed := _PAGE_BY_HAND.search(words)):
+                self._doubt("page_typed", typed.group(), Spot(self._count, 0, note))
