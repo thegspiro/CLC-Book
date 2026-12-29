@@ -199,6 +199,29 @@ test("restoring: words typed a moment ago are in the version before it, which le
   expect((await versionsOf(page)).filter(({ reason }) => reason === "restore")).toHaveLength(3);
 });
 
+test("a section that was moved since is named before a restore, and Undo does not double it", async ({
+  page,
+}) => {
+  await ask(page, "POST", "/outline/move", {
+    item: { piece_id: 3, heading_id: "home".padEnd(12, "0") },
+    to: { piece_id: 4 },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/write/3/versions?version=70");
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  const dialog = page.getByRole("dialog", { name: "Restore this version?" });
+  await expect(dialog.getByRole("listitem")).toHaveText([/^“Finding a home”, now in “.+”$/]);
+  expect(await axeViolations(page)).toEqual([]);
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  await dialog.getByRole("button", { name: "Restore it" }).click();
+  await expect(text(page)).toContainText("On a wet Sunday");
+  expect(await stored(page)).toEqual(tuesday);
+  await page.goto("/outline");
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(page.getByRole("alert")).toContainText("That cannot be undone");
+  expect(await stored(page)).toEqual(tuesday);
+});
+
 test("restoring without a connection loses nothing, and works when it is back", async ({
   page,
 }) => {
