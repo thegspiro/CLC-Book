@@ -531,7 +531,10 @@ test("a first mark moves nothing in Writing", async ({ page, stack }) => {
   await openPiece(page, "/write/91");
   const at = () => down(page, "Nobody expected");
   const before = await at();
-  await text(page).getByText("Nobody expected").click();
+  // On its first words. Right after a footnote, the details would be those of the footnote.
+  await text(page)
+    .getByText("Nobody expected")
+    .click({ position: { x: 20, y: 10 } });
   await pressForApp(page, "5");
   await expect(details(page).getByRole("heading", { name: "Come back" })).toBeVisible();
   expect(await at()).toBe(before);
