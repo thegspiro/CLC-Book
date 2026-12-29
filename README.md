@@ -34,6 +34,17 @@ uv run --no-sync pytest tests/unit
 uv run --no-sync pytest tests/integration
 ```
 
+The footnotes and the bibliography, which the server's tests and the screens both need installed. `citations/README.md` says more:
+
+```sh
+cd citations
+npm ci
+npm run lint
+npm run format:check
+npm run typecheck
+npm test
+```
+
 The screens:
 
 ```sh

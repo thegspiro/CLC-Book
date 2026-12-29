@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     TypeDecorator,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects import mysql
 from sqlalchemy.engine import Dialect
@@ -290,6 +291,57 @@ class OutlineStep(Base):
     label: Mapped[str] = mapped_column(String(200))
     undo: Mapped[dict[str, Any]] = mapped_column(JSON)
     undone_at: Mapped[datetime | None]
+
+
+class Source(Base):
+    """A book, a letter, or anything else that footnotes cite. Nothing deletes one for good."""
+
+    __tablename__ = "sources"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Made by the browser with the source, so that a second try to save it makes no second one.
+    made_key: Mapped[str] = mapped_column(String(12), unique=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    fields: Mapped[dict[str, Any]] = mapped_column(JSON)
+    # The longest note takes 80,000 bytes, and a Text holds 65,535.
+    note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
+    always_listed: Mapped[bool]
+    revision: Mapped[int]
+    created_at: Mapped[datetime]
+    # When and by whom what it says was written. Removing it and putting it back leave these.
+    updated_at: Mapped[datetime]
+    updated_by: Mapped[int | None] = _user_or_null()
+    removed_at: Mapped[datetime | None]
+
+
+class SourceVersion(Base):
+    """An earlier state of a source, with when and by whom that state was written."""
+
+    __tablename__ = "source_versions"
+    __table_args__ = (UniqueConstraint("source_id", "revision"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("sources.id", ondelete="CASCADE"))
+    revision: Mapped[int]
+    kind: Mapped[str] = mapped_column(String(20))
+    fields: Mapped[dict[str, Any]] = mapped_column(JSON)
+    note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
+    always_listed: Mapped[bool]
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+
+
+class CitationSettings(Base):
+    """At most one row, whose id is 1. Without it the edition is the 18th."""
+
+    __tablename__ = "citation_settings"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    edition: Mapped[str] = mapped_column(String(4))
+    updated_at: Mapped[datetime]
+    updated_by: Mapped[int | None] = _user_or_null()
 
 
 class Job(Base):

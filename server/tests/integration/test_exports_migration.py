@@ -1,4 +1,4 @@
-"""The migration for exports, on a book that the server at 0003 wrote."""
+"""The migration for exports, on a book that the server at 0004 wrote."""
 
 from collections.abc import Callable
 from typing import Any
@@ -22,6 +22,7 @@ from tests.integration.test_migrating_hidden import stops_after
 from tests.integration.test_migrations import (
     ACCOUNT_TABLES,
     EXPORT_TABLES,
+    SOURCE_TABLES,
     WRITING_TABLES,
     hard_text,
     index_names,
@@ -33,7 +34,7 @@ from tests.integration.test_migrations import (
     version_number,
 )
 
-BEFORE = ACCOUNT_TABLES | set(WRITING_TABLES) | {"alembic_version"}
+BEFORE = ACCOUNT_TABLES | set(WRITING_TABLES) | SOURCE_TABLES | {"alembic_version"}
 
 
 def write_a_book(engine: Engine) -> None:
@@ -93,7 +94,7 @@ def add_layout(db: Session, user: User) -> None:
 def test_the_book_is_the_same_after_the_upgrade_and_the_way_back(
     alembic: Alembic, engine: Engine
 ) -> None:
-    alembic.upgrade("0003")
+    alembic.upgrade("0004")
     write_a_book(engine)
     before = dump(engine)
     assert all(before.values())
@@ -101,7 +102,7 @@ def test_the_book_is_the_same_after_the_upgrade_and_the_way_back(
     assert dump(engine) == before
     assert tables(engine) == BEFORE | set(EXPORT_TABLES)
     assert schema_differences(engine) == []
-    alembic.downgrade("0003")  # nothing is in the new tables
+    alembic.downgrade("0004")  # nothing is in the new tables
     assert dump(engine) == before
     assert tables(engine) == BEFORE
 
@@ -110,20 +111,20 @@ def test_the_book_is_the_same_after_the_upgrade_and_the_way_back(
 def test_the_upgrade_finishes_after_stopping_between_tables(
     alembic: Alembic, engine: Engine, made: int
 ) -> None:
-    alembic.upgrade("0003")
+    alembic.upgrade("0004")
     write_a_book(engine)
     before = dump(engine)
     with stops_after(made, word="\nCREATE TABLE"), pytest.raises(ConnectionError):
         alembic.upgrade("head")
     assert tables(engine) == BEFORE | set(EXPORT_TABLES[:made])
-    assert version_number(engine) == "0003"
+    assert version_number(engine) == "0004"
     alembic.upgrade("head")
     assert dump(engine) == before
     assert schema_differences(engine) == []
 
 
 def test_the_upgrade_makes_an_index_that_is_missing(alembic: Alembic, engine: Engine) -> None:
-    alembic.upgrade("0003")
+    alembic.upgrade("0004")
     with stops_after(0, word="CREATE INDEX"), pytest.raises(ConnectionError):
         alembic.upgrade("head")
     assert "ix_jobs_state_id" not in index_names(engine, "jobs")
@@ -144,11 +145,11 @@ def test_the_downgrade_refuses_to_discard_what_was_made(
     add(db, admin)
     db.commit()
     with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
-        alembic.downgrade("0003")
+        alembic.downgrade("0004")
     assert tables(engine) == BEFORE | set(EXPORT_TABLES)
     assert version_number(engine) == HEAD
     monkeypatch.setenv("ALLOW_DATA_LOSS", "yes")
-    alembic.downgrade("0003")
+    alembic.downgrade("0004")
     assert tables(engine) == BEFORE
 
 
@@ -160,9 +161,9 @@ def test_the_downgrade_finishes_after_stopping_partway(
     with engine.begin() as connection:
         for table in list(reversed(EXPORT_TABLES))[:dropped]:
             connection.execute(text(f"DROP TABLE {table}"))
-    alembic.downgrade("0003")
+    alembic.downgrade("0004")
     assert tables(engine) == BEFORE
-    assert version_number(engine) == "0003"
+    assert version_number(engine) == "0004"
 
 
 def test_an_export_goes_with_its_job_and_outlives_its_maker(db: Session, admin: User) -> None:

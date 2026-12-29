@@ -34,6 +34,12 @@ _REFUSED = frozenset({1044, 1045, 1049})
 
 # No book has so many people. After a restore the ids are seconds since 2025, which are more.
 _HIGH_ID = 1_000_000
+# The tables that the first backups did not have, and whose ids a page can hold.
+_MADE_LATER = (
+    *("pieces", "piece_versions", "outline_steps"),
+    *("sources", "source_versions"),
+    *("jobs", "exports"),
+)
 
 OTHER_VERSION = (
     "The database was last changed by another version of the server. Run the version that "
@@ -159,14 +165,13 @@ def schema_problem_on(connection: Connection) -> str | None:
     return NOT_UP_TO_DATE if current <= known else OTHER_VERSION
 
 
-def _ids_after_accounts(engine: Engine) -> None:
-    """After a restore from before the writing part, the pieces do not count from 1, nor do the
-    exports after one from before those.
+def _ids_after_restore(engine: Engine) -> None:
+    """After a restore of an older backup, the tables made since do not count from 1.
 
-    The book may have been written in since that backup. A page that is still open there must not
-    find another piece under the id of its own. For any later backup, ops/backup/restore.sh sees
-    to that, which gives every table it finds a high next id. So a high one of the users, and
-    tables that have never given one out, are how such a book is known. It is not asked
+    The book may have been worked in since that backup. A page that is still open there must not
+    find another piece, or another source, under the id of its own. ops/backup/restore.sh sees to
+    that for the tables that the backup has: it gives each a high next id. So a high one of the
+    users, and a table that has never given one out, are how such a book is known. It is not asked
     which migrations this run applied: the one that made the tables may have been cut off here.
     """
     with engine.connect() as connection:
@@ -183,7 +188,7 @@ def _ids_after_accounts(engine: Engine) -> None:
         seconds = connection.scalar(text("SELECT CAST(UNIX_TIMESTAMP() AS SIGNED) - 1735689600"))
         # The clock may be wrong now, or have been wrong at the restore.
         fresh = max(seconds, next_ids["users"])
-        for table in ("pieces", "piece_versions", "outline_steps", "jobs", "exports"):
+        for table in _MADE_LATER:
             if next_ids[table] == 1:
                 connection.execute(text(f"ALTER TABLE {table} AUTO_INCREMENT = {fresh}"))
 
@@ -198,7 +203,7 @@ def upgrade(engine: Engine) -> None:
         config = _config()
         config.attributes["applied"] = applied
         command.upgrade(config, "head")
-        _ids_after_accounts(engine)
+        _ids_after_restore(engine)
     except StartupError:
         raise
     except Exception as error:

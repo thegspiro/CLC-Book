@@ -119,7 +119,7 @@ for (const width of [390, 1280])
       .locator(".bar a, .bar button")
       .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.left]));
     const sorted = places.toSorted(([a = 0, b = 0], [c = 0, d = 0]) => a - c || b - d);
-    expect(places).toHaveLength(4); // Write, Export, Settings, and Sign out
+    expect(places).toHaveLength(5); // Write, Sources, Export, Settings, and Sign out
     expect(places).toEqual(sorted);
   });
 

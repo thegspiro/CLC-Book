@@ -21,7 +21,7 @@
 - Only admins and contributors make and see PDFs. Only admins change the look, page size, and title of the book. Reviewers get 403.
 - `docker compose stop api` stays the only thing to stop before a restore. See Decisions.
 - No text, title, or file name of the book is ever logged.
-- The migration is called `0004` while building. Its number and `down_revision` are settled just before the pull request.
+- The migration is `0005`, after that of the source library.
 
 ## Review Focus
 
@@ -56,7 +56,7 @@ server/clcbook/exports/
   draft.py        the one kind of job there is: an editing draft
   files.py        finished files under DATA_DIR/exports
   routes.py       the API
-server/migrations/versions/0004_exports.py
+server/migrations/versions/0005_exports.py
 typeset/book/     draft.typ  pages.typ  text.typ  looks.typ
 typeset/fonts/    literata at the top as now; eb-garamond/ source-serif-4/ source-sans-3/
 web/src/exports/  types.ts  useExports.ts  WhatToInclude.tsx  Checks.tsx  Past.tsx  BookLayout.tsx
@@ -67,7 +67,7 @@ web/src/screens/Export.tsx
 
 ### Task 1: Tables, jobs, and the worker's loop
 
-**Files:** Modify `server/clcbook/models.py`, `locks.py`, `cli.py`; create `0004_exports.py`, `exports/__init__.py`, `exports/jobs.py`, `exports/worker.py`; tests `server/tests/integration/test_exports_migration.py`, `test_jobs.py`, `test_worker.py`, and the tables' names in `test_migrations.py`.
+**Files:** Modify `server/clcbook/models.py`, `locks.py`, `cli.py`; create `0005_exports.py`, `exports/__init__.py`, `exports/jobs.py`, `exports/worker.py`; tests `server/tests/integration/test_exports_migration.py`, `test_jobs.py`, `test_worker.py`, and the tables' names in `test_migrations.py`.
 
 **Produces:**
 
@@ -101,7 +101,7 @@ def work(settings: Settings, handlers: Handlers, stop: threading.Event, alive: P
 
 `clcbook work --check-folders` checks the data folder only, waits for the database, and runs `work()` with `HANDLERS` from `worker.py` (empty until Task 3), looking for a job every 2 seconds. SIGTERM and SIGINT set `stop`. It touches `/tmp/alive` at least every 10 seconds while well. `clcbook work --health` fails if that file is older than 60 seconds. An error in a handler that is not `JobFailed` or `Stopped` fails the job as `server_error` and logs the type and place of the error, not its text.
 
-- [ ] **Step 1:** Failing tests. Migration: upgrade from 0003 with a user, a chapter, a version, and a step keeps them equal; models agree; running it again after stopping between any two tables; downgrade refuses with a row in `exports` or `book_layout`, works with `ALLOW_DATA_LOSS=yes`, and works when both are empty.
+- [ ] **Step 1:** Failing tests. Migration: upgrade from 0004 with a user, a chapter, a version, and a step keeps them equal; models agree; running it again after stopping between any two tables; downgrade refuses with a row in `exports` or `book_layout`, works with `ALLOW_DATA_LOSS=yes`, and works when both are empty.
 - [ ] **Step 2:** Failing tests, jobs: oldest first; two takers at the same moment get two different jobs; one not seen for 2 minutes is taken again and the first claim then changes nothing; the fourth try fails as `gave_up`; give back does not use a try; a job deleted meanwhile makes `keep`, `finish`, and `fail` answer False.
 - [ ] **Step 3:** Failing tests, worker: does a job and marks it done; a failure is recorded and the next job is still done; while another connection holds `clcbook_worker`, nothing is taken, no connection stays open, and it goes on by itself afterward; the same while the schema is another version or `restore_unfinished` is there, and while MySQL is away; `stop` during a long process kills it, gives the job back, and returns within 5 seconds; no database connection is open while a process runs; the alive file.
 - [ ] **Step 4:** Implement, run, lint, types. Commit: `add jobs and the worker that does them`.

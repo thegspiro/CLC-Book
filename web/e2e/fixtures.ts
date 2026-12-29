@@ -163,6 +163,7 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
                 ...["exports", "jobs", "book_layout"],
                 // What went into another piece or part goes with it.
                 ...["outline_steps", "piece_versions", "pieces"],
+                ...["source_versions", "sources", "citation_settings"],
                 ...["audit_log", "challenges", "login_sessions", "setup_links"],
                 ...["recovery_codes", "passkeys", "users"],
               ];

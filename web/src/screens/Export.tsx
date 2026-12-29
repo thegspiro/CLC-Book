@@ -221,7 +221,7 @@ export function ExportLook() {
   useEffect(() => {
     dirty.current = isDirty;
   }, [isDirty]);
-  useEffect(() => hold(() => dirty.current, "hand"), [hold]);
+  useEffect(() => hold(() => dirty.current, { byHand: true }), [hold]);
 
   // As it is when the answer comes, and not when Save was pressed.
   const latest = useRef({ chosen, go, leave });

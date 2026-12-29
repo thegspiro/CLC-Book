@@ -130,11 +130,11 @@ def test_again_and_back(name: str, old: Session, alembic: Alembic) -> None:
     `head` of each step as it was."""
     rows = BOOKS[name]["rows"]
     load(old, rows)
-    alembic.upgrade("head")
+    alembic.upgrade("0003")
     once = dump(old)
     old.execute(text("UPDATE alembic_version SET version_num = '0002'"))
     old.commit()
-    alembic.upgrade("head")
+    alembic.upgrade("0003")
     assert dump(old) == once
     old.rollback()  # the way back drops tables, which waits for whoever has read `users`
     alembic.downgrade("0002")
@@ -143,7 +143,7 @@ def test_again_and_back(name: str, old: Session, alembic: Alembic) -> None:
     kept = [json.loads(step["undo"]).get("head", "none") for step in once["outline_steps"]]
     assert kept == heads
     old.rollback()
-    alembic.upgrade("head")
+    alembic.upgrade("0003")
     assert dump(old) == once
 
 
@@ -276,7 +276,7 @@ def test_a_step_that_no_server_wrote_is_left_alone(
     before = dump(old)["outline_steps"][-1]
     others = dump(old)["outline_steps"][:-1]
     old.rollback()
-    alembic.upgrade("head")
+    alembic.upgrade("0003")
     assert f"outline step {before['id']} is not of a known shape" in caplog.text
     after = dump(old)["outline_steps"]
     assert after[-1] == before
@@ -337,7 +337,7 @@ def test_a_run_that_stops_partway_leaves_all_as_it_was(
     before = dump(old)
     old.rollback()
     with stops_after(statements, word="UPDATE"), pytest.raises(ConnectionError):
-        alembic.upgrade("head")
+        alembic.upgrade("0003")
     assert dump(old) == before
     assert old.scalar(text("SELECT version_num FROM alembic_version")) == "0002"
     old.rollback()

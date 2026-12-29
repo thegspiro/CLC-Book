@@ -40,6 +40,12 @@ export const messages = {
   bad_text:
     "The server could not accept something in this text, so it was not saved. Undo the last thing you added, then try again.",
   bad_name: "Give it a name of 1 to 120 characters, with no tabs or line breaks.",
+  bad_source:
+    "This is not enough to find it by. Fill in a title or a name first, or a web address if it has one.",
+  source_changed:
+    "This was changed in another place, so it was not saved. Press Save again to choose which is right.",
+  source_removed:
+    "This source was removed, so it was not saved. What you typed is still here. Put the source back first.",
   too_many_exports: "Ten PDFs are not finished yet. Wait until one of them is done, or delete one.",
   file_gone: "This PDF is no longer on the server. Make it again.",
   // Why a PDF was not made.

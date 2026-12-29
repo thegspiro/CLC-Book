@@ -268,7 +268,22 @@ for request in "PATCH /pieces/1/text" "PUT /pieces/1/versions" "POST /pieces/1/r
 done
 ok "a text of 7 MB is saved, one of 9 MB is not, and every other request stays at 1 MB"
 
-# 13
+# 13, as the server does it: from Python, without rights, on a read-only filesystem
+dc exec -T api python - >"$tmp/formatted" <<'END' || fail "the formatter does not run"
+from clcbook.sources.formatter import format_book
+
+cite = {"type": "source", "source_id": 1, "locator": {"type": "page", "value": "6-7"}}
+note = {"id": "a1b2c3d4e5f6", "unsure": False, "parts": [cite | {"prefix": "", "suffix": ""}]}
+fields = {"title": "Stone River", "author": [{"given": "Ann", "family": "Doe"}]}
+source = {"id": 1, "kind": "book", "fields": fields, "always_listed": False}
+book = format_book("18", [source], [[note]])
+print(ascii("".join(run["text"] for run in book.chapters[0][0]["runs"])))
+END
+[ "$(cat "$tmp/formatted")" = "'Ann Doe, Stone River (n.d.), 6\\u20137.'" ] ||
+    fail "what the formatter says: $(cat "$tmp/formatted")"
+ok "the formatter runs in the server image"
+
+# 14
 db_address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
     "$(dc ps -q db)")
 [ -n "$db_address" ] || fail "the database has no address to probe"
@@ -281,7 +296,7 @@ if dc exec -T web nc -z -w 3 "$db_address" 3306 2>/dev/null; then
 fi
 ok "web cannot reach the database"
 
-# 14
+# 15
 sql "UPDATE alembic_version SET version_num = '9999'" || fail "change the version"
 dc restart api >/dev/null 2>&1 || fail "restart api"
 said() {

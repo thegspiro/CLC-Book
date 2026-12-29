@@ -35,8 +35,9 @@ ACCOUNT_TABLES = {
     "setup_links",
     "audit_log",
 }
+SOURCE_TABLES = {"sources", "source_versions", "citation_settings"}
 EXPORT_TABLES = ("jobs", "exports", "book_layout")
-EXPECTED_TABLES = ACCOUNT_TABLES | set(WRITING_TABLES) | set(EXPORT_TABLES)
+EXPECTED_TABLES = ACCOUNT_TABLES | set(WRITING_TABLES) | SOURCE_TABLES | set(EXPORT_TABLES)
 
 
 def tables(engine: Engine) -> set[str]:
@@ -385,9 +386,11 @@ def test_downgrade_refuses_to_discard_writing(alembic: Alembic, db: Session, tab
         alembic.downgrade("0001")
     db.rollback()
     assert db.scalar(text(f"SELECT COUNT(*) FROM {table}")) == 1
-    # Those for exports had nothing in them.
-    left = set(inspect(db.get_bind()).get_table_names())
-    assert left == ACCOUNT_TABLES | set(WRITING_TABLES) | {"alembic_version"}
+    db.rollback()
+    # The tables made since were empty and went first. The way up makes them again.
+    assert set(inspect(db.get_bind()).get_table_names()) >= ACCOUNT_TABLES | set(WRITING_TABLES)
+    alembic.upgrade("head")
+    assert set(inspect(db.get_bind()).get_table_names()) >= EXPECTED_TABLES
 
 
 def test_downgrade_discards_writing_when_told_to(

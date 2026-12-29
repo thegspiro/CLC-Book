@@ -468,13 +468,13 @@ docker image prune -f && docker builder prune -f
 
 You should see: `Total reclaimed space`, or `Total`, and a number.
 
-**The first update that lets you write, and the first that makes PDFs,** change how the database is built. Step 3 does that by itself, and there is no new setting. So do not skip the backup in step 1: with it you can go back, and without it you cannot. To see that it was done:
+**The first update that lets you write, the first that keeps your sources, and the first that makes PDFs** each change how the database is built. Step 3 does that by itself, and there is no new setting. So do not skip the backup in step 1: with it you can go back, and without it you cannot. To see that it was done:
 
 ```sh
 docker compose logs migrate
 ```
 
-You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces` and `Exports`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs. Then read [what to know when you write](#what-to-know-when-you-write).
+You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources` and `Exports`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs. Then read [what to know when you write](#what-to-know-when-you-write).
 
 If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
 

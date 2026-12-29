@@ -3,6 +3,11 @@
 FROM node:26-slim AS toolchain
 
 FROM toolchain AS build
+# The site imports it from the folder beside its own.
+WORKDIR /citations
+COPY citations/package.json citations/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+COPY citations ./
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
