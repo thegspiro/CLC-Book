@@ -3527,6 +3527,29 @@ dialog::backdrop {
     text-decoration: none !important;
   }
 
+  /*
+   * Of the writing page only the title and the text. What is beside them, over them, or said about
+   * them can have private notes in it, so all is left out that is not named here.
+   */
+  dialog,
+  .app:has(.write) > :not(main),
+  main:has(.write) > :not(.write),
+  .write > :not(.write-page),
+  .write-page > :not(.paper),
+  .paper > :not(.page-title, .text-host),
+  .page-title > :not(h1) {
+    display: none !important;
+  }
+
+  .write {
+    display: block;
+  }
+
+  .paper {
+    max-width: none;
+    padding: 0;
+  }
+
   html[data-scheme] {
     color-scheme: light;
     --bg: #fff;

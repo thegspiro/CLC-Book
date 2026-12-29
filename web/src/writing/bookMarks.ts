@@ -8,7 +8,7 @@ import { api } from "../api";
 import { privateKinds, type PrivateKind } from "./kinds";
 import type { MarkPlace } from "./marking";
 import { everyPiece, findHeading, numbered, titled } from "./tree";
-import type { OutlineData } from "./types";
+import type { OutlineData, Piece } from "./types";
 
 export interface BookPlace extends MarkPlace {
   piece_id: number;
@@ -44,6 +44,14 @@ async function readAll(into: Map<number, Read>): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Of a text that has changed since, not the kinds that the outline says are not in it any more. */
+function marksNow(read: Read | undefined, piece: Piece): MarkPlace[] | undefined {
+  if (read === undefined || read.revision >= piece.revision) return read?.marks;
+  return read.marks.filter(({ kind }) =>
+    kind === "comeBack" ? piece.come_back > 0 : piece.words > 0,
+  );
 }
 
 interface Asked {
@@ -102,7 +110,7 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
   let toCome = 0;
   for (const piece of listed) {
     const isOpen = piece.id === id;
-    const marks = (isOpen ? live : null) ?? pieces.get(piece.id)?.marks;
+    const marks = (isOpen ? live : null) ?? marksNow(pieces.get(piece.id), piece);
     if (marks === undefined && !isAnswered) toCome += piece.come_back;
     for (const mark of marks ?? []) {
       const heading =
