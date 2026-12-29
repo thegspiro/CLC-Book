@@ -32,7 +32,8 @@ _REPORT_SECONDS = 15
 # MySQL's numbers for a wrong name or password, and for a database it does not let this user see.
 _REFUSED = frozenset({1044, 1045, 1049})
 
-# No book has so many people. After a restore the ids are seconds since 2025, which are more.
+# No book has so many people. After a restore the next ids are at least this, whatever the clock
+# says: see LEAP in ops/backup/restore.sh.
 _HIGH_ID = 1_000_000
 # The tables that the first backups did not have, and whose ids a page can hold.
 _MADE_LATER = (
@@ -186,7 +187,8 @@ def _ids_after_restore(engine: Engine) -> None:
         if next_ids["users"] < _HIGH_ID:
             return
         seconds = connection.scalar(text("SELECT CAST(UNIX_TIMESTAMP() AS SIGNED) - 1735689600"))
-        # The clock may be wrong now, or have been wrong at the restore.
+        # The clock may be wrong now. The users' next id is above every id of before the restore,
+        # which ops/backup/restore.sh made sure of while the tables were still there.
         fresh = max(seconds, next_ids["users"])
         for table in _MADE_LATER:
             if next_ids[table] == 1:

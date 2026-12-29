@@ -205,9 +205,10 @@ def test_taking_out_what_is_private_leaves_footnotes_as_they_are() -> None:
         p("a", stop(), note, text("b", marked), NEEDED | {"marks": [marked]}, NEEDED, "c", "d"),
         p(note | {"marks": [BOLD, marked]}),
     )
+    needed = {"type": "sourceNeeded", "attrs": {"id": "e" * 12, "note": ""}}
     before = copy.deepcopy(given)
     assert without_private(given) == doc(
-        p("a", note, "b", NEEDED, NEEDED, "cd"), p(note | {"marks": [BOLD]})
+        p("a", note, "b", needed, needed, "cd"), p(note | {"marks": [BOLD]})
     )
     assert given == before
 

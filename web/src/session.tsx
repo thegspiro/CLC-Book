@@ -57,6 +57,8 @@ interface Session {
   needsSave: () => boolean;
   /** Whether something that only this window has would be lost with the page. */
   isAtRisk: () => boolean;
+  /** Whether anything is held that would be lost with the page, whoever asks about it. */
+  holdsUnsaved: () => boolean;
   /** Hides the page from someone else who has signed in. Returns whether it is still about them. */
   visited: (by: Me, isAtRisk: boolean) => () => boolean;
   /** Asks a person whose session has ended to sign in again, or leaves them alone for now. */
@@ -148,6 +150,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       [...holds.current].some(({ onlyIf, asksItself }) => !asksItself && (onlyIf?.() ?? false)),
     needsSave: () =>
       [...holds.current].some(({ onlyIf, byHand }) => byHand && (onlyIf?.() ?? true)),
+    holdsUnsaved: () => [...holds.current].some(({ onlyIf }) => onlyIf?.() ?? false),
     askToSignIn(ask) {
       setState((now) =>
         now.status === "in" && now.expired !== undefined

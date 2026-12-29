@@ -51,6 +51,13 @@ const askToStay = (event: BeforeUnloadEvent) => {
     event.preventDefault();
 };
 
+/** Whether nothing of anybody waits to be saved in this window. */
+export const isAllSaved = () =>
+  onlyHere.size === 0 &&
+  [...open.keys()].every((desks) => desks.isAllSaved()) &&
+  !typedAhead.isHolding() &&
+  ![...unsaved.values()].some((one) => one.isAtRisk());
+
 const Context = createContext<Desks | null>(null);
 
 export function DesksProvider({ children }: { children: ReactNode }) {

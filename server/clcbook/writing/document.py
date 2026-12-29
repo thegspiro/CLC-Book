@@ -527,13 +527,16 @@ def with_new_ids(blocks: list[Block]) -> list[Block]:
 def without_private(doc: Doc) -> Doc:
     """The text as others may see it: no marks, stops, statuses, or notes.
 
-    Headings keep their attributes, emptied, so that the result is still an allowed text.
+    Headings, and whatever else has a note, keep their attributes, emptied, so that the result is
+    still an allowed text.
     Text that only a private mark or a stop had divided is joined again.
     """
     result = copy.deepcopy(doc)
     for node in _walk(result["content"]):
         if node["type"] == "heading":
             node["attrs"] |= {"status": STATUSES[0], "note": "", "marks": []}
+        elif "note" in node.get("attrs", {}):
+            node["attrs"]["note"] = ""
         if "content" not in node:
             continue
         kept: list[Node] = []

@@ -30,9 +30,11 @@ if [ -e /say/hold ]; then
 fi
 exec /usr/bin/mysqldump "$@"
 END
-# The same for the program that loads a backup.
+# The same for the program that loads a backup. MySQL's clock can be set too, but only for what
+# the restore asks: every connection that it opens then begins with that time.
 cat >"$tmp/bin/mysql" <<'END'
 #!/bin/sh
+[ ! -s /say/mysql-now ] || set -- "$@" --init-command="SET TIMESTAMP = $(cat /say/mysql-now)"
 case " $* " in
 *" --binary-mode "*)
     if [ -e /say/hold ]; then
@@ -175,10 +177,9 @@ no_page_goes_on() {
     number=$(sql "SELECT DISTINCT revision FROM pieces")
     [ "$number" -gt "$1" ] || fail "the numbers: $number, after $1"
     saves_with=$(sql "SELECT DISTINCT revision FROM sources")
-    # Both are the seconds since 2025, and the sources come after the texts.
-    [ "$saves_with" -ge "$number" ] || fail "the numbers of the sources: $saves_with, after $number"
+    [ "$saves_with" = "$number" ] || fail "the numbers of the sources: $saves_with, and not $number"
     for table in pieces piece_versions outline_steps sources source_versions users; do
-        [ "$(next_id "$table")" -ge "$saves_with" ] || fail "the next id in $table: $(next_id "$table")"
+        [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
     done
 }
 # In tables that the update made after a restore, nothing gets an id that a page may still know.
@@ -1041,6 +1042,167 @@ started=$(date +%s)
 dc stop backup >/dev/null 2>&1
 [ $(($(date +%s) - started)) -lt 8 ] || fail "the service does not stop promptly"
 ok "it runs at its hour, once, whatever the clock does, and does not try over and over"
+
+# 21, a page from before a restore, when the server's clock is not to be trusted
+dc stop api >/dev/null 2>&1
+clock "2026-04-11 12:00 UTC"
+must_back_up
+good=db-2026-04-11.sql.gz
+contents >"$tmp/book"
+# MySQL's clock stands at so many seconds since 2025.
+stand_at() {
+    echo $((1735689600 + $1)) >"$tmp/say/mysql-now"
+}
+# Saves every text and every source a few times and makes a new text. Sets $used, the highest number
+# given out, which is that of a source.
+go_on_writing() {
+    sql "UPDATE pieces SET revision = revision + 3;
+        UPDATE sources SET revision = revision + 5;
+        INSERT INTO pieces (kind, place, position, title, note, updated_at)
+            VALUES ('chapter', 'loose', 9, 'New', '', NOW(6))"
+    used=$(sql "SELECT GREATEST(MAX(revision), MAX(id), (SELECT MAX(revision) FROM sources))
+        FROM pieces")
+}
+restored_anew() {
+    must_restore "$good"
+    no_page_goes_on "$used"
+    contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
+}
+used=$(next_id users)
+moment=$((used + 5000000))
+stand_at "$moment"
+restored_anew
+[ "$number" = "$moment" ] || fail "the number is $number, and not the time, $moment"
+go_on_writing
+restored_anew # at the same second
+go_on_writing
+stand_at $((moment - 3600))
+restored_anew
+stand_at "$moment"
+go_on_writing
+rm "$backups/highest-number" # as after a restore by an older version
+restored_anew
+go_on_writing
+sql "DELETE FROM pieces"
+restored_anew
+go_on_writing
+sql "DROP TABLE outline_steps, piece_versions, pieces"
+restored_anew
+go_on_writing
+sql "DROP TABLE source_versions, sources"
+restored_anew
+ok "a second restore gives new numbers and ids, also if the clock stands still or goes back"
+
+# 22, the same when the tables that were written in can no longer be asked
+go_on_writing
+for time in first second; do
+    rm -f "$tmp/say/held"
+    touch "$tmp/say/hold"
+    begin_restore "$good" "press Enter"
+    echo restore >&7
+    wait_for 60 load_held || fail "the load was not held up: $(cat "$tmp/restore.out")"
+    docker kill "$project-typed" >/dev/null
+    end_restore
+    rm "$tmp/say/hold"
+    [ -z "$(sql "SHOW TABLES LIKE 'pieces'")" ] || fail "the $time was not cut off in time"
+done
+restored_anew
+go_on_writing
+new_machine # with the backup folder of the old one
+restored_anew
+# The number cannot be kept: the book comes back all the same, and what to do then is said.
+number_not_kept() {
+    restore_says "The number $number could not be kept in $backups/highest-number"
+    restore_says "Reload every page of the book that is still open, on every device, before you write"
+}
+go_on_writing
+cat >"$tmp/read-only.yaml" <<END
+services:
+  restore:
+    volumes:
+      - $backups:/backups:ro
+END
+new_machine
+cp "$backups/highest-number" "$tmp/made"
+COMPOSE_FILE=$COMPOSE_FILE:$tmp/read-only.yaml
+restored_anew
+number_not_kept
+COMPOSE_FILE=$this_version
+cmp "$tmp/made" "$backups/highest-number" >&2 || fail "the number was changed"
+# A restore that was not finished, and by now the drive for the backups is full.
+go_on_writing
+rm -f "$tmp/say/held"
+touch "$tmp/say/hold"
+begin_restore "$good" "press Enter"
+echo restore >&7
+wait_for 60 load_held || fail "the load was not held up: $(cat "$tmp/restore.out")"
+docker kill "$project-typed" >/dev/null
+end_restore
+rm "$tmp/say/hold"
+cat >"$tmp/full.yaml" <<END
+services:
+  restore:
+    volumes:
+      - full:/backups
+volumes:
+  full:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=2m,uid=$app_uid,gid=$app_gid,mode=750" }
+END
+COMPOSE_FILE=$COMPOSE_FILE:$tmp/full.yaml
+# This one keeps it mounted.
+full=$(dc run -d -T --entrypoint sleep restore 3600)
+docker exec -i "$full" sh -c "mkdir /backups/daily && cat >/backups/daily/$good" <"$backups/daily/$good"
+docker exec -i "$full" sh -c 'cat >/backups/highest-number' <"$backups/highest-number"
+docker exec "$full" sh -c 'cat /dev/zero >/backups/full 2>/dev/null; true'
+restored_anew
+number_not_kept
+restore_says "no room left on the drive that holds $backups"
+docker rm -f "$full" >/dev/null
+COMPOSE_FILE=$this_version
+go_on_writing
+restored_anew # with the number from before the drive was full
+if grep -q "could not be kept" "$tmp/restore.out"; then fail "says so of a number that was kept"; fi
+# As an editor may leave it, on Windows too.
+go_on_writing
+printf ' \t%s \r\n\r\n' "$(cat "$backups/highest-number")" >"$tmp/made"
+as_root 'cat /t/made >/t/backup/highest-number'
+new_machine
+restored_anew
+# What the file holds goes into SQL, so it has to be a number.
+for wrong in "" "1; DROP TABLE users" "-5" "12
+34" 12345678901; do
+    printf '%s\n' "$wrong" >"$backups/highest-number"
+    refused "$good" "highest-number is damaged"
+    restore_says "The book has not been changed."
+done
+echo 9999999999 >"$backups/highest-number"
+refused "$good" "which is too high"
+as_root 'rm /t/backup/highest-number && mkdir /t/backup/highest-number'
+refused "$good" "highest-number is a folder"
+as_root 'rmdir /t/backup/highest-number'
+# A backup from before there were any texts, on a new server whose clock is at its beginning.
+# Nothing there tells of a high number, but the update has to see that this was a restore.
+sql "DROP TABLE exports, jobs, book_layout, citation_settings, source_versions, sources,
+        outline_steps, piece_versions, pieces;
+    UPDATE alembic_version SET version_num = '0001'"
+clock "2026-04-12 12:00 UTC"
+must_back_up
+zcat "$backups/daily/db-2026-04-12.sql.gz" | sed 's/ AUTO_INCREMENT=[0-9]* / AUTO_INCREMENT=5 /' \
+    >"$tmp/dump.sql"
+gzip -c "$tmp/dump.sql" >"$tmp/made"
+as_root 'cat /t/made >/t/backup/daily/db-2026-04-12.sql.gz; rm -f /t/backup/highest-number'
+new_machine
+stand_at -1735689500
+must_restore db-2026-04-12.sql.gz
+number=$(next_id users)
+[ "$number" -ge 1000000 ] || fail "the next user: $number"
+dc run --rm -T migrate >"$tmp/migrate.out" 2>&1 || fail "migrate: $(cat "$tmp/migrate.out")"
+for table in pieces piece_versions outline_steps sources source_versions jobs exports; do
+    [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
+done
+rm "$tmp/say/mysql-now"
+real_clock
+ok "nor is a number given twice after a cut-off restore or on a new server, and one that cannot be kept stops nobody"
 
 dc logs --no-color >"$tmp/logs"
 if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi

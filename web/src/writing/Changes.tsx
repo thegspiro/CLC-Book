@@ -185,7 +185,11 @@ function Fold({ row }: { row: Extract<Row, { is: "fold" }> }) {
           {to !== null && !isAround && `, as far as “${titled(to)}”`}
         </span>
       </button>
-      {open && <Blocks blocks={blocks} />}
+      {open ? (
+        <Blocks blocks={blocks} />
+      ) : (
+        <p className="diff-left-out">{`${words}, left out here.`}</p>
+      )}
     </>
   );
 }
@@ -217,6 +221,41 @@ function useSteps(changes: number) {
   useEffect(() => {
     latest.current = go;
   });
+  // When a tablet is turned, all lines are divided anew. The change that someone was at must not
+  // go under what stands above it then.
+  useEffect(() => {
+    const own = now === null ? null : host.current?.querySelector(".change-now");
+    if (!own) return;
+    /** Whether it begins where it can be seen. */
+    const isClear = () => {
+      const { top } = own.getBoundingClientRect();
+      // Up to the end of that is a little less than the room that is kept for it.
+      return top >= parseFloat(getComputedStyle(own).scrollMarginTop) - 12 && top < innerHeight;
+    };
+    let wasClear = isClear();
+    let frame = 0;
+    const onScroll = () => {
+      if (frame === 0) wasClear = isClear();
+    };
+    const onResize = () => {
+      cancelAnimationFrame(frame);
+      // The notices above it are measured in the first frame.
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (wasClear && !isClear()) own.scrollIntoView({ block: "start" });
+          wasClear = isClear();
+        });
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [now]);
   useEffect(() => {
     if (changes === 0) return;
     const onKey = (event: KeyboardEvent) => {

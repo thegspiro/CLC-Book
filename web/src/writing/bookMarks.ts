@@ -29,9 +29,6 @@ const knownOf = (userKey: string) => {
   if (known.userKey !== userKey) known = { userKey, pieces: new Map() };
   return known.pieces;
 };
-export const forgetMarks = () => {
-  known = { userKey: "", pieces: new Map() };
-};
 
 /** What the server says of them. False if it did not answer. */
 async function readAll(into: Map<number, Read>): Promise<boolean> {
@@ -46,12 +43,10 @@ async function readAll(into: Map<number, Read>): Promise<boolean> {
   }
 }
 
-/** Of a text that has changed since, not the kinds that the outline says are not in it any more. */
+/** Of a text that has changed since, not what the outline says is not in it any more. */
 function marksNow(read: Read | undefined, piece: Piece): MarkPlace[] | undefined {
   if (read === undefined || read.revision >= piece.revision) return read?.marks;
-  return read.marks.filter(({ kind }) =>
-    kind === "comeBack" ? piece.come_back > 0 : piece.words > 0,
-  );
+  return read.marks.filter(({ kind }) => kind !== "comeBack" || piece.come_back > 0);
 }
 
 interface Asked {
@@ -86,7 +81,8 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
   const missing = listed.filter(
     (piece) =>
       piece.id !== id &&
-      (all ? piece.words > 0 || piece.come_back > 0 : piece.come_back > 0) &&
+      // Of the other kinds the outline tells nothing, and a mark can be on what is not a word.
+      (all || piece.come_back > 0) &&
       (pieces.get(piece.id)?.revision ?? 0) < piece.revision,
   );
   const wanted = on ? missing.map(({ id, revision }) => `${id}:${revision}`).join(" ") : "";
