@@ -22,6 +22,7 @@ from tests.integration.test_migrating_hidden import stops_after
 from tests.integration.test_migrations import (
     ACCOUNT_TABLES,
     EXPORT_TABLES,
+    IMPORT_TABLES,
     SOURCE_TABLES,
     WRITING_TABLES,
     hard_text,
@@ -100,7 +101,7 @@ def test_the_book_is_the_same_after_the_upgrade_and_the_way_back(
     assert all(before.values())
     alembic.upgrade("head")
     assert dump(engine) == before
-    assert tables(engine) == BEFORE | set(EXPORT_TABLES)
+    assert tables(engine) == BEFORE | set(EXPORT_TABLES) | set(IMPORT_TABLES)
     assert schema_differences(engine) == []
     alembic.downgrade("0004")  # nothing is in the new tables
     assert dump(engine) == before
@@ -144,6 +145,7 @@ def test_the_downgrade_refuses_to_discard_what_was_made(
 ) -> None:
     add(db, admin)
     db.commit()
+    alembic.downgrade("0005")
     with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
         alembic.downgrade("0004")
     assert tables(engine) == BEFORE | set(EXPORT_TABLES)
@@ -153,7 +155,7 @@ def test_the_downgrade_refuses_to_discard_what_was_made(
     assert tables(engine) == BEFORE
 
 
-@pytest.mark.parametrize("dropped", [1, 2, 3])
+@pytest.mark.parametrize("dropped", [1, 2, 3, 4, 5])
 def test_the_downgrade_finishes_after_stopping_partway(
     alembic: Alembic, engine: Engine, dropped: int
 ) -> None:

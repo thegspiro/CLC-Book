@@ -36,7 +36,7 @@ a state that can no longer be reached by undoing.
 """
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, NoReturn
@@ -99,7 +99,18 @@ _ENUMS = {"kind": PieceKind, "place": Place, "status": PieceStatus}
 
 # What the step was. The screen has the words for each.
 Code = Literal[
-    "add", "rename", "status", "note", "move", "reshape", "combine", "split", "trash", "put_back"
+    "add",
+    "rename",
+    "status",
+    "note",
+    "move",
+    "reshape",
+    "combine",
+    "split",
+    "trash",
+    "put_back",
+    "import",
+    "take_out",
 ]
 Undo = dict[str, Any]
 Group = tuple[Place, int | None]
@@ -111,6 +122,19 @@ class Item:
 
     piece_id: int
     heading_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Incoming:
+    """A piece out of a Word file, on its way to the end of its list."""
+
+    kind: PieceKind
+    place: Place
+    title: str
+    text: Doc
+
+
+FROM_WORD = "From the Word file"  # the name of the first version of each
 
 
 def not_possible() -> NoReturn:
@@ -545,6 +569,31 @@ class Outline:
         self._finish("add")
         return piece.id
 
+    def bring_in(self, pieces: Sequence[Incoming]) -> list[int]:
+        """Adds what was in a Word file, all in one step. The ids, in the same order."""
+        self._admin_only()
+        ids = []
+        for each in pieces:
+            whole = headings.Whole(each.title, PieceStatus.DRAFTING, "", each.text)
+            piece = self._make(each.kind, whole, each.text)
+            self._place(piece, each.place, None, None)
+            # A version with a name stays for good, and the places of what is still kept beside
+            # the import are places in this one.
+            reason = VersionReason.NAMED
+            keep_version(self.db, piece, reason, self.user_id, self.now, name=FROM_WORD)
+            ids.append(piece.id)
+        self._finish("import")
+        return ids
+
+    def take_out(self, piece_ids: Sequence[int]) -> None:
+        """Puts these in the trash, all in one step."""
+        self._admin_only()
+        # The last first, so that each is put back before one that is still there, and not before
+        # one that went with it.
+        for piece_id in reversed(piece_ids):
+            self._trash_piece(self._open(piece_id))
+        self._finish("take_out")
+
     def add_section(self, piece_id: int, title: str, level: int, before: str | None) -> None:
         piece = self._open(piece_id)
         _spot(text_of(piece), level, before)
@@ -917,7 +966,7 @@ class Outline:
             for piece, state in zip(made, undo["made"].values(), strict=True)
             if _state(piece) != state
         ]
-        if code == "add" and made:
+        if code in ("add", "import") and made:
             for piece in made:
                 self._unadd_piece(piece, piece in touched)
             return

@@ -34,6 +34,7 @@ test("sections are in order, and the current one is marked", async () => {
     "Passkeys",
     "Recovery code",
     "Backups",
+    "Bring in a Word file",
   ]);
   expect(nav.getByRole("link", { current: "page" }).textContent).toBe("Viewing");
 });
