@@ -419,15 +419,6 @@ function WritePiece({ id }: { id: number }) {
     drafts.sending.add(`${id}`);
     note.later(words);
   }, [isBack, drafts, id, note]);
-  useEffect(() => {
-    const ask = (event: BeforeUnloadEvent) => {
-      if (drafts.notes.has(`${id}`)) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", ask);
-    return () => {
-      window.removeEventListener("beforeunload", ask);
-    };
-  }, [drafts, id]);
   const about: About =
     heading !== null
       ? {
@@ -538,6 +529,9 @@ function WritePiece({ id }: { id: number }) {
                 editable={may(role, "work in a chapter") && opened.is === "open"}
                 kind={kind}
                 onRename={(words) => void change(changes.rename(item, words))}
+                onTyping={(isTyping) => {
+                  drafts.typing = isTyping;
+                }}
                 onDone={() => {
                   if (editor === null) return;
                   const { doc, tr } = editor.state;

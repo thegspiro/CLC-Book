@@ -43,6 +43,10 @@ interface Session {
   signedIn: (me: Me, arrival: Arrival) => void;
   /** With `expired`, a page that is held stays, with the sign-in over it. */
   signedOut: (expired: boolean) => void;
+  /** After a refusal that says so: the session has ended, or is someone else's now. */
+  ended: (code: string) => void;
+  /** What then becomes of an open page if it is someone else's. Returns the way to call it off. */
+  whenOther: (arrive: () => void) => () => void;
   /** Keeps the page when the session ends, until it is let go of, or if this is so just then. */
   hold: (onlyIf?: () => boolean) => () => void;
   /** Whether something that only this window has would be lost with the page. */
@@ -55,6 +59,9 @@ interface Session {
   /** Opens the recovery code screen, which makes a new code. */
   startNewCode: () => void;
 }
+
+/** Whether it says that nobody is signed in here any more, or someone else. */
+export const isEnded = (code: string) => code === "not_signed_in" || code === "other_person";
 
 /** The code of anything that can go wrong, for messageFor. */
 export function codeOf(error: unknown): string {
@@ -76,6 +83,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, []);
   const visit = useRef<Me | null>(null);
+  const other = useRef<(() => void) | null>(null);
+  const whenOther = useCallback((arrive: () => void) => {
+    other.current = arrive;
+    return () => {
+      if (other.current === arrive) other.current = null;
+    };
+  }, []);
   const session: Session = {
     state,
     async load() {
@@ -114,6 +128,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return now.expired === undefined ? { ...now, expired: "ask" } : now;
       });
     },
+    ended(code) {
+      if (code !== "other_person") session.signedOut(true);
+      // With no page that has anything to keep, it simply becomes theirs.
+      else if (other.current === null) void session.load();
+      else other.current();
+    },
+    whenOther,
     hold,
     isAtRisk: () => [...holds.current].some(({ onlyIf }) => onlyIf?.() ?? false),
     askToSignIn(ask) {

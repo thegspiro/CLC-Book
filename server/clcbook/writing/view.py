@@ -109,6 +109,11 @@ class StepOut(BaseModel):
     code: Code
 
 
+class MadeOut(BaseModel):
+    piece_id: int
+    heading_id: str | None
+
+
 class OutlineOut(BaseModel):
     front: list[PieceOut]
     body: list[PartOut | PieceOut]
@@ -120,6 +125,8 @@ class OutlineOut(BaseModel):
     totals: Totals
     # Only after a put-back that found the old place gone.
     put_back_in: Literal[Place.LOOSE] | None = None
+    # Only after a change that added something, or gave it a new id: the id it has now.
+    made: MadeOut | None = None
 
 
 def _come_back(found: list[MarkPlace]) -> int:

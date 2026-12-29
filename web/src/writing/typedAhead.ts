@@ -258,6 +258,8 @@ export const typedAhead = {
   /** What is held for the chapter on the screen. */
   words: () => own?.words ?? "",
   calledOff: () => calledOff,
+  /** Whether any letters, of anyone, are here and nowhere else. */
+  isHolding: () => calledOff.length > 0 || [own, away].some((held) => (held?.words ?? "") !== ""),
   /** Whether someone is on the way to another place, so that nothing here may take their keys. */
   isAway: () => away !== null,
   watch: (tell: () => void) => {

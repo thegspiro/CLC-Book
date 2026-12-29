@@ -19,7 +19,7 @@ from clcbook.writing import texts
 from clcbook.writing.document import HEADING_NOTE_LENGTH, DocumentError
 from clcbook.writing.headings import TITLE_LENGTH
 from clcbook.writing.outline import Item, Outline
-from clcbook.writing.view import OutlineOut, outline_view, read
+from clcbook.writing.view import MadeOut, OutlineOut, outline_view, read
 
 router = APIRouter(prefix="/api/outline")
 texts_router = APIRouter(prefix="/api")
@@ -134,13 +134,17 @@ def _changed(
         if error.code == "not_found":
             raise ApiError(404, "not_found") from None
         raise ApiError(409, "not_possible") from None
-    return outline_view(
+    view = outline_view(
         db,
         outline.pieces.values(),
         outline.user_id,
         outline.is_admin,
         outline.put_back_in,
     )
+    if outline.made is not None:
+        piece_id, heading_id = outline.made
+        view.made = MadeOut(piece_id=piece_id, heading_id=heading_id)
+    return view
 
 
 @router.get("")

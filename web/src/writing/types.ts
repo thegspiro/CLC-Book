@@ -76,6 +76,8 @@ export interface OutlineData {
   can_undo: { id: number; code: StepCode } | null;
   totals: { words: number; chapters: number; come_back: number };
   put_back_in: "loose" | null;
+  /** In the answer to a change that added something, or gave it a new id: the id it has now. */
+  made?: { piece_id: number; heading_id: string | null } | null;
 }
 
 /** A piece, or a section or topic in one. */

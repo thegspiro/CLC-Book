@@ -1,19 +1,14 @@
 /** The outline of the book, shared by the screens that show it. */
 
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, ApiError } from "../api";
+import { api, ApiError, apiFor } from "../api";
 import { outlineMessage } from "../messages";
-import { codeOf, useSession } from "../session";
+import { codeOf, isEnded, useSession } from "../session";
 import { useOnce } from "../useOnce";
 import type { Change } from "./changes";
+import { keyOfMade, type Outcome } from "./tree";
 import type { OutlineData } from "./types";
 import { unsavedOf, type Unsaved } from "./unsaved";
-
-/** The outline just before and just after a change, both as the server had it. */
-export interface Outcome {
-  before: OutlineData;
-  after: OutlineData;
-}
 
 interface Shared {
   /** With the changes that are still on their way. Null until it is read. */
@@ -71,9 +66,11 @@ const isLost = (error: unknown) =>
 const LOOK_AGAIN_MS = 600;
 
 export function OutlineProvider({ children }: { children: ReactNode }) {
-  const { state, signedOut } = useSession();
+  const { state, ended } = useSession();
   const userKey = state.status === "in" ? state.me.user_key : "";
   const [drafts] = useState(() => unsavedOf(userKey));
+  /** Also for what is still sent after someone else has signed in. */
+  const [own] = useState(() => apiFor(userKey));
   const [server, setServer] = useState<OutlineData | null>(null);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [failure, setFailure] = useState<Failure | null>(() =>
@@ -98,9 +95,13 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
     latest.current = outline;
     setServer(outline);
   };
+  const setQueue = (now: readonly Job[]) => {
+    drafts.onTheirWay += now.length - queue.current.length;
+    queue.current = now;
+    setJobs(now);
+  };
   const remove = (gone: readonly Job[]) => {
-    queue.current = queue.current.filter((job) => !gone.includes(job));
-    setJobs(queue.current);
+    setQueue(queue.current.filter((job) => !gone.includes(job)));
   };
   /** After what is already said, which nobody has had the time to read. */
   const say = (words: string) => {
@@ -138,10 +139,10 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
   const drop = (gone: readonly Job[], first: string, code: string) => {
     const rest = gone.slice(1).map(({ change }) => change.failed("was not"));
     remove(gone);
-    if (code === "not_signed_in") {
+    if (isEnded(code)) {
       drafts.lost = [first, ...rest, "You were signed out before that."].join(" ");
       say(drafts.lost); // for a page that stays
-      signedOut(true);
+      ended(code);
     } else say([first, ...rest].join(" "));
   };
 
@@ -182,13 +183,13 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
     }
     const before = latest.current;
     try {
-      const after = await change.send();
+      const after = await change.send(own);
       show(after);
-      finish(job, { before, after });
+      finish(job, { before, after, made: after.made && keyOfMade(after.made) });
     } catch (cause) {
       let code = codeOf(cause);
       const lost = isLost(cause);
-      let problem = code === "not_signed_in" ? code : await read();
+      let problem = isEnded(code) ? code : await read();
       const isMade = () =>
         lost && problem === null && change.made(before, latest.current ?? before);
       if (lost && problem === null && !isMade()) {
@@ -201,11 +202,10 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
       }
       if (problem === "not_signed_in") code = problem;
       const unknown = lost && problem !== null;
-      const words =
-        code === "not_signed_in"
-          ? change.failed(unknown ? "may not have been" : "was not")
-          : (change.why?.(code, latest.current) ??
-            `${change.failed(unknown ? "may not have been" : "was not")} ${outlineMessage(code)}`);
+      const words = isEnded(code)
+        ? change.failed(unknown ? "may not have been" : "was not")
+        : (change.why?.(code, latest.current) ??
+          `${change.failed(unknown ? "may not have been" : "was not")} ${outlineMessage(code)}`);
       if (unknown) setDoubt({ job, before, words });
       drop(isDown(cause) ? queue.current : [job], words, code);
       job.done(null);
@@ -235,8 +235,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
     change: (change, onMade) =>
       new Promise((done) => {
         const job = { change, onMade, done };
-        queue.current = [...queue.current, job];
-        setJobs(queue.current);
+        setQueue([...queue.current, job]);
         clearError();
         void inLine(() => make(job));
       }),
@@ -244,7 +243,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
       inLine(async () => {
         const code = await read();
         const open = doubt.current;
-        if (code === "not_signed_in") signedOut(true);
+        if (code === "not_signed_in") ended(code);
         else if (code !== null)
           setFailure((now) =>
             now?.about === "a change" ? now : { words: outlineMessage(code), about: "reading" },

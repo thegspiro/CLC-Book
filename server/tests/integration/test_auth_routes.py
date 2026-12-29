@@ -16,13 +16,14 @@ import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, TextClause, func, select, text, update
 from sqlalchemy.orm import Session
 from webauthn.helpers import base64url_to_bytes
 
 from clcbook.app import create_app
-from clcbook.auth.guard import COOKIE, public, require
+from clcbook.auth.guard import COOKIE, is_public, public, require
 from clcbook.auth.tokens import create_setup_link
 from clcbook.config import Settings
 from clcbook.db import DbSession
@@ -455,6 +456,33 @@ def test_the_guard_checks_the_role_and_gives_the_user(
     signed_in.cookies.clear()
     for path in ("/api/test/reviewers", "/api/test/anyone"):
         assert_refused(signed_in.get(path), 401, "not_signed_in")
+
+
+def test_a_request_in_the_name_of_someone_else_is_refused_everywhere(
+    app: FastAPI, signed_in: TestClient
+) -> None:
+    """A page may still show one person when another has signed in in the same browser."""
+    mine = signed_in.get("/api/me").json()["user_key"]
+    swept = 0
+    for route in iter_route_contexts(app.routes):
+        assert isinstance(route.original_route, APIRoute)
+        if is_public(route.dependant):
+            continue
+        path = re.sub(r"\{\w+\}", "1", route.path or "")
+        for method in route.original_route.methods or ():
+            for other in ("c29tZW9uZQ", "", mine + "x"):
+                response = signed_in.request(method, path, json={}, headers={"X-User-Key": other})
+                assert_refused(response, 401, "other_person")
+                swept += 1
+    assert swept > 50
+    # And without it, or with the right one, it works as it always did.
+    assert signed_in.get("/api/me", headers={"X-User-Key": mine}).status_code == 200
+    changed = signed_in.post("/api/recovery-code", headers={"X-User-Key": mine})
+    assert changed.status_code == 200
+    assert signed_in.post("/api/recovery-code").status_code == 200
+    signed_in.cookies.clear()
+    response = signed_in.get("/api/me", headers={"X-User-Key": mine})
+    assert_refused(response, 401, "not_signed_in")
 
 
 @pytest.mark.parametrize(

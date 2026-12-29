@@ -68,6 +68,23 @@ test("an empty book says what to do, with one main button", async () => {
     expect(screen.queryByRole("heading", { name })).toBeNull();
 });
 
+test("the focus goes to the chapter that was added, not to one that someone else added", async () => {
+  const server = await open();
+  server.routes["POST /outline/pieces"] = () => {
+    const now = sample();
+    now.front.push(piece(50, "Another"));
+    now.body.push(piece(31, "Mine", [], { kind: "chapter", number: 9 }));
+    return { ...now, made: { piece_id: 31, heading_id: null }, can_undo: { id: 9, code: "add" } };
+  };
+  click("Add chapter");
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Title"), { target: { value: "Mine" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Add chapter" }));
+  await waitFor(() => {
+    expect(document.activeElement).toBe(titleOf("Mine"));
+  });
+});
+
 test("adding a chapter asks for its title and goes to it", async () => {
   const server = await open(emptyOutline);
   server.routes["POST /outline/pieces"] = outline({
@@ -210,6 +227,18 @@ test("a note that could not be saved stays open", async () => {
   click("Save note");
   expect((await screen.findByRole("alert")).textContent).toContain("was not saved");
   expect(screen.getByLabelText<HTMLTextAreaElement>("Planning note for Preface").value).toBe("x");
+});
+
+test("after someone else signed in elsewhere, nothing is changed in their name", async () => {
+  const server = await open();
+  server.session.is = "b";
+  server.routes["GET /me"] = { ...me, user_key: "b", display_name: "Second Person" };
+  choose("Finding a home", "Move up");
+  await screen.findByText("Second Person");
+  expect(server.names["POST /outline/move"]).toBe("a");
+  // That it was not done is for its owner to read, when they are back.
+  expect(unsaved.get("a")?.lost).toContain("Finding a home");
+  expect(screen.queryByText(/was not moved/)).toBeNull();
 });
 
 test("Move to lists the places, marks the present one, and moves", async () => {
