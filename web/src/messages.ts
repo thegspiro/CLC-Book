@@ -64,6 +64,30 @@ export const messages = {
     "The footnotes could not be put into words. Try again. If it happens again, look for a source with something unusual in it.",
   pieces_gone:
     "A chapter was deleted, or became part of another, before this was made. Look over your choice and make it again.",
+  // Bringing in a Word file.
+  import_exists:
+    "Another Word file is being brought in already. This is how far it is. To send yours, choose Send another file.",
+  wrong_place: "The file did not arrive in order. Try again, and it goes on from where it was.",
+  other_file:
+    "This is not the file that was begun. Choose the same one again, or send this one from its beginning.",
+  file_changed:
+    "The file could not be read from your device any more. It may have been moved, or saved again. Choose it once more.",
+  not_word:
+    "This is not a Word file. A Word file has a name that ends in .docx. Choose that one, and send it.",
+  old_or_locked:
+    "This file is in the format that Word used before 2007, or it opens only with a password. Open it in Word, take off the password if it has one, choose Save As, and pick Word Document (.docx). Then send the new file.",
+  damaged:
+    "Something in this file is broken, so it cannot be read. Open it in Word, save it under a new name, and send the new file.",
+  too_big:
+    "This file is too big. It can have up to 100 MB. In Word, choose Compress Pictures and save it under a new name, then send that one. Keep your original.",
+  not_ready: "The file is not read yet. Wait a moment. If this stays, reload the page.",
+  brought_in: "The book was brought in meanwhile, so nothing here can be changed any more.",
+  not_brought_in: "This is not in the outline, so there is nothing to take out.",
+  put_back:
+    "Some of these chapters were put back from the trash, so the book would be there twice. Take it out again first, then bring it in.",
+  bad_answer:
+    "The server could not accept one of your answers, so that one is not kept. The others are. Look at it again, and choose anew.",
+  cannot_be_shown: "A browser cannot show this kind of picture. It is kept all the same.",
   // Made by the web server in front of it.
   slow_down: "There were too many tries. Wait a minute, then try again.",
   // Made in the browser, or by something between it and the server.
@@ -111,4 +135,19 @@ export function failureMessage(
   return isKnown
     ? messageFor(code)
     : "Something went wrong on the server. Make it again in a few minutes.";
+}
+
+/** The same for the screen that brings in a Word file. */
+export function importMessage(code: string): string {
+  if (code === "no_room")
+    return "There is no room left on the server’s drive. Make room there, or ask the person who runs the server, then try again. Nothing was lost.";
+  if (code === "gave_up")
+    return "The server stopped each of the three times it tried to read this file. Open it in Word, save it under a new name, and send the new file.";
+  if (code === "server_error")
+    return "Something went wrong on the server. Try again in a few minutes. If it happens again, open the file in Word, save it under a new name, and send that one.";
+  if (code === "bad_text")
+    return "One of the chapters has something in it that the book cannot hold, so nothing was brought in. Look under Also found whether a footnote is too long. If not, ask the person who runs the server.";
+  if (code === "not_found")
+    return "This was changed in another window. Reload the page to see it as it is now.";
+  return messageFor(code);
 }

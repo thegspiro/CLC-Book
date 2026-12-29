@@ -1,0 +1,40 @@
+import { api, apiFor } from "../api";
+import type { Answer, BroughtIn, Found, Import, Stayed } from "./types";
+
+/** No piece of the file takes longer, unless the connection hangs. */
+const PIECE_MS = 120_000;
+
+export const importServer = (user: string) => {
+  const own = apiFor(user);
+  return {
+    current: async () => (await api.get<{ import: Import | null }>("/imports/current")).import,
+    begin: (file_name: string, bytes: number) => own.post<Import>("/imports", { file_name, bytes }),
+    put: async (id: number, at: number, bytes: Uint8Array<ArrayBuffer>, stop: AbortSignal) => {
+      const either = new AbortController();
+      const abort = () => {
+        either.abort();
+      };
+      const timer = setTimeout(abort, PIECE_MS);
+      stop.addEventListener("abort", abort);
+      const { signal } = either;
+      const path = `/imports/${id}/file?at=${at}`;
+      try {
+        return (await own.putBytes<{ received: number }>(path, bytes, { signal })).received;
+      } finally {
+        clearTimeout(timer);
+        stop.removeEventListener("abort", abort);
+      }
+    },
+    discard: (id: number) => own.post<undefined>(`/imports/${id}/discard`),
+    found: (id: number) => api.get<Found>(`/imports/${id}/found`),
+    answer: async (id: number, answers: readonly Answer[]) =>
+      (await own.put<{ answers: Answer[] }>(`/imports/${id}/answers`, { answers })).answers,
+    bringIn: async (id: number) =>
+      (await own.post<{ pieces: BroughtIn[] }>(`/imports/${id}/bring-in`)).pieces,
+    takeOut: async (id: number) =>
+      (await own.post<{ stayed: Stayed[] }>(`/imports/${id}/take-out`)).stayed,
+  };
+};
+export type ImportServer = ReturnType<typeof importServer>;
+
+export const pictureAddress = (id: number, n: number) => `/api/imports/${id}/pictures/${n}`;
