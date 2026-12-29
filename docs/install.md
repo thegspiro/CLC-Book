@@ -474,7 +474,7 @@ You should see: `Total reclaimed space`, or `Total`, and a number.
 docker compose logs migrate
 ```
 
-You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources` and `Exports`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs. Then read [what to know when you write](#what-to-know-when-you-write).
+You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources` and `Exports`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs. At the end of the whole book is the bibliography. With this version it lists the sources that you marked to be listed always. A chapter cannot cite a source yet: once chapters can hold such footnotes, they are printed too, and the bibliography lists what they cite. Then read [what to know when you write](#what-to-know-when-you-write).
 
 If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
 

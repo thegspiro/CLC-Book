@@ -114,7 +114,7 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
           <p>
             {isUnfinished(asked)
               ? "It is not finished yet, and will not be made. The book itself stays as it is."
-              : `${contentsOf(asked.pieces)}, ${local(asked.created_at)}. It goes from this list for everyone. The book itself stays as it is, and you can make another PDF at any time.`}
+              : `${contentsOf(asked)}, ${local(asked.created_at)}. It goes from this list for everyone. The book itself stays as it is, and you can make another PDF at any time.`}
           </p>
           <div className="actions">
             <Button
@@ -176,8 +176,8 @@ function useRefused(pdf: number) {
 function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () => void }) {
   const { display_name } = useMe();
   const { why, look } = useRefused(pdf.id);
-  const { state, error, created_at, by, pages, bytes, notices } = pdf;
-  const what = contentsOf(pdf.pieces);
+  const { state, error, only, created_at, by, pages, bytes, notices } = pdf;
+  const what = contentsOf(pdf);
   const when = local(created_at);
   const which = <span className="sr-only">{` ${what}, ${when}`}</span>;
   return (
@@ -192,7 +192,7 @@ function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () =>
         {state === "failed" && (
           <>
             <p className="pdf-failed">Not made</p>
-            <p>{failureMessage(error ?? "")}</p>
+            <p>{failureMessage(error ?? "", only)}</p>
           </>
         )}
         {state === "done" && (

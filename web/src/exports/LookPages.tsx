@@ -185,8 +185,6 @@ function LookPage({ look, pages, n }: { look: string; pages: Pages; n: 1 | 2 }) 
 
 /** Those for a PDF would tell to make it with fewer chapters. */
 function wordsFor(code: string): string {
-  if (code === "needs_sources")
-    return "A footnote in it names a source, which cannot be printed yet.";
   if (code === "typesetting_failed") return "There may be something unusual in the first chapter.";
   return messageFor(code);
 }

@@ -3,15 +3,15 @@ import { useLocation, useNavigate } from "react-router";
 import { useAction } from "../action";
 import { apiFor } from "../api";
 import { BookLayout } from "../exports/BookLayout";
-import { dropLook, keepLook, lookOf } from "../exports/lookDrafts";
+import { dropLook, keepLook, lookOf, settleLook } from "../exports/lookDrafts";
 import { Checks } from "../exports/Checks";
 import { LookPages, usePages, useVisit } from "../exports/LookPages";
 import { Past } from "../exports/Past";
-import type { BookLayout as Layouts, BookLook, Pdf } from "../exports/types";
+import { askedFor, type BookLayout as Layouts, type BookLook, type Pdf } from "../exports/types";
 import { useBookLayout } from "../exports/useBookLayout";
 import { useExports } from "../exports/useExports";
 import { useStay } from "../exports/useStay";
-import { useChoice, useScope, WhatToInclude } from "../exports/WhatToInclude";
+import { onlyOf, useChoice, useScope, WhatToInclude } from "../exports/WhatToInclude";
 import { listed, lookAbout, lookName, sizeName, unsavedIn } from "../exports/words";
 import { exportMessage } from "../messages";
 import { codeOf, useMe, useSession } from "../session";
@@ -46,6 +46,7 @@ export function Export() {
   });
   const [choice, setChoice] = useChoice(user_key);
   const scope = useScope(outline, choice);
+  const only = onlyOf(choice);
   const list = useExports();
   const making = useAction();
   const [isEmpty, setEmpty] = useState(false);
@@ -63,7 +64,7 @@ export function Export() {
 
   const make = () =>
     void making.run(async () => {
-      const body = { layout: "draft", piece_ids: scope };
+      const body = { layout: "draft", ...askedFor(scope, only) };
       try {
         list.add(await apiFor(user_key).post<Pdf>("/exports", body));
       } catch (cause) {
@@ -103,7 +104,7 @@ export function Export() {
         <WaitingWords />
         <div className="export-columns">
           <Checks
-            {...{ scope, outline }}
+            {...{ scope, only, outline }}
             // What was on its way may be saved now, and is in the book then.
             now={`${news.waiting.map(({ piece }) => piece).join()} ${saves}`}
           />
@@ -118,7 +119,7 @@ export function Export() {
                 making.clear();
               }}
             />
-            {!choice.isWhole && outline === null && error !== null && (
+            {choice.what === "some" && outline === null && error !== null && (
               <Notice tone="error">
                 <p>{error}</p>
                 <Button onClick={() => void reload()}>Try again</Button>
@@ -280,8 +281,7 @@ export function ExportLook() {
       } finally {
         setSent(null);
       }
-      const kept = lookOf(user_key);
-      if (kept !== null && areSame({ ...body, ...kept }, body)) dropLook(user_key);
+      settleLook(user_key, body);
       if (isGone.current) return;
       setSaved(body);
       const { chosen, go, leave } = latest.current;
@@ -375,7 +375,10 @@ export function ExportLook() {
         <NotSaved
           words={onlyInWindow}
           go="Sign out"
-          onGo={signOut}
+          onGo={() => {
+            isLeaving.current = true; // closing has just taken it back
+            signOut();
+          }}
           onClose={() => {
             isLeaving.current = false;
             setSignOut(null);

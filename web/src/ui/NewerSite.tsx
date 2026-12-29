@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { holdsLooks } from "../exports/lookDrafts";
 import { useSession } from "../session";
 import { isAllSaved } from "../writing/useDesks";
 import { isField } from "../writing/typedAhead";
@@ -100,7 +101,7 @@ export function NewerSite({
   const [closed, setClosed] = useState<string | null>(null);
   const { holdsUnsaved } = useSession();
   // Not only in the chapters: how the book looks and the sources are saved with a button.
-  const isSaved = () => isAllSaved() && !holdsUnsaved();
+  const isSaved = () => isAllSaved() && !holdsUnsaved() && !holdsLooks();
   const [isPause, end] = usePause(newer !== null && newer !== closed, isSaved);
   if (!isPause) return null;
   return (
