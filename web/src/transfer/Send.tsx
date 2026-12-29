@@ -124,8 +124,8 @@ export function BeingSent({ importing, now }: { importing: Importing; now: Impor
       )}
       {progress === null && other === null && (
         <p>
-          The page was closed before all of it was sent. Choose the same file again, and it goes on
-          from where it was.
+          If another window is still sending it, keep that one open, and it goes on there. If not,
+          choose the same file again here, and it goes on from where it was.
         </p>
       )}
       {progress?.is === "stopped" && <Failed code={progress.error} />}
@@ -137,10 +137,7 @@ export function BeingSent({ importing, now }: { importing: Importing; now: Impor
           <Button
             busy={busy}
             onClick={() => {
-              void run(async () => {
-                await importing.discard();
-                await importing.begin(other);
-              });
+              void run(() => importing.replace(other));
             }}
           >
             Send the one I chose now
@@ -209,10 +206,7 @@ export function NotRead({ importing, now }: { importing: Importing; now: Import 
         <ChooseFile
           busy={busy}
           onFile={(file) => {
-            void run(async () => {
-              await importing.discard();
-              await importing.begin(file);
-            });
+            void run(() => importing.replace(file));
           }}
         >
           Send another file

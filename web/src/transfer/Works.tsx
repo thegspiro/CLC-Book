@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { Runs } from "../sources/Runs";
 import type { Formatter, Preview } from "../sources/formatter";
 import { kinds } from "../sources/kinds";
+import { useMe } from "../session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
@@ -13,7 +14,7 @@ import { Answered, FormatterFailed, Paged, Printed, typedRuns, type Moves } from
 import { PickWork } from "./PickWork";
 import type { Answer } from "./types";
 import { usePrinted } from "./usePrinted";
-import { WorkForm } from "./WorkForm";
+import { typedFor, WorkForm } from "./WorkForm";
 import { footnotes } from "./words";
 
 export function Works({ desk }: { desk: Desk }) {
@@ -87,6 +88,7 @@ function One(props: {
   const { desk, seen, moves, preview } = props;
   const { key, work, answer, content, isSkipped, isLeft, isInLibrary, notes } = seen;
   const { give, say, book } = desk;
+  const { user_key } = useMe();
   const [opens, setOpens] = useState<"form" | "same" | null>(null);
   const name = nameOfWork(seen);
   const which = <span className="sr-only">{`: ${name}`}</span>;
@@ -166,6 +168,11 @@ function One(props: {
         >
           {decided}
         </Answered>
+      )}
+      {!isGone && opens !== "form" && typedFor(user_key, desk.importId).includes(key) && (
+        <p className="import-attention">
+          You typed changes here that are not saved. Press Change to go on with them.
+        </p>
       )}
       {!isGone && (
         <div className="actions">

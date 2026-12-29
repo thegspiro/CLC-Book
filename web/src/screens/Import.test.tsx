@@ -600,3 +600,242 @@ test("Settings and Export lead there", async () => {
   );
   vi.unstubAllGlobals();
 });
+
+// --- what went wrong when it was tried with care
+
+const inDialog = () => within(screen.getByRole("dialog"));
+
+test("a wrong file does not cost the one that is being checked", async () => {
+  const server = serve();
+  await open();
+  choose(new File([new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])], "old.doc"));
+  press("Send it");
+  await screen.findByText(/before 2007/);
+  await title("What was found");
+  expect(server.count("POST /imports/7/discard")).toBe(0);
+});
+
+test("what is not saved yet is saved before another file takes the place of this one", async () => {
+  const server = serve(sent(), undefined, {
+    "PUT /imports/7/file?at=0": () => new Promise<object>(() => undefined),
+  });
+  await open("/import/chapters", "Chapters");
+  const field = screen.getByRole("textbox", { name: "Title of chapter 2" });
+  fireEvent.change(field, { target: { value: "Spring" } });
+  fireEvent.click(screen.getByRole("link", { name: "What was found" }));
+  await title("What was found");
+  choose(word());
+  press("Send it");
+  await title("Sending your file");
+  const [answers, discard] = ["PUT /imports/7/answers", "POST /imports/7/discard"];
+  expect(server.calls.indexOf(answers)).toBeGreaterThan(-1);
+  expect(server.calls.indexOf(answers)).toBeLessThan(server.calls.indexOf(discard));
+});
+
+test("if the other file cannot be begun it says so where one can be chosen again", async () => {
+  serve(sent({ state: "failed", error: "damaged" }), undefined, {
+    "POST /imports": { status: 507, error: "no_room" },
+  });
+  await open("/import", "This file could not be read");
+  choose(word());
+  await title("Bring in a Word file");
+  screen.getByText(/no room left/);
+});
+
+test("if another window sends one already, that is said beside it", async () => {
+  const server = serve(null, undefined, {
+    "POST /imports": () => {
+      server.model.now = sent({ file_name: "Other.docx" });
+      return { status: 409, error: "import_exists" };
+    },
+  });
+  await open("/import", "Bring in a Word file");
+  choose(word());
+  await title("What was found");
+  screen.getByText(/Another Word file is being brought in already/);
+});
+
+test("after a second file is brought in, it says that it is in", async () => {
+  const server = serve(sent({ state: "brought_in" }), undefined, {
+    "PUT /imports/8/file?at=0": () => {
+      server.model.now = sent({ id: 8 });
+      return { received: 1000 };
+    },
+    "POST /imports": () => {
+      server.model.now = sent({ id: 8, state: "sending", bytes: 1000, received: 0 });
+      return server.model.now;
+    },
+    "GET /imports/8/found": found(),
+    "POST /imports/8/bring-in": () => {
+      server.model.now = sent({ id: 8, state: "brought_in" });
+      return { pieces: [] };
+    },
+  });
+  await open("/import", "Your book is in the outline");
+  press("Send another file");
+  await title("Bring in a Word file");
+  choose(word());
+  await title("What was found");
+  press("Bring it in");
+  fireEvent.click(inDialog().getByRole("button", { name: "Bring it in" }));
+  await title("Your book is in the outline");
+});
+
+test("that it was taken out is not said of the next file", async () => {
+  const server = serve(sent({ state: "brought_in" }), undefined, {
+    "PUT /imports/8/file?at=0": () => {
+      server.model.now = sent({ id: 8 });
+      return { received: 1000 };
+    },
+    "POST /imports": () => {
+      server.model.now = sent({ id: 8, state: "sending", bytes: 1000, received: 0 });
+      return server.model.now;
+    },
+    "GET /imports/8/found": found(),
+  });
+  await open("/import", "Your book is in the outline");
+  press("Take it out again");
+  press("Take it out");
+  await screen.findByText(/It is out of the outline again/);
+  choose(word(1000, "Next.docx"));
+  press("Send it");
+  await waitFor(() => {
+    expect(server.count("GET /imports/8/found")).toBe(1);
+  });
+  await title("What was found");
+  expect(screen.queryByText(/It is out of the outline again/)).toBeNull();
+});
+
+test("if the connection drops just when all of it is there, it goes on by itself", async () => {
+  let isDown = false;
+  const server = serve(null, undefined, {
+    "PUT /imports/7/file?at=0": () => {
+      server.model.now = sent();
+      isDown = true;
+      return { received: 1000 };
+    },
+  });
+  const { "GET /imports/current": current } = server.routes;
+  server.routes["GET /imports/current"] = () => {
+    if (!isDown) return (current as () => object)();
+    isDown = false;
+    return { status: 503, error: "unavailable" };
+  };
+  await open("/import", "Bring in a Word file");
+  choose(word());
+  await waitFor(() => title("What was found"), { timeout: 5000 });
+});
+
+test("while another window sends it, this one says so and follows", async () => {
+  const server = serve(sent({ state: "sending", received: 1_000_000 }));
+  await open("/import", "Your file is not here yet");
+  screen.getByText(/If another window is still sending it/);
+  server.model.now = sent({ state: "sending", received: 2_000_000 });
+  await screen.findByText("2 MB of 2.5 MB is here.", undefined, { timeout: 4000 });
+  server.model.now = sent();
+  await waitFor(() => title("What was found"), { timeout: 4000 });
+});
+
+test("it is not brought in when one of the last answers was refused", async () => {
+  const server = serve(sent(), undefined, {
+    "PUT /imports/7/answers": (body) =>
+      (body as { answers: unknown[] }).answers.length === 0
+        ? { answers: [] }
+        : { status: 422, error: "bad_answer" },
+  });
+  await open("/import/footnotes", "Footnotes");
+  fireEvent.click(row(/^Footnote 1 The/).getByRole("button", { name: /^This is right/ }));
+  press("Bring it in");
+  fireEvent.click(inDialog().getByRole("button", { name: "Bring it in" }));
+  await inDialog().findByText(/could not accept one of your answers/);
+  expect(server.count("POST /imports/7/bring-in")).toBe(0);
+  fireEvent.click(inDialog().getByRole("button", { name: "Not yet" }));
+  // It says which, also after the next answer.
+  screen.getByText(/It was about footnote 1 in “The first winter”/);
+});
+
+test("what comes too late is said, on the page that shows why", async () => {
+  const server = serve(sent(), undefined, {
+    "PUT /imports/7/answers": () => {
+      server.model.now = sent({ state: "brought_in" });
+      return { status: 409, error: "brought_in" };
+    },
+  });
+  await open("/import/footnotes", "Footnotes");
+  press(/^All 3 on this page/);
+  await title("Your book is in the outline");
+  screen.getByText(/What you decided last in this window was not kept/);
+});
+
+test("a change that was typed and not saved is not forgotten", async () => {
+  serve();
+  await open("/import/sources", "Sources");
+  fireEvent.click(row(/^Mills/).getByRole("button", { name: /^Change/ }));
+  const field = () => inDialog().getByLabelText("Title of the book");
+  fireEvent.change(field(), { target: { value: "The Mills" } });
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+  row(/^Mills/).getByText(/You typed changes here that are not saved/);
+  press("Bring it in");
+  inDialog().getByText(/^1 source has changes that you typed and did not save/);
+  fireEvent.click(inDialog().getByRole("button", { name: "Not yet" }));
+  // Typed back to what it was, there is nothing left of it.
+  fireEvent.click(row(/^Mills/).getByRole("button", { name: /^Change/ }));
+  fireEvent.change(field(), { target: { value: "Mills" } });
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+  expect(row(/^Mills/).queryByText(/You typed changes here/)).toBeNull();
+});
+
+test("a name that is only spelled in another way is not offered for after the source", async () => {
+  const misspelled = note("two", 0, 1, "Smyth, Barns, 48.", {
+    group: "probable",
+    left_over: "Smyth",
+  });
+  serve(sent(), found({ notes: [misspelled] }));
+  await open("/import/footnotes", "Footnotes");
+  const one = row(/^Footnote 1/);
+  one.getByText(/The source spells this name “Smith”/);
+  expect(one.queryByRole("button", { name: /^Add them after the source/ })).toBeNull();
+  one.getByRole("button", { name: /^This is right/ });
+});
+
+test("signed out, it does not say that it is saving", async () => {
+  serve(sent(), undefined, { "PUT /imports/7/answers": { status: 401, error: "not_signed_in" } });
+  await open("/import/footnotes", "Footnotes");
+  press(/^All 3 on this page/);
+  await screen.findByRole("dialog");
+  screen.getByText("Not saved yet");
+  expect(screen.queryByText("Saving…")).toBeNull();
+});
+
+test("chapters that were put back can be taken out from where that is asked for", async () => {
+  let isBack = true;
+  const server = serve(sent(), undefined, {
+    "POST /imports/7/take-out": () => {
+      isBack = false;
+      return { stayed: [] };
+    },
+  });
+  const { "POST /imports/7/bring-in": bring } = server.routes;
+  server.routes["POST /imports/7/bring-in"] = () =>
+    isBack ? { status: 409, error: "put_back" } : (bring as () => object)();
+  await open();
+  press("Bring it in");
+  fireEvent.click(inDialog().getByRole("button", { name: "Bring it in" }));
+  fireEvent.click(await inDialog().findByRole("button", { name: "Take it out again" }));
+  await inDialog().findByText(/It is out of the outline again/);
+  fireEvent.click(inDialog().getByRole("button", { name: "Bring it in" }));
+  await title("Your book is in the outline");
+});
+
+test("what stayed in the outline would be there twice, and it says so", async () => {
+  serve(sent({ state: "brought_in" }), undefined, {
+    "POST /imports/7/take-out": { stayed: [{ id: 1, title: "The first winter", in_trash: false }] },
+  });
+  await open("/import", "Your book is in the outline");
+  press("Take it out again");
+  press("Take it out");
+  await title("What was found");
+  press("Bring it in");
+  inDialog().getByText(/would be in your outline twice/);
+  inDialog().getByText("The first winter");
+});

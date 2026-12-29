@@ -14,6 +14,7 @@ import {
   keepingWords,
   nameOfPiece,
   nameOfWork,
+  spelledAs,
   type SeenNote,
 } from "./book";
 import { ChooseSource } from "./ChooseSource";
@@ -207,6 +208,7 @@ function One(props: {
   const isSource = answer === null ? isRight : answer.as === "source";
   const isLost = answer === null && isRight && left_over !== "" && after === "";
   const own = afterSource(left_over);
+  const spelled = work === null ? null : spelledAs(left_over, work);
   return (
     <>
       <h3 dir="auto">
@@ -239,7 +241,9 @@ function One(props: {
           <p dir="auto">
             These words would not be printed: <q>{left_over}</q>
           </p>
-          {isAfterTooLong(own) ? (
+          {spelled !== null ? (
+            <p dir="auto">{`The source spells this name “${spelled}”.`}</p>
+          ) : isAfterTooLong(own) ? (
             <p>They are too long to stand after the source. Keep my words keeps all of them.</p>
           ) : (
             <Button

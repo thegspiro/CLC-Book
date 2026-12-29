@@ -8,7 +8,7 @@ import { codeOf, isEnded, useMe, useSession } from "../session";
 import { useFormatter } from "../sources/formatter";
 import { useSources } from "../sources/SourcesProvider";
 import { Answering, answeringOf } from "../transfer/answering";
-import { bookOf, leftIn, undoing, type Book } from "../transfer/book";
+import { aboutAnswer, bookOf, leftIn, undoing, type Book } from "../transfer/book";
 import { BringIn, HasStayed, IsIn } from "../transfer/BringIn";
 import { Chapters } from "../transfer/Chapters";
 import type { Desk } from "../transfer/desk";
@@ -19,7 +19,8 @@ import { BeingRead, BeingSent, Begin, ChooseFile, Failed, NotRead } from "../tra
 import { Signs } from "../transfer/Signs";
 import type { Found, Import as Sent, Stayed } from "../transfer/types";
 import { useImport, type Importing } from "../transfer/useImport";
-import { piecesIn } from "../transfer/words";
+import { piecesIn, refusedWords } from "../transfer/words";
+import { typedFor } from "../transfer/WorkForm";
 import { Works } from "../transfer/Works";
 import { Button, ButtonLink } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -34,17 +35,22 @@ import { NotFound } from "./NotFound";
 
 export function Import() {
   const importing = useImport();
-  const { now, error, look, isLong } = importing;
+  const { now, error, why, look, isLong } = importing;
   const { "*": step = "" } = useParams();
   /** What stayed in the outline when the rest was just taken out. */
-  const [stayed, setStayed] = useState<Stayed[] | null>(null);
-  const [isAnother, setAnother] = useState(false);
+  const [stayed, setStayed] = useState<{ id: number; pieces: Stayed[] } | null>(null);
+  /** After this one, another file is to be chosen. */
+  const [another, setAnother] = useState<number | null>(null);
   if (steps.every(({ path }) => path !== step) && step !== "") return <NotFound />;
   if (now?.state === "ready")
     return (
       <Check
         key={now.id}
-        {...{ importing, now, step, stayed }}
+        {...{ importing, now, step }}
+        stayed={stayed?.id === now.id ? stayed.pieces : null}
+        onOut={(pieces) => {
+          setStayed({ id: now.id, pieces });
+        }}
         onIn={() => {
           setStayed(null);
         }}
@@ -66,13 +72,13 @@ export function Import() {
           </div>
         </div>
       );
-  else if (now === null || (now.state === "brought_in" && isAnother))
+  else if (now === null || (now.state === "brought_in" && another === now.id))
     body = (
       <Begin
         importing={importing}
         isAnother={now !== null}
         onBack={() => {
-          setAnother(false);
+          setAnother(null);
         }}
       />
     );
@@ -83,14 +89,21 @@ export function Import() {
     body = (
       <Finished
         {...{ importing, now }}
-        onOut={setStayed}
+        onOut={(pieces) => {
+          setStayed({ id: now.id, pieces });
+        }}
         onAnother={() => {
-          setAnother(true);
+          setAnother(now.id);
         }}
       />
     );
   return (
     <Layout menu account>
+      {why !== null && (
+        <div className="column">
+          <Failed code={why} />
+        </div>
+      )}
       {body}
     </Layout>
   );
@@ -103,7 +116,7 @@ function Finished(props: {
   onAnother: () => void;
 }) {
   const { importing, now, onOut, onAnother } = props;
-  const { server, look } = importing;
+  const { server, show } = importing;
   const { reload } = useOutline();
   const [found, setFound] = useState<Found | null>(null);
   useEffect(() => {
@@ -133,7 +146,7 @@ function Finished(props: {
         const stayed = await server.takeOut(now.id);
         onOut(stayed);
         void reload();
-        await look();
+        show({ ...now, state: "ready", brought_in_at: null });
       }}
     />
   );
@@ -225,6 +238,7 @@ function Check(props: {
   step: string;
   stayed: Stayed[] | null;
   onIn: () => void;
+  onOut: (stayed: Stayed[]) => void;
 }) {
   const { importing, now } = props;
   const { server } = importing;
@@ -240,11 +254,12 @@ function Check(props: {
   });
   useEffect(() => {
     let isWanted = true;
+    const asked = performance.now();
     server.found(now.id).then(
       (all) => {
         if (!isWanted) return;
         setFound(all);
-        setAnswering(answeringOf(server, user_key, now.id, all.answers));
+        setAnswering(answeringOf(server, user_key, now.id, all.answers, asked));
         setError(null);
       },
       (cause: unknown) => {
@@ -291,11 +306,13 @@ function Checking(props: {
   step: string;
   stayed: Stayed[] | null;
   onIn: () => void;
+  onOut: (stayed: Stayed[]) => void;
   found: Found;
   answering: Answering;
 }) {
-  const { importing, now, step, stayed, onIn, found, answering } = props;
-  const { server, look, show } = importing;
+  const { importing, now, step, stayed, onIn, onOut, found, answering } = props;
+  const { server, look, show, why, tell } = importing;
+  const { user_key } = useMe();
   const { state: session, ended, hold } = useSession();
   const { sources, edition, reload: readSources } = useSources();
   const { formatter, tryAgain } = useFormatter(sources === null ? null : edition);
@@ -313,16 +330,28 @@ function Checking(props: {
     if (isIn) answering.go();
   }, [isIn, answering]);
   useEffect(() => hold(() => answering.now().waiting > 0), [hold, answering]);
-  const latest = useRef({ ended, look });
+  // Another window may have answered since this one was last looked at.
   useEffect(() => {
-    latest.current = { ended, look };
+    const see = () => {
+      if (isIn && document.visibilityState === "visible") answering.refresh();
+    };
+    document.addEventListener("visibilitychange", see);
+    return () => {
+      document.removeEventListener("visibilitychange", see);
+    };
+  }, [isIn, answering]);
+  const latest = useRef({ ended, look, tell });
+  useEffect(() => {
+    latest.current = { ended, look, tell };
   });
   useEffect(() => {
     if (error !== null && isEnded(error)) latest.current.ended(error);
   }, [error]);
   // It was brought in or discarded in another window.
   useEffect(() => {
-    if (isOver) void latest.current.look();
+    if (isOver === null) return;
+    if (isOver === "lost") latest.current.tell("too_late");
+    void latest.current.look();
   }, [isOver]);
   // What it says is about this step.
   const [saidAt, setSaidAt] = useState(step);
@@ -372,9 +401,10 @@ function Checking(props: {
     // The answer says it already, and asking again might not be possible.
     show({ ...now, state: "brought_in", brought_in_at: now.brought_in_at ?? now.created_at });
   };
-  const isFailing = error !== null && !isEnded(error) && waiting > 0;
+  const isEnding = error !== null && isEnded(error);
+  const isFailing = error !== null && !isEnding && waiting > 0;
   const isWide = useMedia(WIDE);
-  const state = <Kept waiting={waiting} isFailing={isFailing} />;
+  const state = <Kept waiting={waiting} isFailing={isFailing || (isEnding && waiting > 0)} />;
   const bring = (
     <Button
       kind="main"
@@ -390,7 +420,7 @@ function Checking(props: {
     // The bar of a phone or a tablet has no room for it, so it stands at the top of the step.
     <Layout menu account state={isWide && state}>
       {at === undefined ? (
-        <Overview {...{ importing, now, book, stayed }}>{bring}</Overview>
+        <Overview {...{ importing, now, book, stayed, answering }}>{bring}</Overview>
       ) : (
         <OneStep key={at.path} {...{ at, desk, isWide, state }}>
           {bring}
@@ -400,7 +430,13 @@ function Checking(props: {
       {asks && (
         <BringIn
           book={book}
+          typed={typedFor(user_key, now.id).length}
+          stayed={stayed ?? []}
           onBringIn={bringIn}
+          onTakeOut={async () => {
+            onOut(await server.takeOut(now.id));
+            void outline.reload();
+          }}
           onClose={() => {
             setAsks(false);
           }}
@@ -413,9 +449,11 @@ function Checking(props: {
         error={
           isFailing
             ? `What you decided last is not saved yet. ${messageFor(error)} It is kept in this browser until then.`
-            : refused !== null
-              ? importMessage(refused)
-              : null
+            : refused.length > 0
+              ? refusedWords(refused.map((one) => aboutAnswer(book, one)))
+              : why !== null
+                ? importMessage(why)
+                : null
         }
         news={news?.words ?? null}
       >
@@ -424,10 +462,13 @@ function Checking(props: {
             <Button onClick={answering.go}>Try now</Button>
           ) : (
             <>
-              {refused === null && news !== null && <Button onClick={news.undo}>Undo</Button>}
+              {refused.length === 0 && why === null && news !== null && (
+                <Button onClick={news.undo}>Undo</Button>
+              )}
               <Button
                 onClick={() => {
-                  if (refused !== null) answering.forgetRefused();
+                  if (refused.length > 0) answering.forgetRefused();
+                  else if (why !== null) tell(null);
                   else setNews(null);
                 }}
               >
@@ -477,9 +518,10 @@ function Overview(props: {
   now: Sent;
   book: Book;
   stayed: Stayed[] | null;
+  answering: Answering;
   children: ReactNode;
 }) {
-  const { importing, now, book, stayed, children } = props;
+  const { importing, now, book, stayed, answering, children } = props;
   const left = leftIn(book);
   const [chosen, setChosen] = useState<File | null>(null);
   const { busy, error, run } = useAction();
@@ -500,8 +542,8 @@ function Overview(props: {
         ))}
       </ol>
       <p>
-        Nothing is in your book yet. You can bring it in now, and confirm the rest in the chapters
-        later.
+        Nothing goes into your book before you press “Bring it in”. You can do that now, and confirm
+        the rest in the chapters later.
       </p>
       <Failed code={error} />
       <div className="actions">
@@ -525,8 +567,8 @@ function Overview(props: {
               onClick={() => {
                 setChosen(null);
                 void run(async () => {
-                  await importing.discard();
-                  await importing.begin(chosen);
+                  await answering.settled(); // what is kept of them, the server has to have
+                  await importing.replace(chosen);
                 });
               }}
             >

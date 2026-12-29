@@ -21,6 +21,8 @@ export function useImport() {
   /** Undefined until it is known. */
   const [now, setNow] = useState<Import | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  /** Why it is not as the person left it. Said on whichever screen comes then. */
+  const [why, setWhy] = useState<string | null>(null);
   const [sending, setSending] = useState<Sending | null>(null);
   const progress = useSyncExternalStore(sending?.subscribe ?? nothing, sending?.now ?? none);
   const [asked, setAsked] = useState(0);
@@ -85,14 +87,18 @@ export function useImport() {
     if (isIn) void latest.current.look();
   }, [isIn]);
 
+  const is = progress?.is;
   const isReading = now?.state === "reading";
+  // Also while another window may be sending it, and when all of it is there and the server could
+  // not be asked just then.
+  const isAwaited = isReading || (now?.state === "sending" && (is === undefined || is === "done"));
   useEffect(() => {
-    if (!isReading || !isVisible || !isIn) return;
+    if (!isAwaited || !isVisible || !isIn) return;
     const timer = setTimeout(() => void latest.current.look(), AGAIN_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [isReading, isVisible, isIn, asked]);
+  }, [isAwaited, isVisible, isIn, asked]);
   useEffect(() => {
     if (!isReading) return;
     const timer = setTimeout(() => {
@@ -104,8 +110,7 @@ export function useImport() {
     };
   }, [isReading]);
 
-  const is = progress?.is;
-  const why = progress?.error ?? null;
+  const ailment = progress?.error ?? null;
   // The file is only in this window: with the page it would be gone, and had to be chosen again.
   const isSending = is !== undefined && is !== "done" && is !== "stopped";
   useEffect(() => {
@@ -123,14 +128,18 @@ export function useImport() {
 
   // After the page is held, or it would go when the session ends.
   useEffect(() => {
-    if (is === "done" || (is === "stopped" && why === "not_found")) void latest.current.look();
-    else if (is === "paused") latest.current.ended(why ?? "not_signed_in");
-  }, [is, why]);
+    if (is === "done" || (is === "stopped" && ailment === "not_found")) void latest.current.look();
+    else if (is === "paused") latest.current.ended(ailment ?? "not_signed_in");
+  }, [is, ailment]);
 
   /** Begins with a new file. Fails with the code of what is wrong with it. */
   const begin = async (file: File): Promise<void> => {
     const wrong = await lookAt(file);
     if (wrong !== null) throw new ApiError(422, wrong);
+    await beginLooked(file);
+  };
+  const beginLooked = async (file: File): Promise<void> => {
+    setWhy(null);
     let made: Import;
     try {
       made = await server.begin(file.name, file.size);
@@ -138,14 +147,19 @@ export function useImport() {
       if (codeOf(cause) !== "import_exists") throw cause;
       // It may be this one, of which the answer was lost.
       const there = await look();
-      if (there?.state !== "sending" || !isSameFile(file, there)) throw cause;
+      if (there === null) throw cause;
+      if (there.state !== "sending" || !isSameFile(file, there)) {
+        setWhy("import_exists"); // the screen that was asked from is gone
+        return;
+      }
       start(new Sending(server, there, file, true));
       return;
     }
+    turn.current += 1; // what is still being asked is about the one before
     setNow(made);
     start(new Sending(server, made, file, false));
   };
-  const discard = async (): Promise<void> => {
+  const hide = async (): Promise<void> => {
     if (now === null || now === undefined) return;
     try {
       await server.discard(now.id);
@@ -155,10 +169,36 @@ export function useImport() {
         throw cause;
       }
     }
-    show(null);
+    turn.current += 1;
+  };
+  /** Takes it back. What is there then may be the book that was brought in before. */
+  const discard = async (): Promise<void> => {
+    await hide();
+    setWhy(null);
+    if ((await look()) === null) show(null);
+  };
+  /** Sends this file instead. The one that is there goes only once this one can be sent. */
+  const replace = async (file: File): Promise<void> => {
+    const wrong = await lookAt(file);
+    if (wrong !== null) throw new ApiError(422, wrong);
+    await hide();
+    try {
+      await beginLooked(file);
+    } catch (cause) {
+      const code = codeOf(cause);
+      if (isEnded(code)) ended(code);
+      show(null);
+      setWhy(code);
+    }
   };
   return {
-    ...{ server, now, error, progress, isLong, look, begin, discard, show },
+    ...{ server, now, error, why, progress, isLong, look, begin, discard, replace },
+    /** What is known without asking. */
+    show: (found: Import) => {
+      setWhy(null);
+      show(found);
+    },
+    tell: setWhy,
     /** Goes on with a file that was begun before the page was opened. False if it is another. */
     goOn: (file: File): boolean => {
       if (now === null || now === undefined || !isSameFile(file, now)) return false;

@@ -87,6 +87,9 @@ export const messages = {
     "Some of these chapters were put back from the trash, so the book would be there twice. Take it out again first, then bring it in.",
   bad_answer:
     "The server could not accept one of your answers, so that one is not kept. The others are. Look at it again, and choose anew.",
+  // Made here, when the answers of this window have no file any more.
+  too_late:
+    "The book was brought in, or another file was sent, from another window. What you decided last in this window was not kept.",
   cannot_be_shown: "A browser cannot show this kind of picture. It is kept all the same.",
   // Made by the web server in front of it.
   slow_down: "There were too many tries. Wait a minute, then try again.",

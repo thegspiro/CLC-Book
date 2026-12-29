@@ -26,6 +26,8 @@ const keptOf = (user: string, id: number): Record<string, Form> => {
   const kept = recall(KEPT, user) as Kept | null;
   return kept?.id === id ? kept.forms : {};
 };
+/** The keys of the sources with something typed that was not saved. */
+export const typedFor = (user: string, id: number) => Object.keys(keptOf(user, id));
 function keep(user: string, id: number, key: string, form: Form | null): void {
   const others = Object.entries(keptOf(user, id)).filter(([one]) => one !== key);
   const forms = Object.fromEntries(form === null ? others : [...others, [key, form] as const]);
@@ -122,7 +124,9 @@ export function WorkForm(props: {
               isBare
               onChange={(next) => {
                 setForm(next);
-                keep(user_key, importId, key, next);
+                const now = contentOf(next, start.content.fields);
+                const isAsItWas = isSame(now, contentOf(start.form, start.content.fields));
+                keep(user_key, importId, key, isAsItWas ? null : next);
               }}
             />
           </div>

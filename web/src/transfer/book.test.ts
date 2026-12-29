@@ -9,6 +9,7 @@ import {
   confirming,
   keepingWords,
   leftIn,
+  spelledAs,
   undoing,
   type SeenNote,
 } from "./book";
@@ -119,4 +120,18 @@ test("a remark becomes a sentence of its own after a source", () => {
   expect(afterSource(" She was there. ")).toBe(". She was there.");
   expect(afterSource("and so on")).toBe("and so on");
   expect(afterSource("(see also there)")).toBe("(see also there)");
+});
+
+test.each([
+  ["Smyth", "Smith"],
+  ["Smtih,", "Smith"],
+  ["Smit", "Smith"],
+  ["Jonh", "John"],
+  ["She was there.", null],
+  ["See", null],
+  ["Smothers", null],
+  ["Smyth, who was there", null],
+])("whether “%s” is only a name with a slip", (words, name) => {
+  const work = bookOf(found(), given(), []).works.find(({ key }) => key === barns.key);
+  expect(work && spelledAs(words, work)).toBe(name);
 });
