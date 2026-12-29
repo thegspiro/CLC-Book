@@ -3553,3 +3553,411 @@ dialog::backdrop {
     letter-spacing: 0.03em;
   }
 }
+
+/* Export */
+
+.export {
+  display: grid;
+  align-content: start;
+  gap: 2.5rem;
+  max-width: 70rem; /* 1080 pixels, and the padding */
+  margin: 0 auto;
+  padding: 1.75rem 1.25rem 6rem;
+}
+
+.export > .notice {
+  max-width: 42rem;
+}
+
+.export > * {
+  min-width: 0;
+}
+
+/* The checks are the wider ones. Side by side for as long as both have the room. */
+.export-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2.5rem 3.5rem;
+}
+
+.export-columns > .export-part:first-child {
+  flex: 3 1 28rem;
+}
+
+.export-columns > .export-choice {
+  flex: 2 1 20rem;
+}
+
+.export-part {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.export-choice > .button-main {
+  justify-self: start;
+}
+
+.export-choice > [role="status"]:empty {
+  display: none;
+}
+
+.plain {
+  min-width: 0;
+  border: 0;
+}
+
+.plain > legend {
+  padding: 0 0 0.375rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.tick input[type="radio"]:not(:checked) {
+  border-radius: 50%;
+}
+
+.choose-pieces {
+  border: var(--hairline);
+}
+
+.checks,
+.check-places,
+.pdfs {
+  list-style: none;
+}
+
+.checks > li + li,
+.checks > li:first-child {
+  border-top: var(--hairline);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  min-height: 3.25rem;
+  padding: 0.25rem 0;
+}
+
+.check > div,
+.check > p {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem 0;
+}
+
+.check > .icon {
+  stroke: var(--acc);
+}
+
+.check-well > .icon {
+  stroke: var(--ink);
+}
+
+/* As in a text, so that they can be told apart. */
+.check-characters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 1rem;
+  padding-top: 0.25rem;
+}
+
+.check-characters bdi {
+  font-size: 1.3125rem;
+}
+
+.check-characters span {
+  align-self: center;
+}
+
+.check-places {
+  margin: 0 0 0.75rem 2.125rem;
+  border-inline-start: 2px solid var(--line);
+}
+
+.check-place,
+.check-more {
+  padding: 0.5rem 0.75rem;
+}
+
+.check-place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.75rem;
+  min-height: 2.75rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+.check-place-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+a.check-place .check-place-name {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  color: var(--pri);
+}
+
+a.check-place:hover .check-place-name {
+  text-decoration-thickness: 2px;
+}
+
+.check-place:focus-visible {
+  outline-offset: -3px;
+}
+
+.check-excerpt {
+  flex: 1 0 100%;
+  font-family: var(--serif);
+  overflow-wrap: anywhere;
+}
+
+/* The PDFs */
+
+.pdfs li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 2rem;
+  padding: 0.875rem 0;
+  border-top: var(--hairline);
+}
+
+.pdf-about {
+  flex: 1 1 20rem;
+  min-width: 0;
+  max-width: 42rem;
+}
+
+.pdf-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pdf-failed {
+  font-weight: 600;
+  color: var(--acc);
+}
+
+.pdf-state {
+  font-style: italic;
+}
+
+/* The look, as it is now */
+
+.look-now {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 3rem;
+  margin: 0;
+  padding-top: 0.875rem;
+  border-top: var(--hairline);
+}
+
+.look-now dt {
+  color: var(--mut);
+  font-size: 1rem;
+}
+
+.look-now dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Changing it */
+
+.look-form {
+  gap: 2rem;
+}
+
+.look-form > .notice,
+.look-words {
+  max-width: 42rem;
+}
+
+.look-words {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.look-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2rem;
+}
+
+.looks {
+  display: grid;
+  gap: 1rem;
+  padding-top: 0.75rem;
+}
+
+/* The choice covers the card, so that a page can be pressed too. */
+.look {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0.875rem;
+  background: var(--bg);
+  border: 3px solid transparent;
+  border-radius: 0.75rem;
+  outline: var(--outline);
+  outline-offset: -3px;
+}
+
+.look > input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.look > p {
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.look:has(> :checked) {
+  background: var(--sel);
+  border-color: var(--pri);
+  outline: none;
+}
+
+.look:has(> :focus-visible) {
+  outline: 3px solid var(--pri);
+  outline-offset: 2px;
+}
+
+.look-name {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.look-name .icon {
+  visibility: hidden;
+}
+
+.look:has(> :checked) .look-name .icon {
+  visibility: visible;
+}
+
+.look-pages {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+}
+
+/* As large before the picture is there as after it. */
+.look-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-width: 0;
+  aspect-ratio: 6 / 9;
+  padding: 0.5rem;
+  overflow: hidden;
+  background: var(--page);
+  border: var(--hairline);
+  font-size: 1rem;
+  line-height: 1.35;
+  text-align: center;
+}
+
+[data-size="5.5x8.5"] > .look-page {
+  aspect-ratio: 5.5 / 8.5;
+}
+
+[data-size="7x10"] > .look-page {
+  aspect-ratio: 7 / 10;
+}
+
+.look-page img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Not to be taken for a page with nothing on it. */
+.look-page:has(> .look-none) {
+  background: none;
+  border-style: dashed;
+}
+
+.look-page .link-button {
+  position: relative;
+  z-index: 2;
+}
+
+/* The three first pages beside one another, each as large as there is room for. */
+@media (width >= 48rem) {
+  .looks {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: auto auto auto;
+  }
+
+  .look {
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+  }
+
+  .look-pages {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (width < 48rem) {
+  .export {
+    gap: 2rem;
+    padding-top: 1.25rem;
+  }
+
+  .pdfs .actions {
+    flex: 1 1 100%;
+  }
+
+  .pdfs .button {
+    flex: 1 1 8rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .look {
+    border-color: Canvas;
+  }
+
+  .look:has(> :checked) {
+    border-color: Highlight;
+  }
+
+  .look-page img {
+    forced-color-adjust: none;
+  }
+}
+
+@media print {
+  .export :is(.button, .link-button, .link-tall) {
+    display: none;
+  }
+}

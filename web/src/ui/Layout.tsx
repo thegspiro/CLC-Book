@@ -6,6 +6,7 @@ import { useBackups } from "../backups";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
 import { CalledOff, type Writing } from "../writing/CalledOff";
+import { may } from "../writing/places";
 import { forgetTaken } from "../writing/taken";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
@@ -61,6 +62,7 @@ export function Layout(props: Props) {
 
 function Areas() {
   const { pathname } = useLocation();
+  const { role } = useMe();
   // The outline belongs to writing, but the link leads from it to the page.
   const writes = /^\/write(\/|$)/.test(pathname) ? "page" : pathname === "/outline" && "true";
   return (
@@ -68,6 +70,7 @@ function Areas() {
       <Link to="/write" aria-current={writes || undefined}>
         Write
       </Link>
+      {may(role, "work in a chapter") && <NavLink to="/export">Export</NavLink>}
       <NavLink to="/settings">Settings</NavLink>
     </nav>
   );

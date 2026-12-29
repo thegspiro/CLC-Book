@@ -1,6 +1,7 @@
 import { useBackups, type BackupStatus } from "../backups";
 import { messageFor } from "../messages";
 import { Button } from "../ui/Button";
+import { Command } from "../ui/Command";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
 
@@ -99,17 +100,5 @@ function StartBackups() {
       <p>If this message is still here an hour later, look at what the service says:</p>
       <Command>docker compose logs --tail 50 backup</Command>
     </>
-  );
-}
-
-/** Breaks between words only, since browsers would also break after the dashes of --tail. */
-function Command({ children }: { children: string }) {
-  const words = children.split(/(?<= )/);
-  return (
-    <code className="command">
-      {words.map((word, index) => (
-        <span key={index}>{word}</span>
-      ))}
-    </code>
   );
 }
