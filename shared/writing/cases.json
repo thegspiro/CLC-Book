@@ -754,5 +754,3907 @@
     },
     "words": 1,
     "sections": []
+  },
+  {
+    "name": "a footnote and a source needed do not split a word, and their words do not count",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "some"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Not in the count."
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "text",
+              "text": "thing el"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "Look in the newsletter"
+              }
+            },
+            {
+              "type": "text",
+              "text": "se"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "a footnote that cites a source, with words before and after it",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "The mill burned."
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": true,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "See "
+                      },
+                      {
+                        "type": "text",
+                        "text": "also",
+                        "marks": [
+                          {
+                            "type": "italic"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "text",
+                        "text": " "
+                      }
+                    ]
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": {
+                      "type": "page",
+                      "value": "12–14"
+                    },
+                    "prefix": "esp. ",
+                    "suffix": ", on the mill"
+                  },
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Twice.",
+                        "marks": [
+                          {
+                            "type": "bold"
+                          },
+                          {
+                            "type": "italic"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "words": 3,
+    "sections": []
+  },
+  {
+    "name": "a source needed, with and without a note",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "The bridge is older."
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "Ask at the library"
+              }
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000002",
+                "note": ""
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "words": 4,
+    "sections": []
+  },
+  {
+    "name": "footnotes and a source needed in headings, a list, and a quotation",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1,
+            "id": "ffffffffffff",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "The"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000011",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "One."
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "text",
+              "text": " mill"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000011",
+                "note": ""
+              }
+            }
+          ]
+        },
+        {
+          "type": "bulletList",
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "alpha"
+                    },
+                    {
+                      "type": "footnote",
+                      "attrs": {
+                        "id": "note00000012",
+                        "unsure": false,
+                        "parts": [
+                          {
+                            "type": "source",
+                            "source_id": 1,
+                            "locator": null,
+                            "prefix": "",
+                            "suffix": ""
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "orderedList",
+                  "content": [
+                    {
+                      "type": "listItem",
+                      "content": [
+                        {
+                          "type": "paragraph",
+                          "content": [
+                            {
+                              "type": "sourceNeeded",
+                              "attrs": {
+                                "id": "need00000012",
+                                "note": ""
+                              }
+                            },
+                            {
+                              "type": "text",
+                              "text": "beta"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "blockquote",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "two words"
+                },
+                {
+                  "type": "footnote",
+                  "attrs": {
+                    "id": "note00000013",
+                    "unsure": false,
+                    "parts": [
+                      {
+                        "type": "words",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "Three."
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 2,
+            "id": "gggggggggggg",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          },
+          "content": [
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000014",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Four."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "words": 6,
+    "sections": [
+      {
+        "title": "The mill",
+        "level": 1,
+        "words": 6
+      },
+      {
+        "title": "",
+        "level": 2,
+        "words": 0
+      }
+    ]
+  },
+  {
+    "name": "a paragraph with nothing but a footnote",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Alone."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "words": 0,
+    "sections": []
+  },
+  {
+    "name": "a marked footnote and source needed, as the editor writes them",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Two."
+                      }
+                    ]
+                  }
+                ]
+              },
+              "marks": [
+                {
+                  "type": "bold"
+                },
+                {
+                  "type": "italic"
+                }
+              ]
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "three"
+              },
+              "marks": [
+                {
+                  "type": "italic"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "a footnote and a source needed with private marks",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Two."
+                      }
+                    ]
+                  }
+                ]
+              },
+              "marks": [
+                {
+                  "type": "comeBack",
+                  "attrs": {
+                    "id": "mark00000001",
+                    "note": "why"
+                  }
+                },
+                {
+                  "type": "reEdit",
+                  "attrs": {
+                    "id": "mark00000002",
+                    "note": "why"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "three"
+              },
+              "marks": [
+                {
+                  "type": "like",
+                  "attrs": {
+                    "id": "mark00000003",
+                    "note": "why"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "one"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "every kind of place in a source",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 1,
+                    "locator": {
+                      "type": "page",
+                      "value": "1"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": {
+                      "type": "time",
+                      "value": "1"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": {
+                      "type": "chapter",
+                      "value": "1"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 4,
+                    "locator": {
+                      "type": "section",
+                      "value": "1"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 5,
+                    "locator": {
+                      "type": "number",
+                      "value": "1"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 6,
+                    "locator": {
+                      "type": "volume",
+                      "value": "1"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "a footnote with as much as it may hold",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 1,
+                    "locator": {
+                      "type": "page",
+                      "value": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+                    },
+                    "prefix": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+                    "suffix": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 9007199254740991,
+                    "locator": {
+                      "type": "time",
+                      "value": " 1"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      },
+                      {
+                        "type": "text",
+                        "text": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                        "marks": [
+                          {
+                            "type": "bold"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 2,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "a source needed with as long a note as it may have",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "one source cited many times",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000000",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000002",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000003",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000004",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000005",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000006",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000007",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000008",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000009",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000010",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000011",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000012",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000013",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000014",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000015",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000016",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000017",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000018",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000019",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000020",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000021",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000022",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000023",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000024",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000025",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000026",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000027",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000028",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000029",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "refused: a footnote without attributes",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote"
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote without id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote without unsure",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote without parts",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote with an unknown attribute",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ],
+                "number": 1
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote with an unknown key",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "x"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote with a short id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "aaaaaaaaaaa",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote with an id in capitals",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "AAAAAAAAAAAA",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote without a real id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": null,
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: unsure is a number",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": 1,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: unsure is null",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": null,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: unsure is a word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": "true",
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote with an empty list of marks",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              },
+              "marks": []
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote with no part",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": []
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a footnote with 21 parts",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: parts are not a list",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": {}
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a part that is not an object",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  "words"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a part of an unknown type",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "image",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "x"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a words part with nothing in it",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": []
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a words part without content",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a words part with an unknown key",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "x"
+                      }
+                    ],
+                    "prefix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a words part with an empty text",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "x"
+                      },
+                      {
+                        "type": "text",
+                        "text": ""
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a words part with a line break",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "hardBreak"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a words part with a footnote",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "footnote",
+                        "attrs": {
+                          "id": "note00000001",
+                          "unsure": false,
+                          "parts": [
+                            {
+                              "type": "words",
+                              "content": [
+                                {
+                                  "type": "text",
+                                  "text": "Words."
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: words with an unknown key",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "x",
+                        "style": ""
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: words with an unknown mark",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "x",
+                        "marks": [
+                          {
+                            "type": "link"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: words with a private mark",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "x",
+                        "marks": [
+                          {
+                            "type": "like",
+                            "attrs": {
+                              "id": "mark00000001",
+                              "note": "why"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: words with one mark twice",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "x",
+                        "marks": [
+                          {
+                            "type": "bold"
+                          },
+                          {
+                            "type": "bold"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: words with an empty list of marks",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "x",
+                        "marks": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: words with a mark that has attributes",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "x",
+                        "marks": [
+                          {
+                            "type": "bold",
+                            "attrs": {}
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: words of one more than 10,000 characters together",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      },
+                      {
+                        "type": "text",
+                        "text": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source without source_id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source without locator",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source without prefix",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source without suffix",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source with an unknown key",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": "",
+                    "title": "x"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source whose number is 0",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 0,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source whose number is below 0",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": -1,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source whose number is not whole",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 1.5,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source whose number is too large",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 9007199254740992,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source whose number is a word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": "7",
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source whose number is true",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": true,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source whose number is null",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": null,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a prefix of 501 characters",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a suffix of 501 characters",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": "sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a prefix that is null",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": null,
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a suffix that is a number",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": 1
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a place that is a word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": "12",
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a place of an unknown type",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": {
+                      "type": "line",
+                      "value": "12"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a place without a type",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": {
+                      "value": "1"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a place without a value",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": {
+                      "type": "page"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a place with an unknown key",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": {
+                      "type": "page",
+                      "value": "12",
+                      "label": "p."
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a place with an empty value",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": {
+                      "type": "page",
+                      "value": ""
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a place of spaces only",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": {
+                      "type": "page",
+                      "value": "  "
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a place of no-break spaces only",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": {
+                      "type": "page",
+                      "value": "\u00a0\u3000"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a place of 101 characters",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": {
+                      "type": "page",
+                      "value": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a place whose value is a number",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "source",
+                    "source_id": 7,
+                    "locator": {
+                      "type": "page",
+                      "value": 12
+                    },
+                    "prefix": "",
+                    "suffix": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source needed without attributes",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded"
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source needed without id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "note": "why"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source needed without note",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source needed with an unknown attribute",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "why",
+                "kind": "like"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source needed with a bad id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need-0000001",
+                "note": "why"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source needed with a note of 2,001 characters",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source needed with a note that is null",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": null
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source needed with an unknown key",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "why"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "x"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source needed with an empty list of marks",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "why"
+              },
+              "marks": []
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: two footnotes with one id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "ids"
+  },
+  {
+    "name": "refused: two source needed with one id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "why"
+              }
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "need00000001",
+                "note": "why"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "ids"
+  },
+  {
+    "name": "refused: a footnote and a source needed with one id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "note00000001",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Words."
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "note00000001",
+                "note": ""
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "ids"
+  },
+  {
+    "name": "refused: a footnote that stands outside a paragraph",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            }
+          ]
+        },
+        {
+          "type": "footnote",
+          "attrs": {
+            "id": "note00000001",
+            "unsure": false,
+            "parts": [
+              {
+                "type": "words",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Words."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a source needed that stands outside a paragraph",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            }
+          ]
+        },
+        {
+          "type": "sourceNeeded",
+          "attrs": {
+            "id": "need00000001",
+            "note": "why"
+          }
+        }
+      ]
+    },
+    "refused": "shape"
   }
 ]
