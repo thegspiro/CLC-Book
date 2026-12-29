@@ -71,7 +71,8 @@ export function PageTitle({ title, editable, kind, onRename, onTyping, onDone }:
               if (event.key === "Enter") {
                 event.preventDefault();
                 if (save()) onDone();
-              } else if (event.key === "Escape") {
+              } else if (event.key === "Escape" && (typed !== null || error)) {
+                event.stopPropagation(); // the next one leaves Focus
                 setTyped(null);
                 setError(false);
               }

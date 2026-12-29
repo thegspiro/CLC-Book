@@ -372,6 +372,45 @@ test("a marked section that becomes text keeps its marks, on its words", () => {
   expect(stops()).toHaveLength(1);
 });
 
+test.each(["comeBack", "reEdit", "like"] as const)(
+  "two notes too long for one mark both stay when a section becomes text: %s",
+  (kind) => {
+    start(heading(1, "Alpha beta", "alpha"), p("one"));
+    const long = (letter: string) => letter.repeat(MARK_NOTE_LENGTH / 2);
+    over("Alpha beta");
+    toggleMark(editor, kind);
+    setNote(editor, marksOf(editor.state.doc)[0]?.id ?? "", long("w"));
+    for (const each of ["comeBack", "reEdit", "like"] as const) {
+      markSection(editor, "alpha0000000", each);
+      const made = marksOf(editor.state.doc).find((one) => one.on === "section" && one.note === "");
+      setNote(editor, made?.id ?? "", each === kind ? long("s") : each);
+    }
+    const before = editor.getJSON();
+    select(2);
+    toBody(editor);
+    editor.state.doc.check();
+    const after = marksOf(editor.state.doc);
+    const others = ["comeBack", "reEdit", "like"].filter((one) => one !== kind);
+    expect(after.map(({ note }) => note).sort()).toEqual([long("s"), long("w"), ...others].sort());
+    expect(new Set(after.map(({ id }) => id)).size).toBe(4);
+    expect(marked(kind)).toEqual(["Alpha beta"]);
+    expect(stops()).toHaveLength(1);
+    editor.commands.undo();
+    expect(editor.getJSON()).toEqual(before);
+  },
+);
+
+test("a note for a section without words stays when it becomes text", () => {
+  start({ ...heading(1, "x", "empty"), content: [] }, p("one"));
+  markSection(editor, "empty0000000", "reEdit");
+  setNote(editor, marksOf(editor.state.doc)[0]?.id ?? "", "Find a title");
+  markSection(editor, "empty0000000", "like");
+  select(1);
+  toBody(editor);
+  editor.state.doc.check();
+  expect(marksOf(editor.state.doc).map(({ note }) => note)).toEqual(["Find a title"]);
+});
+
 test("a marked paragraph that is divided stays one mark", () => {
   start(p("one two"));
   select(at("two"));

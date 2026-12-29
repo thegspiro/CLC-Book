@@ -3527,6 +3527,32 @@ dialog::backdrop {
     text-decoration: none !important;
   }
 
+  /*
+   * Of the writing page and of a version only the title and the text, and of a comparison only the
+   * words. What is beside them, over them, or said about them can have private notes in it, so all
+   * is left out that is not named here.
+   */
+  dialog,
+  .app:has(.write, .versions) > :not(main),
+  main:has(.write, .versions) > :not(.write, .versions),
+  .write > :not(.write-page),
+  .write-page > :not(.paper, .contents, .compared),
+  .write-page > .contents > :not(.paper),
+  .paper > :not(.page-title, .text-host, .held-words),
+  .page-title > :not(h1, .reading-title),
+  .compared :is(.diff-note, .diff-fold) {
+    display: none !important;
+  }
+
+  .write {
+    display: block;
+  }
+
+  .paper {
+    max-width: none;
+    padding: 0;
+  }
+
   html[data-scheme] {
     color-scheme: light;
     --bg: #fff;

@@ -279,17 +279,27 @@ function markWords(
   for (const one of apart) tr.addMark(one.from, one.to, one.mark);
 }
 
-/** The marks of a section that is only a paragraph now, here. They go on its words. */
+/**
+ * The marks of a section that is only a paragraph now, here. They go on its words. One that has
+ * no place there, as there are no words, or they have a mark of its kind and the two notes are too
+ * long for one, becomes a place to come back to, so that its note is never lost.
+ */
 export function keepMarks(tr: Transaction, section: Node, pos: number): void {
   const from = pos + 1;
+  const homeless: SectionMark[] = [];
   const { stop } = section.type.schema.nodes;
   const hasWords = plain(section.children).trim() !== "";
   for (const mark of sectionMarks(section)) {
     if (hasWords) markWords(tr, mark.kind, from, from + section.content.size, mark);
-    // Without words there is only a place to come back to.
-    else if (mark.kind === "comeBack" && stop !== undefined)
-      tr.insert(from, stop.create({ id: mark.id, note: mark.note }));
+    const isThere = spotsOf(tr.doc, mark.id).length > 0;
+    if (!isThere && (mark.kind === "comeBack" || mark.note !== "")) homeless.push(mark);
   }
+  // After the others, so that these do not move the words from under them.
+  if (stop !== undefined)
+    tr.insert(
+      from,
+      homeless.map(({ id, note }) => stop.create({ id, note })),
+    );
 }
 
 /** Puts a mark on a whole section or topic, or takes it off. */
