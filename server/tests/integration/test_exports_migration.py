@@ -17,7 +17,7 @@ from clcbook.models import (
     Layout,
     User,
 )
-from tests.integration.conftest import HEAD, NOW, Alembic, make_user
+from tests.integration.conftest import NOW, Alembic, make_user
 from tests.integration.test_migrating_hidden import stops_after
 from tests.integration.test_migrations import (
     ACCOUNT_TABLES,
@@ -147,7 +147,7 @@ def test_the_downgrade_refuses_to_discard_what_was_made(
     with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
         alembic.downgrade("0004")
     assert tables(engine) == BEFORE | set(EXPORT_TABLES)
-    assert version_number(engine) == HEAD
+    assert version_number(engine) == "0005"  # those after it had nothing to lose
     monkeypatch.setenv("ALLOW_DATA_LOSS", "yes")
     alembic.downgrade("0004")
     assert tables(engine) == BEFORE
@@ -157,7 +157,7 @@ def test_the_downgrade_refuses_to_discard_what_was_made(
 def test_the_downgrade_finishes_after_stopping_partway(
     alembic: Alembic, engine: Engine, dropped: int
 ) -> None:
-    alembic.upgrade("head")
+    alembic.upgrade("0005")
     with engine.begin() as connection:
         for table in list(reversed(EXPORT_TABLES))[:dropped]:
             connection.execute(text(f"DROP TABLE {table}"))

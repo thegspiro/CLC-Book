@@ -1,15 +1,16 @@
 import { useId, useMemo, useState } from "react";
 import { isPart, numbered, titled } from "../writing/tree";
 import type { OutlineData, Piece } from "../writing/types";
-import type { Only, Scope } from "./types";
+import type { Kind, Only, Scope } from "./types";
 
 interface Choice {
   what: "whole" | "some" | Only;
   /** Kept too while something else than some chapters is chosen. */
   pieces: ReadonlySet<number>;
+  kind: Kind;
 }
 
-const first: Choice = { what: "whole", pieces: new Set() };
+const first: Choice = { what: "whole", pieces: new Set(), kind: "draft" };
 /** In the order in which they are shown. */
 const names: readonly (readonly [Choice["what"], string])[] = [
   ["whole", "The whole book"],
@@ -83,7 +84,7 @@ export function WhatToInclude(props: {
   const toggle = (piece: number) => {
     const next = new Set(pieces);
     if (!next.delete(piece)) next.add(piece);
-    onChoose({ what, pieces: next });
+    onChoose({ ...choice, pieces: next });
   };
   return (
     <>
@@ -95,7 +96,7 @@ export function WhatToInclude(props: {
               name={id}
               checked={what === one}
               onChange={() => {
-                onChoose({ what: one, pieces });
+                onChoose({ ...choice, what: one });
               }}
             />
             {name}
@@ -134,5 +135,43 @@ export function WhatToInclude(props: {
         </fieldset>
       )}
     </>
+  );
+}
+
+const kinds: readonly (readonly [Kind, string, string])[] = [
+  ["draft", "Editing draft (PDF)", "On letter paper, double-spaced, with line numbers"],
+  [
+    "word",
+    "Word file",
+    "A copy with the look of your book. What you change in it does not come back here, and its page numbers can differ from those of a PDF.",
+  ],
+];
+
+export function WhatToMake(props: { choice: Choice; onChoose: (choice: Choice) => void }) {
+  const { choice, onChoose } = props;
+  const id = useId();
+  return (
+    <fieldset className="plain">
+      <legend>What to make</legend>
+      {kinds.map(([kind, name, about]) => (
+        <div key={kind}>
+          <label className="tick">
+            <input
+              type="radio"
+              name={id}
+              aria-describedby={`${id}-${kind}`}
+              checked={choice.kind === kind}
+              onChange={() => {
+                onChoose({ ...choice, kind });
+              }}
+            />
+            {name}
+          </label>
+          <p id={`${id}-${kind}`} className="quiet tick-about">
+            {about}
+          </p>
+        </div>
+      ))}
+    </fieldset>
   );
 }

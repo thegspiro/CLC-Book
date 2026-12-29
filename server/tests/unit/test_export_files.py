@@ -36,7 +36,7 @@ def data(tmp_path: Path) -> Path:
 def test_a_note_stays_when_the_last_pdf_is_deleted(data: Path) -> None:
     sha256 = put(data, b"one")
     assert names(data) == {NOTE, f"{sha256.hex()}.pdf"}
-    files.remove(data, sha256)
+    files.remove(data, sha256, ".pdf")
     assert names(data) == {NOTE}
     words = (data / "exports" / NOTE).read_text("ascii")
     assert "Export" in words and "backup" in words

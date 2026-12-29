@@ -1,8 +1,11 @@
 """Runs Typst in a process of its own, which turns a book into a PDF or into pictures.
 
+A Word file is made in such a process too, by word_file.py and without Typst. So it has the words
+of the PDF, the formatter of citations included, and can be ended in the same way.
+
 The process, `python -m clcbook.exports.typesetting FOLDER KIND`, reads FOLDER/book.json and
-writes into FOLDER only: book.pdf, or 1.png and 2.png, and last of all done.json. A crash ends
-that process and not the server. The words of the book reach Typst as data, never as code.
+writes into FOLDER only: book.pdf, book.docx, or 1.png and 2.png, and last of all done.json. A crash
+ends that process and not the server. The words of the book reach Typst as data, never as code.
 
 If the book cites sources, the process first has the formatter of citations put them into words.
 That is Node, in one more process, so whoever ends this one has to use end_group().
@@ -27,12 +30,13 @@ from typing import Any, Literal, NotRequired, TypedDict, cast
 
 import typst
 
+from clcbook.exports import word_file
 from clcbook.exports.looks import LOOKS, PAGE_SIZES, typeset_dir
 from clcbook.sources import formatter
 
 _log = logging.getLogger("clcbook")
 
-Kind = Literal["draft", "pages"]
+Kind = Literal["draft", "word", "pages"]
 
 PICTURES = 2  # the most pages that are made into pictures
 DOTS_PER_INCH = 110
@@ -145,7 +149,7 @@ class TypesettingError(Exception):
 
 @dataclass
 class Typeset:
-    pages: int  # of the PDF, or how many pictures there are
+    pages: int  # of the PDF, or how many pictures there are. 0 if only Word can count them.
     notices: list[str]
 
 
@@ -286,9 +290,12 @@ def _asked(compiler: typst.Compiler, label: str) -> int:
 def _compile(folder: Path, kind: Kind) -> Json:
     book: Book = json.loads((folder / "book.json").read_text(encoding="utf-8"))
     put_into_words(book)
+    if book["bibliography_only"] and not book["bibliography"]:
+        raise _Failed("no_bibliography", "nothing is in the bibliography")
+    if kind == "word":
+        (folder / "book.docx").write_bytes(word_file.write(book))
+        return {"pages": 0, "warnings": []}
     if book["bibliography_only"]:
-        if not book["bibliography"]:
-            raise _Failed("no_bibliography", "nothing is in the bibliography")
         whole = _compiler({**book, "bibliography_only": False}, kind)
         book["first_page"] = _asked(whole, "<bibliography-page>")
         del whole  # it holds the whole book

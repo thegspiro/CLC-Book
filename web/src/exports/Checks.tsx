@@ -7,7 +7,7 @@ import { may } from "../writing/places";
 import { addressOf } from "../writing/tree";
 import type { OutlineData } from "../writing/types";
 import { count } from "../writing/words";
-import type { CheckPlace, Only, Scope } from "./types";
+import type { CheckPlace, Kind, Only, Scope } from "./types";
 import { useChecks } from "./useChecks";
 import { checkLines, placeName, type CheckLine } from "./words";
 
@@ -25,14 +25,15 @@ function hrefOf({ piece_id, heading_id, source_id }: CheckPlace): string {
 export function Checks(props: {
   scope: Scope;
   only: Only | null;
+  kind: Kind;
   outline: OutlineData | null;
   now: string;
 }) {
-  const { scope, only, outline, now } = props;
+  const { scope, only, kind, outline, now } = props;
   const { checks, error, isReading, again } = useChecks(scope, only, now);
   const id = useId();
   const isNothing = scope?.length === 0;
-  const lines = checks === null ? null : checkLines(checks);
+  const lines = checks === null ? null : checkLines(checks, kind);
   return (
     <section className="export-part" aria-labelledby={id}>
       <h2 id={id}>Before you print</h2>
