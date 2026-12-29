@@ -1,4 +1,4 @@
-"""The migration for imports, on a book that the server at 0005 wrote."""
+"""The migration for imports, on a book that the server at 0006 wrote."""
 
 from typing import Any
 
@@ -25,7 +25,7 @@ from tests.integration.test_migrations import (
     version_number,
 )
 
-AT_0005 = BEFORE | set(EXPORT_TABLES)
+AT_0006 = BEFORE | set(EXPORT_TABLES)
 
 
 def write(engine: Engine) -> dict[str, list[Any]]:
@@ -77,29 +77,29 @@ def add_answer(db: Session, made: Import, user: User) -> None:
 def test_the_book_is_the_same_after_the_upgrade_and_the_way_back(
     alembic: Alembic, engine: Engine
 ) -> None:
-    alembic.upgrade("0005")
+    alembic.upgrade("0006")
     before = write(engine)
     assert all(before.values())
     for _ in range(2):
         alembic.upgrade("head")
         assert everything(engine) == before
-        assert tables(engine) == AT_0005 | set(IMPORT_TABLES)
+        assert tables(engine) == AT_0006 | set(IMPORT_TABLES)
         assert schema_differences(engine) == []
-    alembic.downgrade("0005")  # nothing is in the new tables
+    alembic.downgrade("0006")  # nothing is in the new tables
     assert everything(engine) == before
-    assert tables(engine) == AT_0005
+    assert tables(engine) == AT_0006
 
 
 @pytest.mark.parametrize("made", [0, 1])
 def test_the_upgrade_finishes_after_stopping_between_tables(
     alembic: Alembic, engine: Engine, made: int
 ) -> None:
-    alembic.upgrade("0005")
+    alembic.upgrade("0006")
     before = write(engine)
     with stops_after(made, word="\nCREATE TABLE"), pytest.raises(ConnectionError):
         alembic.upgrade("head")
-    assert tables(engine) == AT_0005 | set(IMPORT_TABLES[:made])
-    assert version_number(engine) == "0005"
+    assert tables(engine) == AT_0006 | set(IMPORT_TABLES[:made])
+    assert version_number(engine) == "0006"
     alembic.upgrade("head")
     assert everything(engine) == before
     assert schema_differences(engine) == []
@@ -111,12 +111,12 @@ def test_the_downgrade_refuses_to_discard_an_import(
     add_import(db, admin)
     db.commit()
     with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
-        alembic.downgrade("0005")
-    assert tables(engine) == AT_0005 | set(IMPORT_TABLES)
+        alembic.downgrade("0006")
+    assert tables(engine) == AT_0006 | set(IMPORT_TABLES)
     assert version_number(engine) == HEAD
     monkeypatch.setenv("ALLOW_DATA_LOSS", "yes")
-    alembic.downgrade("0005")
-    assert tables(engine) == AT_0005
+    alembic.downgrade("0006")
+    assert tables(engine) == AT_0006
 
 
 @pytest.mark.parametrize("dropped", [1, 2])
@@ -127,9 +127,9 @@ def test_the_downgrade_finishes_after_stopping_partway(
     with engine.begin() as connection:
         for table in list(reversed(IMPORT_TABLES))[:dropped]:
             connection.execute(text(f"DROP TABLE {table}"))
-    alembic.downgrade("0005")
-    assert tables(engine) == AT_0005
-    assert version_number(engine) == "0005"
+    alembic.downgrade("0006")
+    assert tables(engine) == AT_0006
+    assert version_number(engine) == "0006"
 
 
 def test_an_import_outlives_its_job_and_its_maker(db: Session, admin: User) -> None:

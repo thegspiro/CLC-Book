@@ -6,10 +6,11 @@ import { Button } from "../ui/Button";
 import { Command } from "../ui/Command";
 import { Dialog } from "../ui/Dialog";
 import { Notice } from "../ui/Notice";
+import { isHomeScreenApp, ShareFile } from "../ui/ShareFile";
 import { counted } from "../writing/words";
 import type { Pdf } from "./types";
 import { isUnfinished, type useExports } from "./useExports";
-import { contentsOf, sizeOf } from "./words";
+import { contentsOf, kindName, sizeOf } from "./words";
 
 const local = (time: string) =>
   new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "short" }).format(
@@ -28,9 +29,9 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
   const [asked, setAsked] = useState<Pdf | null>(null);
   const { ended } = useSession();
   const [going, setGoing] = useState<ReadonlySet<number>>(new Set());
-  const [notDeleted, setNotDeleted] = useState<string | null>(null);
+  const [notDeleted, setNotDeleted] = useState<{ code: string; name: string } | null>(null);
 
-  const drop = async ({ id: pdf }: Pdf) => {
+  const drop = async ({ id: pdf, layout }: Pdf) => {
     setAsked(null);
     setNotDeleted(null);
     setGoing((now) => new Set([...now, pdf]));
@@ -43,7 +44,7 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
     setGoing((now) => new Set([...now].filter((one) => one !== pdf)));
     if (code !== null && isEnded(code)) ended(code);
     // If it was not found, someone else was quicker.
-    else if (code !== null && code !== "not_found") setNotDeleted(code);
+    else if (code !== null && code !== "not_found") setNotDeleted({ code, name: kindName(layout) });
     else {
       const active = document.activeElement;
       const isThere = active === document.body || active?.closest(`[data-pdf="${pdf}"]`);
@@ -56,13 +57,16 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
   return (
     <section className="export-part" aria-labelledby={id}>
       <h2 id={id} ref={heading} tabIndex={-1}>
-        Your PDFs
+        Your files
       </h2>
       {isStalled && (
-        <Notice tone="attention" title="The part of the server that makes PDFs is not running">
+        <Notice
+          tone="attention"
+          title="The part of the server that makes PDFs and Word files is not running"
+        >
           <p>
-            Your PDF is made as soon as it runs again. To start it, the person who runs the book
-            types this on the server:
+            What you asked for is made as soon as it runs again. To start it, the person who runs
+            the book types this on the server:
           </p>
           <Command>docker compose up -d</Command>
         </Notice>
@@ -70,19 +74,19 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
       {error !== null && (
         <Notice tone="error">
           <p>
-            {`${pdfs === null ? "Your PDFs could not be listed." : "This list may be out of date."} ${exportMessage(error)}`}
+            {`${pdfs === null ? "Your files could not be listed." : "This list may be out of date."} ${exportMessage(error)}`}
           </p>
           <Button onClick={() => void ask()}>Look again</Button>
         </Notice>
       )}
       {notDeleted !== null && (
         <Notice tone="error">
-          <p>{`The PDF was not deleted. ${exportMessage(notDeleted)}`}</p>
+          <p>{`The ${notDeleted.name} was not deleted. ${exportMessage(notDeleted.code)}`}</p>
         </Notice>
       )}
       {pdfs === null && error === null && (
         <p className="loading" role="status">
-          Looking for your PDFs
+          Looking for your files
         </p>
       )}
       {pdfs?.length === 0 && (
@@ -106,7 +110,7 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
       )}
       {asked !== null && (
         <Dialog
-          title="Delete this PDF?"
+          title={`Delete this ${kindName(asked.layout)}?`}
           onClose={() => {
             setAsked(null);
           }}
@@ -114,7 +118,7 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
           <p>
             {isUnfinished(asked)
               ? "It is not finished yet, and will not be made. The book itself stays as it is."
-              : `${contentsOf(asked)}, ${local(asked.created_at)}. It goes from this list for everyone. The book itself stays as it is, and you can make another PDF at any time.`}
+              : `${contentsOf(asked)}, ${local(asked.created_at)}. It goes from this list for everyone. The book itself stays as it is, and you can make another ${kindName(asked.layout)} at any time.`}
           </p>
           <div className="actions">
             <Button
@@ -154,6 +158,12 @@ function useRefused(pdf: number) {
     },
     [],
   );
+  const refused = (cause: unknown) => {
+    const code = codeOf(cause);
+    if (code === "not_signed_in") signedOut(true);
+    // Of one file, and not of what was chosen.
+    else setWhy(code === "not_found" ? "file_gone" : code);
+  };
   const look = () => {
     looking.current?.abort();
     const { signal } = (looking.current = new AbortController());
@@ -162,23 +172,22 @@ function useRefused(pdf: number) {
         if (!signal.aborted) setWhy(null);
       },
       (cause: unknown) => {
-        if (signal.aborted) return;
-        const code = codeOf(cause);
-        if (code === "not_signed_in") signedOut(true);
-        // Of one PDF, and not of what was chosen.
-        else setWhy(code === "not_found" ? "file_gone" : code);
+        if (!signal.aborted) refused(cause);
       },
     );
   };
-  return { why, look };
+  const forget = () => {
+    setWhy(null);
+  };
+  return { why, look, refused, forget };
 }
 
 function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () => void }) {
   const { display_name } = useMe();
-  const { why, look } = useRefused(pdf.id);
-  const { state, error, only, created_at, by, pages, bytes, notices } = pdf;
+  const { why, look, refused, forget } = useRefused(pdf.id);
+  const { layout, state, error, only, created_at, by, pages, bytes, notices } = pdf;
   const what = contentsOf(pdf);
-  const when = local(created_at);
+  const when = `${kindName(layout)}, ${local(created_at)}`;
   const which = <span className="sr-only">{` ${what}, ${when}`}</span>;
   return (
     <li data-pdf={pdf.id}>
@@ -192,7 +201,7 @@ function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () =>
         {state === "failed" && (
           <>
             <p className="pdf-failed">Not made</p>
-            <p>{failureMessage(error ?? "", only)}</p>
+            <p>{failureMessage(error ?? "", only, layout)}</p>
           </>
         )}
         {state === "done" && (
@@ -211,7 +220,12 @@ function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () =>
         ))}
       </div>
       <div className="actions">
-        {state === "done" && (
+        {state === "done" && isHomeScreenApp() && (
+          <ShareFile path={`/exports/${pdf.id}/file`} onStart={forget} onFailed={refused}>
+            Download{which}
+          </ShareFile>
+        )}
+        {state === "done" && !isHomeScreenApp() && (
           // `download` keeps this page if the server has to refuse.
           <a
             className="button button-plain"

@@ -90,6 +90,7 @@ class JobState(StrEnum):
 
 class Layout(StrEnum):
     DRAFT = "draft"
+    WORD = "word"
 
 
 def _values(enum: type[StrEnum]) -> list[str]:
@@ -364,7 +365,9 @@ class Job(Base):
 
 
 class Export(Base):
-    """A PDF that was asked for. What its file is comes with the end of its job."""
+    """A PDF or Word file that was asked for. What its file is comes with the end of its job.
+
+    `pages` is null for a Word file: only Word knows where its pages end."""
 
     __tablename__ = "exports"
     __table_args__ = _TABLE

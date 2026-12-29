@@ -260,15 +260,25 @@ def _draft(running: Running) -> None:
     make(running)
 
 
+def _word(running: Running) -> None:
+    from clcbook.exports.draft import make_word
+
+    make_word(running)
+
+
 def _word_import(running: Running) -> None:
-    from clcbook.transfer.reading_job import make  # for the same reason
+    from clcbook.transfer.reading_job import make
 
     make(running)
 
 
 Handlers = Mapping[str, Callable[[Running], None]]
 # What is done for each kind of job.
-HANDLERS: Handlers = {Layout.DRAFT.value: _draft, WORD_IMPORT: _word_import}
+HANDLERS: Handlers = {
+    Layout.DRAFT.value: _draft,
+    Layout.WORD.value: _word,
+    WORD_IMPORT: _word_import,
+}
 
 
 def _number(error: BaseException) -> int | None:

@@ -95,6 +95,28 @@ async function find(path: string, signal: AbortSignal): Promise<void> {
   await response.body?.cancel().catch(() => undefined);
 }
 
+/** The name that the server gives a file, in either of the two ways it writes one. */
+function nameIn(disposition: string): string {
+  const coded = /filename\*=utf-8''([^;]+)/i.exec(disposition)?.[1];
+  if (coded !== undefined) return decodeURIComponent(coded);
+  return /filename="([^"]+)"/.exec(disposition)?.[1] ?? "CLC Book.pdf";
+}
+
+/** A whole file, for where the browser cannot download it by itself. Fails as every request does. */
+async function file(path: string, signal: AbortSignal): Promise<File> {
+  let response: Response;
+  let blob: Blob;
+  try {
+    response = await fetch(`/api${path}`, { signal });
+    if (!response.ok) throw refusal(response, await read(response));
+    blob = await response.blob();
+  } catch (error) {
+    throw error instanceof ApiError ? error : new ApiError(0, "offline");
+  }
+  const name = nameIn(response.headers.get("Content-Disposition") ?? "");
+  return new File([blob], name, { type: blob.type });
+}
+
 // The requests still on their way. A signed-in answer renews the session cookie.
 const running = new Set<Promise<unknown>>();
 
@@ -134,6 +156,7 @@ const get = <T>(path: string) => send<T>("GET", path);
 export const api = {
   get,
   find: (path: string, signal: AbortSignal) => track(find(path, signal)),
+  file: (path: string, signal: AbortSignal) => track(file(path, signal)),
   post: <T>(path: `/auth/${string}` | `/setup/${string}`, body?: object) =>
     send<T>("POST", path, body),
 };

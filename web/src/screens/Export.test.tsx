@@ -285,7 +285,7 @@ test("it is being made at once, and done without reloading", async () => {
   await seconds(0);
   expect(server.bodies["POST /exports"]).toEqual({ layout: "draft", piece_ids: null });
   expect(server.names["POST /exports"]).toBe("a");
-  const list = region("Your PDFs");
+  const list = region("Your files");
   expect(list.getByText("Being made")).toBeTruthy();
   expect(list.queryByRole("link", { name: /^Download/ })).toBeNull();
   const asked = server.count("GET /exports");
@@ -311,12 +311,73 @@ test("the bibliography alone is made, and is called that in the list", async () 
   await screen.findByText(/There are none yet/);
   fireEvent.click(screen.getByRole("radio", { name: "Only the bibliography" }));
   fireEvent.click(button("Make PDF"));
-  const list = region("Your PDFs");
+  const list = region("Your files");
   expect(await list.findByText("The bibliography")).toBeTruthy();
   expect(list.queryByText("The whole book")).toBeNull();
   expect(server.bodies["POST /exports"]).toEqual({
     ...{ layout: "draft", piece_ids: null, only: "bibliography" },
   });
+});
+
+test("a Word file is asked for, and called that everywhere", async () => {
+  const word = { layout: "word", pages: null } as const;
+  const server = serve({
+    routes: { "POST /exports": () => pdf(9, { ...word, state: "waiting", bytes: null }) },
+  });
+  await open();
+  await screen.findByText(/There are none yet/);
+  const choice = screen.getByRole("radio", { name: "Word file" });
+  expect(screen.getByRole("radio", { name: "Editing draft (PDF)" })).toHaveProperty(
+    ...["checked", true],
+  );
+  const about = document.getElementById(choice.getAttribute("aria-describedby") ?? "");
+  expect(about?.textContent).toMatch(/^A copy .* page numbers can differ/);
+  fireEvent.click(choice);
+  expect(screen.queryByRole("button", { name: "Make PDF" })).toBeNull();
+  vi.useFakeTimers();
+  fireEvent.click(button("Make Word file"));
+  await seconds(0);
+  expect(server.bodies["POST /exports"]).toEqual({ layout: "word", piece_ids: null });
+  expect(screen.getByText(/Your Word file is being made/)).toBeTruthy();
+  server.now.exports = [pdf(9, word), pdf(1)];
+  await seconds(2);
+  expect(screen.getByText(/Your Word file is ready/)).toBeTruthy();
+  const [made, before] = region("Your files").getAllByRole("listitem");
+  if (made === undefined || before === undefined) throw new Error("two");
+  expect(made.textContent).toContain("Word file, December 29, 2026");
+  expect(made.textContent).not.toContain("page");
+  expect(made.textContent).toContain("1.2 MB");
+  expect(before.textContent).toContain("PDF, December 29, 2026");
+  fireEvent.click(within(made).getByRole("button", { name: /^Delete ?The whole book, Word file/ }));
+  expect(screen.getByRole("dialog", { name: "Delete this Word file?" }).textContent).toContain(
+    "you can make another Word file at any time",
+  );
+});
+
+test("the kind of file stays chosen, and goes with what to include", async () => {
+  const server = serve({});
+  await open();
+  fireEvent.click(screen.getByRole("radio", { name: "Word file" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Only the bibliography" }));
+  cleanup();
+  await open();
+  expect(screen.getByRole("radio", { name: "Word file" })).toHaveProperty("checked", true);
+  fireEvent.click(button("Make Word file"));
+  await waitFor(() => {
+    expect(server.bodies["POST /exports"]).toEqual({
+      ...{ layout: "word", piece_ids: null, only: "bibliography" },
+    });
+  });
+});
+
+test("Word finds a font for every character, so none is said to be missing", async () => {
+  serve({ checks: [{ code: "missing_characters", count: 1, places: [place(11, "漢")] }] });
+  await open();
+  const checks = region("Before you print");
+  expect(await checks.findByRole("link", { name: /this look does not have/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Word file" }));
+  expect(checks.queryByRole("link")).toBeNull();
+  expect(checks.getByText("Nothing needs another look")).toBeTruthy();
 });
 
 test("a book without a bibliography says what would be in it", async () => {
@@ -410,9 +471,14 @@ test("a bibliography that took too long is not to be made in parts", async () =>
   const failed = { state: "failed", error: "took_too_long", pages: null, bytes: null } as const;
   serve({ pdfs: [pdf(1, { ...failed, only: "bibliography" })] });
   await open();
-  const list = region("Your PDFs");
+  const list = region("Your files");
   expect(await list.findByText(/The whole book is laid out first/)).toBeTruthy();
   expect(list.queryByText(/two or more parts/)).toBeNull();
+  cleanup();
+  serve({ pdfs: [pdf(1, { ...failed, only: "bibliography", layout: "word" })] });
+  await open();
+  const words = await region("Your files").findByText(/^It took too long/);
+  expect(words.textContent).not.toMatch(/laid out|parts/);
 });
 
 test.each([
@@ -428,7 +494,7 @@ test.each([
 ])("a failure says what to do next: %s", async (error, words) => {
   serve({ pdfs: [pdf(1, { state: "failed", error, pages: null, bytes: null })] });
   await open();
-  const list = region("Your PDFs");
+  const list = region("Your files");
   expect(await list.findByText("Not made")).toBeTruthy();
   expect(list.getByText(words)).toBeTruthy();
   expect(list.queryByRole("link")).toBeNull();
@@ -440,7 +506,7 @@ test("only two answers in a row say that nothing makes PDFs", async () => {
   await open();
   await screen.findByText("Being made");
   vi.useFakeTimers();
-  const words = /The part of the server that makes PDFs is not running/;
+  const words = /The part of the server that makes PDFs and Word files is not running/;
   expect(screen.queryByText(words)).toBeNull();
   server.now.stalled = false;
   see(false); // the timer that runs now is a real one
@@ -466,7 +532,7 @@ test("the list says what it holds, who made it, and what to look over", async ()
     ],
   });
   await open();
-  const [mine, other] = await region("Your PDFs").findAllByRole("listitem");
+  const [mine, other] = await region("Your files").findAllByRole("listitem");
   if (mine === undefined || other === undefined) throw new Error("two");
   expect(mine.textContent).toContain("A rented hall");
   expect(mine.textContent).toContain("1 page,");
@@ -486,7 +552,7 @@ test("Delete asks first, and one that is gone already is no problem", async () =
     routes: { "DELETE /exports/2": null, "DELETE /exports/1": { error: "not_found", status: 404 } },
   });
   await open();
-  const list = region("Your PDFs");
+  const list = region("Your files");
   const [first] = await list.findAllByRole("button", { name: /^Delete/ });
   if (first === undefined) throw new Error("no button");
   fireEvent.click(first);
@@ -498,7 +564,7 @@ test("Delete asks first, and one that is gone already is no problem", async () =
     expect(list.getAllByRole("listitem")).toHaveLength(1);
   });
   expect(server.names["DELETE /exports/2"]).toBe("a");
-  expect(document.activeElement?.textContent).toBe("Your PDFs");
+  expect(document.activeElement?.textContent).toBe("Your files");
   fireEvent.click(list.getByRole("button", { name: /^Delete/ }));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
   expect(await screen.findByText(/There are none yet/)).toBeTruthy();
@@ -535,7 +601,7 @@ test("two are deleted at once, each with its own button waiting", async () => {
     routes: { "DELETE /exports/2": slow, "DELETE /exports/1": slow },
   });
   await open();
-  const list = region("Your PDFs");
+  const list = region("Your files");
   const buttons = await list.findAllByRole("button", { name: /^Delete/ });
   for (const one of buttons) {
     fireEvent.click(one);
@@ -595,16 +661,43 @@ test("a file that is gone is said in its row", async () => {
     routes: { "GET /exports/1/file": { error: "file_gone", status: 404 } },
   });
   await open();
-  const link = await region("Your PDFs").findByRole("link", { name: /^Download/ });
+  const link = await region("Your files").findByRole("link", { name: /^Download/ });
   fireEvent.click(link);
   expect(
-    await region("Your PDFs").findByText(/no longer on the server. Make it again/),
+    await region("Your files").findByText(/no longer on the server. Make it again/),
   ).toBeTruthy();
   server.routes["GET /exports/1/file"] = {};
   fireEvent.click(link);
   await waitFor(() => {
-    expect(region("Your PDFs").queryByText(/no longer on the server/)).toBeNull();
+    expect(region("Your files").queryByText(/no longer on the server/)).toBeNull();
   });
+});
+
+test("the app on an iPhone hands a PDF to the system, and says in its row why it cannot", async () => {
+  const share = vi.fn(() => Promise.resolve());
+  Object.assign(navigator, { standalone: true, share });
+  Object.defineProperty(navigator, "maxTouchPoints", { value: 5, configurable: true });
+  try {
+    const server = serve({
+      pdfs: [pdf(1)],
+      routes: { "GET /exports/1/file": { error: "file_gone", status: 404 } },
+    });
+    await open();
+    const press = await region("Your PDFs").findByRole("button", { name: /^Download/ });
+    expect(region("Your PDFs").queryByRole("link", { name: /^Download/ })).toBeNull();
+    fireEvent.click(press);
+    await region("Your PDFs").findByText(/no longer on the server. Make it again/);
+    expect(share).not.toHaveBeenCalled();
+    server.routes["GET /exports/1/file"] = {};
+    fireEvent.click(press);
+    await waitFor(() => {
+      expect(share).toHaveBeenCalledOnce();
+    });
+    expect(region("Your PDFs").queryByText(/no longer on the server/)).toBeNull();
+  } finally {
+    for (const name of ["standalone", "share", "maxTouchPoints"])
+      Reflect.deleteProperty(navigator, name);
+  }
 });
 
 test("a part called Chapters is a part like any other", () => {

@@ -585,7 +585,7 @@ def test_a_formatter_that_fails(
     assert run(tmp_path / "work", book(chapter(1, "T", p("x", note("y"))))).pages == 1
 
 
-@pytest.mark.parametrize("kind", ["draft", "pages"])
+@pytest.mark.parametrize("kind", ["draft", "word", "pages"])
 def test_a_formatter_that_takes_too_long(
     tmp_path: Path, fake_node: Path, monkeypatch: pytest.MonkeyPatch, kind: Any
 ) -> None:

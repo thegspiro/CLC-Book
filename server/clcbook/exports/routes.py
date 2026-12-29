@@ -1,9 +1,10 @@
-"""PDFs of the book, and how it looks, over HTTP.
+"""PDFs and Word files of the book, and how it looks, over HTTP.
 
 All of these are plain functions, which run in a thread: reading the whole book and typesetting
 a few pages must not hold up anyone else.
 """
 
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path as FilePath
 from typing import Annotated, Any, Literal, Self
@@ -48,7 +49,25 @@ MOST_UNFINISHED = 10
 # One that has waited so long while nothing is being made waits for a worker that is not there.
 STALLED_AFTER = timedelta(seconds=60)
 _UNFINISHED = (JobState.WAITING, JobState.RUNNING)
-_KINDS = {Layout.DRAFT: "editing draft"}  # in the names of files
+
+
+@dataclass(frozen=True)
+class _File:
+    """What is made of a layout."""
+
+    kind: str  # in the name of the download
+    suffix: str
+    media_type: str
+
+
+_FILES = {
+    Layout.DRAFT: _File("editing draft", ".pdf", "application/pdf"),
+    Layout.WORD: _File(
+        "Word file",
+        ".docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+}
 
 
 class _Request(BaseModel):
@@ -73,7 +92,7 @@ class WhatToCheck(_Request):
 
 
 class NewExport(WhatToCheck):
-    layout: Literal["draft"]
+    layout: Literal["draft", "word"]
 
 
 def _look(name: str) -> str:
@@ -97,7 +116,7 @@ class LayoutBody(_Request):
 
 
 class ChosenPiece(BaseModel):
-    """`title` is what it was when the PDF was asked for."""
+    """`title` is what it was when the export was asked for."""
 
     id: int
     title: str
@@ -105,7 +124,7 @@ class ChosenPiece(BaseModel):
 
 class ExportOut(BaseModel):
     """`title` is the book's when it was asked for. `pieces` is null for the whole book, and
-    `only` names the one part of it that was made."""
+    `only` names the one part of it that was made. `pages` is null for a Word file."""
 
     id: int
     layout: Layout
@@ -266,7 +285,7 @@ def get_page(
     return Response(found[n - 1], media_type="image/png")
 
 
-# --- PDFs
+# --- the exports
 
 
 @router.get("")
@@ -325,7 +344,7 @@ def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
 
 @router.post("/checks")
 def check_book(body: WhatToCheck, db: DbSession, user: Writer) -> ChecksOut:
-    """What to look at before a PDF is made. It changes nothing."""
+    """What to look at before a file is made. It changes nothing."""
     entries = _chosen(db, body.piece_ids, with_texts=True)
     layout, sources = read_layout(db), store.every(db)
     whole = body.piece_ids is None
@@ -344,14 +363,15 @@ def get_file(export_id: PathId, request: Request, db: DbSession, user: Writer) -
     export, finished_at = row
     if export.sha256 is None or finished_at is None:  # it is not made yet, or never was
         raise ApiError(404, "not_found")
-    path = files.path_of(_data_dir(request), export.sha256)
+    file = _FILES[export.layout]
+    path = files.path_of(_data_dir(request), export.sha256, file.suffix)
     if not path.is_file():
         raise ApiError(404, "file_gone")
     # FileResponse opens the file itself, by its path. If the export is deleted in the moment
     # before that, the answer is a 500. That is accepted: the next one is the right 404.
     day = finished_at.astimezone().date()  # in the time zone of TZ
-    name = files.download_name(export.title, _only(export) or _KINDS[export.layout], day)
-    return FileResponse(path, media_type="application/pdf", filename=name)
+    name = files.download_name(export.title, _only(export) or file.kind, day, file.suffix)
+    return FileResponse(path, media_type=file.media_type, filename=name)
 
 
 @router.delete("/{export_id}", status_code=204)
@@ -361,7 +381,7 @@ def delete_export(export_id: PathId, request: Request, db: DbSession, user: Writ
         raise ApiError(404, "not_found")
     if not _may_delete(export, user):
         raise ApiError(403, "not_allowed")
-    job_id = export.job_id
+    job_id, suffix = export.job_id, _FILES[export.layout].suffix
     # First the job and then the exports, as the worker does when it stores a file. It may just be
     # doing so, and then this waits, and reads what it stored.
     db.commit()
@@ -378,4 +398,4 @@ def delete_export(export_id: PathId, request: Request, db: DbSession, user: Writ
         # until then: afterward the worker could take up an equal file just as it goes. If the
         # commit fails, the export stays in the list without its file. The download then says
         # file_gone, and it can be deleted again.
-        files.remove(_data_dir(request), sha256)
+        files.remove(_data_dir(request), sha256, suffix)

@@ -24,7 +24,7 @@ Words in capitals, such as `SERVER-IP`, stand for something of your own. Put you
 7. [Sign in for the first time](#7-sign-in-for-the-first-time)
 8. [Check the first backup, and keep a copy elsewhere](#8-check-the-first-backup-and-keep-a-copy-elsewhere)
 
-Afterwards: [updating](#updating), [what to know when you write](#what-to-know-when-you-write), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
+Afterwards: [putting the book on your home screen](#put-the-book-on-your-home-screen), [updating](#updating), [what to know when you write](#what-to-know-when-you-write), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
 
 **If this server takes the place of an old one that had the book on it,** do steps 1 and 2 here, then follow [Part 2 of the restore guide](restore.md#part-2-on-a-new-server) instead of the rest.
 
@@ -292,7 +292,7 @@ You should see: many lines, and at the end a list like this, in some order:
  ✔ Container clcbook-backup-1   Healthy
 ```
 
-`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done. `worker` makes the PDFs of your book.
+`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done. `worker` makes the PDFs and Word files of your book.
 
 **2. Ask the site itself.**
 
@@ -600,6 +600,23 @@ else docker compose down && sudo mv "$D" "$D-set-aside-$(date +%Y%m%d-%H%M%S)" &
 
 You should see: the names of the two folders, some lines that end in `Removed`, and `ready to start`. Then go on with [step 5](#5-start-it). If it says `STOP`, do as it says. The old database folder is not deleted. It has the date at the end of its name. Once your book has run well for a while, you may delete it.
 
+## Put the book on your home screen
+
+The book can have an icon of its own on a phone, tablet, or computer. It then opens in its own window, without the browser around it. It is the same book, and it updates itself with the server. Like the website, it needs a connection to open.
+
+Before you do this on a device where you have been writing, wait until the open page says `All changes saved`. On an iPhone or iPad the app cannot see words that are still waiting in Safari.
+
+- **iPhone or iPad:** open the book in Safari. Press the Share button, then **Add to Home Screen**. If there is a switch **Open as Web App**, leave it on. Press **Add**.
+- **Android:** open the book in Chrome. Press the menu with three dots, then **Add to Home screen** or **Install app**.
+- **Computer, in Chrome or Edge:** open the book. In Chrome, open the menu with three dots, then **Cast, save, and share**, then **Install page as app**. In Edge, open the menu, then **Apps**, then **Install this site as an app**.
+- **Mac, in Safari:** open the book. In the menu bar, choose **File**, then **Add to Dock**.
+
+You should see: a blue icon with an open book, called `CLC Book`. If the app asks you to sign in the first time, use the passkey you already have.
+
+In the app on an iPhone or iPad, **Download** beside a PDF opens the system's own sheet. Choose **Save to Files** there, or send or print the PDF. If the page says `Ready. Press Download again.`, do that: the PDF took a moment to arrive.
+
+To take the app away, remove it like any other. Your book is on the server and stays as it is.
+
 ## What to know when you write
 
 **The book saves by itself,** about two seconds after you stop typing. At the top of the page it then says `All changes saved`.
@@ -619,7 +636,7 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 ## Good to know
 
-- **The PDFs that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too. A small text file, `about-this-folder.txt`, comes with the first PDF. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
+- **The PDFs and Word files that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too. A small text file, `about-this-folder.txt`, comes with the first of them. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
 - **If you lose a device, remove its passkey.** Go to **Settings**, **Passkeys**, on another device. That shuts the lost one out: its passkey no longer works, and every browser but the one you are using is signed out. Your other passkeys still work, so you can sign in there again.
 - **Making a new recovery code signs nobody out.** It only makes the old printed code useless. Using a recovery code or a setup link does sign out every other browser, but it removes no passkey.
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.

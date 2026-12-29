@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -30,7 +31,8 @@ from clcbook.config import Settings
 from clcbook.exports import draft, files, pictures, typesetting, worker
 from clcbook.exports.worker import HANDLERS
 from clcbook.models import Export, Job, JobState, Piece, Role
-from clcbook.writing.document import count_words
+from clcbook.word.reader import read
+from clcbook.writing.document import count_words, plain_text
 from tests.integration.conftest import wait_for_lock_waits
 from tests.integration.test_outline import Json, Writer, everything, item
 from tests.integration.test_restore_guards import wait_until
@@ -40,8 +42,10 @@ from tests.unit.test_book import NEEDED
 from tests.unit.test_document import A, doc, footnote, h, p, private, source, stop
 from tests.unit.test_document import text as words_of
 from tests.unit.test_typesetting import is_running
+from tests.unit.test_word_file import footnotes
 
 FAILS = [sys.executable, "-c", "raise SystemExit(1)"]
+WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 STATUS = {
     "not_found": 404,
     "file_gone": 404,
@@ -77,9 +81,9 @@ class Maker(Writer):
     def refuse(self, code: str, method: str, path: str = "", body: Any = None) -> None:
         assert self.call(method, path, body, STATUS.get(code, 409)) == {"error": code}
 
-    def order(self, *piece_ids: int) -> int:
+    def order(self, *piece_ids: int, layout: str = "draft") -> int:
         """Asks for a PDF, of the whole book if no pieces are named."""
-        body = {"layout": "draft", "piece_ids": list(piece_ids) or None}
+        body = {"layout": layout, "piece_ids": list(piece_ids) or None}
         return int(self.call("POST", "", body, 201)["id"])
 
     def listed(self) -> dict[int, Json]:
@@ -90,6 +94,13 @@ class Maker(Writer):
         assert answer.status_code == 200, answer.text
         assert answer.headers["content-type"] == "application/pdf"
         return PdfReader(io.BytesIO(answer.content))
+
+    def word(self, export_id: int) -> bytes:
+        answer = self.http.get(f"/api/exports/{export_id}/file")
+        assert answer.status_code == 200, answer.text
+        assert answer.headers["content-type"] == WORD_TYPE
+        found: bytes = answer.content
+        return found
 
     def file_name(self, export_id: int) -> str:
         header = self.http.get(f"/api/exports/{export_id}/file").headers["content-disposition"]
@@ -194,6 +205,7 @@ def pieces(admin: Maker) -> dict[str, int]:
     return found | {"part": part}
 
 
+IN_THE_BOOK = ("front", "first", "second", "back")
 ALL = [f"word{name}" for name in ("front", "first", "second", "back", "loose", "aside", "trash")]
 
 
@@ -288,6 +300,77 @@ def test_a_piece_that_is_gone_says_so(admin: Maker, make_all: Make) -> None:
     admin.refuse("not_found", "GET", f"/{export_id}/file")
 
 
+# --- Word files
+
+
+def all_in(data: bytes) -> str:
+    """Everything in the file, the names of its parts included."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        parts = [archive.read(name).decode() for name in archive.namelist()]
+        return "".join([*archive.namelist(), *parts])
+
+
+def test_a_word_file_of_the_whole_book(
+    admin: Maker, helper: Maker, pieces: dict[str, int], make_all: Make, settings: Settings
+) -> None:
+    admin.look(title="The Whole Book", author="A. Writer")
+    export_id = admin.order(layout="word")
+    assert admin.listed()[export_id]["layout"] == "word"
+    make_all()
+    data = admin.word(export_id)
+    back = read(io.BytesIO(data))
+    # The name of a part has a page of its own, and the title page has no heading.
+    assert [(piece.title, piece.number) for piece in back.pieces][-5:] == [
+        ("Frontpage", None),
+        ("Part 1. Partone", None),
+        ("Secondtitle", 1),
+        ("Firsttitle", 2),
+        ("Backpage", None),
+    ]
+    inside = all_in(data)
+    assert "The Whole Book" in inside and "A. Writer" in inside
+    assert [word for word in ALL if word in inside] == [f"word{n}" for n in IN_THE_BOOK]
+    made = admin.listed()[export_id]
+    assert (made["state"], made["pages"], made["bytes"]) == ("done", None, len(data))
+    assert re.fullmatch(
+        r"The Whole Book, Word file, \d{4}-\d\d-\d\d\.docx", admin.file_name(export_id)
+    )
+    assert helper.word(export_id) == data
+    (path,) = stored(settings)
+    assert re.fullmatch(r"exports/[0-9a-f]{64}\.docx", path)
+
+
+def test_a_word_file_of_some_pieces(admin: Maker, pieces: dict[str, int], make_all: Make) -> None:
+    export_id = admin.order(pieces["loose"], pieces["first"], layout="word")
+    make_all()
+    back = read(io.BytesIO(admin.word(export_id)))
+    assert [(piece.title, piece.number) for piece in back.pieces] == [
+        ("Firsttitle", 2),
+        ("Loosetitle", None),
+    ]
+    assert back.left_out == [] or all(each.kind == "headers" for each in back.left_out)
+
+
+def test_nothing_private_is_in_a_word_file(
+    admin: Maker, make_all: Make, settings: Settings
+) -> None:
+    piece_id = admin.add("One")
+    admin.ask("PATCH", "/items", {"item": item(piece_id), "note": "SECRETNOTE"})
+    marked = words_of("marked", private("comeBack", note="SECRETMARK"))
+    text_ = doc(
+        h(1, A, "Section", note="SECRETPLAN"),
+        p("before ", marked, stop("s" * 12, "SECRETSTOP"), footnote("notewords"), NEEDED),
+    )
+    admin.put_text(piece_id, text_)
+    export_id = admin.order(layout="word")
+    make_all()
+    inside = all_in(admin.word(export_id))
+    for words in ("before ", "marked", "notewords", "[source needed]"):
+        assert words in inside
+    assert not re.search("SECRET|newsletter|comeBack|clcbook|Test admin", inside)
+    assert str(settings.data_dir) not in inside and A not in inside
+
+
 # --- citations
 
 
@@ -359,6 +442,30 @@ def test_a_draft_with_citations(admin: Maker, cited: dict[str, int], make_all: M
     assert "Nobody" not in printed and "SECRET" not in printed
     printed = squash("".join(page_texts(admin.pdf(some))))
     assert "1.SeeAnn" not in printed and "Birch" not in printed and "Bibliography" not in printed
+
+
+def test_a_word_file_says_what_the_pdf_says(
+    admin: Maker, cited: dict[str, int], make_all: Make
+) -> None:
+    """Also of a source that was removed, and of one that is not there."""
+    orders = [admin.order(layout=layout) for layout in ("draft", "word", "word")]
+    alone = int(admin.call("POST", "", ONLY | {"layout": "word"}, 201)["id"])
+    make_all()
+    printed = squash("".join(page_texts(admin.pdf(orders[0]))))
+    data = admin.word(orders[1])
+    assert admin.word(orders[2]) == data
+    back = read(io.BytesIO(data))
+    notes = ["".join(words for words, _ in runs) for runs in footnotes(data)]
+    assert len(notes) == 4 and "[source missing]." in notes
+    assert any("Old Barns" in words for words in notes)
+    entries = [plain_text(entry.content, " ") for entry in back.bibliography]
+    assert [words.split(",")[0] for words in entries] == ["Alder", "Birch", "Marsh"]
+    for words in notes + entries:
+        assert squash(words) in printed, words
+    assert "Nobody" not in all_in(data) and "SECRET" not in all_in(data)
+    only = read(io.BytesIO(admin.word(alone)))
+    assert only.pieces == [] and only.bibliography == back.bibliography
+    assert re.search(r", bibliography, \S+\.docx$", admin.file_name(alone))
 
 
 def test_the_bibliography_alone(admin: Maker, cited: dict[str, int], make_all: Make) -> None:
@@ -449,10 +556,11 @@ def fake_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]
         yield said
 
 
+@pytest.mark.parametrize("layout", ["draft", "word"])
 def test_a_worker_told_to_stop_leaves_no_formatter(
-    admin: Maker, cited: dict[str, int], start_worker: Work, fake_node: Path
+    admin: Maker, cited: dict[str, int], start_worker: Work, fake_node: Path, layout: str
 ) -> None:
-    export_id = admin.order()
+    export_id = admin.order(layout=layout)
     working = start_worker()
     wait_until(fake_node.exists)
     pid = int(fake_node.read_text())
@@ -642,6 +750,38 @@ def test_equal_pdfs_share_a_file(admin: Maker, make_all: Make, settings: Setting
     assert (settings.data_dir / "exports" / files.NOTE).is_file()
     admin.db.rollback()
     assert admin.db.scalars(select(Job.id)).all() == []
+
+
+def test_equal_word_files_share_one_too_and_a_pdf_stays(
+    admin: Maker, make_all: Make, settings: Settings
+) -> None:
+    admin.chapter("One", p("same"))
+    pdf, first, second = admin.order(), *(admin.order(layout="word") for _ in range(2))
+    make_all()
+    assert sorted(path.rpartition(".")[2] for path in stored(settings)) == ["docx", "pdf"]
+    admin.call("DELETE", f"/{first}", status=204)
+    admin.word(second)
+    admin.call("DELETE", f"/{second}", status=204)
+    assert [path.rpartition(".")[2] for path in stored(settings)] == ["pdf"]
+    admin.pdf(pdf)
+
+
+def test_a_word_file_deleted_while_the_formatter_runs_leaves_nothing(
+    admin: Maker,
+    cited: dict[str, int],
+    start_worker: Work,
+    settings: Settings,
+    fake_node: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(worker, "KEEP_SECONDS", 0.5)
+    export_id = admin.order(layout="word")
+    start_worker()
+    wait_until(fake_node.exists)
+    pid = int(fake_node.read_text())
+    admin.call("DELETE", f"/{export_id}", status=204)
+    wait_until(lambda: not is_running(pid))
+    assert admin.listed() == {} and stored(settings) == []
 
 
 def test_a_file_that_is_gone(admin: Maker, make_all: Make, settings: Settings) -> None:
