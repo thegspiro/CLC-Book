@@ -637,6 +637,7 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 ## Good to know
 
 - **The PDFs and Word files that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too. A small text file, `about-this-folder.txt`, comes with the first of them. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
+- **A Word file that you bring in is kept as you sent it,** in the folder `imports` beside `exports`. The pictures out of it are in the folder `pictures`, in the size they have in the Word file. The nightly backup saves both. The book deletes neither, also when you send another file or take the chapters out again.
 - **If you lose a device, remove its passkey.** Go to **Settings**, **Passkeys**, on another device. That shuts the lost one out: its passkey no longer works, and every browser but the one you are using is signed out. Your other passkeys still work, so you can sign in there again.
 - **Making a new recovery code signs nobody out.** It only makes the old printed code useless. Using a recovery code or a setup link does sign out every other browser, but it removes no passkey.
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.
