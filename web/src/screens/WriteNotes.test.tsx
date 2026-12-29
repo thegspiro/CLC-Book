@@ -413,7 +413,15 @@ test("without the formatter the notes are there in plain words, and it can be tr
 test("sources that cannot be read leave the notes with what is known", async () => {
   open("/write/11", { "GET /sources": { error: "server_error", status: 500 } });
   await printed("1. a source, p. 12", "2. A very cold one.");
-  expect(within(list()).getByRole("button", { name: "Try again" })).toBeTruthy();
+  expect(await within(list()).findByRole("button", { name: "Try again" })).toBeTruthy();
+});
+
+test("a page that is printed before the footnotes are ready has them in plain words", async () => {
+  open("/write/11", { "GET /sources": () => new Promise(() => undefined) });
+  await text();
+  const notes = await screen.findByRole("region", { name: "Footnotes" });
+  expect(notes.textContent).toContain("Getting the footnotes ready");
+  expect(notes.querySelector(".note-list-plain")?.textContent).toContain("2. A very cold one.");
 });
 
 test("another source takes the place of the one there, by the keyboard alone", async () => {

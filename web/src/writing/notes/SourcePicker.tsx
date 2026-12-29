@@ -253,7 +253,14 @@ export function SourcePicker(props: Props) {
           <p className="source-picked">
             <SourceName source={chosen} />
           </p>
-          <PlaceField value={place} editable onChange={setPlace} />
+          <PlaceField
+            value={place}
+            editable
+            onChange={(next) => {
+              setPlace(next);
+              return true;
+            }}
+          />
           {problem !== null && (
             <p role="alert" className="field-error">
               {problem}

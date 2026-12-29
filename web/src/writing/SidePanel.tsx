@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Icon } from "../ui/Icon";
 import { NoteField } from "./NoteField";
 import { HEADING_NOTE_LENGTH } from "./notes";
+import type { Stored } from "./sent";
 import type { Status } from "./types";
 import { counted, statuses } from "./words";
 
@@ -22,7 +23,7 @@ interface Props {
   editable: boolean;
   onStatus: (status: Status) => void;
   /** At every key. Each time the person comes to the field is another visit. */
-  onNote: (note: string, visit: number) => void;
+  onNote: (note: string, visit: number) => Stored;
   children?: ReactNode;
 }
 

@@ -82,7 +82,7 @@ export function AskToRemove(props: {
       </ul>
       <p>
         These footnotes stay, and print as they do now. The source is out of the list, and can be
-        put back.
+        put back. Chapters in the trash are not counted here.
       </p>
       <div className="actions">
         <Button onClick={onRemove}>Remove</Button>

@@ -346,7 +346,9 @@ test("a text that cannot be read is refused, not cleaned", () => {
 });
 
 test("a note never ends in half a character, and has none in it", () => {
-  expect(noteOf("ab\ud83d\ude00", 3)).toBe("ab");
+  // The server counts characters, of which this one is two here.
+  expect(noteOf("ab\ud83d\ude00", 3)).toBe("ab\ud83d\ude00");
+  expect(noteOf("ab\ud83d\ude00", 2)).toBe("ab");
   expect(noteOf("a\ud83db\0c\ud83d\ude00", 9)).toBe("abc\ud83d\ude00");
 });
 

@@ -1,3 +1,4 @@
+import type { Stored } from "./sent";
 import { useTyped } from "./useTyped";
 
 interface Props {
@@ -12,7 +13,7 @@ interface Props {
   /** The private mark that it belongs to, to find it by. */
   mark?: string;
   /** At every key. Each time the person comes to the field is another visit. */
-  onChange: (words: string, visit: number) => void;
+  onChange: (words: string, visit: number) => Stored;
   /** Escape was pressed. */
   onLeave?: () => void;
 }

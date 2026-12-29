@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { Locator, LocatorType } from "../../../../citations/src/types.ts";
 import { Icon } from "../../ui/Icon";
+import type { Stored } from "../sent";
 import { useTyped } from "../useTyped";
 import { PLACE_LENGTH } from "./shape";
 
@@ -19,16 +20,16 @@ interface Props {
   value: Locator | null;
   editable: boolean;
   /** At every key, with the visit it was in, and for another kind of place without one. */
-  onChange: (place: Locator | null, visit?: number) => void;
+  onChange: (place: Locator | null, visit?: number) => Stored;
 }
 
 export function PlaceField({ value, editable, onChange }: Props) {
   const [type, setType] = useState<LocatorType>(value?.type ?? "page");
   // Such as after undo. While nothing is typed yet, only the field knows what it is to be.
   if (value !== null && value.type !== type) setType(value.type);
-  const typed = useTyped(value?.value ?? "", (words, visit) => {
-    onChange(words.trim() === "" ? null : { type, value: words }, visit);
-  });
+  const typed = useTyped(value?.value ?? "", (words, visit) =>
+    onChange(words.trim() === "" ? null : { type, value: words }, visit),
+  );
   const example = editable && value === null ? examples[type] : undefined;
   return (
     <div className="note-place">

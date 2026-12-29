@@ -27,6 +27,7 @@ const unmarkedJson: Plugin = {
 
 export default defineConfig({
   plugins: [react(), buildId(), unmarkedJson],
+  worker: { format: "es", plugins: () => [unmarkedJson] },
   build: { assetsInlineLimit: 0 }, // the policy allows no data: addresses
   server: { proxy },
   preview: { proxy, headers: { "Content-Security-Policy": policy } },

@@ -32,7 +32,20 @@ export function NoteList({ printed, current = null, onNumber, tryAgain }: Props)
   return (
     <section aria-label="Footnotes" className="note-list" aria-busy={wait === "loading"}>
       {wait === "loading" ? (
-        <p className="quiet note-list-wait">Getting the footnotes ready</p>
+        <>
+          <p className="quiet note-list-wait">Getting the footnotes ready</p>
+          {/* For a page that is printed before that. */}
+          <ol className="note-list-plain">
+            {lines.map(({ id, number, runs }) => (
+              <li key={id}>
+                <span dir="auto">
+                  {`${number}. `}
+                  <Runs runs={runs} />
+                </span>
+              </li>
+            ))}
+          </ol>
+        </>
       ) : (
         <ol ref={list} onKeyDown={onKeyDown}>
           {lines.map(({ id, number, runs, unsure }) => (
