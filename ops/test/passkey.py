@@ -1,14 +1,17 @@
-"""A person with a passkey, for restore.sh: sets up, signs in, and asks how the backups are.
+"""A person with a passkey, for restore.sh: sets up, signs in, asks how the backups are, and has
+PDFs made.
 
 Run in the server's image, which has the packages it needs, with server/tests in /t/tests:
-    passkey.py ADDRESS ORIGIN setup LINK | sign-in | me | backups
+    passkey.py ADDRESS ORIGIN setup LINK | sign-in | me | backups | pdf PIECE | pdfs
 What a browser and a device would keep, the cookie and the key, is kept in /state.
 """
 
 import base64
+import hashlib
 import http.client
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +25,7 @@ COOKIE = Path("/state/cookie")
 address, origin, command, *rest = sys.argv[1:]
 
 
-def call(method: str, path: str, body: object = None) -> Any:
+def fetch(method: str, path: str, body: object = None) -> bytes:
     connection = http.client.HTTPConnection(address, timeout=30)
     headers = {"Origin": origin, "Content-Type": "application/json"}
     if COOKIE.exists():
@@ -36,6 +39,11 @@ def call(method: str, path: str, body: object = None) -> Any:
         COOKIE.write_text(cookie.partition(";")[0])
     if answer.status >= 400:
         sys.exit(f"{answer.status} {content.decode()}")
+    return content
+
+
+def call(method: str, path: str, body: object = None) -> Any:
+    content = fetch(method, path, body)
     return json.loads(content) if content else None
 
 
@@ -87,3 +95,17 @@ elif command == "me":
     print(call("GET", "/me")["display_name"])
 elif command == "backups":
     print(json.dumps(call("GET", "/backups/status")))
+elif command == "pdf":  # asks for one of this piece, and waits for it
+    wanted = {"layout": "draft", "piece_ids": [int(rest[0])]}
+    asked = call("POST", "/exports", wanted)["id"]
+    until = time.monotonic() + 60
+    while True:
+        found = next(pdf for pdf in call("GET", "/exports")["exports"] if pdf["id"] == asked)
+        if found["state"] == "done":
+            break
+        if found["state"] == "failed" or time.monotonic() > until:
+            sys.exit(f"no PDF: {found['state']} {found['error']}")
+        time.sleep(1)
+elif command == "pdfs":  # their numbers, and the checksum of what comes down
+    for pdf in call("GET", "/exports")["exports"]:
+        print(pdf["id"], hashlib.sha256(fetch("GET", f"/exports/{pdf['id']}/file")).hexdigest())

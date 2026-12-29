@@ -14,7 +14,7 @@
 # Whether the server is running is asked of the database. The server holds a named lock there
 # for as long as it runs, and this script takes the same lock and keeps it. So neither can start
 # while the other is at work, wherever it was started from, and a lock left by one that crashed
-# is freed by MySQL.
+# is freed by MySQL. The worker beside the server steps aside by itself, for a lock of its own.
 set -eu
 # shellcheck source=ops/backup/common.sh
 . /usr/local/lib/clcbook/common.sh
@@ -164,6 +164,10 @@ fi
 open_session || give_up "$why"
 lock "$SERVER_LOCK" 5 ||
     give_up "${why:-The book is still running, and must be stopped first. Run: docker compose stop api}"
+# The worker, which makes the PDFs, need not be stopped. It has its lock for moments only, and
+# stands aside while this script has it.
+lock "$WORKER_LOCK" 30 ||
+    give_up "${why:-A PDF is still being stored. Try again in a minute. If this comes again, run: docker compose stop worker}"
 if ! lock "$BACKUP_LOCK" 0; then
     [ -z "$why" ] || give_up "$why"
     echo "A backup is being made. Waiting for it to finish ..."
@@ -180,7 +184,7 @@ test_backup
 nobody_else() {
     tries=0
     while :; do
-        still_holds "$SERVER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || return 1
+        still_holds "$SERVER_LOCK" "$WORKER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || return 1
         ask "SELECT COUNT(*) FROM performance_schema.processlist
             WHERE user = SUBSTRING_INDEX(USER(), '@', 1)
             AND id NOT IN (CONNECTION_ID(), $session_id)" || return 1
@@ -351,7 +355,7 @@ ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),
         FROM information_schema.columns
         WHERE table_schema = DATABASE() AND extra LIKE '%auto_increment%'" || give_up "$why"
 ask "$answer" || give_up "$why"
-still_holds "$SERVER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || give_up "$why"
+still_holds "$SERVER_LOCK" "$WORKER_LOCK" "$BACKUP_LOCK" "$DATABASE_LOCK" || give_up "$why"
 ask "DROP TABLE $UNFINISHED" || give_up "$why"
 
 settled=yes
