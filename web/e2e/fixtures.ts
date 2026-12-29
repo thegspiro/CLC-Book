@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,8 @@ interface Stack {
   /** As for an update, or when the power goes. */
   stopServer(): Promise<void>;
   startServer(): Promise<void>;
+  /** Signs in Test Admin without a passkey. Returns the name and value of the cookie. */
+  newSession(): Promise<[string, string]>;
 }
 
 function freePort(): Promise<number> {
@@ -77,13 +79,33 @@ interface Fixtures {
   watch: undefined;
 }
 
+interface Options {
+  /**
+   * Whether the browser has a stand-in for a passkey, as only Chromium does. Without one a test
+   * begins signed in, and the site has a certificate of its own: WebKit takes a cookie that is
+   * for safe connections only from https, also from this computer.
+   */
+  passkeys: boolean;
+}
+
+/** A certificate that is good for nothing but these tests. */
+async function certificate(folder: string): Promise<{ key: string; cert: string }> {
+  const [key, cert] = [join(folder, "key.pem"), join(folder, "cert.pem")];
+  await run("openssl", [
+    ...["req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "2", "-subj", "/CN=localhost"],
+    ...["-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert],
+  ]);
+  return { key: await readFile(key, "utf8"), cert: await readFile(cert, "utf8") };
+}
+
 /** Each worker has its own database, server, and site, so that no test meets another's account. */
-export const test = base.extend<Fixtures, { stack: Stack }>({
+export const test = base.extend<Fixtures, Options & { stack: Stack }>({
+  passkeys: [true, { option: true, scope: "worker" }],
   stack: [
-    async ({}, use, worker) => {
+    async ({ passkeys }, use, worker) => {
       const database = `clcbook_${worker.workerIndex}`;
       const [apiPort, webPort] = [await freePort(), await freePort()];
-      const origin = `http://localhost:${webPort}`;
+      const origin = `${passkeys ? "http" : "https"}://localhost:${webPort}`;
       const data = await mkdtemp(join(tmpdir(), "clcbook-e2e-"));
       const env = {
         ...process.env,
@@ -133,6 +155,7 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
             host: "localhost",
             port: webPort,
             strictPort: true,
+            ...(passkeys ? {} : { https: await certificate(data) }),
             proxy: { "/api": { target } },
           },
         });
@@ -141,6 +164,12 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
             origin,
             database,
             ...{ setupLink, startServer, stopServer },
+            async newSession() {
+              const file = fileURLToPath(new URL("session.py", import.meta.url));
+              const path = { ...env, PYTHONPATH: server };
+              const [name = "", token = ""] = (await run(python, [file], { env: path })).split(" ");
+              return [name, token];
+            },
             async newAdmin() {
               await startServer(); // if the test before ended without it
               const tables = [
@@ -167,11 +196,22 @@ export const test = base.extend<Fixtures, { stack: Stack }>({
   baseURL: async ({ stack }, use) => {
     await use(stack.origin);
   },
-  setupUrl: async ({ stack }, use) => {
-    await use(await stack.newAdmin());
+  setupUrl: async ({ stack, passkeys, context }, use) => {
+    const link = await stack.newAdmin();
+    if (passkeys) {
+      await use(link);
+      return;
+    }
+    const [name, value] = await stack.newSession();
+    await context.addCookies([{ name, value, url: stack.origin, secure: true, httpOnly: true }]);
+    await use(`${stack.origin}/outline`);
   },
   newDevice: [
-    async ({ page }, use) => {
+    async ({ page, passkeys }, use) => {
+      if (!passkeys) {
+        await use(() => Promise.reject(new Error("There are no passkeys here. Skip this test.")));
+        return;
+      }
       const cdp = await page.context().newCDPSession(page);
       let current: string | undefined;
       const newDevice = async () => {
@@ -212,9 +252,13 @@ export function watchFor(context: BrowserContext, problems: string[]): void {
   });
 }
 
-/** From a setup link to the outline. Returns the recovery code. */
+/** From a setup link to the outline. Returns the recovery code, if there were passkeys for it. */
 export async function setUp(page: Page, setupUrl: string): Promise<string> {
   await page.goto(setupUrl);
+  if (new URL(setupUrl).pathname === "/outline") {
+    await expect(page.getByRole("heading", { name: "Outline", exact: true })).toBeVisible();
+    return "";
+  }
   await page.getByRole("button", { name: "Create passkey" }).click();
   return saveCode(page);
 }
