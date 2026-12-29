@@ -33,11 +33,11 @@
   set par(leading: 0.6em, spacing: 1.2em)
   v(1.3in)
   if look.side == left { bar }
-  block(below: 2.4em, (look.book-title)(say(title-words(book.title))))
-  if book.subtitle.trim() != "" { par(emph(say(title-words(book.subtitle)))) }
+  block(below: 2.4em, fitted(look.book-title, book.title))
+  if book.subtitle.trim() != "" { block(fitted(emph, book.subtitle)) }
   if book.author.trim() != "" {
     v(2.4em)
-    par(say(title-words(book.author)))
+    block(fitted(it => it, book.author))
   }
 })
 
