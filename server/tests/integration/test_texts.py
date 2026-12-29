@@ -1125,6 +1125,21 @@ def test_undo_of_a_move_after_a_save_took_the_heading(admin: Author, one: int) -
     assert kept not in admin.versions(three)
 
 
+@pytest.mark.parametrize("beside", ["new id", "same id"])
+def test_no_undo_of_a_move_that_doubles_what_a_restore_brought_back(
+    admin: Author, one: int, beside: str
+) -> None:
+    """The section is in its old chapter again already, and undoing would put it there twice."""
+    own = [h(1, C, "Mine"), p("mine")] if beside == "new id" else []
+    three = admin.chapter("Three", p("z"), *own)
+    admin.move(one, C, piece_id=three)
+    before = next(kept for kept in admin.versions(one) if kept["reason"] == "outline")
+    admin.restore(one, before["id"])
+    now = [stored(admin.db, piece).text for piece in (one, three)]
+    admin.undo_refused("changed_since")
+    assert [stored(admin.db, piece).text for piece in (one, three)] == now
+
+
 def test_undo_of_a_move_after_the_heading_went_and_came_back(admin: Author, one: int) -> None:
     """A save took it, so the versions stayed where they were, and another brought it again."""
     two, section, kept = combined(admin, one, p("x"))
