@@ -229,6 +229,25 @@ export function chapterPlan(book: Book, piece: number, suffixes: ReadonlyMap<str
   return { notes, sources: [...cited.values()] };
 }
 
+/** What an answer is about, in the middle of a sentence. */
+export function aboutAnswer(book: Book, { kind, item }: Answer): string {
+  if (kind === "title") return `the title of “${nameOfPiece(book, Number(item))}”`;
+  if (kind === "work") {
+    const work = book.works.find(({ key }) => key === item);
+    return work === undefined ? "a source" : `the source “${nameOfWork(work)}”`;
+  }
+  if (kind === "note") {
+    const seen = book.notes.find(({ id }) => id === item);
+    return seen === undefined
+      ? "a footnote"
+      : `footnote ${seen.note.number} in “${nameOfPiece(book, seen.note.piece)}”`;
+  }
+  const sign = book.signs.find(({ id }) => id === item);
+  return sign === undefined
+    ? "a place marked ##"
+    : `a place marked ## in “${nameOfPiece(book, sign.piece.index)}”`;
+}
+
 /** How much is left to look at. None of it has to be. */
 export function leftIn(book: Book) {
   return {

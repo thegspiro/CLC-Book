@@ -44,10 +44,17 @@ export function openIn(book: Book): string[] {
 /** Asks before the book is brought in, and says what is still open. */
 export function BringIn(props: {
   book: Book;
+  /** How many sources have something typed that was not saved. */
+  typed: number;
+  /** What was not taken out the last time. */
+  stayed: readonly Stayed[];
   onBringIn: () => Promise<void>;
+  onTakeOut: () => Promise<void>;
   onClose: () => void;
 }) {
-  const { book, onBringIn, onClose } = props;
+  const { book, typed, stayed, onBringIn, onTakeOut, onClose } = props;
+  const [isOut, setOut] = useState(false);
+  const here = stayed.filter(({ in_trash }) => !in_trash);
   const { busy, error, run } = useAction();
   const open = openIn(book);
   const isTooLong = book.found.doubts.some(({ kind }) => kind === "long_note");
@@ -74,6 +81,21 @@ export function BringIn(props: {
           </ul>
         </>
       )}
+      {typed > 0 && (
+        <p className="import-attention">
+          {`${counted(typed, "source")} ${typed === 1 ? "has" : "have"} changes that you typed and did not save. Go back to Sources and press Change to save them, or the book comes in without them.`}
+        </p>
+      )}
+      {isOut && <HasStayed stayed={stayed} />}
+      {here.length > 0 && (
+        <>
+          <p className="import-attention">
+            These stayed in your outline. They would be in your outline twice, unless you put them
+            in the trash there first:
+          </p>
+          <Names of={here} />
+        </>
+      )}
       {isTooLong && (
         <p className="import-attention">
           A footnote is too long for the book. See Also found, or this will not work.
@@ -90,6 +112,18 @@ export function BringIn(props: {
       )}
       <div className="actions">
         <Button onClick={close}>Not yet</Button>
+        {error === "put_back" && (
+          <Button
+            onClick={() => {
+              void run(async () => {
+                await onTakeOut();
+                setOut(true);
+              });
+            }}
+          >
+            Take it out again
+          </Button>
+        )}
         <Button
           kind="main"
           data-focus=""
@@ -126,7 +160,7 @@ export function IsIn(props: {
       </p>
       {open > 0 && (
         <p>
-          {`${footnotes(open)} ${open === 1 ? "is" : "are"} just as you typed ${open === 1 ? "it" : "them"}, and marked “Not checked yet”. You can confirm ${open === 1 ? "it" : "them"} in the chapters, whenever you come to ${open === 1 ? "it" : "them"}.`}
+          {`${footnotes(open)} came in just as you typed ${open === 1 ? "it" : "them"}, marked “Not checked yet”. You can confirm ${open === 1 ? "it" : "them"} in the chapters, whenever you come to ${open === 1 ? "it" : "them"}.`}
         </p>
       )}
       <p>

@@ -158,6 +158,85 @@ test("the connection drops while it is sent, and the window is closed", async ({
   await expect(page.getByRole("img", { name: /snow/ })).toBeVisible();
 });
 
+test("two windows, a wrong file, and then a second one", async ({
+  page,
+  context,
+  setupUrl,
+  book,
+}) => {
+  test.setTimeout(90_000);
+  await setUp(page, setupUrl);
+  await send(page, book);
+  // A file that is no good does not cost this one.
+  await choose(page, "Send another file", {
+    ...{ name: "old.docx", mimeType: "", buffer: Buffer.from("not a zip") },
+  });
+  await page.getByRole("dialog").getByRole("button", { name: "Send it" }).click();
+  await expect(page.getByText("This is not a Word file")).toBeVisible();
+  await expect(heading(page, "What was found")).toBeVisible();
+
+  const other = await context.newPage();
+  await other.goto("/import/footnotes");
+  await page.goto("/import/sources");
+  await expect(heading(other, "Footnotes")).toBeVisible();
+  await page.getByRole("button", { name: /^Leave it out.*Barns/ }).click();
+  await saved(page);
+  // The other window does not know that yet. What it is refused it says, and then it knows.
+  await other.getByRole("button", { name: /^This is right.*footnote 1 in A rented hall/ }).click();
+  await expect(other.getByRole("alert")).toContainText(
+    "It was about footnote 1 in “A rented hall”.",
+  );
+  await expect(other.getByText(/^You left out the source “Barns/).first()).toBeVisible();
+
+  // Both lose the connection and are closed. The next one has what both decided.
+  await context.route("**/api/imports/*/answers", (route) => route.abort());
+  await page.goto("/import/places");
+  await press(page, /^Leave the mark out/);
+  await other.goto("/import/chapters");
+  await other.getByRole("textbox", { name: "Title of chapter 3" }).fill("The new building");
+  await expect(page.getByText("Not saved yet", { exact: true })).toBeVisible();
+  await expect(other.getByText("Not saved yet", { exact: true })).toBeVisible();
+  await other.close();
+  await context.unroute("**/api/imports/*/answers");
+  await page.reload();
+  await saved(page);
+  await expect(page.getByText("The mark is left out")).toBeVisible();
+  await page.goto("/import/chapters");
+  await expect(page.getByRole("textbox", { name: "Title of chapter 3" })).toHaveValue(
+    "The new building",
+  );
+
+  const bring = async () => {
+    await press(page, "Bring it in");
+    await page.getByRole("dialog").getByRole("button", { name: "Bring it in" }).click();
+    await expect(heading(page, "Your book is in the outline")).toBeVisible();
+  };
+  await bring();
+  await press(page, "Send another file");
+  await choose(page, "Choose a Word file", book);
+  await expect(heading(page, "What was found")).toBeVisible({ timeout: 30_000 });
+  await bring();
+
+  // Chapters that are put back after they were taken out would be there twice.
+  await press(page, "Take it out again");
+  await page.getByRole("dialog").getByRole("button", { name: "Take it out" }).click();
+  await expect(heading(page, "What was found")).toBeVisible();
+  await other.close();
+  await page.goto("/outline");
+  await press(page, /^Undo/);
+  await expect(page.getByRole("link", { name: "A rented hall" })).toHaveCount(2);
+  await page.goto("/import");
+  await press(page, "Bring it in");
+  const ask = page.getByRole("dialog");
+  await ask.getByRole("button", { name: "Bring it in" }).click();
+  await ask.getByRole("button", { name: "Take it out again" }).click();
+  await expect(ask.getByText("It is out of the outline again.")).toBeVisible();
+  await ask.getByRole("button", { name: "Bring it in" }).click();
+  await expect(heading(page, "Your book is in the outline")).toBeVisible();
+  await page.goto("/outline");
+  await expect(page.getByRole("link", { name: "A rented hall" })).toHaveCount(2);
+});
+
 test("a damaged file says so, and another can be sent at once", async ({
   page,
   setupUrl,

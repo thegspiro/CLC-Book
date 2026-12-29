@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { found } from "./sample";
-import { doubtKinds, doubtWords, leftOutWords, piecesIn } from "./words";
+import { doubtKinds, doubtWords, leftOutWords, piecesIn, refusedWords } from "./words";
 
 const server = (name: string) => readFileSync(`../server/clcbook/${name}`, "utf8");
 
@@ -30,4 +30,12 @@ test("how much there is", () => {
     "1 chapter and 1 page",
   );
   expect(piecesIn(found({ pieces: [] }))).toBe("no chapters");
+});
+
+test("it says which answers were refused", () => {
+  expect(refusedWords(["a footnote"])).toMatch(
+    /^The server could not accept one.* about a footnote\.$/,
+  );
+  expect(refusedWords(["a", "b"])).toMatch(/accept 2 of your answers.* about a and b\.$/);
+  expect(refusedWords(["a", "b", "c", "d", "e"])).toMatch(/about a, b, c and 2 others\.$/);
 });

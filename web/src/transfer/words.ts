@@ -1,5 +1,6 @@
 /** What was found, in plain words. */
 
+import { importMessage } from "../messages";
 import { counted } from "../writing/words";
 import type { Found, Group, Piece } from "./types";
 
@@ -98,6 +99,14 @@ const leftOut: Record<string, string> = {
   headers: "The words at the top and the bottom of the pages. The book sets its own.",
 };
 export const leftOutWords = (kind: string) => leftOut[kind] ?? "This was left out.";
+
+/** That some of the answers were refused, and which. */
+export function refusedWords(about: readonly string[]): string {
+  if (about.length === 1) return `${importMessage("bad_answer")} It was about ${about.join("")}.`;
+  const [named, more] = [about.slice(0, 3), about.length - 3];
+  const all = more > 0 ? [...named, counted(more, "other")] : named;
+  return `The server could not accept ${about.length} of your answers, so these are not kept. The others are. Look at them again, and choose anew. They were about ${all.slice(0, -1).join(", ")} and ${all.at(-1) ?? ""}.`;
+}
 
 export const places = (n: number) => counted(n, "place");
 export const footnotes = (n: number) => counted(n, "footnote");

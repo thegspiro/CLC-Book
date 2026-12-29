@@ -24,7 +24,7 @@ function serve() {
       return Promise.resolve([...all.values()]);
     },
   } as unknown as ImportServer;
-  const make = () => new Answering(server, "a", 7, [...all.values()]);
+  const make = (id = 7) => new Answering(server, "a", id, [...all.values()]);
   return { now, all, make };
 }
 const saved = (answering: Answering) =>
@@ -97,7 +97,7 @@ test("one that is refused does not take the others with it", async () => {
   const answering = make();
   answering.give(["0", "1", "2"].map((item) => title(item, "x")));
   await saved(answering);
-  expect(answering.now().refused).toBe("bad_answer");
+  expect(answering.now().refused).toEqual([title("1", "x")]);
   expect([...all.keys()]).toEqual(["0", "2"]);
   expect([...answering.now().answers.keys()]).toEqual(["title 0", "title 2"]);
 });
@@ -121,7 +121,87 @@ test("when the book was brought in meanwhile, nothing waits any more", async () 
   const answering = make();
   answering.give([title("0", "One")]);
   await vi.waitFor(() => {
-    expect(answering.now()).toMatchObject({ isOver: true, waiting: 0 });
+    expect(answering.now()).toMatchObject({ isOver: "lost", waiting: 0 });
   });
   expect(make().now().waiting).toBe(0);
+});
+
+test("two windows do not overwrite what the other has not sent yet", async () => {
+  const { now, all, make } = serve();
+  now.fail = new ApiError(0, "offline");
+  const [one, other] = [make(), make()];
+  one.give([title("0", "One")]);
+  other.give([title("1", "Two")]);
+  await vi.waitFor(() => {
+    expect([one.now().error, other.now().error]).toEqual(["offline", "offline"]);
+  });
+  // Both are closed. What they had is sent by the next one.
+  now.fail = null;
+  const next = make();
+  expect([...next.now().answers.keys()]).toEqual(["title 0", "title 1"]);
+  await saved(next);
+  expect([...all.keys()]).toEqual(["0", "1"]);
+  expect(make().now().waiting).toBe(0);
+});
+
+test("a window with an older file leaves alone what is kept for the newer one", () => {
+  const { now, make } = serve();
+  now.fail = new ApiError(0, "offline");
+  const [old, newer] = [make(7), make(8)];
+  newer.give([title("1", "Two")]);
+  old.give([title("0", "One")]);
+  expect([...make(8).now().answers.keys()]).toEqual(["title 1"]);
+});
+
+test("one that is refused is told until it was read, and what waits for all of them hears of it", async () => {
+  const { now, make } = serve();
+  now.refuse = "1";
+  const answering = make();
+  answering.give([title("0", "x"), title("1", "x")]);
+  await expect(answering.settled()).rejects.toThrow("bad_answer");
+  answering.give([title("2", "x")]);
+  await saved(answering);
+  expect(answering.now().refused).toEqual([title("1", "x")]);
+  answering.forgetRefused();
+  expect(answering.now().refused).toEqual([]);
+  await answering.settled();
+});
+
+test("after a refusal it asks how things are, as another window may have changed them", async () => {
+  const { now, all, make } = serve();
+  const answering = make();
+  all.set("5", title("5", "From another window"));
+  now.refuse = "1";
+  answering.give([title("1", "x")]);
+  await saved(answering);
+  await vi.waitFor(() => {
+    expect([...answering.now().answers.keys()]).toEqual(["title 5"]);
+  });
+});
+
+test("what was read before the last answer was saved does not take it back", async () => {
+  const { make } = serve();
+  const answering = make();
+  const asked = performance.now();
+  answering.give([title("0", "One")]);
+  await saved(answering);
+  answering.renew([], asked);
+  expect(answering.now().answers.has("title 0")).toBe(true);
+});
+
+test("each answer that comes too late is told of", async () => {
+  const { now, make } = serve();
+  const answering = make();
+  now.fail = new ApiError(409, "brought_in");
+  const told: unknown[] = [];
+  answering.subscribe(() => {
+    if (told.at(-1) !== answering.now().isOver) told.push(answering.now().isOver);
+  });
+  for (const item of ["0", "1"]) {
+    answering.give([title(item, "x")]);
+    await vi.waitFor(() => {
+      expect(answering.now().isOver).toBe("lost");
+    });
+  }
+  expect(told).toEqual([null, "lost", null, "lost"]);
 });

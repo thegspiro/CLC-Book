@@ -57,6 +57,7 @@ const codes = [
   "not_brought_in",
   "put_back",
   "bad_answer",
+  "too_late",
   "cannot_be_shown",
   "too_many_requests",
   "slow_down",

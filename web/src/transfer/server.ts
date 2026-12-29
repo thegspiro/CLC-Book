@@ -3,6 +3,8 @@ import type { Answer, BroughtIn, Found, Import, Stayed } from "./types";
 
 /** No piece of the file takes longer, unless the connection hangs. */
 const PIECE_MS = 120_000;
+/** The same for a few answers. */
+const ANSWER_MS = 30_000;
 
 export const importServer = (user: string) => {
   const own = apiFor(user);
@@ -27,8 +29,12 @@ export const importServer = (user: string) => {
     },
     discard: (id: number) => own.post<undefined>(`/imports/${id}/discard`),
     found: (id: number) => api.get<Found>(`/imports/${id}/found`),
-    answer: async (id: number, answers: readonly Answer[]) =>
-      (await own.put<{ answers: Answer[] }>(`/imports/${id}/answers`, { answers })).answers,
+    /** All that there are then. */
+    answer: async (id: number, answers: readonly Answer[]) => {
+      const signal = AbortSignal.timeout(ANSWER_MS);
+      const path = `/imports/${id}/answers`;
+      return (await own.put<{ answers: Answer[] }>(path, { answers }, { signal })).answers;
+    },
     bringIn: async (id: number) =>
       (await own.post<{ pieces: BroughtIn[] }>(`/imports/${id}/bring-in`)).pieces,
     takeOut: async (id: number) =>
