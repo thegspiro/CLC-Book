@@ -159,10 +159,19 @@ const waysIn: [string, number, (page: Page) => Promise<() => Promise<void>>][] =
       await chapters(page).getByRole("link", { name: "1. A rented hall" }).click();
       await expect(text(page)).toContainText("The first gathering");
       await expect(text(page)).toBeFocused();
+      // The browser takes a moment to go back, and until then this is still the first chapter,
+      // whose text rightly gets what is typed.
       return () =>
-        page.evaluate(() => {
-          history.back();
-        });
+        page.evaluate(
+          () =>
+            new Promise<void>((resolve) => {
+              const gone = () => {
+                resolve();
+              };
+              window.addEventListener("popstate", gone, { once: true });
+              history.back();
+            }),
+        );
     },
   ],
   [
@@ -253,20 +262,76 @@ test("letters for a chapter nobody goes to after all are shown, and go into no o
   await expect(page.getByText(/^You typed this for “2\. Breaking ground”/)).toBeVisible();
   await expect(page.locator(".held-words")).toHaveText("for two ");
   expect(await axeViolations(page)).toEqual([]);
-  for (const width of [390, 1280]) {
-    await page.setViewportSize({ width, height: 780 });
-    for (const name of ["Bold", "Close"])
-      await page.getByRole("button", { name, exact: true }).click({ trial: true });
-  }
-  expect((await page.getByLabel("Typed for another page").boundingBox())?.height).toBeLessThan(250);
   answer();
   await saved(page);
   expect(JSON.stringify((await stored(page, 3)).text)).not.toContain("for two");
+  // There it goes in when it is asked to, as one step, and the keys go on in the text.
   await next.click();
-  await expect(text(page)).toHaveText("for two");
+  await expect(text(page)).toHaveText("");
+  await page.getByRole("button", { name: "Put it in here" }).click();
   await expect(page.locator(".held-words")).toHaveCount(0);
+  await page.keyboard.type("more");
+  await expect(text(page)).toHaveText("for two more");
   await saved(page);
 });
+
+for (const [width, height] of [
+  [1280, 800],
+  [390, 780],
+] as const)
+  test(`the notice about such letters covers no line that is written in, at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await openPiece(page);
+    await page.route("**/api/pieces/3/text", () => undefined);
+    const caret = () =>
+      page.evaluate(() => {
+        const { editor } = document.querySelector(".text") as unknown as Dom;
+        return editor.view.coordsAtPos(editor.state.selection.head).top;
+      });
+    const below = () =>
+      page.evaluate(() =>
+        Math.max(
+          ...[...document.querySelectorAll(".called-off, .tools")].map(
+            (one) => one.getBoundingClientRect().bottom,
+          ),
+        ),
+      );
+    const line = text(page).getByText("The second winter was harder");
+    await line.click();
+    // To the top, under the buttons, where the notice comes.
+    await line.evaluate((one) => {
+      window.scrollBy(0, one.getBoundingClientRect().top - (innerWidth > 768 ? 135 : 75));
+    });
+    await page.keyboard.type("Long ");
+    await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/write/4";
+      document.querySelector(".app")?.append(link);
+      link.click();
+      link.remove();
+    });
+    await page.locator("h1").evaluate((one) => {
+      one.focus({ preventScroll: true });
+    });
+    await page.keyboard.type("for two");
+    await line.evaluate((one) => {
+      one.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    });
+    await expect(page.locator(".held-words")).toHaveText("for two");
+    await expect.poll(async () => (await caret()) - (await below())).toBeGreaterThan(0);
+    // And so while writing goes on, also upwards.
+    await text(page).focus();
+    for (let up = 0; up < 6; up++) {
+      await page.keyboard.press("ArrowUp");
+      expect((await caret()) - (await below())).toBeGreaterThan(0);
+    }
+    await page.getByRole("button", { name: "Close" }).click();
+    await page.keyboard.type("q");
+    await expect(text(page)).toContainText("q");
+    await expect(text(page)).toBeFocused();
+  });
 
 test("a letter whose accent is typed first is held while a chapter opens", async ({ page }) => {
   await openPiece(page);

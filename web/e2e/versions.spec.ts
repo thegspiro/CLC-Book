@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { EditorView } from "@tiptap/pm/view";
 import { block, heading, line, words } from "../src/writing/sampleText";
 import type { PieceText, Version } from "../src/writing/types";
 import { longChapter, smallBook, writeBook, type Piece } from "./books";
@@ -453,7 +454,83 @@ test("left while it is restored: what came of it is said on the page that is the
   }
   await page.getByRole("link", { name: "See the text from before" }).click();
   await expect(page.locator(".words-removed", { hasText: "cold" })).toHaveCount(1);
+  // It stays there too, and what else stays while the page scrolls is below it.
+  await expect(said).toBeVisible();
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(page.locator(".change-now")).toBeFocused();
+    const [notice = 0, steps = 0, stepsEnd = 0, change = 0] = await page.evaluate(() => {
+      const box = (which: string) => document.querySelector(which)?.getBoundingClientRect();
+      const steps = box(".change-steps");
+      return [box(".called-off")?.bottom, steps?.top, steps?.bottom, box(".change-now")?.top];
+    });
+    expect(notice).toBeGreaterThan(60);
+    expect(steps).toBeGreaterThanOrEqual(notice - 1);
+    expect(change).toBeGreaterThanOrEqual(stepsEnd);
+  }
 });
+
+for (const [width, height] of [
+  [1280, 800],
+  [390, 780],
+] as const)
+  test(`what came of a restore covers no line that is written in, at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/write/3/versions?version=70");
+    const restore = await heldRestore(page);
+    await restore.start();
+    await page.getByRole("link", { name: "Settings" }).click();
+    await page.goBack();
+    // The way to another chapter that is on both widths.
+    await page.evaluate(() => {
+      history.pushState({ idx: 9 }, "", "/write/4");
+      window.dispatchEvent(new PopStateEvent("popstate", { state: { idx: 9 } }));
+    });
+    await expect(text(page)).toHaveAttribute("contenteditable", "true");
+    await text(page).focus();
+    for (let line = 0; line < 30; line++) {
+      await page.keyboard.type(`Line ${line}`);
+      await page.keyboard.press("Enter");
+    }
+    const line = text(page).getByText("Line 20");
+    await line.click();
+    // To the top, under the buttons, where the notice comes.
+    await line.evaluate((one) => {
+      window.scrollBy(0, one.getBoundingClientRect().top - (innerWidth > 768 ? 135 : 75));
+    });
+    restore.letGo();
+    const said = page.getByText(/has the text from .* again\. What was there before/);
+    await expect(said).toBeVisible();
+    const gap = () =>
+      page.evaluate(() => {
+        const { editor } = document.querySelector(".text") as unknown as {
+          editor: { view: EditorView };
+        };
+        const { view } = editor;
+        const covers = [...document.querySelectorAll(".called-off, .tools")];
+        const below = Math.max(...covers.map((one) => one.getBoundingClientRect().bottom));
+        return view.coordsAtPos(view.state.selection.head).top - below;
+      });
+    await expect.poll(gap).toBeGreaterThan(0);
+    for (let up = 0; up < 6; up++) {
+      await page.keyboard.press("ArrowUp");
+      expect(await gap()).toBeGreaterThan(0);
+    }
+    await page
+      .getByRole("region", { name: "Restored meanwhile" })
+      .getByRole("button", { name: "Close" })
+      .click();
+    await expect(said).toHaveCount(0);
+    await expect(text(page)).toBeFocused();
+    await page.keyboard.type("q");
+    await expect(text(page)).toContainText("q");
+  });
 
 test("a name is given and taken away, and the text now is kept with one", async ({ page }) => {
   await page.goto("/write/3/versions?version=89");

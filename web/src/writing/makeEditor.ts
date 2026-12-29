@@ -18,7 +18,13 @@ export function makeEditor(options: Options): Editor {
   const { element, text, editable = true, attributes = {}, margin } = options;
   const doc = schema.nodeFromJSON(text);
   doc.check();
-  const edges = { left: 0, right: 0, top: margin?.top ?? 0, bottom: margin?.bottom ?? 0 };
+  const edges = {
+    ...{ left: 0, right: 0, bottom: margin?.bottom ?? 0 },
+    // Asked for each time, as it may change.
+    get top() {
+      return margin?.top ?? 0;
+    },
+  };
   return new Editor({
     element,
     content: doc.toJSON() as object,

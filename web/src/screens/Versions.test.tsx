@@ -607,6 +607,44 @@ test("what came of a restore is said on the page that is there by then", async (
   expect(server.count("POST /pieces/11/restore")).toBe(3);
 });
 
+test("closing what came of a restore gives the focus back, in the text and on another page", async () => {
+  let answer: (what: object) => void = () => undefined;
+  open("/write/11/versions?version=5", {
+    "POST /pieces/11/restore": () => new Promise<object>((resolve) => (answer = resolve)),
+  });
+  const close = () => {
+    const box = within(screen.getByRole("region", { name: "Restored meanwhile" }));
+    const one = box.getByRole("button", { name: "Close" });
+    one.focus();
+    fireEvent.click(one);
+    expect(screen.queryByRole("region", { name: "Restored meanwhile" })).toBeNull();
+  };
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  await settle(100);
+  fireEvent.click(link(/^Back to/));
+  await settle(100);
+  answer({ ...hall, kept: made });
+  await settle(1_000);
+  const text = screen.getByRole("textbox", { name: "Text of A rented hall" });
+  expect(document.activeElement).toBe(text);
+  close();
+  expect(document.activeElement).toBe(text);
+
+  act(() => {
+    history.back();
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Restore this version" }));
+  await settle(100);
+  fireEvent.click(link("Settings"));
+  await settle(100);
+  answer({ ...hall, kept: made });
+  await settle(100);
+  const button = screen.getByRole("button", { name: "Sign out" });
+  button.focus();
+  close();
+  expect(document.activeElement).toBe(button);
+});
+
 test("of a piece that is part of this now, the rest of the chapter is not taken as added", async () => {
   const part = block("doc", p("The piano was out of tune."), p("Nobody minded much."));
   open("/write/11/versions?version=3&with=now", {

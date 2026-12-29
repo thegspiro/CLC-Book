@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
+import { keepPlace } from "./lastPlace";
 import { typedAhead } from "./typedAhead";
 
 const path = "/write/12";
@@ -105,7 +106,7 @@ const goTo = (to: string) => {
 };
 const shown = () => typedAhead.calledOff().map(({ path, words }) => [path, words]);
 
-test("going to another page or chapter shows it, and going there again takes it along", () => {
+test("going to another page or chapter shows it, and it goes in nowhere by itself later", () => {
   link.click();
   type("ab");
   find("a[href='/outline']").click();
@@ -114,10 +115,14 @@ test("going to another page or chapter shows it, and going there again takes it 
   goTo("/write/13");
   type("x");
   goTo(path);
-  expect(shown()).toEqual([["/write/13", "x"]]);
+  expect(shown()).toEqual([
+    [path, "ab"],
+    ["/write/13", "x"],
+  ]);
   type("cd");
   typedAhead.shown(path, "a");
-  expect(typedAhead.words()).toBe("abcd");
+  expect(typedAhead.words()).toBe("cd");
+  expect(shown()).toHaveLength(2);
 });
 
 test("a link to the chapter on the screen calls the other one off, and goes on with its own", () => {
@@ -152,11 +157,30 @@ test("Back to a chapter begins it, and Back to another page ends it", () => {
 });
 
 test("where another screen comes instead of the chapter, it is shown", () => {
-  goTo("/write");
+  goTo("/write/12");
   type("ab");
   document.body.insertAdjacentHTML("beforeend", "<h1 tabindex='-1'>Outline</h1>");
   find("h1").focus();
-  expect(shown()).toEqual([["/write", "ab"]]);
+  expect(shown()).toEqual([[path, "ab"]]);
+});
+
+test("a link to the last chapter is for the one that it is when the link is pressed", () => {
+  goTo("/write");
+  expect(press("a")).toBe(true); // there is none, so it leads to the outline
+  keepPlace("a", { piece: 12, position: 0 });
+  for (const to of ["/write", "/"]) {
+    goTo(to);
+    type("ab");
+    keepPlace("a", { piece: 13, position: 0 });
+    typedAhead.shown("/write/13", "a");
+    expect(typedAhead.words()).toBe("");
+    typedAhead.left("/write/13");
+    keepPlace("a", { piece: 12, position: 0 });
+  }
+  expect(shown()).toEqual([
+    [path, "ab"],
+    [path, "ab"],
+  ]);
 });
 
 /** As Chromium tells of it without a field: the finished letter comes with the keypress. */
@@ -187,8 +211,11 @@ test("what one person typed is not for the next, and waits for them", () => {
   link.click();
   expect(press("n")).toBe(true);
   typedAhead.shown(path, "a");
-  expect(typedAhead.words()).toBe("ab");
-  expect(typedAhead.calledOff()).toMatchObject([{ user: "b", words: "x" }]);
+  expect(typedAhead.words()).toBe("");
+  expect(typedAhead.calledOff()).toMatchObject([
+    { user: "a", words: "ab" },
+    { user: "b", words: "x" },
+  ]);
 });
 
 test("a letter whose accent was typed first is held as one", () => {
@@ -218,8 +245,9 @@ test("what is held is taken once, and is only for its own chapter", () => {
   expect(typedAhead.take()).toBe("");
   typedAhead.left("/write/99");
   link.click();
+  type("cd");
   typedAhead.shown(path, "a");
-  expect(typedAhead.take()).toBe("ab");
+  expect(typedAhead.take()).toBe("cd");
   expect(typedAhead.take()).toBe("");
 });
 
