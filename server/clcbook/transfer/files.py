@@ -103,13 +103,24 @@ def append(data_dir: Path, import_id: int, at: int, chunk: bytes) -> int:
 
 
 def keep(data_dir: Path, import_id: int) -> bytes:
-    """Gives the whole file its name, also where there is an equal one already. Its sha256."""
+    """Gives the whole file its name, also where there is an equal one already. Its sha256.
+
+    What was sent stays under its number as well, as a second name of the same file, until drop()
+    is called. So nothing has to be sent again if the database does not take the sha256.
+    """
     path = _sending(data_dir, import_id)
     with path.open("rb") as file:
         sha256 = hashlib.file_digest(file, "sha256").digest()
         os.fsync(file.fileno())
     kept = path_of(data_dir, sha256)
-    path.replace(kept)
+    second = path.with_suffix(".whole")
+    second.unlink(missing_ok=True)
+    try:
+        os.link(path, second)
+    except OSError:  # not every drive can do this, and then the file has only the new name
+        second = path
+    second.replace(kept)
+    second.unlink(missing_ok=True)  # it stays if `kept` was the same file already
     _sync(kept.parent)
     return sha256
 
@@ -117,6 +128,14 @@ def keep(data_dir: Path, import_id: int) -> bytes:
 def drop(data_dir: Path, import_id: int) -> None:
     """Removes what was sent so far."""
     _sending(data_dir, import_id).unlink(missing_ok=True)
+
+
+def clear_unfinished(data_dir: Path) -> None:
+    """Removes whatever was sent and not finished. Only for when no import is being sent."""
+    folder = data_dir / "imports" / PARTIAL
+    if folder.is_dir():
+        for path in folder.iterdir():
+            path.unlink(missing_ok=True)
 
 
 # --- pictures
