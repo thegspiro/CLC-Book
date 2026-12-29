@@ -18,7 +18,7 @@ export const folded = (words: string): string =>
     .replace(/[\u2010-\u2015\u2212]/g, "-");
 
 interface Known {
-  /** The title and the names, also as they stand in the list. */
+  /** The title and the names. */
   first: string;
   all: string;
   order: [string, string, string];
@@ -35,7 +35,7 @@ function know(source: Source): Known {
     .flatMap((field): Name[] => fields[field] ?? [])
     .map(nameWords);
   const { who, what, when } = lineFor(source);
-  const first = folded([fields.title, what, who, ...names].filter(Boolean).join("\n"));
+  const first = folded([fields.title, what, ...names].filter(Boolean).join("\n"));
   const rest = [
     ...[fields["container-title"], fields["collection-title"], fields["event-title"]],
     ...[fields.publisher, fields["publisher-place"]],
