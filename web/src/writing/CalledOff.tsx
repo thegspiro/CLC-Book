@@ -3,6 +3,8 @@ import { useSession } from "../session";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { useOutline } from "./outline";
+import { RestoredMeanwhile, useRestoredMeanwhile } from "./Restored";
+import type { Outcome } from "./restores";
 import { findPiece, isPart, numbered } from "./tree";
 import { isField, typedAhead, useCalledOff, type CalledOff as Letters } from "./typedAhead";
 
@@ -18,21 +20,25 @@ export interface Writing {
 }
 
 /**
- * What was typed on the way to a chapter where nobody went after all. It stands under the bar on
- * every screen, and has its room there: what else stays while the page scrolls stands below it.
+ * What was typed on the way to a chapter where nobody went after all, and what came of restoring on
+ * a page that was left. It stands under the bar on every screen, and has its room there: what else
+ * stays while the page scrolls stands below it.
  */
 export function CalledOff({ writing }: { writing: Writing | undefined }) {
   const { state } = useSession();
   const all = useCalledOff();
   const user = state.status === "in" ? state.me.user_key : null;
   const theirs = all.filter((one) => one.user === user);
-  return theirs.length === 0 ? null : <Shown all={theirs} writing={writing} />;
+  const restored = useRestoredMeanwhile();
+  if (theirs.length === 0 && restored.length === 0) return null;
+  return <Shown all={theirs} restored={restored} writing={writing} />;
 }
 
-function Shown({ all, writing }: { all: Letters[]; writing: Writing | undefined }) {
+function Shown(props: { all: Letters[]; restored: Outcome[]; writing: Writing | undefined }) {
+  const { all, restored, writing } = props;
   const { outline } = useOutline();
   const [copied, setCopied] = useState<{ id: number; done: boolean } | null>(null);
-  const box = useRef<HTMLElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   /** What had the focus before a button here. */
   const before = useRef<Element | null>(null);
   const latest = useRef(writing);
@@ -94,9 +100,8 @@ function Shown({ all, writing }: { all: Letters[]; writing: Writing | undefined 
     giveBack();
   };
   return (
-    <section
+    <div
       ref={box}
-      aria-label="Typed for another page"
       className="called-off"
       onPointerDownCapture={() => {
         remember(document.activeElement);
@@ -105,49 +110,54 @@ function Shown({ all, writing }: { all: Letters[]; writing: Writing | undefined 
         remember(event.relatedTarget);
       }}
     >
-      {all.map((one) => {
-        const putIn = writing?.path === one.path ? writing.putIn : null;
-        return (
-          <Notice key={one.id} tone="attention">
-            <p role="status">You typed this for {nameOf(one.path)}. It is not in the text.</p>
-            <p className="held-words">{one.words}</p>
-            <div className="actions">
-              {putIn !== null && (
-                <Button
-                  onClick={() => {
-                    typedAhead.close(one);
-                    putIn(one.words);
-                  }}
-                >
-                  Put it in here
-                </Button>
-              )}
-              <Button
-                onClick={() => {
-                  copy(one);
-                }}
-              >
-                Copy
-              </Button>
-              <Button
-                onClick={() => {
-                  typedAhead.close(one);
-                  giveBack();
-                }}
-              >
-                Close
-              </Button>
-            </div>
-            <p role="status">
-              {copied?.id !== one.id
-                ? null
-                : copied.done
-                  ? "Copied."
-                  : "This browser did not copy it. Mark it above and copy it yourself."}
-            </p>
-          </Notice>
-        );
-      })}
-    </section>
+      {restored.length > 0 && <RestoredMeanwhile all={restored} onClosed={giveBack} />}
+      {all.length > 0 && (
+        <section aria-label="Typed for another page" className="held-notices">
+          {all.map((one) => {
+            const putIn = writing?.path === one.path ? writing.putIn : null;
+            return (
+              <Notice key={one.id} tone="attention">
+                <p role="status">You typed this for {nameOf(one.path)}. It is not in the text.</p>
+                <p className="held-words">{one.words}</p>
+                <div className="actions">
+                  {putIn !== null && (
+                    <Button
+                      onClick={() => {
+                        typedAhead.close(one);
+                        putIn(one.words);
+                      }}
+                    >
+                      Put it in here
+                    </Button>
+                  )}
+                  <Button
+                    onClick={() => {
+                      copy(one);
+                    }}
+                  >
+                    Copy
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      typedAhead.close(one);
+                      giveBack();
+                    }}
+                  >
+                    Close
+                  </Button>
+                </div>
+                <p role="status">
+                  {copied?.id !== one.id
+                    ? null
+                    : copied.done
+                      ? "Copied."
+                      : "This browser did not copy it. Mark it above and copy it yourself."}
+                </p>
+              </Notice>
+            );
+          })}
+        </section>
+      )}
+    </div>
   );
 }

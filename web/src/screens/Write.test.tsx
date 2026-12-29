@@ -754,6 +754,9 @@ test("changed elsewhere: the words are kept, the new text comes by itself, and i
   expect(server.bodies["POST /pieces/11/versions"]).toMatchObject({ reason: "unsent" });
   expect(JSON.stringify(server.bodies["POST /pieces/11/versions"])).toContain("Long Before");
   expect(kept.all.size).toBe(0);
+  // What was kept can be seen beside the text as it is now.
+  const seen = screen.getByRole("link", { name: "See them in earlier versions" });
+  expect(seen.getAttribute("href")).toBe("/write/11/versions?version=70&with=now");
 
   const writeText = vi.fn(() => Promise.resolve());
   vi.stubGlobal("navigator", Object.assign(navigator, { clipboard: { writeText } }));

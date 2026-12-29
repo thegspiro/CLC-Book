@@ -88,6 +88,8 @@ export interface Saver {
   changed: (read: () => Doc) => void;
   /** Saves what is not saved, now. Whether the server then has every word. */
   flush: () => Promise<boolean>;
+  /** Whether the server has every word already, in the text or as a version. */
+  isSent: () => boolean;
   /** Puts what is not saved in the draft, now. Whether that worked. */
   keep: () => Promise<boolean>;
   /** The same for a page that is closing, and cannot wait for it. */
@@ -367,6 +369,7 @@ export function createSaver(options: SaverOptions): Saver {
   return {
     state: () => state,
     flush,
+    isSent: () => !isUnsent(),
     keep,
     keepNow,
     isAtRisk: () => !stopped && isUnsent() && (!state.kept || !keepNow()),

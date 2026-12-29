@@ -20,6 +20,9 @@ _RUNS = re.compile(rf"([{_UNSPACED}]+)|[^{_BETWEEN}{_UNSPACED}]+")
 # Longer than nearly all words, so it is taken as written without spaces too.
 _LONG = 30
 _TOGETHER = 4  # characters
+# With more of all this than so many characters, each run of it is taken as one word. A picture
+# that was pasted as letters would otherwise hold up its save for many seconds.
+_MOST = 300_000
 
 
 def missing(old: Doc, new: Doc) -> int:
@@ -29,10 +32,12 @@ def missing(old: Doc, new: Doc) -> int:
     first, second = _trim(
         "\n".join((lines - others).elements()), "\n".join((others - lines).elements())
     )
-    pieces = _pieces(first)
+    # The same for both, or nothing in one would be found in the other.
+    whole = _unspaced(first) > _MOST or _unspaced(second) > _MOST
+    pieces = _pieces(first, whole)
     if not pieces:
         return 0
-    other_pieces = _pieces(second)
+    other_pieces = _pieces(second, whole)
     gone = pieces - other_pieces
     # The first word has none before it, so it is looked for by itself.
     alone = next(iter(pieces))
@@ -85,18 +90,27 @@ def _lines(blocks: list[Block]) -> Counter[str]:
     return found
 
 
-def _pieces(text: str) -> Counter[str]:
+def _unspaced(text: str) -> int:
+    """How many characters are written without spaces."""
+    return sum(len(run[0]) for run in _RUNS.finditer(text) if run[1] or len(run[0]) > _LONG)
+
+
+def _pieces(text: str, whole: bool) -> Counter[str]:
     """Each word with the one before it, and each character of what has no spaces with the three
     before it.
 
     Not each by itself: any long text has most of the common words of another one on the same
-    subject, and would seem to hold what is only in that.
+    subject, and would seem to hold what is only in that. With `whole`, what has no spaces is
+    not divided.
     """
     found: Counter[str] = Counter()
     last = ""
     for run in _RUNS.finditer(text):
         word = run[0]
-        if run[1] or len(word) > _LONG:
+        if whole and len(word) > _LONG:
+            found[f" {word}"] += 1  # the same after any other word
+            last = word
+        elif not whole and (run[1] or len(word) > _LONG):
             found.update(word[max(0, end - _TOGETHER) : end] for end in range(1, len(word) + 1))
             last = word[-1]
         else:

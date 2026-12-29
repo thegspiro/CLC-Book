@@ -13,7 +13,10 @@ You type a few commands on the server. Copy each one exactly, paste it, press En
 
 ```sh
 cd /path/to/clc-book
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
 ```
+
+The second line clears settings for `docker compose` that another program may have left in this terminal. If there are none, it does nothing. **Type both lines each time you open a terminal for the book.**
 
 You should see: nothing, or the folder's name at the start of the line. To be sure you are in the right place, type `ls compose.yaml`. It should answer `compose.yaml`.
 
@@ -69,6 +72,8 @@ You should see: lines that end in `Healthy` or `Started`, and one for `migrate` 
 
 **7. Open the book in your browser and sign in.** Everyone was signed out, so you have to sign in again. Look at a few of your last pages.
 
+**If a chapter is still open on the device that you wrote on last,** do not close or reload that page yet. It may hold words that are newer than the backup. Type a letter there, and sign in when it asks. The whole text of that page is then kept with the **Earlier versions** of the chapter. You can do this before or after you write on another device: a page from before the restore never writes over what is newer. If the page says that the chapter is no longer there, because it was made after the backup, press **Make a loose piece** there, so that its words are in the book again.
+
 Passkeys and the recovery code are now those from the day of the backup. If you made a new recovery code after that day, the printed code from before is the one that works. A passkey that you removed after that day, for a lost device perhaps, is back too: remove it again in **Settings**, **Passkeys**. If you cannot sign in at all, see [If you cannot sign in](#if-you-cannot-sign-in).
 
 ## Part 2: on a new server
@@ -117,6 +122,8 @@ You should see: many lines, and at the end `Built` three times, for `clcbook-ser
 
 ## If something looks different
 
+**`compose file ... set by COMPOSE_FILE environment variable is invalid`, `no configuration file provided`, or `couldn't find env file`.** This terminal has settings of another program, or you are not in the platform's folder. Do step 1 of Part 1 again, both lines, and then repeat the command that failed. The failed command changed nothing.
+
 **`The book is still running, and must be stopped first.`** Do step 2 of Part 1 again, then go on where you were.
 
 **`This backup cannot be used.`** That one file is damaged. Nothing was changed. Choose another one from the list.
@@ -130,7 +137,7 @@ git switch main && git pull
 docker compose build
 ```
 
-GitHub asks who you are, as in [step 2 of the install guide](install.md#2-get-the-program).
+While the repository is public, GitHub asks nothing. If it asks for a `Username`, the repository is private, and you need a key, as in [step 2 of the install guide](install.md#2-get-the-program).
 
 **`There are no backups in ...`** The backup folder is empty, or its drive is not connected. Check `BACKUP_PATH` in `.env`, and look into that folder: it should hold a folder named `daily`.
 
@@ -154,7 +161,7 @@ docker compose logs --tail 20 migrate
 
 ## If the database does not start
 
-Your backups are not touched by any of this. First make sure that the drive is not the reason, because then the database itself may be fine.
+Your backups are not touched by any of this. If you open a new terminal, begin with step 1 of [Part 1](#part-1-on-the-same-server). First make sure that the drive is not the reason, because then the database itself may be fine.
 
 **1. Is the drive there, and is there room on it?**
 
@@ -180,7 +187,7 @@ You should see: a few lines that end in `Removed`, and nothing after them.
 
 ## If you cannot sign in
 
-Make a new setup link. It lets you add a passkey to the account that is already there. Your writing and your other passkeys stay as they are. Using it signs you out in every other browser, and gives you a new recovery code in place of the old one.
+Open a terminal as in step 1 of [Part 1](#part-1-on-the-same-server), and make a new setup link. It lets you add a passkey to the account that is already there. Your writing and your other passkeys stay as they are. Using it signs you out in every other browser, and gives you a new recovery code in place of the old one.
 
 ```sh
 docker compose exec api clcbook setup-link --name "Me"
@@ -190,7 +197,9 @@ You should see: `An admin already exists`, which is right, and then a web addres
 
 ## Good to know
 
-- To make a backup right now, at any time: `docker compose run --rm backup backup-now`
+- A backup holds your texts, their earlier versions, and the trash. Words that a device has not sent yet are not in it: see [what to know when you write](install.md#what-to-know-when-you-write).
+- After a restore, everything that was in the trash on the day of the backup stays there for 30 more days.
+- To make a backup right now, at any time: open a terminal as in step 1 of [Part 1](#part-1-on-the-same-server), and run `docker compose run --rm backup backup-now`
 - A backup on the same server does not protect against fire or theft. Now and then, copy the whole backup folder and the file `.env` to a drive that you keep somewhere else. Keep that drive safe: those two are the whole book.
 - A restore brings back uploaded files that are missing, but never replaces one that is there. If one is not the same as its copy, it is named, and you can copy the right one yourself from the folder `files` in the backup folder.
 - Uploaded files are never deleted from the backup folder, so a picture you deleted by mistake is still in its folder `files`.

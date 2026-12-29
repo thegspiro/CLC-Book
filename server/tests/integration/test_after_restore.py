@@ -1,0 +1,369 @@
+"""Pages and drafts from before a restore, when the book has gone on without them.
+
+A restore is done here as ops/backup/restore.sh does it: the rows of the backup, and then
+after-restore.sql, which is read from there. ops/test/restore.sh tests the script itself.
+"""
+
+import random
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import CursorResult, Engine, insert, select, text, update
+from sqlalchemy.orm import Session
+
+from clcbook.app import create_app
+from clcbook.config import Settings
+from clcbook.models import Base, Piece, PieceVersion, Role
+from tests.integration.conftest import Alembic, make_user
+from tests.integration.test_cli import finish, start
+from tests.integration.test_outline import Json, book_text
+from tests.integration.test_texts import Author, stored
+from tests.unit.test_document import doc, p
+
+AFTER = Path(__file__).parents[3] / "ops" / "backup" / "after-restore.sql"
+TABLES = ("pieces", "piece_versions", "outline_steps")
+
+
+@pytest.fixture
+def app(db: Session, settings: Settings) -> Iterator[FastAPI]:
+    app = create_app(settings)
+    yield app
+    app.state.engine.dispose()
+
+
+@pytest.fixture
+def admin(app: FastAPI, db: Session) -> Author:
+    return Author(app, db, Role.ADMIN)
+
+
+@dataclass
+class Backup:
+    rows: dict[str, list[dict[str, Any]]]
+    next_ids: dict[str, int]
+
+
+def back_up(db: Session) -> Backup:
+    db.rollback()
+    db.execute(text("SET SESSION information_schema_stats_expiry = 0"))
+    next_id = "SELECT auto_increment FROM information_schema.tables WHERE table_name = :name"
+    rows, next_ids = {}, {}
+    for name in TABLES:
+        rows[name] = [
+            dict(row) for row in db.execute(select(Base.metadata.tables[name])).mappings()
+        ]
+        next_ids[name] = db.scalar(text(f"{next_id} AND table_schema = DATABASE()"), {"name": name})
+    db.rollback()
+    return Backup(rows, next_ids)
+
+
+def restore(db: Session, backup: Backup, later: int = 0) -> None:
+    """`later` is how many seconds from now it is done."""
+    db.rollback()
+    db.execute(text(f"SET TIMESTAMP = {int(time.time()) + later}"))
+    db.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+    for name in TABLES:
+        db.execute(text(f"TRUNCATE TABLE {name}"))
+        if backup.rows[name]:
+            db.execute(insert(Base.metadata.tables[name]), backup.rows[name])
+        db.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = {backup.next_ids[name]}"))
+    db.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+    fresh = None
+    for statement in AFTER.read_text().split(";"):
+        if statement.strip():
+            result = db.execute(text(statement))
+            if isinstance(result, CursorResult) and result.returns_rows:
+                fresh = result.scalar()
+    assert isinstance(fresh, int)
+    for name in TABLES:
+        db.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = {fresh}"))
+    db.execute(text("SET TIMESTAMP = DEFAULT"))
+    db.commit()
+    db.expire_all()
+
+
+def test_a_page_from_before_cannot_write_over_newer_words(admin: Author) -> None:
+    one = admin.chapter("One", p("a"))
+    laptop = admin.open(one)
+    backup = back_up(admin.db)
+    assert admin.save(one, laptop, 1, p("ab"))["revision"] == 2
+    restore(admin.db, backup)
+    tablet = admin.open(one, take=True, device="Tablet")
+    now = admin.save(one, tablet, admin.read(one)["revision"], p("a tablet"))
+    admin.leave(one, tablet)
+    admin.no_save("changed_since", one, laptop, 2, p("abc"))
+    assert stored(admin.db, one).text == doc(p("a tablet"))
+    assert admin.read(one)["revision"] == now["revision"]
+
+
+@pytest.mark.parametrize("ahead", [0, 1, 5])
+def test_the_page_that_had_the_piece_at_the_backup_is_refused(admin: Author, ahead: int) -> None:
+    one = admin.chapter("One", *book_text())
+    laptop = admin.open(one)
+    admin.save(one, laptop, 1, p("at the backup"))
+    backup = back_up(admin.db)
+    for n in range(ahead):
+        admin.save(one, laptop, 2 + n, p(f"later {n}"))
+    restore(admin.db, backup)
+    assert admin.read(one)["editing"] is None
+    admin.no_save("changed_since", one, laptop, 2 + ahead, p("latest"))
+    admin.unsent(one, p("latest"))
+    # The first save after it always keeps what the backup had.
+    token = admin.open(one)
+    admin.save(one, token, admin.read(one)["revision"], p("anew"))
+    kept = [admin.call("GET", f"/versions/{v['id']}")["text"] for v in admin.versions(one)]
+    assert doc(p("latest")) in kept
+    assert doc(p("at the backup")) in kept
+
+
+def test_the_same_backup_restored_twice(admin: Author) -> None:
+    one = admin.chapter("One", p("a"))
+    backup = back_up(admin.db)
+    restore(admin.db, backup)
+    between = admin.open(one)
+    first = admin.read(one)["revision"]
+    assert admin.save(one, between, first, p("ab"))["revision"] == first + 1
+    restore(admin.db, backup, later=10)
+    token = admin.open(one)
+    second = admin.read(one)["revision"]
+    admin.save(one, token, second, p("a second time"))
+    admin.leave(one, token)
+    assert second > first + 1
+    admin.no_save("changed_since", one, between, first + 1, p("abc"))
+
+
+def test_another_piece_never_gets_the_number_of_one_that_is_gone(admin: Author) -> None:
+    backup = back_up(admin.db)
+    gone = admin.chapter("Gone", p("a"))
+    token = admin.open(gone)
+    restore(admin.db, backup)
+    assert admin.chapter("New", p("b")) > gone
+    admin.no_save("not_found", gone, token, 1, p("ab"))
+
+
+def test_what_was_in_the_trash_has_its_30_days_anew(admin: Author) -> None:
+    """Or it would be gone for good with the first look at the outline."""
+    ids = {days: admin.chapter(f"{days} days", p("a")) for days in (1, 29, 31, 400)}
+    kept = admin.chapter("Kept", p("a"))
+    now = datetime.now(UTC)
+    for piece_id in ids.values():
+        admin.call("POST", "/outline/trash", {"item": {"piece_id": piece_id}})
+    for days, piece_id in ids.items():
+        old = update(Piece).where(Piece.id == piece_id)
+        admin.db.execute(old.values(trashed_at=now - timedelta(days=days)))
+        admin.db.commit()
+    restore(admin.db, back_up(admin.db))
+    outline = admin.outline()
+    assert [entry["id"] for entry in outline["trash"]] == list(ids.values())  # in the same order
+    for entry in outline["trash"]:
+        ends = datetime.fromisoformat(entry["removed_at"]) - now
+        assert abs(ends - timedelta(days=30)) < timedelta(minutes=5)
+    assert stored(admin.db, kept).trashed_at is None
+
+
+def test_a_clock_that_is_behind(admin: Author) -> None:
+    """The numbers still go on from the highest there is, and not by the same step twice."""
+    one = admin.chapter("One", p("a"))
+    ahead = 2_000_000_000
+    admin.db.execute(update(Piece).values(revision=ahead))
+    admin.db.commit()
+    backup = back_up(admin.db)
+    found = set()
+    for _ in range(3):
+        restore(admin.db, backup)
+        found.add(admin.read(one)["revision"])
+    assert len(found) == 3
+    assert ahead < min(found) and max(found) < 2**31 - 100_000_000
+
+
+def add_piece(db: Session) -> int:
+    piece = Piece(kind="chapter", place="body", position=0, title="", updated_at=datetime.now(UTC))
+    db.add(piece)
+    db.commit()
+    return piece.id
+
+
+def next_ids(engine: Engine) -> dict[str, int]:
+    """The id that each table gives next, without giving it."""
+    with engine.connect() as connection:
+        connection.execute(text("SET SESSION information_schema_stats_expiry = 0"))
+        rows = connection.execute(
+            text(
+                "SELECT table_name, COALESCE(auto_increment, 1) FROM information_schema.tables "
+                "WHERE table_schema = DATABASE()"
+            )
+        )
+        found: dict[str, int] = {name: next_id for name, next_id in rows.all()}
+    return {name: found[name] for name in TABLES}
+
+
+# How far the update came before it was cut off, if it was: nothing done, the tables made, all of
+# them made, and one of them raised.
+@pytest.mark.parametrize("cut_off_at", ["0001", "0002", "head", "raised"])
+def test_a_backup_from_before_the_writing(
+    alembic: Alembic, engine: Engine, cut_off_at: str
+) -> None:
+    """The restore finds no pieces to renumber, and then the update makes the tables."""
+    alembic.upgrade("0001")
+    with Session(engine) as session:
+        session.add(make_user())
+        session.commit()
+        # restore.sh does this to every table there is.
+        session.execute(text("ALTER TABLE users AUTO_INCREMENT = 60000000"))
+    alembic.upgrade("head" if cut_off_at == "raised" else cut_off_at)
+    if cut_off_at == "raised":
+        with engine.connect() as connection:
+            connection.execute(text("ALTER TABLE pieces AUTO_INCREMENT = 60000005"))
+    assert finish(start("migrate")).returncode == 0
+    ids = next_ids(engine)
+    assert min(ids.values()) >= 60_000_000
+    with Session(engine) as session:
+        assert add_piece(session) == ids["pieces"]
+    # Once is enough.
+    assert finish(start("migrate")).returncode == 0
+    assert next_ids(engine) == ids | {"pieces": ids["pieces"] + 1}
+
+
+def test_pieces_that_count_from_1_go_on_so(alembic: Alembic, engine: Engine) -> None:
+    alembic.upgrade("head")
+    with Session(engine) as session:
+        assert add_piece(session) == 1
+        session.execute(text("ALTER TABLE users AUTO_INCREMENT = 60000000"))
+    assert finish(start("migrate")).returncode == 0
+    assert next_ids(engine)["pieces"] == 2
+
+
+def test_a_new_book_counts_from_1(engine: Engine) -> None:
+    for _ in range(2):
+        assert finish(start("migrate")).returncode == 0
+    assert set(next_ids(engine).values()) == {1}
+    with Session(engine) as session:
+        assert add_piece(session) == 1
+
+
+# --- any order of events
+
+
+@dataclass
+class Window:
+    """A page as web/src/writing/desks.ts has it, or the draft that it left."""
+
+    piece: int
+    token: str
+    base: int
+    began: Json  # the text its next save starts from
+    words: Json | None = None  # not sent yet
+
+
+class Story:
+    def __init__(self, author: Author, seed: int) -> None:
+        self.author, self.db, self.chance = author, author.db, random.Random(seed)
+        self.windows: list[Window] = []
+        self.backups: list[Backup] = []
+        self.count = self.later = 0
+
+    def pieces(self) -> list[int]:
+        self.db.rollback()
+        return list(self.db.scalars(select(Piece.id)))
+
+    def texts(self, piece_id: int) -> list[Json]:
+        self.db.rollback()
+        versions = select(PieceVersion.text).where(PieceVersion.piece_id == piece_id)
+        return list(self.db.scalars(versions))
+
+    def ask(self, method: str, path: str, body: Any) -> tuple[int, Any]:
+        answer = self.author.http.request(method, f"/api{path}", json=body)
+        assert answer.status_code < 500 and answer.status_code != 422
+        return answer.status_code, answer.json() if answer.content else None
+
+    def open(self, piece_id: int, take: bool) -> Window | None:
+        body = {"device": "x", "take": take}
+        status, found = self.ask("POST", f"/pieces/{piece_id}/editing", body)
+        if status != 200:
+            return None
+        piece = found["piece"]
+        return Window(piece_id, found["token"], piece["revision"], piece["text"])
+
+    def save(self, window: Window) -> bool:
+        """What it writes over is the text it began with, or is among the versions."""
+        assert window.words is not None
+        self.db.rollback()
+        replaced = self.db.scalar(select(Piece.text).where(Piece.id == window.piece))
+        body = {"token": window.token, "revision": window.base, "text": window.words}
+        status, answer = self.ask("PUT", f"/pieces/{window.piece}/text", body)
+        if status != 200:
+            return False
+        if replaced not in (window.began, window.words):
+            assert replaced in self.texts(window.piece), "words are lost"
+        window.base, window.began, window.words = answer["revision"], window.words, None
+        return True
+
+    def finish(self, window: Window) -> None:
+        """Its words go in or are kept, by the rule of desks.ts, which compares the number."""
+        self.windows.remove(window)
+        if window.words is None or self.save(window):
+            self.ask("POST", f"/pieces/{window.piece}/editing/leave", {"token": window.token})
+            return
+        there = window.piece in self.pieces()
+        now = self.author.read(window.piece) if there else None
+        if now is not None and now["revision"] == window.base:
+            anew = self.open(window.piece, take=True)
+            assert anew is not None
+            if anew.base == window.base:
+                window.token = anew.token
+                assert self.save(window)
+                return
+        words = {"text": window.words, "reason": "unsent"}
+        status, _ = self.ask("POST", f"/pieces/{window.piece}/versions", words)
+        assert status == (200 if there else 404)  # and then it stays in the browser
+
+    def write(self, window: Window) -> None:
+        self.count += 1
+        window.words = doc(p(f"words {self.count}"))
+
+    def step(self) -> None:
+        what = self.chance.choices(
+            ("new", "open", "visit", "write", "save", "finish", "back up", "restore"),
+            (1, 4, 6, 10, 10, 4, 2, 3),
+        )[0]
+        some = self.chance.choice(self.windows) if self.windows else None
+        if what == "new":
+            self.author.chapter(f"Piece {self.count}", p("made"))
+        elif what == "open" and (pieces := self.pieces()):
+            window = self.open(self.chance.choice(pieces), self.chance.random() < 0.7)
+            self.windows += [window] if window else []
+        elif what == "visit" and (pieces := self.pieces()):
+            window = self.open(self.chance.choice(pieces), take=True)
+            assert window is not None
+            self.windows.append(window)
+            for _ in range(self.chance.randint(1, 3)):
+                self.write(window)
+                assert self.save(window)
+            self.finish(window)
+        elif what == "write" and some is not None:
+            self.write(some)
+        elif what == "save" and some is not None and some.words is not None:
+            if not self.save(some):
+                self.finish(some)
+        elif what == "finish" and some is not None:
+            self.finish(some)
+        elif what == "back up":
+            self.backups.append(back_up(self.db))
+        elif what == "restore":
+            self.later += 10
+            restore(self.db, self.chance.choice(self.backups), self.later)
+
+
+@pytest.mark.parametrize("seed", (2, 6, 10, 11))
+def test_no_order_of_events_loses_words(admin: Author, seed: int) -> None:
+    """Each of these seeds lost words before a restore gave out new numbers."""
+    story = Story(admin, seed)
+    admin.chapter("One", p("made"))
+    story.backups.append(back_up(admin.db))
+    for _ in range(200):
+        story.step()
