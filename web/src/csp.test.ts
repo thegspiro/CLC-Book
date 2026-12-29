@@ -24,6 +24,7 @@ test("every directive allows exactly its sources, and there is no other directiv
     ["form-action", ["'self'"]],
     ["frame-ancestors", ["'none'"]],
     ["img-src", ["'self'"]],
+    ["manifest-src", ["'self'"]],
     ["script-src", ["'self'", `'sha256-${hash}'`]],
     ["style-src", ["'self'"]],
   ]);

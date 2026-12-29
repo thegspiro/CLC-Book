@@ -607,6 +607,33 @@ test("a file that is gone is said in its row", async () => {
   });
 });
 
+test("the app on an iPhone hands a PDF to the system, and says in its row why it cannot", async () => {
+  const share = vi.fn(() => Promise.resolve());
+  Object.assign(navigator, { standalone: true, share });
+  Object.defineProperty(navigator, "maxTouchPoints", { value: 5, configurable: true });
+  try {
+    const server = serve({
+      pdfs: [pdf(1)],
+      routes: { "GET /exports/1/file": { error: "file_gone", status: 404 } },
+    });
+    await open();
+    const press = await region("Your PDFs").findByRole("button", { name: /^Download/ });
+    expect(region("Your PDFs").queryByRole("link", { name: /^Download/ })).toBeNull();
+    fireEvent.click(press);
+    await region("Your PDFs").findByText(/no longer on the server. Make it again/);
+    expect(share).not.toHaveBeenCalled();
+    server.routes["GET /exports/1/file"] = {};
+    fireEvent.click(press);
+    await waitFor(() => {
+      expect(share).toHaveBeenCalledOnce();
+    });
+    expect(region("Your PDFs").queryByText(/no longer on the server/)).toBeNull();
+  } finally {
+    for (const name of ["standalone", "share", "maxTouchPoints"])
+      Reflect.deleteProperty(navigator, name);
+  }
+});
+
 test("a part called Chapters is a part like any other", () => {
   const book = sample();
   const [one] = book.body;
