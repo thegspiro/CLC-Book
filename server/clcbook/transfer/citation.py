@@ -18,8 +18,19 @@ from typing import Any
 from clcbook.sources.fields import TEXT_LENGTH, FieldsError, Json, clean
 from clcbook.transfer.addresses import addresses_in
 from clcbook.transfer.dates import DATE, YEAR, date_of, dates_in, undated
-from clcbook.transfer.names import GROUP, SUFFIX, THE_AUTHOR, is_name, names_in, words_of
-from clcbook.transfer.own_words import lowercase_words
+from clcbook.transfer.names import (
+    GROUP,
+    SUFFIX,
+    THE_AUTHOR,
+    is_church,
+    is_either_way,
+    is_name,
+    is_thing,
+    name_in_front,
+    names_in,
+    words_of,
+)
+from clcbook.transfer.own_words import CITING, lowercase_words
 from clcbook.transfer.places import NUMBERS, Place, last_number, place_in
 
 # --- the words, with what was slanted
@@ -33,33 +44,44 @@ class Typed:
     italics: tuple[tuple[int, int], ...] = ()
 
 
-_BY_HAND = re.compile(r"(?<![\w/])_(?=[^_\s])([^_]{1,500})_(?![\w/])|\*(?=[^*\s])([^*]{1,500})\*")
+# "_Holy Rain and The Harbor _Blessing" too: a sign may be in the wrong place.
+_BY_HAND = re.compile(
+    r"(?<![\w/])_(?=[^_\s])[^_]{1,500}(?:_(?![\w/])|(?<=\s)_(?=\w))|\*(?=[^*\s])[^*]{1,500}\*"
+)
 
 
 def typed(content: Iterable[Json]) -> Typed:
     """The text nodes of a footnote or of a line. _Title_ and *Title* count as italics too."""
     chars: list[str] = []
     slanted: list[bool] = []
+
+    def add(char: str, is_slanted: bool) -> None:
+        if char != " " or (chars and chars[-1] != " "):
+            chars.append(char)
+            slanted.append(is_slanted)
+
     for node in content:
         if node["type"] not in ("text", "hardBreak"):
             continue
         is_slanted = any(mark["type"] == "italic" for mark in node.get("marks", []))
         for char in node.get("text", " "):
-            if char.isspace() or unicodedata.category(char) in ("Cc", "Cs", "Cf"):
-                if not chars or chars[-1] == " ":
-                    continue
-                char = " "
-            chars.append(char)
-            slanted.append(is_slanted)
+            is_space = char.isspace() or unicodedata.category(char) in ("Cc", "Cs", "Cf")
+            add(" " if is_space else char, is_slanted)
     words = "".join(chars)
     by_hand = [] if any(slanted) else list(_BY_HAND.finditer(words))
-    for found in by_hand:
-        for at in range(found.start() + 1, found.end() - 1):
-            slanted[at] = True
-        words = (
-            f"{words[: found.start()]} {words[found.start() + 1 : found.end() - 1]} "
-            + (words[found.end() :])
-        )
+    if by_hand:
+        chars, slanted = [], []
+        done = 0
+        for found in by_hand:
+            for char in words[done : found.start()]:
+                add(char, False)
+            for char in f" {words[found.start() + 1 : found.end() - 1]}":
+                add(char, True)
+            done = found.end()
+            add(" ", words[done - 2] == " ")
+        for char in words[done:]:
+            add(char, False)
+        words = "".join(chars)
     return Typed(words, _spans(words, slanted))
 
 
@@ -76,15 +98,17 @@ def _spans(words: str, slanted: list[bool]) -> tuple[tuple[int, int], ...]:
             else:
                 spans.append((start, at))
             start = None
-    trimmed = [_trimmed(words, *span) for span in spans]
-    # If all of it is in italics, that says nothing.
-    return tuple(
-        (start, end)
-        for start, end in trimmed
-        if end - start > 1
-        and words[start:end].lower() not in _NO_TITLE
-        and end - start < 0.9 * len(words.strip())
-    )
+    found = []
+    for at, (start, end) in enumerate(spans):
+        # The space after a title is in italics as well where only a part of it is.
+        is_cut = words[end - 1] == " " and end < len(words)
+        start, end = _trimmed(words, start, end)
+        # If all of it is in italics, that says nothing.
+        is_all = end - start >= 0.9 * len(words.strip())
+        if end - start > 1 and words[start:end].lower() not in _NO_TITLE and not is_all:
+            following = spans[at + 1][0] if at + 1 < len(spans) else len(words)
+            found.append(_widened(words, start, end, following, is_cut))
+    return tuple(found)
 
 
 _NO_TITLE = ("ibid", "see", "see also", "in", "and", "by", "cf", "et al", "op. cit", "with")
@@ -99,6 +123,38 @@ def _trimmed(words: str, start: int, end: int) -> tuple[int, int]:
     return start, end
 
 
+_TO_NEXT_SIGN = re.compile(r"\s?([^,.(;:\"\u201c\u201d\[]{1,80})([,.(;:\"\u201c\u201d\[]|$)")
+
+
+def _widened(words: str, start: int, end: int, following: int, is_cut: bool) -> tuple[int, int]:
+    """A title whose italics begin too late or end too early, from sign to sign."""
+    is_open = is_cut or words[start:end].split()[-1].lower() in ("the", "a", "an", "of", "and")
+    if (after := _TO_NEXT_SIGN.match(words, end)) and after.end(1) <= following:
+        # "The Mill Road Larkfield Press, 1987": a publisher.
+        has_year = after[2] == "," and _YEAR_NEXT.match(words, after.end())
+        if (after[2] == "(" or (is_open and not has_year)) and _is_rest(after[1], ("of", "the")):
+            end += len(words[end : after.end(1)].rstrip())
+    sign = max(words.rfind(sign, 0, start) for sign in ",.;:")
+    before = words[sign + 1 : start].strip()
+    # After "Lee, Ann" the words before the italics are still a name.
+    is_after_names = sign >= 0 and len(words[:sign].split()) > 1
+    if is_after_names and _is_rest(before, ("the", "a", "an")):
+        start = words.index(before, sign)
+    return start, end
+
+
+_YEAR_NEXT = re.compile(rf"\s?{YEAR}\b")
+
+
+def _is_rest(words: str, may_begin: Sequence[str]) -> bool:
+    """Whether these few words could be the rest of a title."""
+    parts = words.split()
+    if not parts or len(parts) > 5 or re.search(r"[^\w\s'\u2019!?&-]|\d", words):
+        return False
+    first = parts[0].lower()
+    return any(part[0].isupper() for part in parts) and (first not in CITING or first in may_begin)
+
+
 # --- one citation
 
 
@@ -110,6 +166,7 @@ class Reading:
     is_full: bool  # it says enough to find the source with it
     sure: bool  # nothing in the fields is a guess
     end: int  # where the citation ends, and a remark may begin
+    is_open: bool = False  # which of the first two names is the last name is still to be found out
 
     @property
     def locator(self) -> Json | None:
@@ -129,7 +186,7 @@ _REVISED = (
     r"(?:\s(?:and|&)\s(?:revised|expanded|enlarged|updated))?"
 )
 _EDITION = re.compile(
-    rf"\b((?:\d{{1,3}}(?:st|nd|rd|th)|{'|'.join(_ORDINALS)})(?:\s{_REVISED})?|{_REVISED})"
+    rf"\b((?:\d{{1,3}}(?:st|nd|rd|th|d)|\d{{1,2}}(?=\s?ed)|{'|'.join(_ORDINALS)})(?:\s{_REVISED})?|{_REVISED})"
     r"\s?(?:ed\b\.?|edition\b)",
     re.IGNORECASE,
 )
@@ -157,6 +214,7 @@ _IMPRINT = re.compile(
     rf"[\s.,;]{{0,9}}(?:([^:;()\d]{{2,80}}):\s?)?([^:;()\d]{{2,120}}),\s?(c(?:a)?\.?\s?)?({YEAR})\b"
 )
 _PUBLISHER = re.compile(r"\b(?:books|press|publish\w{2,4}|inc|co)\b", re.IGNORECASE)
+_MAGAZINE = re.compile(r"\bmagazine\b", re.IGNORECASE)
 _NEWSPAPER = re.compile(
     r"\b(?:times|post|gazette|tribune|daily|courier|dispatch|examiner|sun|globe|observer|"
     r"telegraph|enquirer|inquirer|sentinel|press|star|newspaper|chronicle)\b",
@@ -173,7 +231,10 @@ _MEDIUM = re.compile(
     r"(?=\s?(?:[,.;:()]|$))",
     re.IGNORECASE,
 )
-_MEDIUM_AT_END = re.compile(r"\s\(?(DVD|CD|VHS|video|recording)\)?\W*$", re.IGNORECASE)
+# A video only in brackets, as "Friday Evening Video" may be all the name it has.
+_MEDIUM_AT_END = re.compile(
+    r"\s(?:\((DVD|CD|VHS|video|recording)\)|(DVD|CD|VHS))\W*$", re.IGNORECASE
+)
 _CITED_BEFORE = re.compile(r"\b(?:op|loc)\.\s?cit\b\.?", re.IGNORECASE)
 _DAYS = words_of("sunday monday tuesday wednesday thursday friday saturday")
 _OCCASION = re.compile(
@@ -200,6 +261,7 @@ _REMARK = re.compile(
     r"Available|Sermon|Lecture|Talk|Interview|Letter|Vol|Pages?|Revised|Second|Third|Foreword)\b)"
     r"(?=(?:[A-Z][\w'\u2019]*,?\s(?!and\b|of\b|the\b|de\b|van\b|von\b)[a-z]|I\s))"
 )
+_TITLE_END = re.compile(r"(?:(?<=[^\W\d_]{3})\.|[!?]\.?)\s")
 _LEAD = re.compile(
     r"\b(?:see(?: also)?|cf\.?|quoted in|cited in|according to|from|also)\s", re.IGNORECASE
 )
@@ -207,9 +269,22 @@ _SENTENCE = re.compile(r"[a-z0-9]{3}[)\"\u201d]?[.?!;:]\s")
 
 
 def _edition(said: str) -> str:
-    """ "2nd" for "Second", as the source prints "ed." itself."""
+    """ "2nd" for "Second" and "2", as the source prints "ed." itself."""
     first, _, rest = said.strip().partition(" ")
-    return f"{_ORDINALS.get(first.lower(), first)} {rest}".strip()
+    first = _ORDINALS.get(first.lower(), first)
+    if number := re.fullmatch(r"(\d+)(?:st|nd|rd|th|d)?", first, re.IGNORECASE):
+        value = int(number[1])
+        ending = (
+            "th" if 10 < value % 100 < 14 else {1: "st", 2: "nd", 3: "rd"}.get(value % 10, "th")
+        )
+        first = f"{value}{ending}"
+    return f"{first} {rest}".strip()
+
+
+def edition_in(words: str) -> tuple[int, int, str] | None:
+    """Where an edition stands, and which."""
+    found = _EDITION.search(words)
+    return (*found.span(), _edition(found[1])) if found else None
 
 
 @dataclass
@@ -231,6 +306,9 @@ def read(text: Typed, is_entry: bool = False) -> Reading | None:
     return reader.reading()
 
 
+_HAS_TIMES = ("sermon", "interview", "website", "letter")
+
+
 @dataclass
 class _Reader:
     """Takes out of the words what it knows, and leaves spaces there, until nothing is left."""
@@ -243,6 +321,8 @@ class _Reader:
     place: Place | None = None
     is_clear: bool = True
     is_full: bool = False
+    is_open: bool = False
+    unread: tuple[int, int] = (0, 0)  # what stands before the title and is no name
     begin: int = 0  # where the citation begins, after words of one's own
     limit: int = 0  # where a remark begins
     done: int = 0  # the end of what was taken
@@ -269,6 +349,23 @@ class _Reader:
                 self.fields = {}
         else:
             self.untitled()
+        self.recorded()
+
+    def recorded(self) -> None:
+        """What a church has under a day, and with a time in it, is a talk or a recording."""
+        if self.place is None or self.place.type != "time" or self.kind in _HAS_TIMES:
+            return
+        larger = self.fields.get("container-title", "")
+        name = larger or self.fields.get("title", "")
+        if len(self.fields.get("issued", {}).get("date-parts", [[]])[0]) < 3 or not is_church(name):
+            return
+        self.kind = "sermon"
+        if larger:
+            del self.fields["container-title"]
+            if "title" in self.fields:
+                self.put("publisher", larger)
+            else:
+                self.put("title", larger, guess=True)
 
     def is_sentence(self) -> bool:
         """Whether the title only stands in a sentence, as in: The word “mill” meant a farm."""
@@ -279,7 +376,7 @@ class _Reader:
 
     def reading(self) -> Reading | None:
         cut = {
-            name: re.sub(r" +", " ", value)[:TEXT_LENGTH].strip()
+            name: re.sub(r" +", " ", value).strip(" _")[:TEXT_LENGTH].strip()
             if isinstance(value, str)
             else value
             for name, value in self.fields.items()
@@ -293,7 +390,15 @@ class _Reader:
             return Reading("other", clean("other", {"title": words}), None, True, False, self.limit)
         end = self.limit if self.is_entry else self.done
         is_full = self.is_full or self.is_entry
-        return Reading(self.kind, found, self.place, is_full, self.is_clear and is_full, end)
+        return Reading(
+            self.kind,
+            found,
+            self.place,
+            is_full,
+            self.is_clear and is_full,
+            end,
+            self.is_open and not self.is_entry,
+        )
 
     # --- what can stand anywhere
 
@@ -362,7 +467,7 @@ class _Reader:
         before = self.left[: main.start]
         self.take(last.start, last.end)
         self.done = max(main.end, last.end)
-        self.put("title", main.words)
+        self.put("title", self.without_edition(main.words))
         if quoted and slanted:
             self.put("container-title", slanted.words)
         self.author(before)
@@ -375,6 +480,14 @@ class _Reader:
             self.work(slanted)
         self.written_by(last.end)
         self.find_place(last.end)
+
+    def without_edition(self, title: str) -> str:
+        """The title of "The Mill Road, 2nd Edition", of which the edition is noted."""
+        found = edition_in(title)
+        if not found or found[0] == 0 or re.search(r"\w", title[found[1] :]):
+            return title
+        self.put("edition", found[2])
+        return title[: found[0]].rstrip(" ,.;:(")
 
     def written_by(self, start: int) -> None:
         """ "The Mill Road by Tilda Oren"."""
@@ -410,12 +523,15 @@ class _Reader:
         for name, expression in (("editor", _EDITED), ("translator", _TRANSLATED)):
             if found := expression.search(words):
                 role, words = name, words[: found.start()]
-        if is_name(words):
+        if is_name(words) and not is_thing(words):
             names, clear = names_in(words, self.is_entry)
             self.put(role, names, guess=not clear)
+            self.is_open = is_either_way(words)
             self.take(start, len(before))
         elif re.search(r"\w", words):
             self.is_clear = False
+            if self.kind == "other":
+                self.unread = start, start + len(words)
         self.done = max(self.done, len(before))
 
     def article(self, between: str, larger: _Title) -> None:
@@ -430,13 +546,17 @@ class _Reader:
         is_part = re.search(r"\bin:?\s?$", between, re.IGNORECASE) is not None
         if is_part or "publisher" in self.fields or "editor" in self.fields:
             self.kind = "chapter"
-        elif "volume" in self.fields or "issue" in self.fields:
+        elif ("volume" in self.fields or "issue" in self.fields) and not _MAGAZINE.search(
+            larger.words
+        ):
             self.kind = "journal"
         else:
             self.date(after)
             has_day = len(self.fields.get("issued", {}).get("date-parts", [[]])[0]) > 1
             if "URL" in self.fields and ("accessed" in self.fields or not has_day):
                 self.kind = "website"
+            elif _MAGAZINE.search(larger.words):
+                self.kind = "magazine"
             elif _NEWSPAPER.search(larger.words):
                 self.kind = "newspaper"
             elif has_day:
@@ -470,7 +590,8 @@ class _Reader:
         elif chunk and "issued" in self.fields:
             self.put("container-title", chunk, guess=True)
             self.kind = "newspaper" if _NEWSPAPER.search(chunk) else "magazine"
-            if "volume" in self.fields or "issue" in self.fields:
+            is_numbered = "volume" in self.fields or "issue" in self.fields
+            if is_numbered and not _MAGAZINE.search(chunk):
                 self.kind = "journal"
         elif not imprint and not self.is_full:
             self.is_clear = False
@@ -532,6 +653,11 @@ class _Reader:
             if is_issue or len(issued.get("date-parts", [[]])[0]) > 1:
                 self.kind = "newspaper" if _NEWSPAPER.search(title.words) else "magazine"
                 self.fields["container-title"] = self.fields.pop("title")
+                start, end = self.unread
+                # "Rules for All, Harbor Magazine, May 1994": a piece without an author.
+                self.put("title", self.left[start:end].strip(" ,.;:"))
+                self.take(start, end)
+                self.is_clear = self.is_clear and "author" not in self.fields
             elif "URL" in self.fields and "author" not in self.fields:
                 self.kind = "website"
             else:
@@ -547,12 +673,13 @@ class _Reader:
     def next_chunk(self, start: int) -> str:
         """The first words up to a comma that could be the name of something."""
         # What was taken out left more than one space, and ends it too.
-        chunk = r"[^,;()\s](?:[^,;()\s]|\s(?!\s))*"
+        chunk = r"[^,;()\s\"\u201c\u201d](?:[^,;()\s\"\u201c\u201d]|\s(?!\s))*"
         for found in re.finditer(chunk, self.left[start : self.sentence_end(start)]):
             words = found[0].strip(" .:")
             if words.lower().startswith("in "):
                 words = words[3:]
-            if words and words[0].isupper() and not re.fullmatch(r"[\dIVXLC.\s-]+", words):
+            is_number = re.fullmatch(r"[\dIVXLC.\s-]+", words)
+            if words and words[0].isupper() and not is_number and words.lower() not in _DAYS:
                 self.take(start + found.start(), start + found.end())
                 return words
         return ""
@@ -771,7 +898,7 @@ class _Reader:
             if re.fullmatch(r"(?:the\s)?author", name, re.IGNORECASE):
                 fields[role] = [{"literal": THE_AUTHOR}]
                 return True
-            if not is_name(name):
+            if not is_name(name) or is_thing(name):
                 return False
             fields[role], is_clear = names_in(name)
             clear = clear and is_clear
@@ -824,7 +951,7 @@ class _Reader:
             name = name.strip(" ,.;:(")
             if re.fullmatch(r"(?:the\s)?author", name, re.IGNORECASE):
                 found[role] = ([{"literal": THE_AUTHOR}], True)
-            elif name and is_name(name):
+            elif name and is_name(name) and not is_thing(name):
                 found[role] = names_in(name)
             elif name:
                 return False
@@ -848,19 +975,29 @@ class _Reader:
 
     def listed(self) -> bool:
         """ "Oren, Tilda. The Mill Road. Dunmere: Larkfield Press, 1987." without any italics."""
-        points = [found.end() for found in re.finditer(r"(?<=[^\W\d_]{3})[.?]\s", self.left)]
-        if len(points) < 2 or not is_name(self.left[: points[0]]):
-            return False
-        start, end = points[0], points[1]
+        ends = [found.end() for found in _TITLE_END.finditer(self.left)]
+        start = name_in_front(self.left)
+        if not start and ends and is_name(self.left[: ends[0]]):
+            start = ends[0]  # a group
+        for end in [end for end in ends if start and end > start][:6]:
+            if not self.imprint_after(end):
+                continue
+            self.put("author", names_in(self.left[:start], self.is_entry)[0])
+            title = self.left[start:end].strip(" .,;:")
+            self.put("title", self.without_edition(title), guess=True)
+            self.kind = "book"
+            self.take(0, end)
+            return True
+        return False
+
+    def imprint_after(self, end: int) -> bool:
+        """Takes the edition, people, and publisher that stand here, or nothing at all."""
+        left, fields, is_clear = self.left, dict(self.fields), self.is_clear
         self.edition_and_people(end)
-        if not self.imprint(end):
-            return False
-        names, _ = names_in(self.left[:start], self.is_entry)
-        self.put("author", names)
-        self.put("title", self.left[start:end].strip(" .,;:"), guess=True)
-        self.kind = "book"
-        self.take(0, end)
-        return True
+        if self.imprint(end):
+            return True
+        self.left, self.fields, self.is_clear = left, fields, is_clear
+        return False
 
     def printed(self, start: int) -> bool:
         """A book whose title has no italics. Its brackets show where the title ends."""
@@ -874,7 +1011,10 @@ class _Reader:
             return False
         head = self.left[start : brackets[0].start()]
         people, comma, title = head.partition(", ")
-        if not comma or not is_name(people) or not re.search(r"\w", title):
+        if at := name_in_front(head):
+            people, title = head[:at], head[at:]
+            self.is_open = is_either_way(people)
+        elif not comma or not is_name(people) or not re.search(r"\w", title):
             people, title = "", head
         self.kind = "book"
         self.is_clear = False
@@ -882,7 +1022,7 @@ class _Reader:
         if edition := _EDITION.search(title):
             title = title[: edition.start()]
         if people:
-            self.put("author", names_in(people)[0])
+            self.put("author", names_in(people, self.is_entry)[0])
         self.put("title", title.strip(" ,.;:"))
         self.bracketed(brackets[0][1], False)
         self.take(start, brackets[0].end())
@@ -947,7 +1087,7 @@ class _Reader:
         if not self.is_full:
             self.date(start)
         if medium := _MEDIUM_AT_END.search(self.left[start:end]):
-            self.put("medium", medium[1])
+            self.put("medium", medium[1] or medium[2])
             self.take(start + medium.start(), start + medium.end())
         if cited := _CITED_BEFORE.search(self.left, start, end):
             self.take(*cited.span())
@@ -965,7 +1105,8 @@ class _Reader:
         self.is_clear = False
         first, *rest = chunks
         suffixed = [each for each in rest if not SUFFIX.fullmatch(each)]
-        if is_name(first) and (len(first.split()) < 5 and not GROUP.search(first)):
+        is_person = is_name(first) and not is_thing(first) and not GROUP.search(first)
+        if is_person and len(first.split()) < 5:
             if len(chunks) == 1 and "URL" in self.fields:
                 self.put("title", first)
             else:
@@ -975,6 +1116,8 @@ class _Reader:
             self.put("title", first)
             if "URL" in self.fields and suffixed:
                 self.put("container-title", suffixed[0])
+            elif suffixed and is_church(suffixed[0]):
+                self.put("publisher", suffixed[0])
         is_page = place is not None and place.type == "page"
         self.kind = "website" if "URL" in self.fields else "book" if is_page else "other"
 

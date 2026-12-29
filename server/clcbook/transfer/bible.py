@@ -18,9 +18,15 @@ _VERSES = re.compile(
     rf"(?:\b(?:[1-3]|I{{1,3}})\s?)?\b{_BIBLE}\s?\d{{1,3}}:\d{{1,3}}"
     r"(?:\s?[-\u2013,;]\s?\d{1,3}(?::\d{1,3})?(?!\s?[A-Za-z])){0,20}"
 )
-_VERSIONS = re.compile(r"\b(?:see(?: also)?|cf|and|KJV|NKJV|NIV|ESV|NASB|RSV|NRSV|NLT|ASV)\b", re.I)
+_VERSION = r"\b(?:KJV|NKJV|NIV|ESV|NASB|RSV|NRSV|NLT|ASV|AMP|CSB|HCSB|CEV|TLB|MSG)\b"
+_BESIDE = re.compile(rf"\b(?:see(?: also)?|cf|and)\b|{_VERSION}", re.IGNORECASE)
+_TYPED_OUT = re.compile(r"^\s?[\"\u201c\u201d][^\"\u201c\u201d]+[\"\u201c\u201d]")
 
 
 def is_only_bible(words: str) -> bool:
+    """Whether it names verses, or has one typed out with the translation that it is from."""
     rest, count = _VERSES.subn("", words)
-    return count > 0 and re.search(r"\w", _VERSIONS.sub("", rest)) is None
+    if quoted := _TYPED_OUT.match(rest):
+        rest = rest[quoted.end() :]
+        count += len(re.findall(_VERSION, rest))
+    return count > 0 and re.search(r"\w", _BESIDE.sub("", rest)) is None

@@ -23,9 +23,40 @@ _SMALL_IN_NAMES = {*_PARTICLES, "and", "of", "the", "for", "in", "et", "al.", "a
 THE_AUTHOR = "the author"
 
 
+# What an event or a paper is called, and hardly ever a person.
+_THINGS = words_of(
+    "meeting meetings show video videos service conference celebration interview report magazine "
+    "anniversary advertisement newsletter bulletin dvd concert program recording session banquet "
+    "broadcast rules guidelines policy statement handbook manual schedule brochure flyer "
+    "announcement update retreat convention rally"
+)
+_WHEN = words_of(
+    "sunday monday tuesday wednesday thursday friday saturday morning afternoon evening night"
+)
+_ORGANIZATION = re.compile(
+    r"\b(?:church|churches|ministry|ministries|society|press|association|committee|board|college|"
+    r"university|fellowship)\b",
+    re.IGNORECASE,
+)
+
+
+def is_church(words: str) -> bool:
+    return re.search(r"\b(?:church|churches|ministry|ministries)\b", words, re.I) is not None
+
+
+def is_thing(words: str) -> bool:
+    """Whether it names an event or a paper, as "Friday Night" or "Annual Report" do."""
+    parts = [part.strip(".,:").lower() for part in words.split()]
+    if not parts or ("," in words.strip(" ,") and not _WHEN & set(parts)):
+        return False
+    if _WHEN & set(parts) or parts[-1] in _THINGS:
+        return True
+    return bool(_THINGS & set(parts)) and not _ORGANIZATION.search(words)
+
+
 def is_name(words: str) -> bool:
     """Whether it has the look of names: capital letters, and no sentence."""
-    words = words.strip(" ,.;:")
+    words = words.strip(" ,.;:").replace(" ,", ",")
     parts = words.split()
     return (
         0 < len(parts) <= 25
@@ -70,6 +101,10 @@ def names_in(words: str, is_entry: bool = False) -> tuple[list[Json], bool]:
 def _first_name(parts: list[str], is_entry: bool) -> tuple[Json, int, bool]:
     """The first of several names, which may have its last name in front."""
     first, *rest = parts
+    if rest and (before := re.match(r"((?:Jr|Sr|II|III|IV)\b\.?)\s(.+)", rest[0])):
+        rest[:1] = before.groups()  # "Smith, Jr. Robert S."
+        name, used, clear = _first_name([first, *rest], is_entry)
+        return name, used - 1, clear
     if rest and SUFFIX.fullmatch(rest[0]):
         # "Smith, Jr., Robert S." or "Robert S. Smith, Jr."
         if len(rest) > 1 and not _has_more_words(first):
@@ -102,3 +137,26 @@ def _natural(name: str, suffix: str = "") -> Json:
         at -= 1
     found = {"given": " ".join(words[:at]), "family": " ".join(words[at:]), "suffix": suffix}
     return {part: said for part, said in found.items() if said}
+
+
+_ONE_NAME = r"[^\W\d_][\w'\u2019-]+"
+_EITHER_WAY = re.compile(rf"\s?({_ONE_NAME})\s?,\s?({_ONE_NAME})\s?(?:,|$|and\b|&)")
+_INITIALS = r"(?:[A-Z]\.\s?){1,3}"
+_GIVEN = rf"(?:{_ONE_NAME}(?:\s{_ONE_NAME})?(?:\s{_INITIALS})?|{_INITIALS}(?:{_ONE_NAME})?)"
+_WHOLE = rf"(?:{_ONE_NAME}|[A-Z]\.)(?:\s?(?:{_ONE_NAME}|[A-Z]\.)){{1,3}}"
+_IN_FRONT = re.compile(
+    rf"\s?({_ONE_NAME}(?:\s{_ONE_NAME}){{0,2}}\s?,\s?(?:(?:Jr|Sr|II|III)\b\.?,?\s)?{_GIVEN}"
+    rf"(?:(?:,\s{_WHOLE}){{0,5}},?\s(?:and|&)\s{_WHOLE})?)(?:[.,]\s|(?<=\.)\s?)(?=\S)"
+)
+
+
+def is_either_way(words: str) -> bool:
+    """Whether a comma stands between two single names: "Lee, Ann", or a slip for "Ann Lee"."""
+    found = _EITHER_WAY.match(words)
+    return found is not None and not SUFFIX.fullmatch(found[2]) and not GROUP.search(found[0])
+
+
+def name_in_front(words: str) -> int:
+    """Where the title begins after names in the order of a bibliography, or 0."""
+    found = _IN_FRONT.match(words)
+    return found.end() if found and is_name(found[1]) and not GROUP.search(found[1]) else 0

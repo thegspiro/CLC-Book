@@ -26,6 +26,7 @@ _LABELLED = (
     ("number", re.compile(rf"\bn(?:o|os|umber)\b\.?\s?{_ONE}", re.IGNORECASE)),
 )
 _IS_YEAR = re.compile(YEAR)
+_YEAR_FIRST = re.compile(rf"{YEAR},\s?(?=\w)")
 _LOCATOR_LENGTH = 100  # of document.LOCATOR_LENGTH
 
 
@@ -49,6 +50,8 @@ def place_in(words: str, start: int, end: int, may_be_year: bool = True) -> Plac
     at = start
     while at < end and words[at] in " ,.:;()]":
         at += 1
+    if not may_be_year and (year := _YEAR_FIRST.match(words, at, end)):
+        at = year.end()  # "Lee, 1950, 45"
     plain = _PLAIN.match(words, at, end)
     if plain and at > start and (may_be_year or not _IS_YEAR.fullmatch(plain[1])):
         return _place(at, plain, "page")
