@@ -252,7 +252,7 @@ function useSteps(changes: number) {
       // somebody who goes elsewhere.
       if (frame === 0 && size === sizeNow()) wasClear = isClear();
     };
-    const onResize = () => {
+    const settle = () => {
       cancelAnimationFrame(frame);
       // The notices above it are measured in the first frame.
       frame = requestAnimationFrame(() => {
@@ -265,11 +265,14 @@ function useSteps(changes: number) {
       });
     };
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onResize);
+    window.addEventListener("resize", settle);
+    // Whoever went on just as it was turned was brought to where the change is clear of the
+    // notices as they were before.
+    settle();
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", settle);
     };
   }, [now]);
   useEffect(() => {
