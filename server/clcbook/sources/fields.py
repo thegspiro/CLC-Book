@@ -54,8 +54,8 @@ NAME_PARTS = ("family", "given", "suffix", "non-dropping-particle", "dropping-pa
 
 TEXT_LENGTH = 2_000
 MOST_NAMES = 100  # in all of its fields together
-# With something after it: a bare "https://" leads nowhere.
-_ADDRESS = re.compile(r"https?://[^\s/]")
+# With something after it, as a bare "https://" leads nowhere, and without spaces.
+_ADDRESS = re.compile(r"https?://[^\s/?#]\S*")
 
 
 class FieldsError(ValueError):
@@ -82,8 +82,8 @@ def clean(kind: str, fields: object) -> Json:
             kept[field] = found
     if sum(len(kept.get(field, ())) for field in NAMES) > MOST_NAMES:
         raise FieldsError(f"at most {MOST_NAMES} names")
-    if "URL" in kept and not _ADDRESS.match(kept["URL"]):
-        raise FieldsError("an address begins with http:// or https://")
+    if "URL" in kept and not _ADDRESS.fullmatch(kept["URL"]):
+        raise FieldsError("an address begins with http:// or https:// and has no spaces")
     if not any(field in kept for field in ("title", "container-title", "URL", *NAMES)):
         raise FieldsError("nothing could find it")
     return kept
