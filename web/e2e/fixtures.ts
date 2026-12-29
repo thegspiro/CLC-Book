@@ -259,13 +259,18 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
 });
 export { expect };
 
+/** Of index.html, where Chrome needs it for the keys on the screen. Safari does not know it. */
+const FOR_CHROME = 'Viewport argument key "interactive-widget" not recognized and ignored.';
+
 const code = (page: Page) => page.locator(".code");
 
 /** Collects every error on every page of a browser, as a second window or a phone is. */
 export function watchFor(context: BrowserContext, problems: string[]): void {
+  const isWebKit = context.browser()?.browserType().name() === "webkit";
   context.on("weberror", (error) => problems.push(String(error.error())));
   context.on("console", (message) => {
     // A refusal by the server, such as 401 when signed out, is logged by the browser.
+    if (isWebKit && message.text() === FOR_CHROME) return;
     if (message.type() === "error" && !message.text().startsWith("Failed to load resource"))
       problems.push(message.text());
   });
@@ -300,12 +305,28 @@ export async function setUpAndSignOut(page: Page, setupUrl: string): Promise<str
   return shown;
 }
 
-/** How many pixels the content is wider than the page, without the room kept for a scrollbar. */
-export function overflow(page: Page): Promise<number> {
-  return page.evaluate(() => {
+/**
+ * How many pixels the content is wider than the page, without the room kept for a scrollbar.
+ * Prints what is too wide.
+ */
+export async function overflow(page: Page): Promise<number> {
+  const { over, wide } = await page.evaluate(() => {
     const html = document.documentElement;
-    return html.scrollWidth - Math.round(html.getBoundingClientRect().width);
+    const { width } = html.getBoundingClientRect();
+    const all = [...document.querySelectorAll("*")].filter(
+      (one) => one.getBoundingClientRect().right > width + 1 || one.scrollWidth > width + 1,
+    );
+    return {
+      over: html.scrollWidth - Math.round(width),
+      wide: all.map((one) => {
+        const { left, right } = one.getBoundingClientRect();
+        const name = `${one.localName}.${one.getAttribute("class") ?? ""}`;
+        return `${name} ${Math.round(left)} to ${Math.round(right)}, inside ${one.scrollWidth}`;
+      }),
+    };
   });
+  if (over > 0) process.stdout.write(`${over} pixels too wide: ${wide.join("; ") || "nothing"}\n`);
+  return over;
 }
 
 export async function axeViolations(page: Page): Promise<string[]> {

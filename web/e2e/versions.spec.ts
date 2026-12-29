@@ -241,13 +241,20 @@ test("a question before a restore goes with the version it is about, when someon
   });
   const back = async (name: string) => {
     await page.goto("/write/3/versions?version=69");
+    // A phone has the list on a page of its own, in between.
+    if (isPhone(page)) await page.getByRole("link", { name: "All earlier versions" }).click();
     await page.getByRole("link", { name: /Before the March review/ }).click();
     await expect(page).toHaveURL(/version=70$/);
     await page.getByRole("button", { name: "Restore this version" }).click();
     await expect(page.getByRole("dialog", { name })).toBeVisible();
     await page.goBack();
-    await expect(page).toHaveURL(/version=69$/);
-    await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
+    if (isPhone(page)) {
+      await expect(page).toHaveURL(/versions$/);
+      await expect(page.getByRole("link", { name: /Before the March review/ })).toBeVisible();
+    } else {
+      await expect(page).toHaveURL(/version=69$/);
+      await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
+    }
     await expect(page.getByRole("dialog")).toHaveCount(0);
     // Nor is it there again on the way forward.
     await page.goForward();

@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { cleanHtml } from "./paste";
 
 // As Word puts it on the clipboard: styles, comments, and lists that are not lists.
@@ -114,4 +114,31 @@ test("Word: the line above its footnotes is not a scene break, and theirs are wo
 <hr align=left size=1 width="33%"><![endif]><div style='mso-element:footnote' id=ftn1><p
 class=MsoFootnoteText>[1] A letter.</p></div></div></body>`;
   expect(cleanHtml(html)).toBe("<p>Cold.[1]</p><hr><p>Warm.</p><p>[1] A letter.</p>");
+});
+
+// Safari holds what is only parsed to the rules of the page, and complains of each style in it.
+test("no style is left where the browser would apply it, and all are still read", () => {
+  const parse = vi.spyOn(DOMParser.prototype, "parseFromString");
+  try {
+    expect(cleanHtml(word)).toContain("<ul><li><p>A piano</p><ul><li><p>Out of tune</p>");
+    const odd = `<p title="a > b" STYLE = "font-weight:bold">One</p><p class='x'
+style='font-style:italic'>two</p><p/style=font-weight:700>and style="x" &lt;p style=y></p>`;
+    expect(cleanHtml(odd)).toBe(
+      '<p><strong>One</strong></p><p><em>two</em></p><p><strong>and style="x" &lt;p style=y&gt;</strong></p>',
+    );
+    const styled = parse.mock.results.map(({ value }) =>
+      (value as Document).querySelectorAll("[style]"),
+    );
+    expect(styled.map(({ length }) => length)).toEqual([0, 0]);
+  } finally {
+    parse.mockRestore();
+  }
+});
+
+test("a quote that never ends takes no long time", () => {
+  const start = performance.now();
+  cleanHtml(`<p title='it>word</p>`.repeat(20_001));
+  cleanHtml('<p a="'.repeat(20_001));
+  cleanHtml("<p ".repeat(50_000));
+  expect(performance.now() - start).toBeLessThan(5_000);
 });

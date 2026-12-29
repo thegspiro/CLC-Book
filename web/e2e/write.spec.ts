@@ -397,7 +397,8 @@ test("Word and web pages are pasted clean, a table as paragraphs, and nothing is
   ]);
   await expect(text(page).locator("strong")).toHaveText("dug");
   await expect(text(page).locator("em")).toHaveText("dug");
-  await expect(text(page).locator("[style], img, a")).toHaveCount(0);
+  // On an iPhone or iPad the editor itself leaves an empty one on each list.
+  await expect(text(page).locator('[style]:not([style=""]), img, a')).toHaveCount(0);
   await saved(page);
   expect((await stored(page, 4)).text).toEqual(await inEditor(page));
 });
@@ -881,12 +882,14 @@ test("in a second window it is read only until it is taken over, and the first k
   await expect(text(second)).toHaveAttribute("contenteditable", "false");
   await second.getByRole("button", { name: "Continue here" }).click();
   await expect(text(second)).toHaveAttribute("contenteditable", "true");
-  await text(second).getByText("Nobody expected").click();
+  // On its first line. The middle of the paragraph is where one line ends and the next begins.
+  const onFirstLine = { position: { x: 5, y: 8 } };
+  await text(second).getByText("Nobody expected").click(onFirstLine);
   await second.keyboard.press("Home");
   await second.keyboard.type("Second. ");
   await saved(second);
 
-  await text(page).getByText("Nobody expected").click();
+  await text(page).getByText("Nobody expected").click(onFirstLine);
   await page.keyboard.press("Home");
   await page.keyboard.type("First. ");
   await expect(page.getByText(`You went on writing on ${await deviceHere(page)}`)).toBeVisible();

@@ -15,12 +15,15 @@ export default defineConfig<object, { passkeys: boolean }>({
   fullyParallel: true,
   workers: 2,
   forbidOnly: Boolean(process.env.CI),
-  // Uploaded by the workflow, with a screenshot and a trace of whatever failed.
+  // Uploaded by the workflow, with a trace of whatever failed.
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
     passkeys: false,
     ignoreHTTPSErrors: true,
-    screenshot: "only-on-failure",
+    // For a screenshot of WebKit, Playwright adds a style to the page, which our
+    // Content-Security-Policy refuses, and it takes one of every window that is closed. The trace
+    // has pictures as well.
+    screenshot: "off",
     trace: "retain-on-failure",
     launchOptions: isChromium && executablePath ? { executablePath } : {},
   },
