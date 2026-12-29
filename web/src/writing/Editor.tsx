@@ -90,7 +90,10 @@ export function Editor(props: Props) {
     if (editor.options.editable !== editable) editor.setEditable(editable, false);
     editor.view.dom.setAttribute("aria-label", label);
     if (editable) editor.view.dom.removeAttribute("aria-readonly");
-    else editor.view.dom.setAttribute("aria-readonly", "true");
+    else {
+      editor.view.dom.setAttribute("aria-readonly", "true");
+      editor.view.dom.tabIndex = -1; // to read on in it, after what was over it
+    }
   }, [editable, label]);
   return <div ref={host} className="text-host" />;
 }

@@ -375,6 +375,10 @@ test("a word that is put together letter by letter after a note stays that word"
   expect((await reads(page))[2]).toBe("hello[*]weThird line");
   await page.keyboard.press("ControlOrMeta+z");
   expect((await reads(page))[2]).toBe("hello[*]Third line");
+  // Some name no key at all before the first letter.
+  await put(page, 0, 10, "note");
+  await compose("so ");
+  expect((await reads(page))[0]).toBe("Alpha beta[*]so hello gamma delta");
   await saved(page);
   const response = await page.request.get("/api/pieces/3");
   const stored = JSON.stringify(((await response.json()) as { text: object }).text);

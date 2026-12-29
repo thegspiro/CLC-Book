@@ -1,5 +1,6 @@
 /** Writing, Editing, and Focus: which one is on, and the keys for them and for the marks. */
 
+import { isInWord } from "../held";
 import type { Editor } from "@tiptap/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isApple } from "../keyNames";
@@ -96,7 +97,7 @@ export function useMarkKeys(actions: Actions): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const { editor, editable, view, setView, leaveFocus, stop, cite } = latest.current;
-      if (event.isComposing || document.querySelector("dialog[open]") !== null) return;
+      if (isInWord(event) || document.querySelector("dialog[open]") !== null) return;
       if (event.key === "Escape" && view === "focus") {
         leaveFocus();
         return;

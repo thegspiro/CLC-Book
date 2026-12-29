@@ -1,3 +1,4 @@
+import { isInWord } from "../held";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { messages } from "../messages";
 import { isTooLong, tidy } from "./title";
@@ -67,7 +68,7 @@ export function PageTitle({ title, editable, kind, onRename, onTyping, onDone }:
             }}
             onKeyDown={(event) => {
               // Not while a word is still being put together, as in Japanese.
-              if (event.nativeEvent.isComposing) return;
+              if (isInWord(event.nativeEvent)) return;
               if (event.key === "Enter") {
                 event.preventDefault();
                 if (save()) onDone();

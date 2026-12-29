@@ -117,6 +117,9 @@ test("Editing counts the claims, and leads to them in other chapters", async ({ 
     .click();
   await expect(page).toHaveURL(/\/write\/6/);
   await expect(page.getByRole("img", { name: "Source needed" }).first()).toBeInViewport();
+  // It is shown a moment before it can be written in.
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  await expect(text(page)).toBeFocused();
   await page.keyboard.press("Backspace");
   await page.keyboard.press("Backspace");
   await expect(row).toHaveText("Source needed6");

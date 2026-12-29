@@ -1,6 +1,7 @@
 /** The button "Cite", with what a footnote can be. */
 
 import type { Editor } from "@tiptap/core";
+import { untilEnterIsUp } from "../../held";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { CITE_KEYS } from "../views";
 import { notesOf } from "./numbers";
@@ -22,6 +23,7 @@ export function CiteMenu({ editor, editable, tabIndex, onCite }: Props) {
     const number = notesOf(doc).filter(({ pos }) => pos < selection.to).length + 1;
     const sign = <span className="cite-sign">{number}</span>;
     const choice = (what: Cited) => () => {
+      untilEnterIsUp();
       onCite(what);
     };
     return [

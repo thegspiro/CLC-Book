@@ -50,7 +50,14 @@ export function Menu(props: Props) {
     setOpen(null);
   };
   return (
-    <span ref={wrapper} className="menu-wrapper">
+    <span
+      ref={wrapper}
+      className="menu-wrapper"
+      // Held down it would press what it has just opened, or the button again and again.
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      }}
+    >
       <button
         ref={button}
         type="button"
