@@ -1004,6 +1004,25 @@ test("letters typed after “Write” are for the chapter that it led to then", 
   expect(server.count("PUT /pieces/12/text")).toBe(0);
 });
 
+test("after Back no letter goes into the text that is about to leave", async () => {
+  const server = open();
+  await goTo("Before");
+  fireEvent.click(chapters().getByRole("link", { name: "2. Breaking ground" }));
+  await settle(500);
+  const dug = await text();
+  expect(document.activeElement).toBe(dug);
+  // The address is the other one at once, and the page a moment later.
+  history.replaceState({ idx: 0 }, "", "/write/11");
+  window.dispatchEvent(new PopStateEvent("popstate", { state: { idx: 0 } }));
+  expect(dug.isConnected).toBe(true);
+  expect(document.activeElement).not.toBe(dug);
+  strike("ab");
+  await settle(500);
+  expect(location.pathname).toBe("/write/11");
+  expect((await text()).textContent).toContain("ab");
+  expect(server.count("PUT /pieces/12/text")).toBe(0);
+});
+
 test("after “Stay here” they are shown until they are closed", async () => {
   open("/write/11", { "PUT /pieces/11/text": never });
   keepNothing();

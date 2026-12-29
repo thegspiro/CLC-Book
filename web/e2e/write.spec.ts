@@ -159,10 +159,19 @@ const waysIn: [string, number, (page: Page) => Promise<() => Promise<void>>][] =
       await chapters(page).getByRole("link", { name: "1. A rented hall" }).click();
       await expect(text(page)).toContainText("The first gathering");
       await expect(text(page)).toBeFocused();
+      // The browser takes a moment to go back, and until then this is still the first chapter,
+      // whose text rightly gets what is typed.
       return () =>
-        page.evaluate(() => {
-          history.back();
-        });
+        page.evaluate(
+          () =>
+            new Promise<void>((resolve) => {
+              const gone = () => {
+                resolve();
+              };
+              window.addEventListener("popstate", gone, { once: true });
+              history.back();
+            }),
+        );
     },
   ],
   [
