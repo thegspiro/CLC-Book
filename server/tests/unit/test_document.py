@@ -519,6 +519,19 @@ def test_without_private() -> None:
     assert marks(clean) == []
 
 
+def test_without_private_empties_the_note_of_whatever_has_one() -> None:
+    """Also of a kind that is not allowed in a text yet, such as a place that needs a source."""
+    needed = {"type": "sourceNeeded", "attrs": {"id": N, "note": "secret"}}
+    image = {"type": "image", "attrs": {"src": "a", "note": "secret"}}
+    clean = without_private(doc(p("a", needed, "b"), image))
+    assert clean["content"][0]["content"] == [
+        text("a"),
+        {"type": "sourceNeeded", "attrs": {"id": N, "note": ""}},
+        text("b"),
+    ]
+    assert clean["content"][1]["attrs"] == {"src": "a", "note": ""}
+
+
 def test_every_function_takes_every_allowed_text() -> None:
     made = check(everything())
     count_words(made)

@@ -9,6 +9,7 @@ import { schema } from "../src/writing/schema";
 import { longChapter, writeBook, writtenBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
 import { run } from "./run";
+import { deviceHere, intoText, isPhone, toChapter, without } from "./screen";
 
 type Dom = HTMLElement & { editor: Editor };
 
@@ -65,17 +66,21 @@ print(json.dumps([look(text) for text in json.load(open(sys.argv[1]))]))`;
   }
 }
 
-test.beforeEach(async ({ page, setupUrl, stack }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
+test.beforeEach(async ({ page, setupUrl, stack, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1280, height: 900 });
   await setUp(page, setupUrl);
   await writeBook(stack.database, writtenBook);
 });
 
-test("from the outline to a section, typing, and back where it was left", async ({ page }) => {
+test("from the outline to a section, typing, and back where it was left", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isPhone(page), without.sides);
   await page.goto("/");
   await expect(page).toHaveURL(/\/outline$/); // nothing was written here yet
   await page.getByRole("link", { name: "Finding a home", exact: true }).click();
-  await expect(text(page)).toBeFocused();
+  await intoText(page, isMobile);
   await expect(details(page).getByRole("heading", { name: "Finding a home" })).toBeVisible();
   await expect(page).toHaveURL(/\/write\/3$/);
   await page.keyboard.type("Slowly ");
@@ -99,99 +104,104 @@ test("from the outline to a section, typing, and back where it was left", async 
   const left = await place();
   await page.waitForTimeout(1_000);
   await page.goto("/");
-  await expect(text(page)).toBeFocused();
+  await expect(text(page).getByText("The second winter")).toBeInViewport();
+  await intoText(page, isMobile);
   await expect(details(page).getByRole("heading", { name: "What they carried" })).toBeVisible();
   await expect(text(page).getByText("The second winter")).toBeInViewport();
   expect(await place()).toBe(left);
 });
 
-test("a link saves the last words first, and lets go of the piece", async ({ page }) => {
+test("a link saves the last words first, and lets go of the piece", async ({ page, isMobile }) => {
   await openPiece(page);
+  await intoText(page, isMobile);
   await page.keyboard.type("Long ago. ");
-  await chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
+  await toChapter(page, "2. Breaking ground");
   await expect(page.getByRole("textbox", { name: "Title of the chapter" })).toHaveValue(
     "Breaking ground",
   );
-  await expect(text(page)).toBeFocused();
+  await intoText(page, isMobile);
   expect(JSON.stringify((await stored(page)).text)).toContain("Long ago. ");
   // It was let go of, so it opens again without a question.
-  await chapters(page).getByRole("link", { name: "1. A rented hall" }).click();
+  await toChapter(page, "1. A rented hall");
   await expect(text(page)).toHaveAttribute("contenteditable", "true");
 });
 
 const sentence =
   "He came in the spring of that year, and nobody asked who had sent for him, or why it took so long to write it all down again.";
 /** Ways to a chapter, each from its own page, up to the press itself. */
-const waysIn: [string, number, (page: Page) => Promise<() => Promise<void>>][] = [
+const waysIn: [string, number, (page: Page, isMobile: boolean) => Promise<() => Promise<void>>][] =
   [
-    "a click on a chapter",
-    4,
-    async (page) => {
-      await openPiece(page);
-      await page.keyboard.type("Long ago. "); // so that the link waits for the save
-      return () => chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
-    },
-  ],
-  [
-    "Enter on a chapter",
-    4,
-    async (page) => {
-      await openPiece(page);
-      await chapters(page).getByRole("link", { name: "2. Breaking ground" }).focus();
-      return () => page.keyboard.press("Enter");
-    },
-  ],
-  [
-    "the outline",
-    4,
-    async (page) => {
-      await page.goto("/outline");
-      const link = page.getByRole("link", { name: "Breaking ground", exact: true });
-      await link.waitFor();
-      return () => link.click();
-    },
-  ],
-  [
-    "Back",
-    4,
-    async (page) => {
-      await openPiece(page, "/write/4");
-      await chapters(page).getByRole("link", { name: "1. A rented hall" }).click();
-      await expect(text(page)).toContainText("The first gathering");
-      await expect(text(page)).toBeFocused();
-      // The browser takes a moment to go back, and until then this is still the first chapter,
-      // whose text rightly gets what is typed.
-      return () =>
-        page.evaluate(
-          () =>
-            new Promise<void>((resolve) => {
-              const gone = () => {
-                resolve();
-              };
-              window.addEventListener("popstate", gone, { once: true });
-              history.back();
-            }),
-        );
-    },
-  ],
-  [
-    "a section of another chapter",
-    3,
-    async (page) => {
-      await page.goto("/outline");
-      const link = page.getByRole("link", { name: /Finding a home$/ });
-      await link.waitFor();
-      return () => link.click();
-    },
-  ],
-];
+    [
+      "a click on a chapter",
+      4,
+      async (page) => {
+        await openPiece(page);
+        await page.keyboard.type("Long ago. "); // so that the link waits for the save
+        return () => chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
+      },
+    ],
+    [
+      "Enter on a chapter",
+      4,
+      async (page) => {
+        await openPiece(page);
+        await chapters(page).getByRole("link", { name: "2. Breaking ground" }).focus();
+        return () => page.keyboard.press("Enter");
+      },
+    ],
+    [
+      "the outline",
+      4,
+      async (page) => {
+        await page.goto("/outline");
+        const link = page.getByRole("link", { name: "Breaking ground", exact: true });
+        await link.waitFor();
+        return () => link.click();
+      },
+    ],
+    [
+      "Back",
+      4,
+      async (page, isMobile) => {
+        await openPiece(page, "/write/4");
+        await chapters(page).getByRole("link", { name: "1. A rented hall" }).click();
+        await expect(text(page)).toContainText("The first gathering");
+        await intoText(page, isMobile);
+        // The browser takes a moment to go back, and until then this is still the first chapter,
+        // whose text rightly gets what is typed.
+        return () =>
+          page.evaluate(
+            () =>
+              new Promise<void>((resolve) => {
+                const gone = () => {
+                  resolve();
+                };
+                window.addEventListener("popstate", gone, { once: true });
+                history.back();
+              }),
+          );
+      },
+    ],
+    [
+      "a section of another chapter",
+      3,
+      async (page) => {
+        await page.goto("/outline");
+        const link = page.getByRole("link", { name: /Finding a home$/ });
+        await link.waitFor();
+        return () => link.click();
+      },
+    ],
+  ];
 for (const [way, id, prepare] of waysIn)
   test(`every letter typed after ${way} is in the text, however slowly it opens`, async ({
     page,
+    isMobile,
   }) => {
+    test.skip(isPhone(page), without.keys);
     test.setTimeout(60_000);
     for (const late of [0, 200, 1_200]) {
-      const go = await prepare(page);
+      const go = await prepare(page, isMobile);
       await page.route(`**/api/pieces/${id}/editing`, async (route) => {
         await new Promise((resolve) => setTimeout(resolve, late));
         await route.continue();
@@ -209,6 +219,7 @@ for (const [way, id, prepare] of waysIn)
   });
 
 test("two lines typed while a chapter opens are one step back", async ({ page }) => {
+  test.skip(isPhone(page), without.keys);
   await openPiece(page);
   await page.route("**/api/pieces/4/editing", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 800));
@@ -226,12 +237,13 @@ test("two lines typed while a chapter opens are one step back", async ({ page })
 test("what is typed for a chapter that is open elsewhere is shown, and goes on in it", async ({
   page,
 }) => {
+  test.skip(isPhone(page), without.keys);
   await openPiece(page, "/write/4");
   const second = await page.context().newPage();
   await openPiece(second);
   await chapters(second).getByRole("link", { name: "2. Breaking ground" }).click();
   await second.keyboard.type("Nothing of this is lost.", { delay: 60 });
-  await expect(second.getByText(/This is open on Chrome on/)).toBeVisible();
+  await expect(second.getByText(`This is open on ${await deviceHere(page)}`)).toBeVisible();
   await expect(second.getByText("Nothing of this is lost.")).toBeVisible();
   await expect(text(second)).toHaveText("");
   expect(await axeViolations(second)).toEqual([]);
@@ -243,6 +255,7 @@ test("what is typed for a chapter that is open elsewhere is shown, and goes on i
 test("letters for a chapter nobody goes to after all are shown, and go into no other", async ({
   page,
 }) => {
+  test.skip(isPhone(page), without.keys);
   await openPiece(page);
   await text(page).getByText("In spring they moved").click();
   await page.keyboard.press("End");
@@ -316,6 +329,11 @@ for (const [width, height] of [
       one.focus({ preventScroll: true });
     });
     await page.keyboard.type("for two");
+    // The browser tells of the last move of the cursor in its own time, which can be only now.
+    // From then on the editor takes the text for left, and does not scroll by itself.
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
     await line.evaluate((one) => {
       one.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     });
@@ -333,7 +351,12 @@ for (const [width, height] of [
     await expect(text(page)).toBeFocused();
   });
 
-test("a letter whose accent is typed first is held while a chapter opens", async ({ page }) => {
+test("a letter whose accent is typed first is held while a chapter opens", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName === "webkit", without.devtools);
+  test.skip(isPhone(page), without.keys);
   await openPiece(page);
   await page.route("**/api/pieces/4/editing", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 800));
@@ -416,7 +439,7 @@ test("a section is moved to another chapter with its status and note", async ({ 
       .locator("h2")
       .evaluateAll((all) => all.map((one) => one.getAttribute("data-id")));
   expect(await ids()).toEqual(["home00000000"]);
-  await chapters(page).getByRole("link", { name: "2. Breaking ground" }).click();
+  await toChapter(page, "2. Breaking ground");
   await expect(page).toHaveURL(/\/write\/4$/);
   await expect(text(page)).toHaveAttribute("contenteditable", "true");
   await text(page).click();
@@ -453,6 +476,7 @@ test("typed over a title and more, no note is left on the wrong words", async ({
 });
 
 test("a planning note is written to its end while a link waits for a save", async ({ page }) => {
+  test.skip(isPhone(page), without.sides);
   await openPiece(page);
   await page.keyboard.type("Long ago. ");
   await page.route("**/api/pieces/3/text", () => undefined);
@@ -469,7 +493,9 @@ test("a planning note is written to its end while a link waits for a save", asyn
 
 test("the editor is loaded after signing in, and a page that is too old for it says so", async ({
   page,
+  passkeys,
 }) => {
+  test.skip(!passkeys, without.passkeys);
   const asked: string[] = [];
   page.on("request", (request) => asked.push(new URL(request.url()).pathname));
   const editorFile = /\/assets\/(Write|canShow)-/;
@@ -591,9 +617,16 @@ test("whatever is done to a text, the server accepts it and counts the same word
         event("paste");
       };
       const result: string[] = [];
+      // An error in a key or a paste does not come here by itself, but to the window.
+      let doing = "";
+      window.addEventListener("error", () => {
+        console.error(`That was in ${doing}`);
+      });
       for (let step = 0; step < 300; step++) {
         if (random() < 0.7) select();
         const what = below(20);
+        const { from, to } = editor.state.selection;
+        doing = `seed ${seed}, step ${step}, kind ${what}, selected ${from} to ${to} in ${result.at(-1) ?? "the start"}`;
         if (what < 5) await toolbar();
         else if (what < 6) press("Enter");
         else if (what < 7) press("Tab", { shiftKey: random() < 0.4 });
@@ -613,7 +646,11 @@ test("whatever is done to a text, the server accepts it and counts the same word
           editor.view.pasteHTML(own ? `<div data-pm-slice="0 0 []">${pasted}</div>` : pasted);
         }
         if (editor.state.doc.content.size > 8_000) editor.commands.setContent(start);
-        editor.state.doc.check();
+        try {
+          editor.state.doc.check();
+        } catch (cause) {
+          throw new Error(`${String(cause)} after ${doing}`, { cause });
+        }
         result.push(JSON.stringify(editor.getJSON()));
         if (step % 100 === 0) await new Promise((resolve) => setTimeout(resolve));
       }
@@ -664,6 +701,7 @@ test("the keys of a keyboard, as they come from the browser itself", async ({ pa
 });
 
 test("each side is hidden and comes back, also after another day", async ({ page }) => {
+  test.skip(isPhone(page), without.sides);
   await openPiece(page);
   await page.getByRole("button", { name: "Hide chapters" }).click();
   await expect(page.getByRole("button", { name: "Show chapters" })).toBeFocused();
@@ -679,6 +717,7 @@ test("each side is hidden and comes back, also after another day", async ({ page
 test("status and note of a section are saved with the text, and those of a chapter by themselves", async ({
   page,
 }) => {
+  test.skip(isPhone(page), without.sides);
   await openPiece(page);
   await text(page).getByText("In spring they moved").click();
   await details(page).getByLabel("Status").selectOption("Done");
@@ -696,13 +735,14 @@ test("status and note of a section are saved with the text, and those of a chapt
   await expect(page.getByLabel("Planning note for The new building")).toHaveValue("Find the plans");
 });
 
-test("a late answer leaves the cursor and the words alone", async ({ page }) => {
+test("a late answer leaves the cursor and the words alone", async ({ page, isMobile }) => {
   await openPiece(page);
   await page.route("**/api/pieces/3/text", async (route) => {
     const response = await route.fetch();
     await new Promise((resolve) => setTimeout(resolve, 700));
     await route.fulfill({ response });
   });
+  await intoText(page, isMobile);
   await page.keyboard.press("ControlOrMeta+End");
   const typed = " The good words went on and on, while each of them was being saved.";
   await page.keyboard.type(typed, { delay: 80 });
@@ -713,7 +753,8 @@ test("a late answer leaves the cursor and the words alone", async ({ page }) => 
   expect((await stored(page)).text).toEqual(await inEditor(page));
 });
 
-test("typing in 20,000 words stays under 50 ms a key", async ({ page, stack }) => {
+test("typing in 20,000 words stays under 50 ms a key", async ({ page, stack, browserName }) => {
+  test.skip(browserName === "webkit", without.speed);
   test.setTimeout(120_000);
   await page.goto("/settings");
   await run("true", []);
@@ -836,7 +877,7 @@ test("in a second window it is read only until it is taken over, and the first k
   await openPiece(page);
   const second = await page.context().newPage();
   await second.goto(new URL("/write/3", page.url()).href);
-  await expect(second.getByText(/This is open on Chrome on/)).toBeVisible();
+  await expect(second.getByText(`This is open on ${await deviceHere(page)}`)).toBeVisible();
   await expect(text(second)).toHaveAttribute("contenteditable", "false");
   await second.getByRole("button", { name: "Continue here" }).click();
   await expect(text(second)).toHaveAttribute("contenteditable", "true");
@@ -848,7 +889,7 @@ test("in a second window it is read only until it is taken over, and the first k
   await text(page).getByText("Nobody expected").click();
   await page.keyboard.press("Home");
   await page.keyboard.type("First. ");
-  await expect(page.getByText(/You went on writing on Chrome/)).toBeVisible();
+  await expect(page.getByText(`You went on writing on ${await deviceHere(page)}`)).toBeVisible();
   await page.getByRole("button", { name: "Continue here" }).click();
   await expect(text(page).getByText("Second. Nobody expected")).toBeVisible();
   await expect(text(page)).toHaveAttribute("contenteditable", "true");

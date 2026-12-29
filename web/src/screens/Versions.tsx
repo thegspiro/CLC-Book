@@ -18,6 +18,7 @@ import { Changes } from "../writing/Changes";
 import { compare, linesOf, type Comparison } from "../writing/compare";
 import { copyWords, plainWords } from "../writing/copyWords";
 import { deviceName } from "../writing/device";
+import { displaced, type Displaced } from "../writing/displaced";
 import { same } from "../writing/drafts";
 import { Editor } from "../writing/Editor";
 import { kinds } from "../writing/kinds";
@@ -28,7 +29,7 @@ import { notRestored, restore, settled, Unsure } from "../writing/restore";
 import type { RestoredNews } from "../writing/Restored";
 import { restores } from "../writing/restores";
 import { numbered, titled } from "../writing/tree";
-import type { Doc, PieceText, Version, VersionText } from "../writing/types";
+import type { Doc, OutlineData, PieceText, Version, VersionText } from "../writing/types";
 import { WaitingWords } from "../writing/UnsentWords";
 import { useDesks } from "../writing/useDesks";
 import { VersionList, whoOf } from "../writing/VersionList";
@@ -200,7 +201,14 @@ function useVersions(id: number, version: number | null, other: number | "now" |
   };
 }
 
-type Ask = { is: "name"; version: Version | null } | { is: "take" } | { is: "other" };
+type Ask =
+  | { is: "name"; version: Version | null }
+  | { is: "other" }
+  // Both are about the version of one page, and may never be answered for another.
+  | { is: "take"; on: string }
+  | { is: "restore"; on: string; moved: Displaced };
+/** So long it is asked what a restore moves, and then what was known before has to do. */
+const LOOK_MS = 5_000;
 /** What is said over the page. */
 interface Said {
   error?: string;
@@ -223,7 +231,7 @@ function PieceVersions({ id }: { id: number }) {
   const { ended } = useSession();
   // Also for what goes on after the page was left, or after someone else has signed in.
   const own = apiFor(user_key);
-  const { change } = useOutline();
+  const { change, outline } = useOutline();
   const desks = useDesks();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -254,6 +262,7 @@ function PieceVersions({ id }: { id: number }) {
   if (saidOn !== page) {
     setSaidOn(page);
     setSaid(null);
+    if (ask?.is === "restore" || ask?.is === "take") setAsk(null);
     setHasMoved(true);
   }
 
@@ -315,8 +324,20 @@ function PieceVersions({ id }: { id: number }) {
   /** The versions there were before a try whose answer was lost. */
   const lost = useRef<ReadonlySet<number> | null>(null);
   const isRestoring = useRef(false);
-  const bringBack = async (take: boolean) => {
-    if (version === null || listed === null || isRestoring.current) return;
+  /** Sections that went to another chapter since, or came from one, as the book is now. */
+  const movedSince = async (old: VersionText, piece: PieceText): Promise<Displaced> => {
+    const look = Promise.all([
+      api.get<OutlineData>("/outline"),
+      api.get<PieceText>(`/pieces/${id}`),
+    ]).catch(() => null);
+    const late = new Promise<null>((resolve) => setTimeout(resolve, LOOK_MS, null));
+    const [book, { text }] = (await Promise.race([look, late])) ?? [outline, piece];
+    if (book === null) return { twice: [], gone: [] };
+    return displaced(id, old.text, desks.here(id)?.read() ?? text, book);
+  };
+  /** `isTold`: the person knows what becomes of such sections. */
+  const bringBack = async (take: boolean, isTold = false) => {
+    if (shown === null || version === null || listed === null || isRestoring.current) return;
     isRestoring.current = true;
     const known = new Set(versions.map((one) => one.id));
     // Whoever has gone to another page is told of it there, and is not taken away from it.
@@ -327,6 +348,17 @@ function PieceVersions({ id }: { id: number }) {
     };
     setBusy(true);
     setSaid(null);
+    const moved = isTold ? null : await movedSince(shown.version, listed.piece);
+    if (moved !== null && moved.twice.length + moved.gone.length > 0) {
+      isRestoring.current = false;
+      if (!isGone.current) setBusy(false);
+      if (!isLeft()) setAsk({ is: "restore", on: page, moved });
+      else {
+        const error = `“${outcome.title}” was not restored, as there was something to ask you first. Choose the version again.`;
+        restores.tell({ ...outcome, error });
+      }
+      return;
+    }
     try {
       let { kept } = await restore(desks, user_key, id, version.id, take);
       if (kept === null && lost.current !== null) {
@@ -354,8 +386,12 @@ function PieceVersions({ id }: { id: number }) {
         // The sign-in says it.
       } else if (code === "open_elsewhere" && !take) {
         const piece = await api.get<PieceText>(`/pieces/${id}`).catch(() => null);
-        setHolder(piece?.editing ?? null);
-        setAsk({ is: "take" });
+        if (isLeft())
+          restores.tell({ ...outcome, error: notRestored(`“${outcome.title}”`, cause) });
+        else {
+          setHolder(piece?.editing ?? null);
+          setAsk({ is: "take", on: page });
+        }
       } else {
         setSaid({ error: notRestored("This version", cause) });
       }
@@ -634,12 +670,24 @@ function PieceVersions({ id }: { id: number }) {
           </div>
         </Dialog>
       )}
-      {ask?.is === "take" && (
+      {ask?.is === "restore" && ask.on === page && (
+        <AboutMoved
+          moved={ask.moved}
+          onRestore={() => {
+            setAsk(null);
+            void bringBack(false, true);
+          }}
+          onClose={() => {
+            setAsk(null);
+          }}
+        />
+      )}
+      {ask?.is === "take" && ask.on === page && (
         <TakeOver
           holder={holder}
           onTake={() => {
             setAsk(null);
-            void bringBack(true);
+            void bringBack(true, true);
           }}
           onClose={() => {
             setAsk(null);
@@ -797,6 +845,61 @@ function notesOf(text: Doc) {
     }
   }
   return { all, hasMarks: known.size > 0 };
+}
+
+const SOME = 6;
+const Some = ({ all }: { all: string[] }) => (
+  <ul>
+    {all.slice(0, SOME).map((one, index) => (
+      <li key={index} dir="auto">
+        {one}
+      </li>
+    ))}
+    {all.length > SOME && <li>{`and ${all.length - SOME} more`}</li>}
+  </ul>
+);
+
+/** Before a restore that would double a section, or take one out of the book. */
+function AboutMoved(props: { moved: Displaced; onRestore: () => void; onClose: () => void }) {
+  const { moved, onRestore, onClose } = props;
+  const surely = moved.twice.filter(({ sure }) => sure);
+  const perhaps = moved.twice.filter(({ sure }) => !sure);
+  return (
+    <Dialog title="Restore this version?" onClose={onClose}>
+      {surely.length > 0 && (
+        <div>
+          <p>In this version, but in another place by now. It would be in the book twice:</p>
+          <Some all={surely.map(({ title, where }) => `“${title}”, now in “${where}”`)} />
+        </div>
+      )}
+      {perhaps.length > 0 && (
+        <div>
+          <p>
+            In this version, and something with the same name is in another place. If that is the
+            same text, it would be in the book twice:
+          </p>
+          <Some
+            all={perhaps.map(({ title, where }) => `“${title}”, which may be “${where}” now`)}
+          />
+        </div>
+      )}
+      {moved.gone.length > 0 && (
+        <div>
+          <p>
+            Here now, but not in this version or in any other place. It would be only in the earlier
+            version that is kept of the text now:
+          </p>
+          <Some all={moved.gone.map((title) => `“${title}”`)} />
+        </div>
+      )}
+      <div className="actions">
+        <Button onClick={onRestore}>Restore it</Button>
+        <Button kind="main" data-focus="" onClick={onClose}>
+          Leave it as it is
+        </Button>
+      </div>
+    </Dialog>
+  );
 }
 
 function TakeOver(props: {

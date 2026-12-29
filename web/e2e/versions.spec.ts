@@ -5,6 +5,15 @@ import type { PieceText, Version } from "../src/writing/types";
 import { longChapter, smallBook, writeBook, type Piece } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
 import { sql } from "./run";
+import {
+  againToVersion,
+  backFromVersion,
+  deviceHere,
+  isPhone,
+  toChapter,
+  toVersions,
+  without,
+} from "./screen";
 
 /** Earlier versions, against the real server and its database. */
 
@@ -108,9 +117,9 @@ const some: Made[] = [
 ];
 
 test.use({ timezoneId: "UTC" });
-test.beforeEach(async ({ page, setupUrl, stack }) => {
+test.beforeEach(async ({ page, setupUrl, stack, isMobile }) => {
   test.setTimeout(90_000);
-  await page.setViewportSize({ width: 1280, height: 900 });
+  if (!isMobile) await page.setViewportSize({ width: 1280, height: 900 });
   await setUp(page, setupUrl);
   await writeBook(stack.database, book);
   await writeVersions(stack.database, some);
@@ -138,7 +147,7 @@ test("from the writing screen to last week's text, what changed, and back again"
 }) => {
   await page.goto("/write/3");
   await expect(text(page)).toContainText("On a cold Sunday");
-  await page.getByRole("link", { name: "Earlier versions" }).click();
+  await toVersions(page);
   await expect(page.getByRole("heading", { level: 1, name: "Earlier versions" })).toBeVisible();
   await expect(page.getByText("Unsent words from Safari on iPad")).toBeVisible();
   await expect(page.getByRole("button", { name: "8 more between 12 PM and 1 PM" })).toBeVisible();
@@ -173,7 +182,7 @@ test("restoring: words typed a moment ago are in the version before it, which le
   await text(page).focus();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" One last thing.");
-  await page.getByRole("link", { name: "Earlier versions" }).click();
+  await toVersions(page);
   await page.getByRole("link", { name: /Before the March review/ }).click();
   await page.getByRole("button", { name: "Restore this version" }).click();
   await expect(
@@ -199,6 +208,70 @@ test("restoring: words typed a moment ago are in the version before it, which le
   expect((await versionsOf(page)).filter(({ reason }) => reason === "restore")).toHaveLength(3);
 });
 
+test("a section that was moved since is named before a restore, and Undo does not double it", async ({
+  page,
+}) => {
+  await ask(page, "POST", "/outline/move", {
+    item: { piece_id: 3, heading_id: "home".padEnd(12, "0") },
+    to: { piece_id: 4 },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/write/3/versions?version=70");
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  const dialog = page.getByRole("dialog", { name: "Restore this version?" });
+  await expect(dialog.getByRole("listitem")).toHaveText([/^“Finding a home”, now in “.+”$/]);
+  expect(await axeViolations(page)).toEqual([]);
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  await dialog.getByRole("button", { name: "Restore it" }).click();
+  await expect(text(page)).toContainText("On a wet Sunday");
+  expect(await stored(page)).toEqual(tuesday);
+  await page.goto("/outline");
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(page.getByRole("alert")).toContainText("That cannot be undone");
+  expect(await stored(page)).toEqual(tuesday);
+});
+
+test("a question before a restore goes with the version it is about, when someone goes back", async ({
+  page,
+  browser,
+}) => {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/restore")) asked.push(request.url());
+  });
+  const back = async (name: string) => {
+    await page.goto("/write/3/versions?version=69");
+    await page.getByRole("link", { name: /Before the March review/ }).click();
+    await expect(page).toHaveURL(/version=70$/);
+    await page.getByRole("button", { name: "Restore this version" }).click();
+    await expect(page.getByRole("dialog", { name })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/version=69$/);
+    await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // Nor is it there again on the way forward.
+    await page.goForward();
+    await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  const context = await browser.newContext({
+    storageState: await page.context().storageState(),
+    baseURL: new URL(page.url()).origin,
+  });
+  const other = await context.newPage();
+  await other.goto("/write/3");
+  await expect(text(other)).toHaveAttribute("contenteditable", "true");
+  await back("This text is open elsewhere");
+  expect(asked).toEqual([]);
+  await context.close();
+  await ask(page, "POST", "/outline/move", {
+    item: { piece_id: 3, heading_id: "home".padEnd(12, "0") },
+    to: { piece_id: 4 },
+  });
+  await back("Restore this version?");
+  expect(asked).toEqual([]);
+});
+
 test("restoring without a connection loses nothing, and works when it is back", async ({
   page,
 }) => {
@@ -209,7 +282,7 @@ test("restoring without a connection loses nothing, and works when it is back", 
   await text(page).focus();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" Typed on the train.");
-  await page.getByRole("link", { name: "Earlier versions" }).click();
+  await toVersions(page);
   await expect(page.getByText(/have not been sent yet/)).toBeVisible();
   // What is compared with is the text of this window, and not only what the server has.
   await page.getByRole("link", { name: /Before the March review/ }).click();
@@ -246,7 +319,7 @@ test("restoring what is open on another device asks, and its late words become a
   await page.goto("/write/3/versions?version=70&with=now");
   await page.getByRole("button", { name: "Restore this version" }).click();
   const dialog = page.getByRole("dialog", { name: "This text is open elsewhere" });
-  await expect(dialog).toContainText("Chrome on Linux");
+  await expect(dialog).toContainText(await deviceHere(page));
   expect(await axeViolations(page)).toEqual([]);
   await page.keyboard.press("Escape");
   expect(await stored(page)).toEqual(now);
@@ -306,7 +379,7 @@ async function writesOn(page: Page) {
   expect(unsent).toHaveLength(1); // the one that was there from the start
 }
 const ways: [string, (page: Page) => Promise<unknown>][] = [
-  ["the link back", (page) => page.getByRole("link", { name: /^Back to/ }).click()],
+  ["the link back", backFromVersion],
   ["the Back button", (page) => page.goBack()],
   [
     "the chapter list",
@@ -314,10 +387,7 @@ const ways: [string, (page: Page) => Promise<unknown>][] = [
       await page.goBack();
       await page.getByRole("link", { name: "Breaking ground" }).click();
       await expect(text(page)).toHaveAttribute("contenteditable", "true");
-      await page
-        .getByRole("navigation", { name: "Chapters" })
-        .getByRole("link", { name: /A rented hall/ })
-        .click();
+      await toChapter(page, /A rented hall/);
     },
   ],
 ];
@@ -331,7 +401,7 @@ for (const [way, go] of ways)
       await page.getByRole("menuitem", { name: "Earlier versions" }).click();
     } else {
       await expect(text(page)).toHaveAttribute("contenteditable", "true");
-      await page.getByRole("link", { name: "Earlier versions" }).click();
+      await toVersions(page);
     }
     await page.getByRole("link", { name: /Before the March review/ }).click();
     const restore = await heldRestore(page);
@@ -359,10 +429,10 @@ for (const visits of [2, 3])
     await restore.start();
     for (let count = 0; count < visits; count++) {
       if (count > 0) {
-        await page.goBack();
+        await againToVersion(page);
         await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
       }
-      await page.getByRole("link", { name: /^Back to/ }).click();
+      await backFromVersion(page);
       await expect(
         page.getByText("An earlier version of this is being restored. It opens when that is done."),
       ).toBeVisible();
@@ -390,12 +460,12 @@ test("there and back again while the chapter opens: it is not taken for another 
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     await route.continue();
   });
-  await page.getByRole("link", { name: /^Back to/ }).click();
+  await backFromVersion(page);
   await expect(page).toHaveURL(/\/write\/3$/);
   await page.waitForTimeout(300);
-  await page.goBack();
+  await againToVersion(page);
   await expect(page.getByRole("button", { name: "Restore this version" })).toBeVisible();
-  await page.getByRole("link", { name: /^Back to/ }).click();
+  await backFromVersion(page);
   await expect(text(page)).toHaveAttribute("contenteditable", "true");
   await expect(page.getByRole("button", { name: "Continue here" })).toHaveCount(0);
 });
@@ -456,6 +526,15 @@ test("left while it is restored: what came of it is said on the page that is the
   await expect(page.locator(".words-removed", { hasText: "cold" })).toHaveCount(1);
   // It stays there too, and what else stays while the page scrolls is below it.
   await expect(said).toBeVisible();
+  /** How far the notice, the buttons under it, and then the change are from covering each other. */
+  const gaps = () =>
+    page.evaluate(() => {
+      const box = (which: string) => document.querySelector(which)?.getBoundingClientRect();
+      const [notice, steps, change] = [".called-off", ".change-steps", ".change-now"].map(box);
+      if (notice === undefined || steps === undefined || change === undefined) return -1;
+      if (notice.bottom <= 60 || change.top >= window.innerHeight) return -1;
+      return Math.min(steps.top - notice.bottom + 1, change.top - steps.bottom);
+    });
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => {
@@ -463,15 +542,21 @@ test("left while it is restored: what came of it is said on the page that is the
     });
     await page.keyboard.press("Alt+ArrowUp");
     await expect(page.locator(".change-now")).toBeFocused();
-    const [notice = 0, steps = 0, stepsEnd = 0, change = 0] = await page.evaluate(() => {
-      const box = (which: string) => document.querySelector(which)?.getBoundingClientRect();
-      const steps = box(".change-steps");
-      return [box(".called-off")?.bottom, steps?.top, steps?.bottom, box(".change-now")?.top];
-    });
-    expect(notice).toBeGreaterThan(60);
-    expect(steps).toBeGreaterThanOrEqual(notice - 1);
-    expect(change).toBeGreaterThanOrEqual(stepsEnd);
+    await expect.poll(gaps).toBeGreaterThanOrEqual(0);
   }
+  // Nor does the change go under them when a tablet or a phone is turned.
+  for (const [wide, high] of [
+    [1180, 820],
+    [844, 390],
+  ] as const)
+    for (const key of ["Alt+ArrowUp", "Alt+ArrowDown"]) {
+      await page.setViewportSize({ width: high, height: wide });
+      await page.keyboard.press(key);
+      await expect.poll(gaps).toBeGreaterThanOrEqual(0);
+      await page.setViewportSize({ width: wide, height: high });
+      await page.waitForTimeout(300);
+      expect(await gaps(), `${key}, turned to ${wide}`).toBeGreaterThanOrEqual(0);
+    }
 });
 
 for (const [width, height] of [
@@ -538,14 +623,20 @@ test("a name is given and taken away, and the text now is kept with one", async 
   await page.getByRole("menuitem", { name: "Name this version" }).click();
   await page.keyboard.type("Before moving the piano");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("link", { name: /Before moving the piano/ })).toBeVisible();
+  const named = page.getByRole("link", { name: /Before moving the piano/ });
+  if (!isPhone(page)) await expect(named).toBeVisible();
   await page.goto("/write/3/versions");
+  await expect(named).toBeVisible();
   await page.getByRole("button", { name: "Name the text as it is now" }).click();
   await page.keyboard.type("Good enough");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("link", { name: /Good enough/ })).toBeVisible();
   const [first] = await versionsOf(page);
-  expect(first).toMatchObject({ name: "Good enough", reason: "named", device: "Chrome on Linux" });
+  expect(first).toMatchObject({
+    name: "Good enough",
+    reason: "named",
+    device: await deviceHere(page),
+  });
 });
 
 test("a chapter that went into another keeps its versions, as loose pieces", async ({ page }) => {
@@ -590,7 +681,9 @@ function rewritten(doc: { content: object[] }) {
 test("two texts of 20,000 words are compared within a second, from the click", async ({
   page,
   stack,
+  browserName,
 }) => {
+  test.skip(browserName === "webkit", without.speed);
   const [piece] = longChapter;
   const long = piece?.text as { content: object[] };
   const other = rewritten(long);
@@ -639,7 +732,10 @@ test("2,000 versions are listed soon, and most of them folded", async ({ page, s
 
 test("of a version only the title and the text are printed, and of a comparison only the words", async ({
   page,
+  stack,
 }) => {
+  const shorter = { ...now, content: now.content.slice(0, -1) };
+  await writeVersions(stack.database, [{ id: 71, minutes: 5, text: shorter }]);
   /** What would be on paper beside the title, the text and the compared words. */
   const others = () =>
     page.evaluate(() => {
@@ -671,12 +767,30 @@ test("of a version only the title and the text are printed, and of a comparison 
     await page.emulateMedia({ media: "print" });
     expect(await others(), `a comparison at ${width}`).toEqual([]);
     await expect(page.locator(".words-added", { hasText: "cold" })).toBeVisible();
+    // What is folded away is not there, and that is said. What was unfolded is.
+    await page.emulateMedia({ media: "screen" });
+    await page.goto("/write/3/versions?version=71&with=now");
+    await expect(page.locator(".diff-fold").first()).toBeVisible();
+    await page.emulateMedia({ media: "print" });
+    expect(await others(), `with a fold at ${width}`).toEqual([]);
+    const leftOut = page.locator(".diff-left-out:visible");
+    const folds = page.locator(".diff-fold");
+    const count = await folds.count();
+    expect(count).toBeGreaterThan(0);
+    await expect(leftOut).toHaveCount(count);
+    await expect(leftOut.first()).toHaveText(/^\d+ paragraphs? with no change, left out here\.$/);
+    await page.emulateMedia({ media: "screen" });
+    await expect(leftOut).toHaveCount(0);
+    await folds.first().click();
+    await page.emulateMedia({ media: "print" });
+    await expect(leftOut).toHaveCount(count - 1);
   }
 });
 
 test("after midnight the days have their new names, and the focus and the place stay", async ({
   page,
 }) => {
+  test.skip(isPhone(page), without.sides);
   const late = new Date();
   late.setUTCHours(23, 59, 0, 0);
   await page.clock.install({ time: late });

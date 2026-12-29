@@ -458,7 +458,7 @@ You should see: a list of changed files, or `Already up to date.`
 docker compose up -d --build --wait
 ```
 
-You should see: the same list as [at the first start](#5-start-it). The book is away for a minute or so. Then reload the page in your browser.
+You should see: the same list as [at the first start](#5-start-it). The book is away for a minute or so. Then reload the page in your browser. A page that is still open somewhere else says after a while that a newer version of the site is ready, with a button to reload it.
 
 **4. Now and then, clear away what old versions left behind.** This removes only parts that nothing uses, and not your book:
 
@@ -533,6 +533,8 @@ docker compose up -d --wait
 ```
 
 You should see: the list from the first start. Sign in again.
+
+A restore by an older version can lack the protection against pages that were open before it. So first reload every page of the book that is still open, on every device, and only then write.
 
 A backup that was made **after** the update cannot be restored here. The restore refuses it with `This backup was made by a newer version`, and changes nothing. It can be used again once you have updated.
 

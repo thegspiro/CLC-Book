@@ -3189,6 +3189,13 @@ a.chapter-title:hover {
   color: var(--ink);
 }
 
+/* Said on paper, where there is no button to unfold it. */
+.diff-left-out {
+  display: none;
+  margin: 1rem 0;
+  font: italic 0.9375rem/1.35 var(--sans);
+}
+
 .diff-fold {
   margin: 0.5rem 0;
   border: 1px dashed var(--ctl);
@@ -3533,6 +3540,7 @@ dialog::backdrop {
    * is left out that is not named here.
    */
   dialog,
+  .newer,
   .app:has(.write, .versions) > :not(main),
   main:has(.write, .versions) > :not(.write, .versions),
   .write > :not(.write-page),
@@ -3542,6 +3550,10 @@ dialog::backdrop {
   .page-title > :not(h1, .reading-title),
   .compared :is(.diff-note, .diff-fold) {
     display: none !important;
+  }
+
+  .diff-left-out {
+    display: block;
   }
 
   .write {

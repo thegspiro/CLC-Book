@@ -4,7 +4,9 @@ import type { ApiError } from "../src/api";
 import { ModelServer } from "../src/writing/modelServer";
 import { longChapter, writeBook, writtenBook } from "./books";
 import { addReader, axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
+import type { PieceText } from "../src/writing/types";
 import { sql } from "./run";
+import { isPhone, notSent, toOutline, without } from "./screen";
 
 /** Every way in which a save can go wrong, against the real server. */
 
@@ -102,9 +104,9 @@ const windows = {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
 };
 
-test.beforeEach(async ({ page, setupUrl, stack }) => {
+test.beforeEach(async ({ page, setupUrl, stack, isMobile }) => {
   test.setTimeout(90_000);
-  await page.setViewportSize({ width: 1280, height: 900 });
+  if (!isMobile) await page.setViewportSize({ width: 1280, height: 900 });
   await setUp(page, setupUrl);
   await writeBook(stack.database, writtenBook);
 });
@@ -115,8 +117,11 @@ test("the connection is lost while writing, and comes back", async ({ page }) =>
   await saved(page);
   await page.context().setOffline(true);
   await page.keyboard.type(" Two.");
-  await expect(page.getByText("Not saved yet: no connection")).toBeVisible();
-  await expect(page.getByText("Your words are kept on this device", { exact: true })).toBeVisible();
+  await expect(notSent(page)).toBeVisible();
+  if (!isPhone(page))
+    await expect(
+      page.getByText("Your words are kept on this device", { exact: true }),
+    ).toBeVisible();
   await page.keyboard.type(" Three.");
   await expect(text(page)).toBeFocused();
   await page.waitForTimeout(400);
@@ -182,7 +187,7 @@ test("the server is stopped, as for an update, and started again", async ({ page
   await openPiece(page);
   await type(page, " One.");
   await stack.stopServer();
-  await expect(page.getByText(/^Not saved yet: /)).toBeVisible();
+  await expect(notSent(page)).toBeVisible();
   await page.keyboard.type(" Two.");
   await stack.startServer();
   await saved(page);
@@ -207,7 +212,7 @@ test("the answer is lost after the save has landed, or the save before it", asyn
   ];
   await page.route(TEXT, (route) => fates.shift()?.(route) ?? route.continue());
   await type(page, " One.");
-  await expect(page.getByText(/^Not saved yet: /)).toBeVisible();
+  await expect(notSent(page)).toBeVisible();
   await page.keyboard.type(" Two.");
   await saved(page);
   await page.keyboard.type(" Three.");
@@ -224,7 +229,7 @@ test("the answer is lost, more is typed, and the window is gone", async ({ page 
     await route.abort();
   });
   await type(page, " One.");
-  await expect(page.getByText(/^Not saved yet: /)).toBeVisible();
+  await expect(notSent(page)).toBeVisible();
   await page.keyboard.type(" Two.");
   await page.waitForTimeout(600);
   await page.unroute(TEXT);
@@ -262,7 +267,9 @@ test("while a save hangs, writing goes on, and the rest follows it", async ({ pa
 test("the session ends: the sign-in opens over the page, and then the save goes through", async ({
   page,
   stack,
+  passkeys,
 }) => {
+  test.skip(!passkeys, without.passkeys);
   await openPiece(page);
   await sql(`USE ${stack.database}; DELETE FROM login_sessions;`);
   await type(page, " One.");
@@ -286,7 +293,9 @@ test("a different person signs in there: they see nothing of it, and it waits fo
   page,
   stack,
   newDevice,
+  passkeys,
 }) => {
+  test.skip(!passkeys, without.passkeys);
   await openPiece(page);
   // The second person has the only passkey that is on this device now.
   await sql(`USE ${stack.database};
@@ -433,7 +442,7 @@ test("two windows of one browser: each has its own draft, and the second takes n
   await openPiece(page);
   await page.context().setOffline(true);
   await type(page, " First window.");
-  await expect(page.getByText("Not saved yet: no connection")).toBeVisible();
+  await expect(notSent(page)).toBeVisible();
   await page.route(TEXT, (route) => route.abort());
   await page.context().setOffline(false);
   const second = await page.context().newPage();
@@ -473,7 +482,8 @@ for (const [what, breaks] of [
     expect(await stored(page)).toContain("One.");
     await page.context().setOffline(true);
     await page.keyboard.type(" Two.");
-    await expect(page.getByText("Keep this window open", { exact: true })).toBeVisible();
+    const more = isPhone(page) ? "Not saved yet" : "Keep this window open";
+    await expect(page.getByText(more, { exact: true })).toBeVisible();
     // Only now is there something to lose by closing it.
     const asked = page.waitForEvent("dialog");
     void page.close({ runBeforeUnload: true });
@@ -577,7 +587,7 @@ test("refused and nothing can be kept: the words go along to the outline, and cl
   await page.route(TEXT, (route) => route.fulfill({ status: 413, body: "x" }));
   await type(page, " Too much.");
   await expect(alert(page)).toContainText("only in this window");
-  await page.getByRole("link", { name: "Open outline" }).click();
+  await toOutline(page);
   const dialog = page.getByRole("dialog", { name: "Your last words are not saved" });
   await expect(dialog).toContainText("The server did not accept them");
   await expect(dialog).not.toContainText("until they are sent");
@@ -599,7 +609,7 @@ test("only in this window, and on another page of it: closing asks, and so does 
   await deleteForGood(page);
   await type(page, " Nowhere else.");
   await expect(alert(page)).toContainText("only in this window");
-  await page.getByRole("link", { name: "Open outline" }).click();
+  await toOutline(page);
   await page.getByRole("dialog").getByRole("button", { name: "Go on" }).click();
   await offeredOnOutline(page);
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -610,7 +620,9 @@ test("only in this window, and on another page of it: closing asks, and so does 
 
 test("someone else signs in where nothing can be kept: the page says so before it changes", async ({
   page,
+  passkeys,
 }) => {
+  test.skip(!passkeys, without.passkeys);
   await page.addInitScript(full);
   await openPiece(page);
   const signedOut = { status: 401, json: { error: "not_signed_in" } };
@@ -703,6 +715,44 @@ test("words that only this device has are discarded only after a question", asyn
   await expect(alert(page)).toHaveCount(0);
 });
 
+test("an updated site is told of in a pause, once all is saved, and loaded only when asked", async ({
+  page,
+}) => {
+  await openPiece(page);
+  // Of this build itself nothing is said, and nobody keeps the answer.
+  const own = await page.locator("meta[name=build]").getAttribute("content");
+  expect(await (await page.request.get("/build.json")).json()).toEqual({ build: own });
+  await page.clock.install();
+  await page.route("**/build.json", (route) => route.fulfill({ json: { build: "another" } }));
+  await page.clock.runFor(61_000);
+  const asked = page.waitForRequest("**/build.json");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await asked;
+  const notice = page.getByRole("region", { name: "Newer version" });
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(2_000);
+      return notice.count();
+    })
+    .toBe(1);
+  await expect(notice).toContainText("A newer version of the site is ready.");
+  expect(await axeViolations(page)).toEqual([]);
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  await page.route(TEXT, (route) => route.abort());
+  await type(page, " Not sent yet.");
+  await expect(notice).toHaveCount(0);
+  await page.clock.runFor(30_000);
+  await expect(notice).toHaveCount(0);
+  await page.unroute(TEXT);
+  await page.clock.runFor(60_000);
+  await expect.poll(() => stored(page)).toContain("Not sent yet.");
+  await page.clock.runFor(12_000);
+  const loaded = page.waitForEvent("load");
+  await notice.getByRole("button", { name: "Reload" }).click();
+  await loaded;
+  await expect(page.getByRole("textbox", { name: /^Text of/ })).toContainText("Not sent yet.");
+});
+
 test("the stand-in server of the unit tests answers as the real one", async ({ page, stack }) => {
   const doc = (words: string) => ({
     type: "doc",
@@ -774,6 +824,39 @@ test("the stand-in server of the unit tests answers as the real one", async ({ p
   await leave("b");
   expect(await save("a", 4, "four")).toBe(5); // nobody has it, so an old window may
   expect(await save("a", 5, "bad\0")).toBe("bad_text");
+  // An earlier version is brought back, by the window that has it, by another, and by anyone.
+  const four = (await real("POST", "/pieces/4/versions", { name: "four" })) as { id: number };
+  const restore = async (name: string, now: number | string) => {
+    const kept = async () =>
+      (await versions(other, 4)).filter(({ reason }) => reason === "restore").length;
+    const [theirKept, ourKept] = [await kept().catch(() => 0), model.versions.length];
+    const body = { version_id: four.id, token: token(name).real };
+    const theirs = await real("POST", "/pieces/4/restore", body);
+    const ours = asModel(() => {
+      model.restore(1, 4, token(name).model, doc("four"));
+      return model.read(1, 4);
+    });
+    if (typeof now === "string") {
+      expect([theirs, ours], `restore ${name}`).toEqual([now, now]);
+      return;
+    }
+    const plain = (answer: unknown) => {
+      const { revision, text, editing } = answer as PieceText;
+      return { revision, text, isOpen: editing !== null };
+    };
+    expect(plain(theirs), `restore ${name}`).toMatchObject({ revision: now, text: doc("four") });
+    expect(plain(ours), `restore ${name}`).toEqual(plain(theirs));
+    expect(model.versions.length - ourKept).toBe((await kept()) - theirKept);
+  };
+  expect(await save("a", 5, "more")).toBe(6);
+  await restore("a", 7);
+  await restore("a", 7); // it is the same already
+  expect(await save("a", 7, "on")).toBe(8); // who has it goes on with it
+  await restore("b", "open_elsewhere");
+  await leave("a");
+  await restore("b", 9);
+  await save("a", 8, "late");
+  await save("a", 9, "an old window");
   await leave("a");
   // The outline changes it.
   await sql(
@@ -790,6 +873,7 @@ test("the stand-in server of the unit tests answers as the real one", async ({ p
   if (row !== undefined) row.place = "trash";
   expect(await save("a", 6, "seven")).toBe("in_trash");
   await open("a", true);
+  await restore("a", "in_trash");
   await aside("seven");
   await real("POST", "/outline/put-back", { item: { piece_id: 4 } });
   if (row !== undefined) row.place = "body";
@@ -805,6 +889,7 @@ test("the stand-in server of the unit tests answers as the real one", async ({ p
   model.deleteForGood(3);
   expect(await save("a", 6, "seven")).toBe("not_found");
   await open("a", true);
+  await restore("a", "not_found");
   await aside("eight");
   await context.close();
 });
@@ -813,7 +898,8 @@ test("the stand-in server of the unit tests answers as the real one", async ({ p
 
 for (const scheme of ["Light", "Dark", "High contrast"])
   for (const width of [390, 1280])
-    test(`the notices in ${scheme} at ${width}`, async ({ page, stack }) => {
+    test(`the notices in ${scheme} at ${width}`, async ({ page, stack, passkeys }) => {
+      test.skip(!passkeys, without.passkeys);
       const folder = process.env.SHOTS_DIR ?? "";
       test.skip(folder === "" && !(scheme === "Light" && width === 390), "only with SHOTS_DIR");
       await page.goto("/settings");

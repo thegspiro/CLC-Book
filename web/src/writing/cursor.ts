@@ -19,6 +19,20 @@ function hasPlace(view: EditorView): boolean {
   return around?.closest("[contenteditable]") === view.dom;
 }
 
+/**
+ * Scrolls so that the cursor is not under what covers the edges of the window. The editor does it
+ * for a change with `scrollIntoView()` too, but not while something else has the focus: once the
+ * browser has told it of that, it takes nothing for the selection.
+ */
+export function showCursor(view: EditorView): void {
+  const room = view.someProp("scrollMargin");
+  const { top, bottom } = typeof room === "object" ? room : { top: 0, bottom: 0 };
+  const at = view.coordsAtPos(view.state.selection.head);
+  const under = at.bottom - (window.innerHeight - bottom);
+  if (at.top < top) window.scrollBy(0, at.top - top);
+  else if (under > 0) window.scrollBy(0, under);
+}
+
 /** A scene break at the start is selected, and a letter would take its place. */
 function toLine(view: EditorView): void {
   const { selection, tr } = view.state;

@@ -7,7 +7,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import "../screens/Write"; // or it would be loaded while the clock of the tests stands still
 import { fakeServer, me, setDeviceFinger, setWidth } from "../testing";
-import { forgetMarks } from "../writing/bookMarks";
 import { sample } from "../writing/sample";
 import { block, heading, line, words } from "../writing/sampleText";
 import type { OutlineData, PieceText } from "../writing/types";
@@ -15,14 +14,17 @@ import { unsaved } from "../writing/unsaved";
 
 vi.mock("@simplewebauthn/browser", () => ({ browserSupportsWebAuthn: () => true }));
 
+/** Someone else each time, as the page keeps the marks it has read for whoever is signed in. */
+let who = me;
+let people = 0;
 beforeEach(() => {
+  who = { ...me, user_key: `a${++people}` };
   vi.useFakeTimers();
   vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
 });
 afterEach(() => {
   vi.useRealTimers();
   unsaved.clear();
-  forgetMarks();
 });
 
 const mark = (type: string, id: string, note = "") => ({ type, attrs: { id, note } });
@@ -92,7 +94,7 @@ function open(more: Record<string, object | null | (() => object)> = {}) {
   history.replaceState(null, "", "/write/11");
   let revision = hall.revision;
   const server = fakeServer({
-    "GET /me": me,
+    "GET /me": who,
     "GET /outline": book(),
     "POST /pieces/11/editing": { token: "t", piece: hall },
     "POST /pieces/11/editing/leave": null,
@@ -146,7 +148,7 @@ test("three views, with one press or by the keyboard, and the device remembers w
   expect(view("Editing").getAttribute("aria-pressed")).toBe("true");
   expect(await text()).toBe(page); // the same editor, so with the same steps to undo
   expect((await editor()).state.selection.from).toBe(from);
-  expect(localStorage.getItem("clc.write.view.a")).toBe('"editing"');
+  expect(localStorage.getItem(`clc.write.view.${who.user_key}`)).toBe('"editing"');
   marksKey("7");
   await settle();
   expect(view("Writing").getAttribute("aria-pressed")).toBe("true");
@@ -155,7 +157,7 @@ test("three views, with one press or by the keyboard, and the device remembers w
   await settle();
   expect(screen.queryByRole("group", { name: "View" })).toBeNull();
   // Focus is for now only.
-  expect(localStorage.getItem("clc.write.view.a")).toBe('"editing"');
+  expect(localStorage.getItem(`clc.write.view.${who.user_key}`)).toBe('"editing"');
 });
 
 test("Focus leaves the page alone, and gives everything back as it was", async () => {
