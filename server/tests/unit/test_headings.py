@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from clcbook.writing.document import EMPTY, check, count_words, marks, take
+from clcbook.writing.document import EMPTY, check, count_words, footnotes, marks, take
 from clcbook.writing.headings import (
     DEFAULT_TITLE,
     fold,
@@ -134,14 +134,54 @@ FIRST = marked(footnote(source(3), "why"), BOLD)
 SECOND = needs(note="look")
 
 
-def test_notes_in_a_heading_go_to_the_first_paragraph() -> None:
-    body = [h(2, B), node("blockquote", p("a", footnote("own", note_id="5" * 12))), p("b")]
+def test_notes_in_a_heading_go_to_the_first_paragraph_under_it() -> None:
+    body = [node("blockquote", p("a", footnote("own", note_id="5" * 12))), p("b"), h(2, B)]
     made = from_heading([noted(), *body])
     assert made.title == "One two"
-    first = check(made.text)["content"][1]["content"][0]
+    first = check(made.text)["content"][0]["content"][0]
     assert first == p(stop("4" * 12, "z"), FIRST, SECOND, "a", footnote("own", note_id="5" * 12))
     alone = from_heading([noted(private("like", "1" * 12)), h(2, B)]).text
     assert check(alone)["content"][0]["content"][-2:] == [FIRST, SECOND]
+
+
+@pytest.mark.parametrize("between", [[], [node("sceneBreak")]])
+def test_notes_in_a_heading_never_go_under_another(between: list[Any]) -> None:
+    mill, wheel = h(1, A, "Mill"), h(2, B, "Wheel")
+    mill["content"].append(footnote("one", note_id="1" * 12))
+    wheel["content"].append(footnote("two", note_id="2" * 12))
+    blocks = [mill, *between, wheel, p("The wheel.", footnote("three", note_id="3" * 12))]
+    made = from_heading(blocks)
+    rest = check(made.text)["content"]
+    assert rest[0] == p(footnote("one", note_id="1" * 12))
+    assert rest[1:] == [*between, wheel | {"attrs": wheel["attrs"] | {"level": 1}}, blocks[-1]]
+    back = doc(*to_heading(made.title, made.status, made.note, made.text, 1, A))
+    assert footnotes(back) == footnotes(made.text) == footnotes(doc(*blocks))
+
+
+def test_a_mark_on_words_and_a_note_is_on_words_again() -> None:
+    like = private("like", "1" * 12, "good")
+    heading = h(1, A, "")
+    note = marked(footnote("x"), like)
+    heading["content"] = [text("One", like), note]
+    assert check(from_heading([heading, p("a"), p("b")]).text) == doc(
+        p(note, text("a", like)), p("b")
+    )
+    renamed = rename(doc(heading, p("a")), A, "New")
+    assert check(renamed)["content"][0]["content"] == [text("New", like), note]
+    # With no words under that heading it stays on the note alone, and is not twice.
+    for rest in ([], [h(1, B), p("b")]):
+        assert check(from_heading([heading, *rest]).text) == doc(p(note), *rest)
+    # And where it runs on into the text, nothing is added.
+    body = [p("a"), p(text("b", like))]
+    assert check(from_heading([heading, *body]).text) == doc(p(note, "a"), body[1])
+
+
+def test_a_stop_with_the_id_of_a_mark_on_a_note_stays() -> None:
+    heading = h(1, A, "")
+    note = marked(footnote("x"), private("comeBack", "1" * 12, "z"))
+    heading["content"] = [text("One"), note, stop("1" * 12, "z")]
+    made = check(from_heading([heading, p("a")]).text)
+    assert made == doc(p(stop("1" * 12, "z"), note, "a"))
 
 
 def test_a_mark_on_a_note_goes_along_with_it() -> None:

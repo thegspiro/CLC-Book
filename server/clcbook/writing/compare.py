@@ -96,10 +96,16 @@ def _lines(blocks: list[Block]) -> Counter[str]:
     found.update({attrs["id"]: attrs["note"] for _, attrs in private_marks(blocks)}.values())
     for note in notes(blocks):
         found[typed_in(note)] += 1
-        # Nobody typed these, but to choose a source is work too.
-        for part in note["attrs"].get("parts", []):
+        # Nobody typed these, but to mark a place or to choose a source is work too.
+        if note["type"] == "sourceNeeded":
+            found["source needed"] += 1
+            continue
+        if note["attrs"]["unsure"]:
+            found["unsure"] += 1
+        for part in note["attrs"]["parts"]:
             if part["type"] == "source":
-                found[f"source {part['source_id']}"] += 1
+                where = part["locator"]["type"] if part["locator"] else ""
+                found[f"source {part['source_id']} {where}"] += 1
     del found[""]
     return found
 
