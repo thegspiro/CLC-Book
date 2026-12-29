@@ -600,3 +600,16 @@ test("Settings and Export lead there", async () => {
   );
   vi.unstubAllGlobals();
 });
+
+test("a name that is only spelled in another way is not offered for after the source", async () => {
+  const misspelled = note("two", 0, 1, "Smyth, Barns, 48.", {
+    group: "probable",
+    left_over: "Smyth",
+  });
+  serve(sent(), found({ notes: [misspelled] }));
+  await open("/import/footnotes", "Footnotes");
+  const one = row(/^Footnote 1/);
+  one.getByText(/The source spells this name “Smith”/);
+  expect(one.queryByRole("button", { name: /^Add them after the source/ })).toBeNull();
+  one.getByRole("button", { name: /^This is right/ });
+});

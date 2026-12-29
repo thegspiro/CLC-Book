@@ -4,7 +4,7 @@
  */
 
 import type { Footnote } from "../../../citations/src/types.ts";
-import type { Content, Source } from "../sources/types";
+import { nameFields, type Content, type Source } from "../sources/types";
 import { titleOf } from "../sources/words";
 import { titled } from "../writing/tree";
 import type { Answers } from "./answering";
@@ -162,6 +162,28 @@ export const canConfirm = ({ work, group }: SeenNote) =>
 export function afterSource(words: string): string {
   const own = words.trim();
   return /^\p{Lu}/u.test(own) ? `. ${own}` : own;
+}
+
+/** One letter apart, or two that stand in the wrong order. As in server/clcbook/transfer/matching.py. */
+function isNearly(one: string, other: string): boolean {
+  if (Math.abs(one.length - other.length) > 1) return false;
+  let start = 0;
+  while (start < Math.min(one.length, other.length) && one[start] === other[start]) start += 1;
+  const [a, b] = [one.slice(start), other.slice(start)];
+  if (a.slice(1) === b.slice(1) || a.slice(1) === b || a === b.slice(1)) return true;
+  return a[0] === b[1] && a[1] === b[0] && a.slice(2) === b.slice(2);
+}
+
+/**
+ * How the source spells a name, if the words that would go are only that name with a slip. It
+ * prints all the same, so they are of no use after the source.
+ */
+export function spelledAs(words: string, { content }: SeenWork): string | null {
+  const own = words.replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, "").toLowerCase();
+  if (own.length < 4) return null;
+  const names = nameFields.flatMap((field) => content.fields[field] ?? []);
+  const parts = names.flatMap(({ family, given }) => [family ?? "", given ?? ""]);
+  return parts.find((name) => name !== "" && isNearly(own, name.toLowerCase())) ?? null;
 }
 
 export const isAfterTooLong = (words: string) => Array.from(words).length > AFTER_LENGTH;

@@ -6,7 +6,8 @@ import type { Found, Group, Piece } from "./types";
 export const groups: Record<Group, { name: string; about: string }> = {
   matched: {
     name: "Matched",
-    about: "The source is clear, and nothing you typed is lost.",
+    about:
+      "The source is clear. The book prints it in Chicago style, so small things can look different, such as the place of publication.",
   },
   probable: {
     name: "Probably matched",
