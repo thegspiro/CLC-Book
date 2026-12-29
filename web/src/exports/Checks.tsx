@@ -7,21 +7,29 @@ import { may } from "../writing/places";
 import { addressOf } from "../writing/tree";
 import type { OutlineData } from "../writing/types";
 import { count } from "../writing/words";
-import type { CheckPlace, Scope } from "./types";
+import type { CheckPlace, Only, Scope } from "./types";
 import { useChecks } from "./useChecks";
 import { checkLines, placeName, type CheckLine } from "./words";
 
 /** So many missing characters are shown. The places tell of the others. */
 const MOST_SHOWN = 12;
 
-const hrefOf = ({ piece_id, heading_id }: CheckPlace) =>
-  piece_id === null
-    ? "/export/layout"
-    : addressOf({ piece_id, ...(heading_id === null ? {} : { heading_id }) });
+/** Where the words of the title page are changed, which only an admin can do. */
+const TITLE_PAGE = "/export/layout";
 
-export function Checks(props: { scope: Scope; outline: OutlineData | null; now: string }) {
-  const { scope, outline, now } = props;
-  const { checks, error, isReading, again } = useChecks(scope, now);
+function hrefOf({ piece_id, heading_id, source_id }: CheckPlace): string {
+  if (piece_id === null) return source_id === null ? TITLE_PAGE : `/sources/${source_id}`;
+  return addressOf({ piece_id, ...(heading_id === null ? {} : { heading_id }) });
+}
+
+export function Checks(props: {
+  scope: Scope;
+  only: Only | null;
+  outline: OutlineData | null;
+  now: string;
+}) {
+  const { scope, only, outline, now } = props;
+  const { checks, error, isReading, again } = useChecks(scope, only, now);
   const id = useId();
   const isNothing = scope?.length === 0;
   const lines = checks === null ? null : checkLines(checks);
@@ -74,8 +82,8 @@ function Line({ line, outline }: { line: CheckLine; outline: OutlineData | null 
   const more = characters.length - MOST_SHOWN;
   const about = <span className="sr-only">{` ${words}`}</span>;
   // What is said about the title page is changed where the title is.
-  const only = first === undefined ? "/export/layout" : hrefOf(first);
-  const canGo = isAdmin || only !== "/export/layout";
+  const href = first === undefined ? TITLE_PAGE : hrefOf(first);
+  const canGo = isAdmin || href !== TITLE_PAGE;
   return (
     <li>
       <div className="check">
@@ -106,7 +114,7 @@ function Line({ line, outline }: { line: CheckLine; outline: OutlineData | null 
           </button>
         ) : (
           canGo && (
-            <Link className="link link-tall" to={only}>
+            <Link className="link link-tall" to={href}>
               Review{about}
             </Link>
           )
@@ -137,6 +145,7 @@ function Place(props: {
   about: string | null;
 }) {
   const { place, outline, isAdmin, about } = props;
+  const href = hrefOf(place);
   const inside = (
     <>
       <span className="check-place-name">{placeName(outline, place)}</span>
@@ -148,7 +157,7 @@ function Place(props: {
       )}
     </>
   );
-  if (place.piece_id === null && !isAdmin)
+  if (href === TITLE_PAGE && !isAdmin)
     return (
       <div className="check-place">
         {inside}
@@ -156,7 +165,7 @@ function Place(props: {
       </div>
     );
   return (
-    <Link className="check-place" to={hrefOf(place)}>
+    <Link className="check-place" to={href}>
       {inside}
     </Link>
   );

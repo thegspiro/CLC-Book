@@ -1,15 +1,21 @@
 import { useId, useMemo, useState } from "react";
 import { isPart, numbered, titled } from "../writing/tree";
 import type { OutlineData, Piece } from "../writing/types";
-import type { Scope } from "./types";
+import type { Only, Scope } from "./types";
 
 interface Choice {
-  isWhole: boolean;
-  /** Kept too while the whole book is chosen. */
+  what: "whole" | "some" | Only;
+  /** Kept too while something else than some chapters is chosen. */
   pieces: ReadonlySet<number>;
 }
 
-const first: Choice = { isWhole: true, pieces: new Set() };
+const first: Choice = { what: "whole", pieces: new Set() };
+/** In the order in which they are shown. */
+const names: readonly (readonly [Choice["what"], string])[] = [
+  ["whole", "The whole book"],
+  ["some", "Only some chapters"],
+  ["bibliography", "Only the bibliography"],
+];
 // Of each person, for as long as the page is open: Review leads away from it and back.
 const choices = new Map<string, Choice>();
 export const forgetChoices = () => {
@@ -51,13 +57,16 @@ export function groupsOf(outline: OutlineData): Group[] {
   return groups.filter(({ pieces }) => pieces.length > 0);
 }
 
-/** In the order of the book, and without what is no longer there. */
-export function useScope(outline: OutlineData | null, { isWhole, pieces }: Choice): Scope {
+export const onlyOf = ({ what }: Choice): Only | null => (what === "bibliography" ? what : null);
+
+/** In the order of the book, and without what is no longer there. The bibliography is that of the
+ * whole book. */
+export function useScope(outline: OutlineData | null, { what, pieces }: Choice): Scope {
   return useMemo(() => {
-    if (isWhole) return null;
+    if (what !== "some") return null;
     const all = outline === null ? [] : groupsOf(outline).flatMap((group) => group.pieces);
     return all.map(({ id }) => id).filter((id) => pieces.has(id));
-  }, [outline, isWhole, pieces]);
+  }, [outline, what, pieces]);
 }
 
 export function WhatToInclude(props: {
@@ -67,40 +76,41 @@ export function WhatToInclude(props: {
   labelledBy: string;
 }) {
   const { outline, choice, onChoose, labelledBy } = props;
-  const { isWhole, pieces } = choice;
+  const { what, pieces } = choice;
+  const isSome = what === "some";
   const id = useId();
   const groups = useMemo(() => (outline === null ? [] : groupsOf(outline)), [outline]);
   const toggle = (piece: number) => {
     const next = new Set(pieces);
     if (!next.delete(piece)) next.add(piece);
-    onChoose({ isWhole, pieces: next });
+    onChoose({ what, pieces: next });
   };
   return (
     <>
       <fieldset className="plain" aria-labelledby={labelledBy}>
-        {[true, false].map((whole) => (
-          <label key={`${whole}`} className="tick">
+        {names.map(([one, name]) => (
+          <label key={one} className="tick">
             <input
               type="radio"
               name={id}
-              checked={isWhole === whole}
+              checked={what === one}
               onChange={() => {
-                onChoose({ isWhole: whole, pieces });
+                onChoose({ what: one, pieces });
               }}
             />
-            {whole ? "The whole book" : "Only some chapters"}
+            {name}
           </label>
         ))}
       </fieldset>
-      {!isWhole && outline === null && (
+      {isSome && outline === null && (
         <p className="loading" role="status">
           Opening the outline
         </p>
       )}
-      {!isWhole && outline !== null && groups.length === 0 && (
+      {isSome && outline !== null && groups.length === 0 && (
         <p>There are no chapters yet. Add one in the outline.</p>
       )}
-      {!isWhole && groups.length > 0 && (
+      {isSome && groups.length > 0 && (
         <fieldset className="plain places choose-pieces" aria-label="Which ones">
           {groups.map(({ name, pieces: ones }, at) => (
             <div key={at} role="group" aria-labelledby={`${id}-${at}`}>

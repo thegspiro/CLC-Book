@@ -17,16 +17,28 @@ const layout: BookLayout = {
 };
 const pdf = (id: number, more: Partial<Pdf> = {}): Pdf => ({
   ...{ id, layout: "draft", state: "done", error: null, created_at: "2026-12-29T10:00:00Z" },
-  ...{ by: "Test Admin", title: "", pieces: null, pages: 212, bytes: 1_200_000 },
+  ...{ by: "Test Admin", title: "", pieces: null, only: null, pages: 212, bytes: 1_200_000 },
   ...{ notices: [], may_delete: true },
   ...more,
 });
 const place = (piece_id: number | null, excerpt = "", heading_id: string | null = null) => ({
-  ...{ piece_id, heading_id, excerpt, title: "A rented hall" },
+  ...{ piece_id, heading_id, source_id: null, excerpt, title: "A rented hall" },
 });
 const contributor = { ...me, user_key: "c", display_name: "Test Contributor", role: "contributor" };
 
+/** As with words of a chapter in a browser that lets a page keep nothing. */
+const words = vi.hoisted(() => ({ areAtRisk: false }));
+vi.mock("../writing/useDesks", async (original) => {
+  const real = await original<typeof import("../writing/useDesks")>();
+  const useDesks = () => {
+    const desks = real.useDesks();
+    return { ...desks, isAtRisk: () => words.areAtRisk || desks.isAtRisk() };
+  };
+  return { ...real, useDesks };
+});
+
 afterEach(() => {
+  words.areAtRisk = false;
   vi.useRealTimers();
   unsaved.clear();
   forgetChoices();
@@ -166,6 +178,90 @@ test("they follow the choice, which is kept while the page is open", async () =>
   expect(again.checked).toBe(true);
 });
 
+test("a source that was removed or is missing leads to the chapter of its footnote", async () => {
+  serve({
+    checks: [
+      {
+        code: "source_removed",
+        count: 2,
+        places: [
+          { ...place(11, "Rented Rooms", "findingahome"), source_id: 7 },
+          { ...place(12, "Rented Rooms"), source_id: 7 },
+        ],
+      },
+      {
+        code: "source_missing",
+        count: 1,
+        places: [{ ...place(11, "a piano", "findingahome"), source_id: 99 }],
+      },
+    ],
+  });
+  await open();
+  const checks = region("Before you print");
+  const link = await checks.findByRole("link", { name: /^Review ?1 place cites/ });
+  expect(link.getAttribute("href")).toBe("/write/11#findingahome");
+  fireEvent.click(checks.getByRole("button", { name: /^Review ?2 places cite/ }));
+  const first = checks.getByRole("link", { name: /Finding a home/ });
+  expect(first.getAttribute("href")).toBe("/write/11#findingahome");
+  expect(first.textContent).toContain("Rented Rooms");
+});
+
+test("a missing character in a source that no footnote cites leads to that source", async () => {
+  const rooms = { ...place(null, "漢"), source_id: 7, title: "Rented Rooms" };
+  serve({
+    who: contributor,
+    checks: [
+      { code: "missing_characters", count: 2, places: [rooms, place(null, "字")] },
+      { code: "something_new", count: 1, places: [rooms] },
+    ],
+  });
+  await open();
+  const checks = region("Before you print");
+  const only = await checks.findByRole("link", { name: /^Review ?1 place to look at/ });
+  expect(only.getAttribute("href")).toBe("/sources/7");
+  fireEvent.click(checks.getByRole("button", { name: /^Review ?2 characters/ }));
+  const link = checks.getByRole("link", { name: /^Rented Rooms/ });
+  expect(link.getAttribute("href")).toBe("/sources/7");
+  // The other one is about the title page, which only an admin changes.
+  expect(checks.getByText("The title page").closest("a")).toBeNull();
+});
+
+test("the bibliography alone has checks of its own, and stays chosen", async () => {
+  const server = serve({
+    routes: {
+      "POST /exports/checks": (body) => ({
+        checks: [
+          "only" in (body as object)
+            ? {
+                code: "missing_characters",
+                count: 1,
+                places: [{ ...place(null, "漢"), source_id: 7 }],
+              }
+            : { code: "no_title", count: 1, places: [] },
+        ],
+      }),
+    },
+  });
+  await open();
+  const checks = region("Before you print");
+  await checks.findByRole("link", { name: /^Review ?The book has no title/ });
+  const group = within(screen.getByRole("group", { name: "What to include" }));
+  expect(group.getAllByRole("radio").map((one) => one.parentElement?.textContent)).toEqual([
+    ...["The whole book", "Only some chapters", "Only the bibliography"],
+  ]);
+  const radio = () =>
+    screen.getByRole<HTMLInputElement>("radio", { name: "Only the bibliography" });
+  fireEvent.click(radio());
+  const link = await checks.findByRole("link", { name: /^Review ?1 character/ });
+  expect(link.getAttribute("href")).toBe("/sources/7");
+  expect(server.bodies["POST /exports/checks"]).toEqual({ piece_ids: null, only: "bibliography" });
+  expect(screen.queryByRole("group", { name: "Which ones" })).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Export" }));
+  await screen.findByRole("heading", { level: 1, name: "Export" });
+  expect(radio().checked).toBe(true);
+});
+
 test("checks that fail say so, and can be tried again", async () => {
   const server = serve({
     routes: { "POST /exports/checks": { error: "unavailable", status: 503 } },
@@ -203,6 +299,36 @@ test("it is being made at once, and done without reloading", async () => {
   expect(screen.getByText(/Your PDF is ready/).getAttribute("role")).toBe("status");
   await seconds(20);
   expect(server.count("GET /exports")).toBe(asked + 2);
+});
+
+test("the bibliography alone is made, and is called that in the list", async () => {
+  const server = serve({
+    routes: {
+      "POST /exports": () => pdf(9, { state: "waiting", only: "bibliography", pages: null }),
+    },
+  });
+  await open();
+  await screen.findByText(/There are none yet/);
+  fireEvent.click(screen.getByRole("radio", { name: "Only the bibliography" }));
+  fireEvent.click(button("Make PDF"));
+  const list = region("Your PDFs");
+  expect(await list.findByText("The bibliography")).toBeTruthy();
+  expect(list.queryByText("The whole book")).toBeNull();
+  expect(server.bodies["POST /exports"]).toEqual({
+    ...{ layout: "draft", piece_ids: null, only: "bibliography" },
+  });
+});
+
+test("a book without a bibliography says what would be in it", async () => {
+  serve({ routes: { "POST /exports": { error: "no_bibliography", status: 409 } } });
+  await open();
+  fireEvent.click(screen.getByRole("radio", { name: "Only the bibliography" }));
+  fireEvent.click(button("Make PDF"));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "There is no bibliography yet. It lists the sources that footnotes cite, and those marked to be listed always.",
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "The whole book" }));
+  expect(screen.queryByText(/There is no bibliography yet/)).toBeNull();
 });
 
 test("nothing is asked for while the page is out of sight", async () => {
@@ -265,13 +391,38 @@ test("what is not saved is named first", async () => {
   expect(await screen.findByText("Being made")).toBeTruthy();
 });
 
+test("words that are not saved count for the bibliography too, as they may cite", async () => {
+  const server = serve({});
+  unsavedOf("a").titles.set("11", "A borrowed hall");
+  await open();
+  await screen.findByText("Nothing needs another look");
+  fireEvent.click(screen.getByRole("radio", { name: "Only the bibliography" }));
+  fireEvent.click(button("Make PDF"));
+  expect(within(screen.getByRole("dialog")).getByText(/“A rented hall”/)).toBeTruthy();
+  expect(server.count("POST /exports")).toBe(0);
+  fireEvent.click(button("Make it without them"));
+  await waitFor(() => {
+    expect(server.bodies["POST /exports"]).toHaveProperty("only", "bibliography");
+  });
+});
+
+test("a bibliography that took too long is not to be made in parts", async () => {
+  const failed = { state: "failed", error: "took_too_long", pages: null, bytes: null } as const;
+  serve({ pdfs: [pdf(1, { ...failed, only: "bibliography" })] });
+  await open();
+  const list = region("Your PDFs");
+  expect(await list.findByText(/The whole book is laid out first/)).toBeTruthy();
+  expect(list.queryByText(/two or more parts/)).toBeNull();
+});
+
 test.each([
   ["gave_up", /only some chapters/],
   ["took_too_long", /two or more parts/],
   ["typesetting_failed", /one chapter at a time/],
   ["server_error", /Make it again/],
   ["no_room", /Delete PDFs/],
-  ["needs_sources", /Leave out/],
+  ["no_bibliography", /those marked to be listed always/],
+  ["citations_failed", /look for a source with something unusual/],
   ["pieces_gone", /make it again/],
   ["something_new", /Make it again/],
 ])("a failure says what to do next: %s", async (error, words) => {
@@ -629,6 +780,14 @@ test("a page that cannot be shown says why, and can be tried again", async () =>
   expect(await page("first page in Plain and open")).toBeTruthy();
 });
 
+test("a page whose footnotes failed says where to look", async () => {
+  const server = serve({});
+  server.routes["GET /exports/pages/open/6x9/1"] = { error: "citations_failed", status: 500 };
+  await open("/export/layout", "The look of your book");
+  fireEvent.error(await page("first page in Plain and open"));
+  expect(await screen.findByText(/The footnotes could not be put into words/)).toBeTruthy();
+});
+
 test("while the server is busy a page is asked for again by itself, a few times", async () => {
   const server = serve({});
   const route = "GET /exports/pages/open/6x9/1";
@@ -803,15 +962,17 @@ test("signed out with a look that is not saved: it says that Save is needed", as
   ).toBeTruthy();
 });
 
+/** Whether the window closes without a question. */
+const leaves = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return !event.defaultPrevented;
+};
+
 test("leaving with something that is not saved asks", async () => {
   serve({});
   await open("/export/layout", "The look of your book");
   await screen.findByLabelText("Title");
-  const leaves = () => {
-    const event = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(event);
-    return !event.defaultPrevented;
-  };
   expect(leaves()).toBe(true);
   fireEvent.change(screen.getByLabelText("Author"), { target: { value: "Test Author" } });
   expect(leaves()).toBe(false);
@@ -974,6 +1135,55 @@ test("a session that ends, and someone else who then signs in, take nothing away
   expect(screen.getByText(stillHere)).toBeTruthy();
 });
 
+test("the window asks before it closes over what someone else has not saved", async () => {
+  const server = await handedOver();
+  expect(leaves()).toBe(false);
+  await toLook();
+  expect(leaves()).toBe(false);
+  await firstIsBack(server);
+  await toLook();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  fireEvent.click(button("Leave without saving"));
+  await screen.findByRole("heading", { level: 1, name: "Viewing" });
+  expect(leaves()).toBe(false); // the second one has something there too
+  act(forgetLooks);
+  expect(leaves()).toBe(true);
+});
+
+test("what is saved after someone else is there does not come back with the rest", async () => {
+  let answer = () => {};
+  const server = serve({
+    routes: {
+      "PUT /exports/layout": () =>
+        new Promise((done) => {
+          answer = () => {
+            done(null);
+          };
+        }),
+      "GET /exports/pages/open/6x9/1": { error: "not_signed_in", status: 401 },
+    },
+  });
+  await open("/export/layout", "The look of your book");
+  await screen.findByLabelText("Title");
+  type("Title", "Saved by the first");
+  fireEvent.click(button("Save"));
+  type("Subtitle", "Written after that");
+  fireEvent.error(screen.getByRole("img", { name: /^The first page in Plain and open/ }));
+  await screen.findByRole("dialog", { name: "Sign in to go on" }, { timeout: 4000 });
+  signsIn(server, second);
+  fireEvent.focus(window);
+  await arrives("Second Admin");
+  await act(async () => {
+    answer();
+    await Promise.resolve();
+  });
+  server.routes["GET /exports/layout"] = { ...layout, title: "Saved by the second" };
+  await toLook();
+  await firstIsBack(server);
+  expect((await toLook()).value).toBe("Saved by the second");
+  expect(screen.getByLabelText<HTMLInputElement>("Subtitle").value).toBe("Written after that");
+});
+
 test("a look that is saved by now is not said to be unsaved", async () => {
   const server = await handedOver();
   await toLook();
@@ -986,13 +1196,18 @@ test("a look that is saved by now is not said to be unsaved", async () => {
   expect(screen.queryByText(stillHere)).toBeNull();
 });
 
-test("signing out without saving forgets it", async () => {
+test.each([false, true])("signing out without saving forgets it (%s)", async (areAtRisk) => {
   const server = serve({ routes: { "POST /auth/sign-out": null } });
   await open("/export/layout", "The look of your book");
   await screen.findByLabelText("Title");
   type("Title", "Mine alone");
   fireEvent.click(button("Sign out"));
+  words.areAtRisk = areAtRisk; // which asks once more
   fireEvent.click(button("Leave without saving"));
+  if (areAtRisk) {
+    const asks = within(screen.getByRole("dialog", { name: "Your last words are not saved" }));
+    fireEvent.click(asks.getByRole("button", { name: "Sign out" }));
+  }
   await screen.findByRole("button", { name: "Sign in" });
   cleanup();
   signsIn(server, me);

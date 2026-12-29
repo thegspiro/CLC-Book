@@ -6,11 +6,11 @@ a few pages must not hold up anyone else.
 
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path as FilePath
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from fastapi import APIRouter, Path, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session
@@ -23,9 +23,12 @@ from clcbook.exports.book import (
     LAYOUT_ID,
     Check,
     Entry,
+    Only,
     PieceNotFound,
     checks,
     chosen,
+    citations_state,
+    listed,
     read_layout,
     read_pieces,
     sample_pages,
@@ -34,8 +37,8 @@ from clcbook.exports.book import (
 )
 from clcbook.exports.looks import LOOKS, PAGE_SIZES
 from clcbook.exports.pictures import Pictures, Shown
-from clcbook.exports.worker import JobFailed
 from clcbook.models import BookLayout, Export, Job, JobState, Layout, Role, User
+from clcbook.sources import store
 from clcbook.writing.headings import TITLE_LENGTH
 from clcbook.writing.routes import Admin, PathId, PieceId, Writer
 
@@ -55,15 +58,22 @@ class _Request(BaseModel):
 PieceIds = Annotated[list[PieceId], Field(min_length=1)]
 
 
-class NewExport(_Request):
-    """Without a list of pieces it is the whole book, which has to be said."""
-
-    layout: Literal["draft"]
-    piece_ids: PieceIds | None
-
-
 class WhatToCheck(_Request):
+    """Without a list of pieces it is the whole book, which has to be said. Only of that can a
+    part be made alone."""
+
     piece_ids: PieceIds | None
+    only: Only | None = None
+
+    @model_validator(mode="after")
+    def _is_of_the_whole_book(self) -> Self:
+        if self.only is not None and self.piece_ids is not None:
+            raise ValueError("only the whole book has a bibliography")
+        return self
+
+
+class NewExport(WhatToCheck):
+    layout: Literal["draft"]
 
 
 def _look(name: str) -> str:
@@ -94,7 +104,8 @@ class ChosenPiece(BaseModel):
 
 
 class ExportOut(BaseModel):
-    """`title` is the book's when it was asked for. `pieces` is null for the whole book."""
+    """`title` is the book's when it was asked for. `pieces` is null for the whole book, and
+    `only` names the one part of it that was made."""
 
     id: int
     layout: Layout
@@ -104,6 +115,7 @@ class ExportOut(BaseModel):
     by: str | None
     title: str
     pieces: list[ChosenPiece] | None
+    only: Only | None
     pages: int | None
     bytes: int | None
     notices: list[str]
@@ -135,6 +147,11 @@ def _may_delete(export: Export, user: User) -> bool:
     return user.role == Role.ADMIN or export.created_by == user.id
 
 
+def _only(export: Export) -> Only | None:
+    found: Only | None = export.scope.get("only")  # older ones do not say
+    return found
+
+
 def _view(export: Export, job: Job, by: str | None, user: User) -> ExportOut:
     return ExportOut(
         id=export.id,
@@ -145,6 +162,7 @@ def _view(export: Export, job: Job, by: str | None, user: User) -> ExportOut:
         by=by,
         title=export.title,
         pieces=export.scope["pieces"],
+        only=_only(export),
         pages=export.pages,
         bytes=export.bytes,
         notices=export.notices or [],
@@ -230,14 +248,16 @@ def get_page(
         number=entry.number if entry else None,
         piece_title=entry.piece.title if entry else "",
         book_title=layout.title,
+        citations=citations_state(db) if entry else None,
     )
     found = pictures.find(shown)
     if found is None:
         today = date.today()  # it is not printed on these
-        try:
-            book = shown_pages(entry, layout, today) if entry else sample_pages(layout, today)
-        except JobFailed as error:
-            raise ApiError(409, error.code) from None
+        book = (
+            shown_pages(entry, layout, today, store.for_formatter(db))
+            if entry
+            else sample_pages(layout, today)
+        )
         book["look"], book["page_size"] = look, page_size
         db.commit()  # gives the connection back, which others need meanwhile
         found = pictures.make(shown, book)
@@ -274,6 +294,10 @@ def list_exports(db: DbSession, user: Writer) -> ExportsOut:
 @router.post("", status_code=201)
 def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
     now, user_id = datetime.now(UTC), user.id
+    if body.only == "bibliography" and not listed(
+        _chosen(db, None, with_texts=True), store.every(db)
+    ):
+        raise ApiError(409, "no_bibliography")
     # One at a time from here on, or two could both be the tenth. The row is the one that a change
     # of the outline holds too (writing/pieces.py), and each has it for a moment only. What is
     # read after it is new, because the transaction before is ended first.
@@ -289,7 +313,7 @@ def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
     export = Export(
         job_id=job.id,
         layout=layout,
-        scope={"pieces": None if body.piece_ids is None else pieces},
+        scope={"pieces": None if body.piece_ids is None else pieces, "only": body.only},
         title=read_layout(db).title,
         created_at=now,
         created_by=user_id,
@@ -303,7 +327,9 @@ def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
 def check_book(body: WhatToCheck, db: DbSession, user: Writer) -> ChecksOut:
     """What to look at before a PDF is made. It changes nothing."""
     entries = _chosen(db, body.piece_ids, with_texts=True)
-    return ChecksOut(checks=checks(entries, read_layout(db), whole=body.piece_ids is None))
+    layout, sources = read_layout(db), store.every(db)
+    whole = body.piece_ids is None
+    return ChecksOut(checks=checks(entries, layout, sources, whole=whole, only=body.only))
 
 
 @router.get("/{export_id}/file", response_class=FileResponse)
@@ -324,7 +350,7 @@ def get_file(export_id: PathId, request: Request, db: DbSession, user: Writer) -
     # FileResponse opens the file itself, by its path. If the export is deleted in the moment
     # before that, the answer is a 500. That is accepted: the next one is the right 404.
     day = finished_at.astimezone().date()  # in the time zone of TZ
-    name = files.download_name(export.title, _KINDS[export.layout], day)
+    name = files.download_name(export.title, _only(export) or _KINDS[export.layout], day)
     return FileResponse(path, media_type="application/pdf", filename=name)
 
 

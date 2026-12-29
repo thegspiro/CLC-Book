@@ -27,18 +27,19 @@ from sqlalchemy.orm import Session
 from clcbook.app import create_app
 from clcbook.auth.guard import COOKIE
 from clcbook.config import Settings
-from clcbook.exports import files, pictures, typesetting, worker
+from clcbook.exports import draft, files, pictures, typesetting, worker
 from clcbook.exports.worker import HANDLERS
 from clcbook.models import Export, Job, JobState, Piece, Role
-from clcbook.writing.document import EMPTY, count_words
+from clcbook.writing.document import count_words
 from tests.integration.conftest import wait_for_lock_waits
 from tests.integration.test_outline import Json, Writer, everything, item
 from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_worker import Worker
 from tests.pdfs import fonts, page_texts, squash
-from tests.unit.test_book import NEEDED, SOURCE
-from tests.unit.test_document import A, doc, footnote, h, p, private, stop
+from tests.unit.test_book import NEEDED
+from tests.unit.test_document import A, doc, footnote, h, p, private, source, stop
 from tests.unit.test_document import text as words_of
+from tests.unit.test_typesetting import is_running
 
 FAILS = [sys.executable, "-c", "raise SystemExit(1)"]
 STATUS = {
@@ -220,6 +221,7 @@ def test_a_draft_of_the_whole_book(admin: Maker, pieces: dict[str, int], make_al
         "by": "Test admin",
         "title": "The Whole Book",
         "pieces": None,
+        "only": None,
         "pages": len(pdf.pages),
         "bytes": size,
         "notices": [],
@@ -276,16 +278,213 @@ def test_a_book_with_nothing_in_it(admin: Maker, make_all: Make) -> None:
     assert words_in(admin.pdf(almost), "Emptypart", "Onlyatitle") == ["Emptypart", "Onlyatitle"]
 
 
-def test_a_source_and_a_piece_that_is_gone_say_so(admin: Maker, make_all: Make) -> None:
-    cites, gone = admin.add("Cites"), admin.add("Gone")
-    admin.put_text(cites, doc(p("a", footnote(SOURCE))))
-    first, second = admin.order(cites), admin.order(gone)
+def test_a_piece_that_is_gone_says_so(admin: Maker, make_all: Make) -> None:
+    gone = admin.add("Gone")
+    export_id = admin.order(gone)
     admin.ask("POST", "/trash", {"item": item(gone)})
     make_all()
+    entry = admin.listed()[export_id]
+    assert (entry["state"], entry["error"]) == ("failed", "pieces_gone")
+    admin.refuse("not_found", "GET", f"/{export_id}/file")
+
+
+# --- citations
+
+
+KEYS = iter(f"{number:012}" for number in range(10**6))
+
+
+def add_source(who: Maker, title: str, family: str, **more: Any) -> int:
+    fields = {
+        "title": title,
+        "author": [{"given": "Ann", "family": family}],
+        "issued": {"date-parts": [[1981]]},
+    }
+    body = {"kind": "book", "fields": fields, "note": "SECRETNOTE", "always_listed": False}
+    answer = who.http.post("/api/sources", json=body | more | {"key": next(KEYS)})
+    assert answer.status_code == 200, answer.text
+    return int(answer.json()["id"])
+
+
+def remove_source(who: Maker, source_id: int) -> None:
+    assert who.http.post(f"/api/sources/{source_id}/remove").status_code == 200
+
+
+ONLY = {"layout": "draft", "piece_ids": None, "only": "bibliography"}
+
+
+def order_bibliography(who: Maker) -> int:
+    return int(who.call("POST", "", ONLY, 201)["id"])
+
+
+@pytest.fixture
+def cited(admin: Maker) -> dict[str, int]:
+    """Two chapters that cite, and four sources. One was removed, and one is not there."""
+    rivers = add_source(admin, "Willow Water", "Marsh")
+    barns = add_source(admin, "Old Barns", "Alder")
+    add_source(admin, "Unread Letters", "Birch", always_listed=True)
+    add_source(admin, "Nobody Cites This", "Crane")
+    first, second = admin.add("One"), admin.add("Two")
+    page_ = {"type": "page", "value": "45-47"}
+    admin.put_text(
+        first,
+        doc(
+            p("a", footnote("See ", source(rivers, locator=page_, prefix="esp. "), " for it.")),
+            p("b", footnote(source(rivers))),
+        ),
+    )
+    admin.put_text(
+        second, doc(p("c", footnote(source(rivers), source(barns)), footnote(source(999))))
+    )
+    remove_source(admin, barns)
+    return {"first": first, "second": second, "rivers": rivers, "barns": barns}
+
+
+def test_a_draft_with_citations(admin: Maker, cited: dict[str, int], make_all: Make) -> None:
+    whole, some = admin.order(), admin.order(cited["first"], cited["second"])
+    make_all()
+    pdf = admin.pdf(whole)
+    printed = squash("".join(page_texts(pdf)))
+    for words in (
+        "1. See esp. Ann Marsh, Willow Water (1981), 45–47 for it.",  # noqa: RUF001
+        "2. Marsh, Willow Water.",
+        "1. Ann Marsh, Willow Water (1981); Ann Alder, Old Barns (1981).",
+        "2. [source missing].",
+    ):
+        assert squash(words) in printed, words
+    entries = "Alder, Ann. Old Barns. 1981. Birch, Ann."
+    last = squash(page_texts(pdf)[-1])
+    names = [last.index(squash(name)) for name in ("Alder", "Birch", "Marsh")]
+    assert names == sorted(names) and squash(entries.split("Birch")[0]) in last
+    assert "Nobody" not in printed and "SECRET" not in printed
+    printed = squash("".join(page_texts(admin.pdf(some))))
+    assert "1.SeeAnn" not in printed and "Birch" not in printed and "Bibliography" not in printed
+
+
+def test_the_bibliography_alone(admin: Maker, cited: dict[str, int], make_all: Make) -> None:
+    admin.look(title="The Whole Book")
+    whole, alone = admin.order(), order_bibliography(admin)
+    waiting = admin.listed()[alone]
+    assert (waiting["only"], waiting["pieces"]) == ("bibliography", None)
+    make_all()
+    full, pdf = admin.pdf(whole), admin.pdf(alone)
+    assert page_texts(pdf) == [page_texts(full)[-1]]
+    assert page_texts(pdf)[0].split()[-1] != "1"
+    assert admin.listed()[alone]["pages"] == 1
+    assert re.fullmatch(
+        r"The Whole Book, bibliography, \d{4}-\d\d-\d\d\.pdf", admin.file_name(alone)
+    )
+    assert "editing draft" in admin.file_name(whole)
+
+
+def test_a_book_without_a_bibliography(admin: Maker, make_all: Make, db: Session) -> None:
+    admin.refuse("no_bibliography", "POST", "", ONLY)
+    piece_id = admin.add("One")
+    source_id = add_source(admin, "Willow Water", "Marsh")
+    admin.put_text(piece_id, doc(p("a", footnote(source(999)))))
+    admin.refuse("no_bibliography", "POST", "", ONLY)
+    assert admin.listed() == {}
+    admin.put_text(piece_id, doc(p("a", footnote(source(source_id)))))
+    gone = order_bibliography(admin)
+    admin.put_text(piece_id, doc(p("a")))
+    make_all()
+    entry = admin.listed()[gone]
+    assert (entry["state"], entry["error"]) == ("failed", "no_bibliography")
+    # Chicago lists no letter that nobody could look up, which only the formatter knows.
+    letter = add_source(admin, "", "Marsh", kind="letter")
+    admin.put_text(piece_id, doc(p("a", footnote(source(letter)))))
+    left_out, whole = order_bibliography(admin), admin.order()
+    make_all()
     listed = admin.listed()
-    assert (listed[first]["state"], listed[first]["error"]) == ("failed", "needs_sources")
-    assert (listed[second]["state"], listed[second]["error"]) == ("failed", "pieces_gone")
-    admin.refuse("not_found", "GET", f"/{first}/file")
+    assert listed[left_out]["error"] == "no_bibliography"
+    assert "Bibliography" not in "".join(page_texts(admin.pdf(whole)))
+
+
+def test_only_the_whole_book_has_a_bibliography(admin: Maker, cited: dict[str, int]) -> None:
+    for wrong in (
+        {"piece_ids": [cited["first"]], "only": "bibliography"},
+        {"piece_ids": None, "only": "contents"},
+        {"piece_ids": None, "only": True},
+        {"only": "bibliography"},
+    ):
+        admin.refuse("invalid_request", "POST", "", {"layout": "draft"} | wrong)
+        admin.refuse("invalid_request", "POST", "/checks", wrong)
+    said = {"layout": "draft", "piece_ids": [cited["first"]], "only": None}
+    assert admin.call("POST", "", said, 201)["only"] is None
+
+
+def test_an_export_from_before_does_not_say_what_part_it_is(admin: Maker, db: Session) -> None:
+    export_id = admin.order()
+    db.execute(update(Export).values(scope={"pieces": None}))
+    db.commit()
+    assert admin.listed()[export_id]["only"] is None
+
+
+def test_the_checks_of_citations(admin: Maker, cited: dict[str, int]) -> None:
+    found = {
+        check["code"]: check["places"]
+        for check in admin.call("POST", "/checks", {"piece_ids": None})["checks"]
+    }
+    at = {"piece_id": cited["second"], "heading_id": None, "title": "Two"}
+    assert found == {
+        "source_removed": [at | {"source_id": cited["barns"], "excerpt": "Old Barns"}],
+        "source_missing": [at | {"source_id": 999, "excerpt": "c"}],
+        "no_title": [],
+    }
+    alone = admin.call("POST", "/checks", {"piece_ids": None, "only": "bibliography"})
+    assert [check["code"] for check in alone["checks"]] == ["source_removed", "source_missing"]
+
+
+@pytest.fixture
+def fake_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Stands in for Node, says where it runs, and never ends."""
+    folder, said = tmp_path / "bin", tmp_path / "node-pid"
+    folder.mkdir()
+    (folder / "node").write_text(
+        f"#!/bin/sh\necho $$ >{said}.part\nmv {said}.part {said}\nexec sleep 100\n"
+    )
+    (folder / "node").chmod(0o755)
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+        yield said
+
+
+def test_a_worker_told_to_stop_leaves_no_formatter(
+    admin: Maker, cited: dict[str, int], start_worker: Work, fake_node: Path
+) -> None:
+    export_id = admin.order()
+    working = start_worker()
+    wait_until(fake_node.exists)
+    pid = int(fake_node.read_text())
+    assert is_running(pid)
+    working.end()
+    wait_until(lambda: not is_running(pid))
+    assert admin.listed()[export_id]["state"] == "waiting"
+
+
+def test_a_formatter_that_hangs_leaves_nothing_and_the_worker_goes_on(
+    admin: Maker,
+    cited: dict[str, int],
+    make_all: Make,
+    fake_node: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(draft, "MOST_SECONDS", 3.0)
+    first = admin.order()
+    make_all()
+    pid = int(fake_node.read_text())
+    wait_until(lambda: not is_running(pid))
+    assert admin.listed()[first]["error"] == "took_too_long"
+    # And one that fails, after which the same worker makes what cites nothing.
+    node = fake_node.parent / "bin" / "node"
+    node.write_text("#!/bin/sh\nexit 1\n")
+    failed = admin.order()
+    plain = admin.order(admin.chapter("Plain", p("words")))
+    monkeypatch.setattr(draft, "MOST_SECONDS", 600.0)
+    make_all()
+    listed = admin.listed()
+    assert (listed[failed]["state"], listed[failed]["error"]) == ("failed", "citations_failed")
+    assert listed[plain]["state"] == "done"
 
 
 @pytest.mark.parametrize("zone", ["Etc/GMT+12", "Pacific/Kiritimati"])
@@ -629,13 +828,27 @@ def test_the_checks_answer_and_change_nothing(admin: Maker) -> None:
                 "code": "come_back",
                 "count": 1,
                 "places": [
-                    {"piece_id": one, "heading_id": A, "title": "One", "excerpt": "here"},
+                    {
+                        "piece_id": one,
+                        "heading_id": A,
+                        "source_id": None,
+                        "title": "One",
+                        "excerpt": "here",
+                    },
                 ],
             },
             {
                 "code": "nothing_written",
                 "count": 1,
-                "places": [{"piece_id": two, "heading_id": None, "title": "Two", "excerpt": ""}],
+                "places": [
+                    {
+                        "piece_id": two,
+                        "heading_id": None,
+                        "source_id": None,
+                        "title": "Two",
+                        "excerpt": "",
+                    }
+                ],
             },
             {"code": "no_title", "count": 1, "places": []},
         ]
@@ -764,12 +977,47 @@ def test_pages_are_kept_until_something_in_them_changes(admin: Maker, typeset: l
     assert len(typeset) == 4
 
 
+def test_pages_with_citations_change_with_the_sources(admin: Maker, typeset: list[Any]) -> None:
+    source_id = add_source(admin, "Willow Water", "Marsh")
+    piece_id = admin.add("One")
+    admin.put_text(piece_id, doc(p("word " * 60, footnote(source(source_id)))))
+    seen = [page(admin)[1]]
+    assert page(admin)[1] == seen[0] and len(typeset) == 1
+
+    before = admin.http.get("/api/sources").json()["sources"][0]
+    kept = ("revision", "kind", "note", "always_listed")
+    body = {name: before[name] for name in kept} | {"fields": {"title": "Dry Land"}}
+    assert admin.http.put(f"/api/sources/{source_id}", json=body).status_code == 200
+    seen.append(page(admin)[1])
+    # Another source, too: the first name of an author can depend on it.
+    add_source(admin, "Old Barns", "Alder")
+    seen.append(page(admin)[1])
+    assert admin.http.put("/api/sources/edition", json={"edition": "17"}).status_code == 200
+    seen.append(page(admin)[1])
+    assert len(typeset) == 4
+    assert seen[0] != seen[1] == seen[2]
+    page(admin)
+    assert len(typeset) == 4
+
+
+def test_pages_whose_formatter_hangs_or_fails(
+    admin: Maker, cited: dict[str, int], fake_node: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin.put_text(cited["first"], doc(p("word " * 60, footnote(source(cited["rivers"])))))
+    monkeypatch.setattr(pictures, "MOST_SECONDS", 3.0)
+    assert page(admin) == (503, b'{"error":"busy"}')
+    pid = int(fake_node.read_text())
+    wait_until(lambda: not is_running(pid))
+    (fake_node.parent / "bin" / "node").write_text("#!/bin/sh\nexit 1\n")
+    assert page(admin) == (500, b'{"error":"citations_failed"}')
+
+
 def test_no_more_than_24_pictures_are_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(pictures, "_typeset", lambda *_: [b"1", b"2"])
     kept = pictures.Pictures()
-    shown = [pictures.Shown("open", "6x9", 1, n, 1, "", "") for n in range(13)]
+    shown = [pictures.Shown("open", "6x9", 1, n, 1, "", "", None) for n in range(13)]
     book: Any = None
     for one in shown[:12]:
         kept.make(one, book)
@@ -846,10 +1094,6 @@ def test_pages_that_cannot_be_asked_for_or_made(
         admin.refuse("not_found", "GET", f"/pages/{path}")
     for n in ("0", "3", "x"):
         admin.refuse("invalid_request", "GET", f"/pages/open/6x9/{n}")
-    piece_id = admin.add("One")
-    admin.put_text(piece_id, doc(p("word " * 60, footnote(SOURCE))))
-    admin.refuse("needs_sources", "GET", "/pages/open/6x9/1")
-    admin.put_text(piece_id, EMPTY)
     monkeypatch.setattr(
         typesetting,
         "start",

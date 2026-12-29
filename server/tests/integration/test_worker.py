@@ -118,7 +118,7 @@ def test_a_failure_is_recorded_and_the_next_is_still_done(
     db: Session, admin: User, begin: Begin, caplog: pytest.LogCaptureFixture
 ) -> None:
     def refuse(running: Running) -> None:
-        raise JobFailed("needs_sources")
+        raise JobFailed("citations_failed")
 
     def broken(running: Running) -> None:
         raise ValueError("words of the book")
@@ -136,7 +136,7 @@ def test_a_failure_is_recorded_and_the_next_is_still_done(
     begin(refuse=refuse, broken=broken, not_stored=not_stored, draft=store_title)
     has_ended(db, *added)
     assert [look(db, job_id) for job_id in added] == [
-        (JobState.FAILED, "needs_sources"),
+        (JobState.FAILED, "citations_failed"),
         (JobState.FAILED, "server_error"),
         (JobState.FAILED, "no_room"),
         (JobState.FAILED, "server_error"),

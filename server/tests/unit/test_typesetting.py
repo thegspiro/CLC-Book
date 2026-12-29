@@ -5,10 +5,15 @@ Every person, place, and event in these texts is invented.
 
 import json
 import logging
+import os
 import re
 import struct
+import subprocess
+import sys
 import time
 import unicodedata
+from collections.abc import Callable
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -21,13 +26,18 @@ from clcbook.exports.looks import LOOKS, PAGE_SIZES, typeset_dir
 from clcbook.exports.typesetting import (
     Block,
     Book,
+    Json,
     Piece,
     Run,
     Typeset,
     TypesettingError,
+    end_group,
+    main,
     result,
     start,
 )
+from clcbook.sources import formatter
+from clcbook.sources.formatter import format_book
 from tests.pdfs import boxes, chunks, font_of, fonts, lines, page_of, page_texts, squash
 
 every_look = pytest.mark.parametrize("look", LOOKS)
@@ -79,6 +89,9 @@ def book(*pieces: Piece, **changes: Any) -> Book:
         "title_page": False,
         "contents": False,
         "pieces": list(pieces),
+        "bibliography": [],
+        "bibliography_only": False,
+        "first_page": 1,
     }
     return cast(Book, made | changes)
 
@@ -332,6 +345,288 @@ def test_a_note_of_400_words_runs_over_pages_and_is_complete(tmp_path: Path, loo
     found = re.findall(r"word\d+", squash(body(pdf)).replace("word", " word"))
     assert found == words.split()
     assert page_of(pdf, "word449") > page_of(pdf, "word0 ")
+
+
+# --- citations, put into words by the real formatter
+
+
+def cited(source_id: int, prefix: str = "", suffix: str = "", page: str = "") -> Json:
+    return {
+        "type": "source",
+        "source_id": source_id,
+        "locator": {"type": "page", "value": page} if page else None,
+        "prefix": prefix,
+        "suffix": suffix,
+    }
+
+
+def typed(words: str, *marks: str) -> Json:
+    node: Json = {"type": "text", "text": words}
+    if marks:
+        node["marks"] = [{"type": mark} for mark in marks]
+    return {"type": "words", "content": [node]}
+
+
+def attrs(*parts: Json) -> Json:
+    return {"id": "a" * 12, "unsure": False, "parts": list(parts)}
+
+
+def a_source(source_id: int, title: str, family: str, *, always: bool = False) -> Json:
+    fields = {
+        "title": title,
+        "author": [{"given": "Ann", "family": family}],
+        "publisher": "Example Press",
+        "issued": {"date-parts": [[1980 + source_id]]},
+    }
+    return {"id": source_id, "kind": "book", "fields": fields, "always_listed": always}
+
+
+SOURCES = [
+    a_source(1, "Willow Water", "Marsh"),
+    a_source(2, "Old Barns", "Alder"),
+    a_source(3, "Unread Letters", "Birch", always=True),
+    a_source(4, "Nobody Cites This", "Crane"),
+]
+# In a list and a quote too, and with a needed source between them.
+FIRST = [
+    attrs(typed("See "), cited(1, "esp. ", ", with a map", "45-47"), typed(" for it")),
+    attrs(typed("Only "), typed("words", "italic")),
+    attrs(cited(1, page="3")),
+    attrs(cited(2), cited(1)),
+]
+SECOND = [attrs(cited(1)), attrs(cited(9, page="7"))]
+
+
+def with_citations(whole: bool = True, **changes: Any) -> Book:
+    pieces = [
+        chapter(
+            1,
+            "One",
+            p("a", note()),
+            numbered([p("b", {"t": "needed"}, note()), {"t": "quote", "blocks": [p("c", note())]}]),
+            p({"t": "needed"}, "d", note()),
+        ),
+        chapter(2, "Two", p("e", note(), "f", note())),
+    ]
+    citations = {
+        "edition": "18",
+        "sources": SOURCES,
+        "chapters": [FIRST, SECOND],
+        "bibliography": whole,
+    }
+    more = {"title_page": whole, "contents": whole, "citations": citations}
+    return book(*pieces, **(more | changes))
+
+
+def plain(runs: list[Json]) -> str:
+    return "".join(run["text"] for run in runs)
+
+
+@every_look
+def test_notes_and_the_bibliography_print_as_the_formatter_gives_them(
+    tmp_path: Path, look: str
+) -> None:
+    made = format_book("18", SOURCES, [FIRST, SECOND])
+    notes = [plain(each["runs"]) for each in [*made.chapters[0], *made.chapters[1]]]
+    entries = [plain(each["runs"]) for each in made.bibliography]
+    # What the formatter is trusted with, as a person would check it.
+    assert notes[0].startswith("See esp. Ann Marsh, Willow Water (Example Press, 1981), 45–47")  # noqa: RUF001
+    assert notes[1:] == [
+        "Only words",
+        "Marsh, Willow Water, 3.",
+        "Ann Alder, Old Barns (Example Press, 1982); Marsh, Willow Water.",
+        "Ann Marsh, Willow Water (Example Press, 1981).",
+        "[source missing], 7.",
+    ]
+    assert [entry[:6] for entry in entries] == ["Alder,", "Birch,", "Marsh,"]
+
+    pdf = draft(tmp_path, with_citations(look=look))
+    read = squash(body(pdf))
+    places = [read.index(squash(f"{n}. {note}")) for n, note in enumerate(notes[:4], 1)]
+    places += [read.rindex(squash(f"{n}. {note}")) for n, note in enumerate(notes[4:], 1)]
+    places += [read.index(squash(entry)) for entry in entries]
+    assert places == sorted(places)
+    assert "Nobody" not in read
+    assert boxes(pdf) == 0
+    if look != "open":
+        for words in ("Willow Water", "Old Barns", "Unread Letters", "words"):
+            found = [c for page in pdf.pages for c in chunks(page) if words in c.text]
+            assert found and all("Italic" in c.font for c in found), words
+
+
+def test_no_bibliography_with_some_chapters_or_without_entries(tmp_path: Path) -> None:
+    some = draft(tmp_path / "some", with_citations(whole=False))
+    assert "Unread" not in body(some) and "Bibliography" not in body(some)
+    assert body(some).count("Ann Marsh") == 2  # in full, once in each chapter
+    citations = {"edition": "18", "sources": SOURCES[3:], "chapters": [[]], "bibliography": True}
+    none = book(chapter(1, "One", p("x")), citations=citations, title_page=True, contents=True)
+    pdf = draft(tmp_path / "none", none)
+    assert len(pdf.pages) == 3
+    assert "Bibliography" not in "".join(page_texts(pdf))
+
+
+def an_entry(number: int) -> list[Run]:
+    return [text(f"ENTRY{number}. "), text("A Long Title " * 9, i=True), text(". Example Press.")]
+
+
+@every_look
+def test_the_bibliography_comes_last_and_the_contents_name_its_page(
+    tmp_path: Path, look: str
+) -> None:
+    entries = [an_entry(number) for number in range(25)]
+    around = {"look": look, "title_page": True, "contents": True, "bibliography": entries}
+    pdf = draft(tmp_path / "whole", book(*parts_and_pages(), **around))
+    first = page_of(pdf, "ENTRY0.")
+    assert first == page_of(pdf, "OPENS4") + 1
+    contents = re.sub(r"[ .\n]+", " ", pdf.pages[1].extract_text())
+    assert contents.endswith(f"Bibliography {first} 2")
+    assert [entry.title for entry in pdf.outline if not isinstance(entry, list)][-1] == (
+        "Bibliography"
+    )
+    placed = chunks(pdf.pages[first - 1])
+    numbers = [c for c in placed if c.x < LEFT - 2]
+    assert [int(c.text) for c in numbers] == list(range(1, len(numbers) + 1))
+    # Each entry begins at the edge, and its other lines half an inch further in.
+    starts: dict[int, float] = {}
+    for c in placed:
+        if c.x > LEFT - 2 and 66 < c.y < max(n.y for n in numbers) + 1:
+            starts[round(c.y)] = min(c.x, starts.get(round(c.y), 999))
+    openings = [round(c.y) for c in placed if c.text.startswith("ENTRY")]
+    assert openings
+    for y, x in starts.items():
+        assert x == pytest.approx(LEFT if y in openings else LEFT + 36, abs=1.5)
+    gaps = [a - b for a, b in pairwise(sorted(starts, reverse=True))]
+    assert all(gap == pytest.approx(23.05, abs=1) for gap in gaps)
+
+    alone = draft(tmp_path / "alone", book(*parts_and_pages(), **around, bibliography_only=True))
+    assert len(alone.pages) == len(pdf.pages) - first + 1 > 1
+    assert page_texts(alone) == page_texts(pdf)[first - 1 :]  # with the number at the foot
+    marked = [entry for entry in alone.outline if not isinstance(entry, list)]
+    assert [entry.title for entry in marked] == ["Bibliography"]
+
+
+def test_the_bibliography_alone_with_nothing_in_it(tmp_path: Path) -> None:
+    for made in (
+        with_citations(bibliography_only=True, citations=None),
+        with_citations(
+            bibliography_only=True,
+            citations={"edition": "18", "sources": [], "chapters": [[], []], "bibliography": True},
+        ),
+    ):
+        if made["citations"] is None:
+            del made["citations"]
+        for piece in made["pieces"]:
+            piece["blocks"] = []
+        with pytest.raises(TypesettingError) as failed:
+            run(tmp_path, made)
+        assert failed.value.code == "no_bibliography"
+
+
+@every_look
+def test_small_capitals_and_what_stands_high_or_low(tmp_path: Path, look: str) -> None:
+    """The look's own small letters are used, so they show in how wide the words are."""
+
+    def end_of(**style: bool) -> float:
+        styled = cast(Run, {**text("some words and 12"), **style})
+        made = book(chapter(1, "T", p("x", note(styled, text("END", b=True)))), look=look)
+        pdf = draft(tmp_path / "-".join(["f", *style]), made)
+        assert "somewordsand12END" in squash(body(pdf))
+        assert boxes(pdf) == 0
+        return next(c.x for c in chunks(pdf.pages[0]) if c.text == "END")
+
+    plain_end = end_of()
+    assert end_of(sc=True) > plain_end + 2
+    assert end_of(sup=True) < plain_end - 10
+    assert end_of(sub=True) < plain_end - 10
+
+
+@pytest.fixture
+def fake_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Stands in for node. Each test writes what it does."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    path = folder / "node"
+    path.touch(mode=0o755)
+    return path
+
+
+def wait_for(ready: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 20
+    while not ready():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+def is_running(pid: int) -> bool:
+    try:
+        # After the name, which stands in brackets. One that is dead may wait to be collected.
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+def test_a_formatter_that_fails(
+    tmp_path: Path, fake_node: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    for script in ("echo Marsh >&2; exit 1", "echo '[\"Marsh\"]'"):
+        fake_node.write_text(f"#!/bin/sh\ncat >/dev/null\n{script}\n")
+        with pytest.raises(TypesettingError) as failed:
+            run(tmp_path / "work", with_citations())
+        assert failed.value.code == "citations_failed"
+    fake_node.unlink()
+    os.environ["PATH"] = str(fake_node.parent)  # which the fixture puts back
+    with pytest.raises(TypesettingError) as failed:
+        run(tmp_path / "work", with_citations())
+    assert failed.value.code == "citations_failed"
+    assert "Node could not be started" in caplog.text
+    assert not re.search("Marsh|Willow|One", caplog.text)
+    # A book that cites nothing does not need it.
+    assert run(tmp_path / "work", book(chapter(1, "T", p("x", note("y"))))).pages == 1
+
+
+@pytest.mark.parametrize("kind", ["draft", "pages"])
+def test_a_formatter_that_takes_too_long(
+    tmp_path: Path, fake_node: Path, monkeypatch: pytest.MonkeyPatch, kind: Any
+) -> None:
+    fake_node.write_text("#!/bin/sh\nexec sleep 60\n")
+    monkeypatch.setattr(formatter, "TIME_LIMIT_SECONDS", 0.5)
+    monkeypatch.setattr("clcbook.exports.typesetting.PICTURES_FORMATTER_SECONDS", 0.5)
+    (tmp_path / "book.json").write_text(json.dumps(with_citations()))
+    began = time.monotonic()
+    code = main(tmp_path, kind)
+    assert time.monotonic() - began < 5
+    with pytest.raises(TypesettingError) as failed:
+        result(tmp_path, code)
+    assert failed.value.code == "citations_failed"
+
+
+@pytest.mark.parametrize("dies_first", [False, True])
+def test_no_formatter_is_left_when_the_process_is_ended(
+    tmp_path: Path, fake_node: Path, dies_first: bool
+) -> None:
+    said = tmp_path / "pid"
+    fake_node.write_text(f"#!/bin/sh\necho $$ >{said}\nexec sleep 60\n")
+    (tmp_path / "work").mkdir()
+    process = start(tmp_path / "work", with_citations(), "draft")
+    try:
+        wait_for(lambda: said.exists() and said.read_text().endswith("\n"))
+        pid = int(said.read_text())
+        assert is_running(pid)
+        if dies_first:  # as when memory runs out
+            process.kill()
+            process.wait()
+            assert is_running(pid)
+    finally:
+        end_group(process)
+    wait_for(lambda: not is_running(pid))
+    assert process.returncode == -9
+
+
+def test_the_process_loads_nothing_of_the_database() -> None:
+    code = "import sys, clcbook.exports.typesetting; print('sqlalchemy' in sys.modules)"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout == "False\n"
 
 
 # --- the pages around the text
@@ -785,7 +1080,7 @@ def test_the_process_is_told_nothing_of_the_database(
 
     monkeypatch.setattr("subprocess.Popen", Fake)
     start(tmp_path, book(), "draft")
-    assert set(seen["env"]) <= {"PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "PYTHONUTF8"}
+    assert set(seen["env"]) <= {"PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "PYTHONUTF8", "PATH"}
     assert not any("secret" in str(value) for value in seen.values())
 
 

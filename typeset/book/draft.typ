@@ -2,6 +2,16 @@
 // The measures are those of the approved sample, typeset/trial/book.typ.
 #import "text.typ": *
 
+// The bibliography, if it has entries, opens like any other page at the back.
+#let bibliography-page = (kind: "page", number: none, title: "Bibliography", blocks: ())
+#let has-bibliography = book.bibliography.len() > 0
+#let alone = book.bibliography_only
+#let pieces = {
+  if not alone { book.pieces }
+  if has-bibliography { (bibliography-page,) }
+}
+#let has-title-page = book.title_page and not alone
+
 #set document(title: book.title, author: if book.author == "" { () } else { book.author })
 #show: setting.with((
   ..look.draft,
@@ -14,7 +24,7 @@
   margin: (x: 1.5in, y: 1in),
   header: align(right, text(font: look.display, "Draft of " + book.date)),
   header-ascent: 35%,
-  footer: context if not (book.title_page and here().page() == 1) {
+  footer: context if not (has-title-page and here().page() == 1) {
     align(center, folio)
   },
   footer-descent: 35%,
@@ -75,17 +85,30 @@
   heading(level: 1, outlined: false, "Contents")
   set text(font: look.display)
   set par(leading: 0.5em)
-  for (index, piece) in book.pieces.enumerate() { contents-line(piece, index) }
+  for (index, piece) in pieces.enumerate() { contents-line(piece, index) }
 })
 
 // The space between two lines, and a little more.
 #let gap = draft-pitch - look.cap * look.draft.body + 4pt
 
+#let entries = {
+  // Not to both edges: a long address leaves a short line before it, whose words would be torn
+  // apart to fill it.
+  set par(justify: false, first-line-indent: 0pt, hanging-indent: 0.5in)
+  for entry in book.bibliography { par(runs(entry)) }
+}
+
+// By itself it has the numbers of the pages that it has in the whole book.
+#if alone { counter(page).update(book.first_page) }
 #{
   let parts = ()
-  if book.title_page { parts.push(title-page) }
-  if book.contents { parts.push(contents) }
-  for (index, piece) in book.pieces.enumerate() { parts.push(piece-page(piece, index, 0.4in, gap)) }
+  if has-title-page { parts.push(title-page) }
+  if book.contents and not alone { parts.push(contents) }
+  for (index, piece) in pieces.enumerate() { parts.push(piece-page(piece, index, 0.4in, gap)) }
   parts.join(pagebreak())
 }
-#context [#metadata(counter(page).final().first())<pages>]
+#if has-bibliography {
+  entries
+  context [#metadata(counter(page).at(place-of(pieces.len() - 1)).first())<bibliography-page>]
+}
+#context [#metadata(here().page())<pages>]

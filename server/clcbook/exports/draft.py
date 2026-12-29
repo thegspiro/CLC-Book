@@ -15,6 +15,7 @@ from clcbook.exports.book import PieceNotFound, chosen, read_layout, read_pieces
 from clcbook.exports.typesetting import Book, TypesettingError
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Export
+from clcbook.sources import store
 
 MOST_SECONDS = 600.0
 
@@ -45,14 +46,15 @@ def make(running: Running) -> None:
 
 def _read(db: Session, job_id: int) -> Book:
     scope = db.scalars(select(Export.scope).where(Export.job_id == job_id)).one()
-    whole = scope["pieces"] is None
+    whole, only = scope["pieces"] is None, scope.get("only")
     piece_ids = None if whole else [piece["id"] for piece in scope["pieces"]]
     try:
         entries = chosen(read_pieces(db, with_texts=True), piece_ids)
     except PieceNotFound:  # it went into the trash, or into another, after it was chosen
         raise JobFailed("pieces_gone") from None
     # The day in the time zone of TZ, as for every date that is printed.
-    return to_book(entries, read_layout(db), date.today(), whole=whole)
+    today, library = date.today(), store.for_formatter(db)
+    return to_book(entries, read_layout(db), today, library, whole=whole, only=only)
 
 
 @contextmanager
