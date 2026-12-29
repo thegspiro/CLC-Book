@@ -128,7 +128,8 @@ export function Toolbar(props: Props & { view: View; onStop: () => void }) {
       ...styles.map((group) =>
         group.map((one) => ({
           ...{ label: one.name, checked: one === style, ...keysFor(one.keys) },
-          onSelect: choose(one.run),
+          // Most of them would take it away again. Body also stands for several that differ.
+          onSelect: choose(one === style && one !== body ? () => undefined : one.run),
         })),
       ),
       [{ label: "Scene break", keys: SCENE_KEYS, onSelect: choose(addSceneBreak) }],
