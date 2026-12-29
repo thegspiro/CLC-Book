@@ -6,6 +6,7 @@ import { Button } from "../ui/Button";
 import { Command } from "../ui/Command";
 import { Dialog } from "../ui/Dialog";
 import { Notice } from "../ui/Notice";
+import { isHomeScreenApp, ShareFile } from "../ui/ShareFile";
 import { counted } from "../writing/words";
 import type { Pdf } from "./types";
 import { isUnfinished, type useExports } from "./useExports";
@@ -154,6 +155,12 @@ function useRefused(pdf: number) {
     },
     [],
   );
+  const refused = (cause: unknown) => {
+    const code = codeOf(cause);
+    if (code === "not_signed_in") signedOut(true);
+    // Of one PDF, and not of what was chosen.
+    else setWhy(code === "not_found" ? "file_gone" : code);
+  };
   const look = () => {
     looking.current?.abort();
     const { signal } = (looking.current = new AbortController());
@@ -162,20 +169,19 @@ function useRefused(pdf: number) {
         if (!signal.aborted) setWhy(null);
       },
       (cause: unknown) => {
-        if (signal.aborted) return;
-        const code = codeOf(cause);
-        if (code === "not_signed_in") signedOut(true);
-        // Of one PDF, and not of what was chosen.
-        else setWhy(code === "not_found" ? "file_gone" : code);
+        if (!signal.aborted) refused(cause);
       },
     );
   };
-  return { why, look };
+  const forget = () => {
+    setWhy(null);
+  };
+  return { why, look, refused, forget };
 }
 
 function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () => void }) {
   const { display_name } = useMe();
-  const { why, look } = useRefused(pdf.id);
+  const { why, look, refused, forget } = useRefused(pdf.id);
   const { state, error, only, created_at, by, pages, bytes, notices } = pdf;
   const what = contentsOf(pdf);
   const when = local(created_at);
@@ -211,7 +217,12 @@ function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () =>
         ))}
       </div>
       <div className="actions">
-        {state === "done" && (
+        {state === "done" && isHomeScreenApp() && (
+          <ShareFile path={`/exports/${pdf.id}/file`} onStart={forget} onFailed={refused}>
+            Download{which}
+          </ShareFile>
+        )}
+        {state === "done" && !isHomeScreenApp() && (
           // `download` keeps this page if the server has to refuse.
           <a
             className="button button-plain"

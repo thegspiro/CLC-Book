@@ -113,6 +113,7 @@ font-src 'self'
 form-action 'self'
 frame-ancestors 'none'
 img-src 'self'
+manifest-src 'self'
 script-src 'self' 'sha256-$hash'
 style-src 'self'"
 # One directive to a line, its sources in order, and the lines in order.
@@ -167,6 +168,10 @@ check_headers build
 build=$(sed -n 's/^{"build":"\([0-9a-f]\{16\}\)"}$/\1/p' "$tmp/build.body")
 [ -n "$build" ] || fail "what the id of the build is"
 grep -q "<meta name=\"build\" content=\"$build\"" "$tmp/page.body" || fail "the page has another id"
+[ "$(request manifest "$origin/manifest.json")" = 200 ] || fail "the manifest of the app"
+check_headers manifest
+[ "$(header manifest content-type)" = application/json ] || fail "the manifest is not sent as JSON"
+[ "$(header manifest cache-control)" = no-cache ] || fail "an old manifest is kept"
 [ "$(request missing "$origin/assets/nothing.js")" = 404 ] || fail "a missing asset is not 404"
 check_headers missing
 [ "$(header missing cache-control)" = no-cache ] || fail "a missing asset is kept"

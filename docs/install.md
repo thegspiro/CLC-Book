@@ -24,7 +24,7 @@ Words in capitals, such as `SERVER-IP`, stand for something of your own. Put you
 7. [Sign in for the first time](#7-sign-in-for-the-first-time)
 8. [Check the first backup, and keep a copy elsewhere](#8-check-the-first-backup-and-keep-a-copy-elsewhere)
 
-Afterwards: [updating](#updating), [what to know when you write](#what-to-know-when-you-write), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
+Afterwards: [putting the book on your home screen](#put-the-book-on-your-home-screen), [updating](#updating), [what to know when you write](#what-to-know-when-you-write), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
 
 **If this server takes the place of an old one that had the book on it,** do steps 1 and 2 here, then follow [Part 2 of the restore guide](restore.md#part-2-on-a-new-server) instead of the rest.
 
@@ -599,6 +599,23 @@ else docker compose down && sudo mv "$D" "$D-set-aside-$(date +%Y%m%d-%H%M%S)" &
 ```
 
 You should see: the names of the two folders, some lines that end in `Removed`, and `ready to start`. Then go on with [step 5](#5-start-it). If it says `STOP`, do as it says. The old database folder is not deleted. It has the date at the end of its name. Once your book has run well for a while, you may delete it.
+
+## Put the book on your home screen
+
+The book can have an icon of its own on a phone, tablet, or computer. It then opens in its own window, without the browser around it. It is the same book, and it updates itself with the server. Like the website, it needs a connection to open.
+
+Before you do this on a device where you have been writing, wait until the open page says `All changes saved`. On an iPhone or iPad the app cannot see words that are still waiting in Safari.
+
+- **iPhone or iPad:** open the book in Safari. Press the Share button, then **Add to Home Screen**. If there is a switch **Open as Web App**, leave it on. Press **Add**.
+- **Android:** open the book in Chrome. Press the menu with three dots, then **Add to Home screen** or **Install app**.
+- **Computer, in Chrome or Edge:** open the book. In Chrome, open the menu with three dots, then **Cast, save, and share**, then **Install page as app**. In Edge, open the menu, then **Apps**, then **Install this site as an app**.
+- **Mac, in Safari:** open the book. In the menu bar, choose **File**, then **Add to Dock**.
+
+You should see: a blue icon with an open book, called `CLC Book`. If the app asks you to sign in the first time, use the passkey you already have.
+
+In the app on an iPhone or iPad, **Download** beside a PDF opens the system's own sheet. Choose **Save to Files** there, or send or print the PDF. If the page says `Ready. Press Download again.`, do that: the PDF took a moment to arrive.
+
+To take the app away, remove it like any other. Your book is on the server and stays as it is.
 
 ## What to know when you write
 
