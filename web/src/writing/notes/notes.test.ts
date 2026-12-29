@@ -139,6 +139,43 @@ test("beside a scene break it gets a line of its own, and after all that is sele
   expect(reads()).toBe("One / two[*]");
 });
 
+test("where only the start of a paragraph is selected, it goes to the end of the words before", () => {
+  // As a press of Shift and the down arrow selects a paragraph.
+  for (const between of [[], [line()], [{ type: "sceneBreak" }]]) {
+    start(p("One"), p("Two."), ...between, p("Three."));
+    select(at("Two."), at("Three."));
+    insertFootnote(editor, page("4"));
+    expect(reads()).toContain("One / Two.[*] / ");
+  }
+  start(p("One"), p("Two"));
+  select(at("One", true), at("Two"));
+  insertFootnote(editor, page("4"));
+  expect(reads()).toBe("One[*] / Two");
+  // With nothing selected it stays where the cursor is.
+  select(at("Two"));
+  insertFootnote(editor, page("4"));
+  expect(reads()).toBe("One[*] / [*]Two");
+});
+
+test.each([
+  ["One|. Two", "One.[*] Two"],
+  ["He said “no|.” Two", "He said “no.”[*] Two"],
+  ["(as one|); two", "(as one);[*] two"],
+  ['"One|," he said', '"One,"[*] he said'],
+  ["One|?", "One?[*]"],
+  // Before a dash, and never into a word, a number, or what begins after a space.
+  ["One|—two", "One[*]—two"],
+  ["don|'t", "don[*]'t"],
+  ["3|.5", "3[*].5"],
+  ['One |"two"', 'One [*]"two"'],
+  ["|. One", "[*]. One"],
+])("in %s it goes after the punctuation that closes the words", (text, expected) => {
+  start(p(text.replace("|", "")));
+  select(1 + text.indexOf("|"));
+  insertFootnote(editor, page("4"));
+  expect(reads()).toBe(expected);
+});
+
 test("what a note cannot hold is refused, and nothing is changed", () => {
   start(p("One"));
   expect(insertFootnote(editor, [])).toBeNull();
@@ -237,6 +274,8 @@ test("on a keyboard on the screen, which names no key, it is the same", () => {
   start(line(words("One"), footnote("a", said(words("b"))), words("two")));
   const input = (inputType: string) => {
     const event = new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true });
+    // jsdom does not say what would go. See e2e/footnotes.spec.ts for that.
+    Object.assign(event, { getTargetRanges: () => [] });
     editor.view.dom.dispatchEvent(event);
     return event.defaultPrevented;
   };
@@ -247,6 +286,23 @@ test("on a keyboard on the screen, which names no key, it is the same", () => {
   expect(input("deleteContentBackward")).toBe(true);
   expect(reads()).toBe("Onetwo");
   expect(input("deleteContentBackward")).toBe(false); // a letter, which the browser does
+  // A key came before each, and it may have been one for a letter.
+  editor.commands.undo();
+  select(5);
+  press("Unidentified");
+  input("deleteContentBackward");
+  expect(cursor()).toBe("selected");
+  press("Unidentified");
+  expect(cursor()).toBe(5);
+  input("insertText");
+  press("Unidentified");
+  input("deleteContentBackward");
+  expect([reads(), cursor()]).toEqual(["One[*]two", "selected"]);
+  press("Unidentified");
+  input("deleteContentBackward");
+  expect(reads()).toBe("Onetwo");
+  editor.commands.undo();
+  expect(reads()).toBe("One[*]two");
 });
 
 test("an arrow goes past a note with one press, also where the letters run the other way", () => {

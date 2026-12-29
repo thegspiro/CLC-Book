@@ -2,16 +2,18 @@
 
 import { Extension, type Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
-import { DOMSerializer } from "@tiptap/pm/model";
+import { DOMSerializer, type ResolvedPos } from "@tiptap/pm/model";
 import {
   NodeSelection,
   Plugin,
   Selection,
   TextSelection,
   type Command,
+  type EditorState,
   type Transaction,
 } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
+import { pastStop } from "../commands";
 import { newId } from "../ids";
 import { MARK_NOTE_LENGTH, noteOf } from "../notes";
 import { inVisit } from "../visits";
@@ -25,14 +27,36 @@ function send(editor: Editor, tr: Transaction): void {
   editor.view.dispatch(closeHistory(editor.view.state.tr));
 }
 
+const CLOSING = /^[.,;:!?…"'”’»›)\]]+/;
+
+/**
+ * Where a note for this place stands: after the punctuation that closes the words before it. That
+ * is none if words go on right after it, as in "don't" and "3.5", or if there are none before it.
+ */
+function afterPunctuation($pos: ResolvedPos): ResolvedPos {
+  const { parent, parentOffset, pos, doc } = $pos;
+  const read = (from: number, to: number) => parent.textBetween(from, to, null, "\ufffc");
+  const [signs = ""] = CLOSING.exec(read(parentOffset, parent.content.size)) ?? [];
+  const isAfterWords = /\S$/u.test(read(0, parentOffset));
+  const goesOn = /^[\p{L}\p{N}]/u.test(read(parentOffset + signs.length, parent.content.size));
+  return isAfterWords && !goesOn ? doc.resolve(pos + signs.length) : $pos;
+}
+
 /** Puts it after what is selected, which stays, and the cursor after it. */
 function insert(editor: Editor, name: "footnote" | "sourceNeeded", attrs: object): void {
-  const { tr, selection, schema, storedMarks } = editor.state;
+  const { tr, doc, selection, schema, storedMarks } = editor.state;
   let { $to } = selection;
   // After whole paragraphs that are selected is at the end of the last one.
   if (!$to.parent.isTextblock && $to.nodeBefore?.isLeaf === false)
     $to = Selection.findFrom($to, -1, true)?.$to ?? $to;
+  // The start of a paragraph is selected with the one before, but nothing that is in it.
+  while ($to.parent.isTextblock && $to.parentOffset === 0 && $to.pos > selection.from) {
+    const before = Selection.findFrom(doc.resolve($to.before()), -1, true);
+    if (before === null) break;
+    $to = before.$to;
+  }
   const { isTextblock } = $to.parent;
+  if (isTextblock) $to = afterPunctuation($to);
   // As bold, or as marked, as the words it stands in, so that these go on after it.
   const node = schema.node(name, attrs, undefined, isTextblock ? (storedMarks ?? $to.marks()) : []);
   tr.insert($to.pos, isTextblock ? node : schema.node("paragraph", null, node));
@@ -134,6 +158,44 @@ export const deleteNote =
     return true;
   };
 
+/** The other end of what the browser is about to take out, or null if it does not say. */
+function reachOf(view: EditorView, event: InputEvent): number | null {
+  const [range] = event.getTargetRanges();
+  if (range === undefined) return null;
+  const { head } = view.state.selection;
+  const ends = [
+    view.posAtDOM(range.startContainer, range.startOffset),
+    view.posAtDOM(range.endContainer, range.endOffset),
+  ];
+  return ends.find((pos) => pos !== head) ?? null;
+}
+
+/**
+ * A whole word or line goes only as far as the next note, or the next place to come back to. The
+ * browser would take that with it, unseen.
+ */
+const deleteUpToNote =
+  (by: 1 | -1, reaches: () => number | null): Command =>
+  ({ selection, doc, tr }, dispatch) => {
+    const { $head, empty } = selection;
+    const reach = empty && $head.parent.isTextblock ? reaches() : null;
+    if (reach === null) return false;
+    const { pos: head } = $head;
+    const from = Math.max(Math.min(head, reach), $head.start());
+    const to = Math.min(Math.max(head, reach), $head.end());
+    const kept: number[] = [];
+    if (from < to)
+      doc.nodesBetween(from, to, (node, pos) => {
+        if (isNote(node) || node.type.name === "stop") kept.push(pos);
+      });
+    const nearest = by === -1 ? kept.at(-1) : kept[0];
+    if (nearest === undefined) return false;
+    dispatch?.(
+      (by === -1 ? tr.delete(nearest + 1, head) : tr.delete(head, nearest)).scrollIntoView(),
+    );
+    return true;
+  };
+
 /** What is typed or pasted while a note is selected comes after it, and not in its place. */
 export function toAfterNote(view: EditorView): void {
   const { state } = view;
@@ -158,17 +220,30 @@ const pastNote =
     return true;
   };
 
-const keys = () =>
-  new Plugin({
+function keys(): Plugin {
+  /** With the note selected, before a key without a name moved the cursor away from it. */
+  let before: EditorState | null = null;
+  /** It was the key that takes the note out, as is known only when the browser asks for that. */
+  const takeOut: Command = ({ doc, selection, tr }, dispatch) => {
+    if (before?.doc !== doc || !selection.empty || selection.from !== before.selection.to)
+      return false;
+    const { from, to } = before.selection;
+    dispatch?.(closeHistory(tr.delete(from, to)).scrollIntoView());
+    return true;
+  };
+  return new Plugin({
     props: {
       handleKeyDown: (view, { key, altKey, ctrlKey, metaKey, shiftKey }) => {
+        // Keyboards on a screen name no key. If letters come, the cursor has to be past the note
+        // before they do: moved later, the first of them would be there twice.
+        const isNamed = key !== "Unidentified" && key !== "Process";
+        before = !isNamed && isSelected(view.state) ? view.state : null;
         const isHeld = altKey || ctrlKey || metaKey;
         if ((key === "ArrowLeft" || key === "ArrowRight") && !isHeld && !shiftKey)
           return pastNote(key)(view.state, view.dispatch, view);
-        // A keyboard on a screen says only "Unidentified". AltGr is Ctrl and Alt on some.
+        // AltGr is Ctrl and Alt on some.
         const isLetter = key.length === 1 && (!isHeld || (ctrlKey && altKey) || altKey);
-        if (isLetter || ["Enter", "Dead", "Process", "Unidentified"].includes(key))
-          toAfterNote(view);
+        if (isLetter || !isNamed || key === "Enter" || key === "Dead") toAfterNote(view);
         return false;
       },
       handleDOMEvents: {
@@ -180,19 +255,23 @@ const keys = () =>
           toAfterNote(view);
           return false;
         },
-        // Where a key comes without its name, as from most keyboards on a screen.
+        // Where no key is named, as from most keyboards on a screen, a list of emoji, or a voice.
         beforeinput: (view, event) => {
           const { inputType, cancelable } = event;
+          if (inputType.startsWith("insert") && inputType !== "insertFromDrop") toAfterNote(view);
           const way = /^delete.*(Backward|Forward)$/.exec(inputType)?.[1];
           if (way === undefined || !cancelable || !view.editable || view.composing) return false;
-          const command = deleteNote(way === "Backward" ? -1 : 1);
-          if (!command(view.state, view.dispatch, view)) return false;
+          const by = way === "Backward" ? -1 : 1;
+          const upTo = deleteUpToNote(by, () => reachOf(view, event));
+          const ways = [takeOut, pastStop(by), deleteNote(by), upTo];
+          if (!ways.some((command) => command(view.state, view.dispatch, view))) return false;
           event.preventDefault();
           return true;
         },
       },
     },
   });
+}
 
 /** All that the notes need of the editor, besides the nodes themselves. */
 export const Notes = Extension.create<object, NoteStorage>({

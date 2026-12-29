@@ -4736,7 +4736,13 @@ a.check-place:hover .check-place-name {
   padding-inline: 0.15em;
 }
 
-/* The first sign is no space, and keeps it at the word. */
+/* Or 4 and 5 would be 45. */
+:is(.note-number, .source-needed) + .note-number,
+:is(.note-number, .source-needed) + .ProseMirror-separator + .note-number {
+  margin-inline-start: 0.35em;
+}
+
+/* The first sign is no space, and keeps it at the word. The one in the text comes after it. */
 .note-number::before {
   content: "\2060" counter(footnote);
 }
@@ -4779,6 +4785,18 @@ a.check-place:hover .check-place-name {
     width: 2.75rem;
     height: 2.75rem;
     transform: translate(-50%, -50%);
+  }
+  /* Of two side by side, each has the room on its own side, and none of the other. */
+  .note-number:has(+ .ProseMirror-separator + :is(.note-number, .source-needed))::after,
+  .source-needed:has(+ .ProseMirror-separator + :is(.note-number, .source-needed))::after {
+    right: 0;
+    left: auto;
+    transform: translateY(-50%);
+  }
+  :is(.note-number, .source-needed) + .ProseMirror-separator + .note-number::after,
+  :is(.note-number, .source-needed) + .ProseMirror-separator + .source-needed::after {
+    left: 0;
+    transform: translateY(-50%);
   }
 }
 

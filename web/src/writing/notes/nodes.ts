@@ -8,6 +8,20 @@ import { isId, newId } from "../ids";
 import { MARK_NOTE_LENGTH, NOTED, noteOf } from "../notes";
 import { areParts, isFootnote, isText, type FootnoteAttrs, type NeededAttrs } from "./shape";
 
+/**
+ * What an empty sign has in it: no letter, and no width. With nothing there, the first letter after
+ * it is there twice when a keyboard puts words together, as those on a screen do. It is in no
+ * text, since the editor reads nothing out of a sign.
+ */
+const JOINER = "\u2060";
+
+function sign(className: string): HTMLElement {
+  const dom = document.createElement("span");
+  dom.className = className;
+  dom.append(JOINER);
+  return dom;
+}
+
 const only = (isRight: (value: unknown) => boolean) => ({
   isRequired: true,
   rendered: false,
@@ -49,11 +63,9 @@ export const Footnote = Node.create({
   renderText: () => "",
   addNodeView:
     () =>
-    ({ node }) => {
-      const dom = document.createElement("span");
-      dom.className = `note-number${node.attrs.unsure === true ? " note-unsure" : ""}`;
-      return { dom };
-    },
+    ({ node }) => ({
+      dom: sign(node.attrs.unsure === true ? "note-number note-unsure" : "note-number"),
+    }),
 });
 
 /** It holds the place of a footnote. Its note is private, as those of the marks are. */
@@ -84,9 +96,5 @@ export const SourceNeeded = Node.create({
     return ["span", { "data-source-needed": "", "data-id": id, ...(note === "" ? {} : noted) }];
   },
   renderText: () => "",
-  addNodeView: () => () => {
-    const dom = document.createElement("span");
-    dom.className = "source-needed";
-    return { dom };
-  },
+  addNodeView: () => () => ({ dom: sign("source-needed") }),
 });

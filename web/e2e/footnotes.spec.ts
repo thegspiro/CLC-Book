@@ -290,3 +290,192 @@ test("a version with a footnote less shows which, in words and in the text", asy
   expect(await axeViolations(page)).toEqual([]);
   if (folder !== "") await page.screenshot({ path: `${folder}/footnotes-compared.png` });
 });
+
+// --- keyboards that do not say which key it was, and whole words
+
+/** One of each at every place: in the middle, at the end, at the start, side by side, and alone. */
+const places = [
+  line(words("Alpha beta"), footnote("one", cited(1)), words(" gamma delta")),
+  line(words("Second line"), footnote("two", cited(1))),
+  line(footnote("three", cited(1)), words("Third line")),
+  line(words("Fourth"), footnote("four", cited(1)), footnote("five", cited(1)), words("x end")),
+  line(words("Need"), needed("six", "Ask Ruth."), words(" more")),
+  line(footnote("seven", cited(1))),
+  line(words("Stop here"), { type: "stop", attrs: { id: "stop00000000", note: "" } }, words(" go")),
+];
+const openPlaces = async (page: Page) => {
+  await open(page);
+  await text(page).getByText("They sang.").click();
+  await text(page).evaluate(
+    (dom, doc) => {
+      (dom as Dom).editor.commands.setContent(doc);
+    },
+    block("doc", ...places),
+  );
+  // So that what follows is a step of its own to undo.
+  await page.waitForTimeout(600);
+};
+/** The cursor to this place in a paragraph, where a note counts as one letter. */
+const put = async (page: Page, paragraph: number, offset: number, how: "cursor" | "note") => {
+  await text(page).evaluate(
+    (dom, [paragraph, offset, how]) => {
+      const { editor } = dom as Dom;
+      let pos = 1 + offset;
+      for (let index = 0; index < paragraph; index++) pos += editor.state.doc.child(index).nodeSize;
+      if (how === "note") editor.commands.setNodeSelection(pos);
+      else editor.commands.setTextSelection(pos);
+    },
+    [paragraph, offset, how] as const,
+  );
+  await page.waitForTimeout(50);
+};
+
+/** What the page hears of a key on most of the keyboards that are on a screen. */
+const unnamedKey = (page: Page) =>
+  text(page).evaluate((dom) => {
+    const init = { key: "Unidentified", keyCode: 229, bubbles: true, cancelable: true };
+    dom.dispatchEvent(new KeyboardEvent("keydown", init));
+  });
+
+test("a word that is put together letter by letter after a note stays that word", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Only Chromium can be told to put a word together.");
+  await openPlaces(page);
+  const cdp = await page.context().newCDPSession(page);
+  const compose = async (word: string) => {
+    for (let length = 1; length <= word.length; length++) {
+      const text = word.slice(0, length);
+      await cdp.send("Input.imeSetComposition", {
+        ...{ text, selectionStart: length, selectionEnd: length },
+      });
+      await page.waitForTimeout(30);
+    }
+    await cdp.send("Input.insertText", { text: word });
+    await page.waitForTimeout(100);
+  };
+  // As every keyboard on an Android phone types.
+  const all: [number, number, "cursor" | "note", string][] = [
+    [0, 11, "cursor", "Alpha beta[*]hello gamma delta"],
+    [1, 12, "cursor", "Second line[*]hello"],
+    [2, 0, "cursor", "hello[*]Third line"],
+    [3, 7, "cursor", "Fourth[*]hello[*]x end"],
+    [4, 5, "cursor", "Need[?]hello more"],
+    [5, 0, "note", "[*]hello"],
+  ];
+  for (const [paragraph, offset, how, expected] of all) {
+    await put(page, paragraph, offset, how);
+    await unnamedKey(page);
+    await compose("hello");
+    expect((await reads(page))[paragraph]).toBe(expected);
+  }
+  await put(page, 2, 6, "cursor");
+  await compose("we");
+  expect((await reads(page))[2]).toBe("hello[*]weThird line");
+  await page.keyboard.press("ControlOrMeta+z");
+  expect((await reads(page))[2]).toBe("hello[*]Third line");
+  await saved(page);
+  const response = await page.request.get("/api/pieces/3");
+  const stored = JSON.stringify(((await response.json()) as { text: object }).text);
+  expect(stored).not.toMatch(/\u2060|\\u2060/);
+});
+
+test("on a keyboard that names no key, a note is selected first and then taken out", async ({
+  page,
+}) => {
+  await openPlaces(page);
+  const backspace = async () => {
+    await unnamedKey(page);
+    return text(page).evaluate((dom) => {
+      const init = { inputType: "deleteContentBackward", bubbles: true, cancelable: true };
+      return !dom.dispatchEvent(new InputEvent("beforeinput", init));
+    });
+  };
+  await put(page, 0, 11, "cursor");
+  expect(await backspace()).toBe(true);
+  await expect(page.locator(".ProseMirror-selectednode")).toHaveCount(1);
+  expect(await backspace()).toBe(true);
+  expect((await reads(page))[0]).toBe("Alpha beta gamma delta");
+});
+
+test("a word taken away with one key takes no note with it", async ({ page }) => {
+  await openPlaces(page);
+  const word = process.platform === "darwin" ? "Alt" : "Control";
+  const back = `${word}+Backspace`;
+  await put(page, 0, 12, "cursor"); // after the space that is after the note
+  await page.keyboard.press(back);
+  expect((await reads(page))[0]).toBe("Alpha beta[*]gamma delta");
+  await page.keyboard.press(back);
+  await expect(page.locator(".ProseMirror-selectednode")).toHaveCount(1);
+  await page.keyboard.press("ControlOrMeta+z");
+  expect((await reads(page))[0]).toBe("Alpha beta[*] gamma delta");
+  await put(page, 3, 9, "cursor"); // after the x
+  await page.keyboard.press(back);
+  expect((await reads(page))[3]).toBe("Fourth[*][*] end");
+  await put(page, 4, 6, "cursor");
+  await page.keyboard.press(back);
+  expect((await reads(page))[4]).toBe("Need[?]more");
+  await put(page, 0, 6, "cursor"); // before the word that is before the note
+  for (let times = 0; times < 2; times++) await page.keyboard.press(`${word}+Delete`);
+  expect((await reads(page))[0]).toBe("Alpha [*] gamma delta");
+  await expect(page.locator(".ProseMirror-selectednode")).toHaveCount(1);
+  // Nor what holds a place to come back to.
+  await put(page, 6, 11, "cursor");
+  await page.keyboard.press(back);
+  await expect(text(page).locator(".stop")).toHaveCount(1);
+  expect((await reads(page))[6]).toBe("Stop herego");
+});
+
+test("words that come without a key are put after a selected note", async ({ page }) => {
+  await openPlaces(page);
+  // As from a list of emoji, or spoken.
+  await put(page, 0, 10, "note");
+  await page.keyboard.insertText("😀");
+  expect((await reads(page))[0]).toBe("Alpha beta[*]😀 gamma delta");
+  await put(page, 4, 4, "note");
+  await page.keyboard.insertText("said aloud");
+  expect((await reads(page))[4]).toBe("Need[?]said aloud more");
+  await put(page, 5, 0, "note");
+  await page.keyboard.insertText("on");
+  expect((await reads(page))[5]).toBe("[*]on");
+});
+
+test("what is drawn for a number is in no text, no copy and no search", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openPlaces(page);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+c");
+  const copied = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const all = (item?.types ?? []).map(async (type) => (await item?.getType(type))?.text());
+    return (await Promise.all(all)).join("\n");
+  });
+  expect(copied).toContain("Alpha beta");
+  expect(copied).not.toContain("\u2060");
+  // The browser's own search looks through what is drawn.
+  const finds = (words: string) =>
+    page.evaluate((words) => {
+      document.getSelection()?.removeAllRanges();
+      return (window as unknown as { find: (words: string) => boolean }).find(words);
+    }, words);
+  expect(await finds("Alpha beta gamma")).toBe(true);
+  expect(await finds("Need more")).toBe(true);
+});
+
+test("two notes side by side are two numbers, each with room for a finger", async ({ page }) => {
+  await openPlaces(page);
+  const [four, five] = await Promise.all(
+    [4, 5].map(async (number) => {
+      const note = text(page).getByRole("img", { name: `Footnote ${number}`, exact: true });
+      const box = await note.boundingBox();
+      if (box === null) throw new Error("no note");
+      return box;
+    }),
+  );
+  expect(four && five && five.x - (four.x + four.width)).toBeGreaterThanOrEqual(3);
+  if (folder !== "") await page.screenshot({ path: `${folder}/footnotes-beside.png` });
+});
