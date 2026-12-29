@@ -143,6 +143,19 @@ def schema_problem(engine: Engine) -> str | None:
     return NOT_UP_TO_DATE if current <= known else OTHER_VERSION
 
 
+def _ids_after_accounts(engine: Engine) -> None:
+    """After an update from before the writing part, the pieces do not count from 1.
+
+    The database may have been restored from a backup of that time, in a book that has been
+    written in since. A page that is still open there must not find another piece under the id
+    of its own. For any later backup, ops/backup/after-restore.sql sees to that.
+    """
+    with engine.connect() as connection:
+        seconds = connection.scalar(text("SELECT CAST(UNIX_TIMESTAMP() AS SIGNED) - 1735689600"))
+        for table in ("pieces", "piece_versions", "outline_steps"):
+            connection.execute(text(f"ALTER TABLE {table} AUTO_INCREMENT = {max(seconds, 1)}"))
+
+
 def upgrade(engine: Engine) -> None:
     """Brings the database up to date, saying what was done."""
     applied: list[Any] = []
@@ -153,6 +166,8 @@ def upgrade(engine: Engine) -> None:
         config = _config()
         config.attributes["applied"] = applied
         command.upgrade(config, "head")
+        if applied[:1] == ["0002"]:  # and not on a new database, where 0001 comes first
+            _ids_after_accounts(engine)
     except StartupError:
         raise
     except Exception as error:
