@@ -45,7 +45,9 @@ test("a scheme is chosen at once and kept for this person", async () => {
   expect(light.checked).toBe(true);
   fireEvent.click(screen.getByRole("radio", { name: "High contrast" }));
   expect(document.documentElement.dataset.scheme).toBe("contrast");
-  expect(localStorage.getItem("clc.viewing.a")).toBe('{"scheme":"contrast","followDevice":false}');
+  expect(localStorage.getItem("clc.viewing.a")).toBe(
+    '{"scheme":"contrast","followDevice":false,"textSize":18}',
+  );
   fireEvent.click(
     screen.getByRole("checkbox", { name: "Switch between light and dark when my device does" }),
   );
@@ -62,7 +64,9 @@ test("choosing the scheme the device is already showing keeps it, and stops foll
   expect(dark.checked).toBe(true);
   fireEvent.click(dark);
   expect(follow.checked).toBe(false);
-  expect(localStorage.getItem("clc.viewing.a")).toBe('{"scheme":"dark","followDevice":false}');
+  expect(localStorage.getItem("clc.viewing.a")).toBe(
+    '{"scheme":"dark","followDevice":false,"textSize":18}',
+  );
   act(() => {
     setDeviceDark(false);
   });

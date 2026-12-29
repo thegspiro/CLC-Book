@@ -47,8 +47,10 @@ const choose = (row: string, what: string) => {
   click(`More for ${row}`);
   fireEvent.click(screen.getByRole("menuitem", { name: what }));
 };
+/** A title leads to its page. That of a part, which has none, is changed when it is pressed. */
+const titleOf = (name: string) => screen.queryByRole("link", { name }) ?? button(name);
 const rowOf = (title: string) => {
-  const row = button(title).closest("[role=row]");
+  const row = titleOf(title).closest("[role=row]");
   if (row === null) throw new Error("no row");
   return within(row as HTMLElement);
 };
@@ -76,7 +78,7 @@ test("adding a chapter asks for its title and goes to it", async () => {
   fireEvent.change(dialog.getByLabelText("Title"), { target: { value: " A rented hall " } });
   fireEvent.click(dialog.getByRole("button", { name: "Add chapter" }));
   await waitFor(() => {
-    expect(document.activeElement).toBe(button("A rented hall"));
+    expect(document.activeElement).toBe(titleOf("A rented hall"));
   });
   expect(server.bodies["POST /outline/pieces"]).toEqual({
     ...{ kind: "chapter", place: "body", title: "A rented hall" },
@@ -129,17 +131,17 @@ test("a section can be added to any chapter, from the button or the row", async 
 
 test("renames in place: Enter saves, Escape leaves", async () => {
   const server = await open();
-  click("Finding a home");
+  choose("Finding a home", "Rename");
   let input = screen.getByLabelText<HTMLInputElement>("Title of Finding a home");
   expect(document.activeElement).toBe(input);
   fireEvent.change(input, { target: { value: "Not this" } });
   fireEvent.keyDown(input, { key: "Escape" });
-  expect(document.activeElement).toBe(button("Finding a home"));
-  click("Finding a home");
+  expect(document.activeElement).toBe(titleOf("Finding a home"));
+  choose("Finding a home", "Rename");
   input = screen.getByLabelText("Title of Finding a home");
   fireEvent.change(input, { target: { value: "A home at last" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(document.activeElement).toBe(button("A home at last"));
+  expect(document.activeElement).toBe(titleOf("A home at last"));
   await settle();
   expect(server.count("PATCH /outline/items")).toBe(1);
   expect(server.bodies["PATCH /outline/items"]).toEqual({
@@ -150,7 +152,7 @@ test("renames in place: Enter saves, Escape leaves", async () => {
 
 test("a title that is too long stays open to be shortened", async () => {
   const server = await open();
-  click("Preface");
+  choose("Preface", "Rename");
   const input = screen.getByLabelText("Title of Preface");
   fireEvent.change(input, { target: { value: "x".repeat(301) } });
   fireEvent.keyDown(input, { key: "Enter" });
@@ -267,7 +269,7 @@ test("undo names what it undoes, and is not there when there is nothing", async 
   await settle();
   expect(order()[0]).toBe("Part one: Beginnings");
   // The next row has the focus.
-  expect(document.activeElement).toBe(button("Part one: Beginnings"));
+  expect(document.activeElement).toBe(titleOf("Part one: Beginnings"));
   server.routes["POST /outline/undo"] = sample();
   click("Undo delete");
   await settle();
@@ -356,7 +358,7 @@ test("loose pieces, what is set aside, and the trash are below, each with what i
   };
   fireEvent.click(trash.getByRole("button", { name: "Put back The old sign" }));
   expect(await screen.findByText(/is now in Loose pieces, because/)).toBeTruthy();
-  expect(document.activeElement).toBe(button("The old sign"));
+  expect(document.activeElement).toBe(titleOf("The old sign"));
 });
 
 test("deleting for good asks first, and names the piece", async () => {
@@ -383,7 +385,7 @@ test("deleting for good asks first, and names the piece", async () => {
 test("there is nothing to drag by with a finger", async () => {
   setDeviceFinger(true);
   await open();
-  expect(document.querySelector("[draggable]")).toBeNull();
+  expect(document.querySelector("[draggable=true]")).toBeNull();
 });
 
 test("a contributor sees no way to rearrange the book", async () => {
@@ -400,7 +402,7 @@ test("an outline that cannot be read is explained, and can be tried again", asyn
   expect((await screen.findByRole("alert")).textContent).toContain("busy");
   server.routes["GET /outline"] = sample();
   click("Try again");
-  expect(await screen.findByRole("button", { name: "Preface" })).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "Preface" })).toBeTruthy();
 });
 
 /** Holds back the answers of a route until they are let go, one by one. */
@@ -423,8 +425,8 @@ function hold(server: Awaited<ReturnType<typeof open>>, route: string, answer?: 
   };
 }
 const startRename = (title: string) => {
-  button(title).focus();
-  click(title);
+  titleOf(title).focus();
+  choose(title, "Rename");
   return screen.getByLabelText<HTMLInputElement>(`Title of ${title}`);
 };
 const outlineWith = (heading: string | null, key: number): OutlineData => ({
@@ -564,7 +566,7 @@ test("looking again hands the focus to the row, and keeps it while there is no a
   click("Look again");
   await settle();
   expect(screen.queryByRole("button", { name: "Look again" })).toBeNull();
-  expect(document.activeElement).toBe(button("Preface"));
+  expect(document.activeElement).toBe(screen.getByRole("link", { name: "Preface" }));
 });
 
 test("what was not saved of a piece that is deleted for good does not hold the page", async () => {
@@ -609,7 +611,8 @@ test("while it waits for the server, a row says so and its controls are off", as
   expect(more("Finding a home").getAttribute("aria-disabled")).toBe("true");
   click("More for Finding a home");
   expect(screen.queryByRole("menu")).toBeNull();
-  click("Finding a home");
+  fireEvent.click(titleOf("Finding a home"));
+  expect(location.pathname).toBe("/outline");
   expect(screen.queryByLabelText("Title of Finding a home")).toBeNull();
   expect(rowOf("Finding a home").getByRole<HTMLSelectElement>("combobox").disabled).toBe(true);
   await letGo();
@@ -678,7 +681,7 @@ test("a row that was deleted elsewhere hands the focus to its neighbor", async (
   fireEvent.change(input, { target: { value: "Foreword" } });
   fireEvent.keyDown(input, { key: "Enter" });
   await settle();
-  expect(document.activeElement).toBe(button("Part one: Beginnings"));
+  expect(document.activeElement).toBe(titleOf("Part one: Beginnings"));
   expect(screen.getByRole("alert").textContent).toContain("“Foreword” was not saved");
 });
 
@@ -693,7 +696,7 @@ test("going through the statuses with the arrows sends only where it ends", asyn
   }
   await settle();
   expect(server.count("PATCH /outline/items")).toBe(0);
-  button("Preface").focus();
+  titleOf("Preface").focus();
   await settle();
   expect(server.count("PATCH /outline/items")).toBe(1);
   expect(server.bodies["PATCH /outline/items"]).toMatchObject({ status: "done" });

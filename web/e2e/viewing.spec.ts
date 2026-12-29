@@ -16,7 +16,12 @@ for (const width of [390, 820, 1280])
     for (const scheme of schemes) {
       await page.goto("/settings");
       await page.getByRole("radio", { name: scheme }).check();
-      for (const path of ["/", "/settings", "/settings/passkeys", "/settings/recovery-code"]) {
+      for (const path of [
+        "/outline",
+        "/settings",
+        "/settings/passkeys",
+        "/settings/recovery-code",
+      ]) {
         await openAt(page, path, width);
         expect(await overflow(page)).toBe(0);
         expect(await axeViolations(page)).toEqual([]);
@@ -177,7 +182,7 @@ test("nothing moves while pages load", async ({ page, setupUrl }) => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     await route.continue();
   });
-  for (const path of ["/", "/settings", "/settings/passkeys"]) {
+  for (const path of ["/outline", "/settings", "/settings/passkeys"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     if (path.endsWith("passkeys")) await expect(page.getByText("only passkey")).toBeVisible();

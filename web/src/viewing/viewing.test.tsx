@@ -59,9 +59,26 @@ test.each(["", "null", "7", "{", '{"scheme":"pink"}', '{"scheme":"constructor"}'
   "a stored value of %j falls back to light",
   (stored) => {
     localStorage.setItem("clc.viewing.a", stored);
-    expect(readViewing(localStorage, "a")).toEqual({ scheme: "light", followDevice: false });
+    expect(readViewing(localStorage, "a")).toEqual({
+      ...{ scheme: "light", followDevice: false, textSize: 18 },
+    });
   },
 );
+
+test("the text size is one of five, and changes nothing else", () => {
+  const { result } = show("a");
+  expect(html.dataset.textSize).toBe("18");
+  act(() => {
+    result.current.setScheme("dark");
+  });
+  act(() => {
+    result.current.setTextSize(22);
+  });
+  expect(html.dataset.textSize).toBe("22");
+  expect(readViewing(localStorage, "a")).toMatchObject({ scheme: "dark", textSize: 22 });
+  localStorage.setItem("clc.viewing.b", '{"scheme":"dark","textSize":300}');
+  expect(readViewing(localStorage, "b")).toMatchObject({ scheme: "dark", textSize: 18 });
+});
 
 test("follow device takes light or dark from the device and keeps up with it", () => {
   const { result } = show("a");

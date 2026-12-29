@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { api } from "./api";
 import { BackupsProvider } from "./backups";
 import { BackupSettings } from "./screens/BackupStatus";
+import { LastPiece } from "./screens/LastPiece";
 import { NotFound } from "./screens/NotFound";
+import { Outdated } from "./screens/Outdated";
 import { Outline } from "./screens/Outline";
 import { Problem } from "./screens/Problem";
 import { RecoveryCode } from "./screens/RecoveryCode";
@@ -12,12 +14,25 @@ import { PasskeySettings } from "./screens/PasskeySettings";
 import { RecoverySettings, Settings, ViewingSettings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
 import { SignIn } from "./screens/SignIn";
+import { SignInAgain, WordsOfSomeoneElse } from "./screens/SignInAgain";
 import { WrongAddress } from "./screens/WrongAddress";
 import { codeOf, SessionProvider, useSession } from "./session";
 import { Layout } from "./ui/Layout";
 import { useOnce } from "./useOnce";
 import { ViewingProvider } from "./viewing/viewing";
 import { OutlineProvider } from "./writing/outline";
+import { typedAhead } from "./writing/typedAhead"; // from the first, as Write comes later
+import { DesksProvider } from "./writing/useDesks";
+
+// The editor is as large as all the rest, and nobody needs it to sign in.
+const loadWrite = () => import("./screens/Write");
+const Write = lazy(() =>
+  loadWrite().then(
+    ({ Write }) => ({ default: Write }),
+    // After an update the server no longer has the file that this older page asks for.
+    () => ({ default: Outdated }),
+  ),
+);
 
 interface Site {
   public_origin: string;
@@ -66,6 +81,15 @@ function OwnViewing({ children }: { children: ReactNode }) {
 
 function Pages() {
   const { state, load } = useSession();
+  const isIn = state.status === "in";
+  useEffect(() => {
+    // Ahead of time, so that the first chapter opens as quickly as the next.
+    if (isIn) loadWrite().catch(() => undefined);
+  }, [isIn]);
+  const user = state.status === "in" ? state.me.user_key : null;
+  useLayoutEffect(() => {
+    typedAhead.of(user);
+  }, [user]);
   useOnce(() => {
     if (state.status === "unknown") void load();
   });
@@ -86,20 +110,46 @@ function Pages() {
       // Nobody goes on without a recovery code they have saved.
       if (state.me.needs_recovery_code || state.wantsNewCode)
         return <RecoveryCode wanted={!state.me.needs_recovery_code} />;
+      if (state.visitor !== undefined)
+        return (
+          <BackupsProvider key={state.me.user_key}>
+            <OutlineProvider>
+              <DesksProvider>
+                <WordsOfSomeoneElse visitor={state.visitor.me} isAtRisk={state.visitor.isAtRisk} />
+              </DesksProvider>
+            </OutlineProvider>
+          </BackupsProvider>
+        );
       return (
-        <BackupsProvider>
+        // Nothing of one person is left for the next, who may sign in over an open page.
+        <BackupsProvider key={state.me.user_key}>
           <OutlineProvider>
-            <Routes>
-              <Route path="/" element={<Outline />} />
-              <Route path="/recover" element={<Navigate to="/" replace />} />
-              <Route path="/settings" element={<Settings />}>
-                <Route index element={<ViewingSettings />} />
-                <Route path="passkeys" element={<PasskeySettings />} />
-                <Route path="recovery-code" element={<RecoverySettings />} />
-                {state.me.role === "admin" && <Route path="backups" element={<BackupSettings />} />}
-              </Route>
-              <Route path="*" element={<NotFound />} />
-            </Routes>
+            <DesksProvider>
+              <Routes>
+                <Route path="/" element={<LastPiece />} />
+                <Route path="/outline" element={<Outline />} />
+                <Route path="/write" element={<LastPiece />} />
+                <Route
+                  path="/write/:pieceId"
+                  element={
+                    <Suspense fallback={<Loading />}>
+                      <Write />
+                    </Suspense>
+                  }
+                />
+                <Route path="/recover" element={<Navigate to="/" replace />} />
+                <Route path="/settings" element={<Settings />}>
+                  <Route index element={<ViewingSettings />} />
+                  <Route path="passkeys" element={<PasskeySettings />} />
+                  <Route path="recovery-code" element={<RecoverySettings />} />
+                  {state.me.role === "admin" && (
+                    <Route path="backups" element={<BackupSettings />} />
+                  )}
+                </Route>
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+              <SignInAgain />
+            </DesksProvider>
           </OutlineProvider>
         </BackupsProvider>
       );

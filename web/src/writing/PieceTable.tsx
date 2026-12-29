@@ -7,12 +7,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Link } from "react-router";
 import { messages } from "../messages";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { isTooLong, tidy } from "./title";
-import type { Row } from "./tree";
+import { addressOf, type Row } from "./tree";
 import type { Status } from "./types";
 import { count, counted, kindOf, nameOfRow, statuses } from "./words";
 
@@ -133,11 +134,11 @@ const PieceRow = memo(function PieceRow(props: RowProps) {
   const [renaming, setRenaming] = useState(() => actions.draft(row, "titles") !== undefined);
   const off = waiting !== null;
   const refocus = useRef(false);
-  const titleButton = useRef<HTMLButtonElement>(null);
+  const titleLink = useRef<HTMLAnchorElement & HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (renaming || !refocus.current) return;
     refocus.current = false;
-    titleButton.current?.focus();
+    titleLink.current?.focus();
   }, [renaming]);
   const name = nameOfRow(row);
   const looks = [
@@ -185,9 +186,23 @@ const PieceRow = memo(function PieceRow(props: RowProps) {
                 {kindOf(row)}
                 {row.number !== null && ` ${row.number}`}:{" "}
               </span>
-              {edit ? (
+              {row.type !== "part" ? (
+                <Link
+                  ref={titleLink}
+                  to={addressOf(row.item)}
+                  className="title-button"
+                  data-part="title"
+                  draggable={false}
+                  aria-disabled={off || undefined}
+                  onClick={(event) => {
+                    if (off) event.preventDefault();
+                  }}
+                >
+                  {title}
+                </Link>
+              ) : edit ? (
                 <button
-                  ref={titleButton}
+                  ref={titleLink}
                   type="button"
                   className="title-button"
                   data-part="title"

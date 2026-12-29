@@ -115,3 +115,15 @@ test("signing out does not wait for ever for an answer that never comes", async 
     vi.useRealTimers();
   }
 });
+
+test("only a small request goes on when the page is closed", async () => {
+  const asked: (RequestInit | undefined)[] = [];
+  vi.stubGlobal("fetch", (_: string, init?: RequestInit) => {
+    asked.push(init);
+    return Promise.resolve(new Response("{}"));
+  });
+  await api.put("/x", { text: "a" }, { outlives: true });
+  await api.put("/x", { text: "é".repeat(40_000) }, { outlives: true });
+  await api.put("/x", { text: "a" });
+  expect(asked.map((init) => init?.keepalive ?? false)).toEqual([true, false, false]);
+});

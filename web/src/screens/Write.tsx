@@ -1,0 +1,991 @@
+import type { Editor as TextEditor } from "@tiptap/core";
+import type { Node } from "@tiptap/pm/model";
+import { Selection, TextSelection } from "@tiptap/pm/state";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
+import { messageFor } from "../messages";
+import { useMe, useSession } from "../session";
+import { Button, ButtonLink } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
+import { NotSaved, onlyInWindow } from "../ui/NotSaved";
+import { Float } from "../ui/Float";
+import { Icon } from "../ui/Icon";
+import { Layout } from "../ui/Layout";
+import { Notice } from "../ui/Notice";
+import { Title } from "../ui/Title";
+import { useMedia } from "../useMedia";
+import * as changes from "../writing/changes";
+import { copyWords } from "../writing/copyWords";
+import { ChapterList } from "../writing/ChapterList";
+import { setHeading, typeIn } from "../writing/commands";
+import { Editor } from "../writing/Editor";
+import { forgetPlace, keepPlace, lastPlace } from "../writing/lastPlace";
+import { HeldWords } from "../writing/HeldWords";
+import { useOutline } from "../writing/outline";
+import { PageTitle } from "../writing/PageTitle";
+import { usePanels, type Side } from "../writing/panels";
+import { may } from "../writing/places";
+import { countWords, headingsOf, positionOf, type Place } from "../writing/reading";
+import { SaidAloud, SaveState } from "../writing/SaveState";
+import type { SaveState as State } from "../writing/saving";
+import { SidePanel, useSettled, type About } from "../writing/SidePanel";
+import { TextSize, Toolbar, UndoButtons } from "../writing/Toolbar";
+import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
+import { addressOf, isField, isIn, typedAhead } from "../writing/typedAhead";
+import type { Heading, OutlineData, PieceText, Shelf } from "../writing/types";
+import { useKeyboard } from "../writing/useKeyboard";
+import {
+  NotCopied,
+  OfferButtons,
+  useOffered,
+  WaitingWords,
+  whenOf,
+  wordsFor,
+} from "../writing/UnsentWords";
+import { useDesks, useNews } from "../writing/useDesks";
+import { useOpenPiece } from "../writing/useOpenPiece";
+import { NotFound } from "./NotFound";
+
+export function Write() {
+  const { pieceId = "" } = useParams();
+  if (!/^[1-9]\d{0,9}$/.test(pieceId)) return <NotFound />;
+  // Another piece is another screen, so that nothing of the one before is left on it.
+  return <WritePiece key={pieceId} id={Number(pieceId)} />;
+}
+
+/** This long after a key, the lists beside the text follow it. */
+const FOLLOW_MS = 150;
+
+/** So long a link waits for the last save, so that the next page already knows of it. */
+const LEAVE_MS = 1_500;
+/** After it nothing can be sent any more, so signing out waits longer, and then says so. */
+const SIGN_OUT_MS = 2_000;
+
+/** Whether it is so by then. */
+const inTime = (work: Promise<boolean>, ms: number) => {
+  const late = new Promise<false>((resolve) => {
+    setTimeout(resolve, ms, false);
+  });
+  return Promise.race([work, late]);
+};
+
+const chapterShelves: Shelf[] = ["front", "body", "back", "loose"];
+
+/** The outline with the sections of the open piece as they are in its text now. */
+function withLive(outline: OutlineData, id: number, live: Heading[], words: number): OutlineData {
+  const put = <T extends OutlineData["body"][number]>(entry: T): T => {
+    if (isPart(entry)) return { ...entry, chapters: entry.chapters.map(put) };
+    return entry.id === id ? { ...entry, sections: live, words } : entry;
+  };
+  return {
+    ...outline,
+    front: outline.front.map(put),
+    body: outline.body.map(put),
+    back: outline.back.map(put),
+    loose: outline.loose.map(put),
+    aside: outline.aside.map(put),
+  };
+}
+
+function WritePiece({ id }: { id: number }) {
+  const { user_key, role } = useMe();
+  const { outline, error, change, clearError, drafts } = useOutline();
+  const { state: session } = useSession();
+  const here = useOpenPiece(id);
+  const desks = useDesks();
+  const { opened, saving, busy, flush, keep } = here;
+  const navigate = useNavigate();
+  const { hash } = useLocation();
+  const [panels, showPanel] = usePanels(user_key);
+  const [sheet, setSheet] = useState<Side | null>(null);
+  const [editor, setEditor] = useState<TextEditor | null>(null);
+  const [text, setText] = useState<Node | null>(null);
+  const [place, setPlace] = useState<Place>({ heading_id: null, mark: null });
+  const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set([id]));
+  const [stuck, setStuck] = useState<Stuck | null>(null);
+  const isWide = useMedia("(width >= 48rem)");
+  const fits: Record<Side, boolean> = { chapters: isWide, details: useMedia("(width >= 68rem)") };
+  const hasFinger = useMedia("(any-pointer: coarse)");
+  const page = useRef<HTMLDivElement>(null);
+  const started = useRef<Element | null>(null);
+  const pressed = useRef<Side | null>(null);
+  useKeyboard();
+
+  const piece =
+    opened.is === "open" ? opened.desk.piece : opened.is === "elsewhere" ? opened.piece : null;
+  const editable = opened.is === "open" && !saving.locked && may(role, "work in a chapter");
+
+  const openAgain = (take: boolean) => {
+    // As when it was first opened, there may be no field for the letters until it is there.
+    if (!editable) typedAhead.resume();
+    void here.openAgain(take);
+  };
+
+  // --- what is typed before the text is there
+
+  const isHere = useRef(false);
+  useLayoutEffect(() => {
+    const path = `/write/${id}`;
+    isHere.current = true;
+    typedAhead.shown(path, user_key);
+    return () => {
+      isHere.current = false;
+      // StrictMode takes the screen away and back at once.
+      queueMicrotask(() => {
+        if (!isHere.current) typedAhead.left(path);
+      });
+    };
+  }, [id, user_key]);
+  const isReadOnly = opened.is !== "opening" && !busy && !editable;
+  useEffect(() => {
+    if (isReadOnly) typedAhead.settle();
+  }, [isReadOnly]);
+
+  // --- what the text says, shortly after it changed
+
+  const follow = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const latest = useRef<TextEditor | null>(null);
+  const settleText = () => {
+    clearTimeout(follow.current);
+    follow.current = undefined;
+    const now = latest.current;
+    if (now === null || now.isDestroyed) return;
+    setText(now.state.doc);
+    if (opened.is === "open")
+      keepPlace(user_key, { piece: id, position: now.state.selection.head });
+  };
+  const settle = useRef(settleText);
+  useLayoutEffect(() => {
+    settle.current = settleText;
+  });
+  const soon = () => {
+    follow.current ??= setTimeout(() => {
+      settle.current();
+    }, FOLLOW_MS);
+  };
+  useEffect(() => {
+    const hide = () => {
+      settle.current();
+    };
+    window.addEventListener("pagehide", hide);
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      hide();
+    };
+  }, []);
+
+  const live = useMemo(() => (text === null ? null : headingsOf(text)), [text]);
+  const words = text === null ? (piece?.words ?? 0) : countWords(text);
+
+  // --- going to a place
+
+  /** What was typed on the way here goes where the cursor is now. */
+  const takeWords = (made: TextEditor, waits: boolean) => {
+    typeIn(made, typedAhead.take());
+    if (!waits) return;
+    typedAhead.receive((words) => {
+      if (made.isDestroyed) return;
+      made.view.dom.focus({ preventScroll: true });
+      typeIn(made, words);
+    });
+  };
+
+  /** Gives the keys to the text, where the cursor is. */
+  const focusText = () => {
+    if (editor?.isEditable !== true) return;
+    const focus = !hasFinger && !typedAhead.isAway();
+    if (focus) editor.view.focus();
+    else if (hasFinger) page.current?.querySelector("h1")?.focus({ preventScroll: true });
+    takeWords(editor, !focus);
+  };
+  const writing = {
+    path: `/write/${id}`,
+    focus: focusText,
+    putIn:
+      editor === null || !editable
+        ? null
+        : (words: string) => {
+            goOnHere();
+            const { selection, tr } = editor.state;
+            // After words that are marked, and not in their place.
+            if (selection instanceof TextSelection && !selection.empty)
+              editor.view.dispatch(tr.setSelection(TextSelection.near(selection.$to, -1)));
+            typeIn(editor, words);
+            editor.view.dispatch(editor.state.tr.scrollIntoView());
+            focusText();
+          },
+    keepClear: () => {
+      if (editor === null) return;
+      const { top } = editor.view.coordsAtPos(editor.state.selection.head);
+      // Whoever reads somewhere else is not taken away from there.
+      if (top > 0 && top < window.innerHeight)
+        editor.view.dispatch(editor.state.tr.scrollIntoView());
+    },
+  };
+
+  const jump = (heading: string | null, focus = !hasFinger) => {
+    if (editor === null) return;
+    const { doc, tr } = editor.state;
+    const at = heading === null ? 0 : positionOf(doc, heading);
+    if (at === null) {
+      // The section is gone by now, so the letters go where the cursor is.
+      if (editor.isEditable) takeWords(editor, true);
+      return;
+    }
+    editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at + 1))));
+    if (focus) editor.view.focus();
+    const target = heading === null ? null : editor.view.nodeDOM(at);
+    if (target instanceof Element) target.scrollIntoView({ block: "start" });
+    else window.scrollTo(0, 0);
+    if (editor.isEditable) takeWords(editor, !focus);
+  };
+
+  /** Once, when the text is there: to the place asked for, or where it was left. */
+  const arrive = (made: TextEditor) => {
+    const { doc, tr } = made.state;
+    const asked = hash === "" ? null : positionOf(doc, hash.slice(1));
+    const last = lastPlace(user_key);
+    let at = asked === null ? 0 : asked + 1;
+    if (asked === null && last?.piece === id) at = Math.min(last.position, doc.content.size);
+    made.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
+    // Whoever has gone somewhere else while it was opening stays there.
+    const active = document.activeElement;
+    const isTyping = typedAhead.words() !== "";
+    const isFree =
+      // Nor may it take the keys of someone who has gone on to another chapter.
+      !typedAhead.isAway() &&
+      (active === null ||
+        active === document.body ||
+        active === started.current ||
+        (isTyping && !isField(active) && !isIn(active, "dialog, [role='dialog']")));
+    // Without a key, a device with a finger would only bring its keyboard up over the page.
+    const waits = hasFinger && !isTyping;
+    if (isFree && waits) page.current?.querySelector("h1")?.focus({ preventScroll: true });
+    else if (isFree) made.view.dom.focus({ preventScroll: true });
+    // StrictMode makes the editor twice at once, and only the second one stays.
+    queueMicrotask(() => {
+      if (!made.isDestroyed && made.isEditable) takeWords(made, isFree && waits);
+    });
+    window.scrollTo(0, 0);
+    if (at <= 1) return;
+    const { node } = made.view.domAtPos(made.state.selection.head);
+    const target = node instanceof Element ? node : node.parentElement;
+    target?.scrollIntoView({ block: asked === null ? "center" : "start" });
+  };
+  const arrived = useRef(arrive);
+  useLayoutEffect(() => {
+    arrived.current = arrive;
+  });
+  useLayoutEffect(() => {
+    // Such as the link to it that is about to go, with the focus it has.
+    started.current = document.activeElement;
+  }, []);
+  const [ready] = useState(() => (made: TextEditor | null) => {
+    // The last letters before it goes, or the cursor would be before them the next time.
+    if (made === null && follow.current !== undefined) settle.current();
+    latest.current = made;
+    setEditor(made);
+    if (made === null) return;
+    setText(made.state.doc);
+    arrived.current(made);
+  });
+  // So that opening it again leads to where it was left, and not to the section of the link.
+  const isThere = editor !== null;
+  useEffect(() => {
+    if (isThere && hash !== "") void navigate(`/write/${id}`, { replace: true });
+  }, [isThere, hash, id, navigate]);
+
+  // --- leaving, only when nothing is lost by it
+
+  const leaving = useRef(0);
+  /** For whoever goes on writing meanwhile: the page must not go from under their hands. */
+  const stay = () => {
+    leaving.current += 1;
+  };
+  const goOnHere = () => {
+    stay();
+    typedAhead.cancel();
+  };
+  /** For all that is written in: the title and the text, and the notes beside them. */
+  const staying = {
+    ...{ onKeyDownCapture: goOnHere, onInputCapture: goOnHere, onPointerDownCapture: goOnHere },
+  };
+  /** Does it when this is so, or asks. The last thing that was pressed is what counts. */
+  const goWhen = async (isSafe: () => Promise<boolean>, go: () => void, signsOut: boolean) => {
+    stay();
+    const mine = leaving.current;
+    const safe = await isSafe();
+    if (leaving.current !== mine) return;
+    if (safe) go();
+    else setStuck({ go, signsOut, isAtRisk: desks.isAtRisk() });
+  };
+  /** Once it is saved, or in a moment if the words are kept here, from where they are sent later. */
+  const leave = (go: () => void) =>
+    goWhen(
+      async () => (await inTime(flush(), LEAVE_MS)) || (await inTime(keep(), LEAVE_MS)),
+      go,
+      false,
+    );
+  /** After it, nothing more can be sent. */
+  const signOut = (go: () => void) =>
+    goWhen(async () => (await inTime(flush(), SIGN_OUT_MS)) && !desks.isAtRisk(), go, true);
+  const onLink = (event: MouseEvent) => {
+    const link = event.target instanceof Element ? event.target.closest("a") : null;
+    if (link === null || link.target !== "" || link.origin !== location.origin) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { hash: section } = link;
+    const pathname = addressOf(link.pathname, user_key);
+    setSheet(null);
+    if (pathname === `/write/${id}`) {
+      stay();
+      // The first letters may come before the text has the focus. It takes them with the jump.
+      if (editor?.isEditable === true) typedAhead.resume();
+      // After the sheet has given the focus back.
+      setTimeout(() => {
+        const focus = !hasFinger && !typedAhead.isAway();
+        // "Write" leads to where the cursor is.
+        if (link.pathname !== pathname) focusText();
+        else jump(section === "" ? null : section.slice(1), focus);
+      });
+      return;
+    }
+    void leave(() => void navigate(pathname + section));
+  };
+
+  // --- the lists beside the text
+
+  const now = useMemo(
+    () => (outline === null || live === null ? outline : withLive(outline, id, live, words)),
+    [outline, live, words, id],
+  );
+  const freshRows = useMemo(() => {
+    if (now === null) return [];
+    const folded = new Set(everyPiece(now).map(({ entry }) => entry.id));
+    for (const open of unfolded) folded.delete(open);
+    const isAside = now.aside.some((one) => one.id === id);
+    return rowsOf(now, isAside ? [...chapterShelves, "aside"] : chapterShelves, folded);
+  }, [now, unfolded, id]);
+  // The same array for as long as the list says the same.
+  const listed = JSON.stringify(
+    freshRows.map(({ key, title, number, depth, sections, folded }) => [
+      ...[key, title, number, depth, sections, folded],
+    ]),
+  );
+  const rowsNow = useRef(freshRows);
+  useLayoutEffect(() => {
+    rowsNow.current = freshRows;
+  });
+  const rows = useMemo(() => freshRows, [listed]);
+  const [onFold] = useState(() => (which: number) => {
+    setUnfolded((open) => {
+      const next = new Set(open);
+      if (!next.delete(which)) next.add(which);
+      return next;
+    });
+  });
+
+  const found = now === null ? null : findPiece(now, id);
+  const entry = found !== null && !isPart(found.entry) ? found.entry : null;
+  const title = entry?.title ?? piece?.title ?? "";
+  const number = entry?.number ?? piece?.number ?? null;
+  const kind = number === null ? "piece" : "chapter";
+  const item = { piece_id: id };
+  const heading = headingAt(live, place.heading_id);
+  const current = heading === null || !unfolded.has(id) ? `${id}` : `${id}.${heading.id}`;
+
+  const note = useSettled((note: string) => {
+    void change(changes.setNote(item, title, note)).then((outcome) => {
+      if (drafts.notes.get(`${id}`) !== note) return;
+      drafts.sending.delete(`${id}`);
+      if (outcome !== null) drafts.notes.delete(`${id}`);
+    });
+  });
+  // One that could not be saved because the session had ended is sent when the person is back.
+  const isBack = session.status === "in" && session.expired === undefined;
+  useEffect(() => {
+    const words = drafts.notes.get(`${id}`);
+    if (!isBack || words === undefined) return;
+    drafts.sending.add(`${id}`);
+    note.later(words);
+  }, [isBack, drafts, id, note]);
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => {
+      if (drafts.notes.has(`${id}`)) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      window.removeEventListener("beforeunload", ask);
+    };
+  }, [drafts, id]);
+  const about: About =
+    heading !== null
+      ? {
+          ...{ key: heading.id, title: titled(heading.title), status: heading.status },
+          ...{
+            where: `In ${numbered({ title, number })}`,
+            words: heading.words,
+            note: heading.note,
+          },
+        }
+      : {
+          ...{
+            key: "piece",
+            title: titled(title),
+            status: entry?.status ?? piece?.status ?? "drafting",
+          },
+          ...{ where: number === null ? null : `Chapter ${number}`, words },
+          note: drafts.notes.get(`${id}`) ?? entry?.note ?? piece?.note ?? "",
+        };
+  const detailsTitle = { 0: `This ${kind}`, 1: "This section", 2: "This topic" }[
+    heading?.level ?? 0
+  ];
+
+  // --- the screen
+
+  const list = <ChapterList rows={rows} current={current} piece={id} onFold={onFold} />;
+  const panel = piece !== null && (
+    <SidePanel
+      about={about}
+      editable={editable}
+      onStatus={(status) => {
+        if (heading === null) void change(changes.setStatus(item, title, status));
+        else if (editor !== null) setHeading(editor, heading.id, { status });
+      }}
+      onNote={(words, visit) => {
+        if (heading === null) {
+          drafts.notes.set(`${id}`, words);
+          drafts.sending.add(`${id}`);
+          note.later(words);
+        } else if (editor !== null) setHeading(editor, heading.id, { note: words }, visit);
+      }}
+    />
+  );
+  const toggle = (side: Side, on: boolean) => {
+    if (fits[side]) showPanel(side, on);
+    else setSheet(side);
+    // The button that was pressed goes, and its opposite comes.
+    if (fits[side]) pressed.current = side;
+  };
+  useLayoutEffect(() => {
+    if (pressed.current === null) return;
+    page.current?.querySelector<HTMLElement>(`[data-side="${pressed.current}"]`)?.focus();
+    pressed.current = null;
+  });
+  const isShown = (side: Side) => fits[side] && panels[side];
+  const hide = (side: Side) => <SideButton side={side} shown onPress={toggle} />;
+  const bringBack = (side: Side) =>
+    !isShown(side) && <SideButton side={side} shown={false} onPress={toggle} />;
+  const reading = opened.is === "elsewhere";
+
+  let main: ReactNode;
+  if (opened.is === "problem")
+    main = (
+      <Problem
+        code={opened.code}
+        forget={() => {
+          forgetPlace(user_key, id);
+        }}
+        retry={() => {
+          openAgain(false);
+        }}
+        busy={busy}
+      />
+    );
+  else
+    main = (
+      <>
+        {isWide && (
+          <div className="tools">
+            {bringBack("chapters")}
+            <Toolbar editor={editor} editable={editable} />
+            {hasFinger && <UndoButtons editor={editor} editable={editable} />}
+            <TextSize />
+            {bringBack("details")}
+          </div>
+        )}
+        <div className="paper" {...staying}>
+          <WaitingWords />
+          {opened.is === "elsewhere" && (
+            <OpenElsewhere
+              piece={opened.piece}
+              code={opened.code}
+              busy={busy}
+              take={() => {
+                openAgain(true);
+              }}
+            />
+          )}
+          {opened.is === "open" && !editable && <HeldWords inNotice />}
+          {piece === null ? (
+            <p className="loading" role="status">
+              Opening the page
+            </p>
+          ) : (
+            <>
+              <PageTitle
+                title={title}
+                editable={may(role, "work in a chapter") && opened.is === "open"}
+                kind={kind}
+                onRename={(words) => void change(changes.rename(item, words))}
+                onDone={() => {
+                  if (editor === null) return;
+                  const { doc, tr } = editor.state;
+                  editor.view.dispatch(tr.setSelection(Selection.atStart(doc)).scrollIntoView());
+                  editor.view.focus();
+                }}
+              />
+              <Editor
+                key={opened.is === "open" ? opened.desk.token : "reading"}
+                text={opened.is === "open" ? opened.text : piece.text}
+                editable={editable}
+                label={`Text of ${titled(title)}`}
+                onChange={(doc) => {
+                  if (opened.is === "open") opened.desk.changed(() => doc.toJSON() as object);
+                  soon();
+                }}
+                onPlace={(next) => {
+                  setPlace(next);
+                  soon();
+                }}
+                onReady={ready}
+              />
+            </>
+          )}
+        </div>
+        {!isWide && (
+          <div className="tools-below">
+            <Toolbar editor={editor} editable={editable} />
+          </div>
+        )}
+      </>
+    );
+
+  const state = <SaveState state={saving} reading={reading} />;
+  return (
+    <div className="contents" onClickCapture={onLink}>
+      <Layout
+        menu
+        account
+        state={piece !== null && state}
+        askBeforeSignOut={(go) => void signOut(go)}
+        writing={writing}
+        bar={
+          isWide ? undefined : (
+            <PhoneBar
+              title={piece === null ? "" : numbered({ title, number })}
+              state={piece !== null && state}
+              open={setSheet}
+            >
+              <UndoButtons editor={editor} editable={editable} />
+            </PhoneBar>
+          )
+        }
+      >
+        <div ref={page} className="write">
+          {isShown("chapters") && (
+            <nav aria-label="Chapters" className="side" data-scrolls="">
+              <div className="side-head">
+                <h2>Chapters</h2>
+                {hide("chapters")}
+              </div>
+              <ToOutline />
+              {list}
+            </nav>
+          )}
+          <div className="write-page">{main}</div>
+          {isShown("details") && piece !== null && (
+            <section aria-label="Details" className="side side-details" {...staying}>
+              <div className="side-head">
+                <h2>{detailsTitle}</h2>
+                {hide("details")}
+              </div>
+              {panel}
+            </section>
+          )}
+        </div>
+        {sheet === "chapters" && !fits.chapters && (
+          <Dialog
+            sheet
+            title="Chapters"
+            onClose={() => {
+              setSheet(null);
+            }}
+          >
+            <nav aria-label="Chapters" className="sheet-chapters">
+              <ToOutline />
+              {list}
+              {!isWide && <ButtonLink to="/settings">Settings</ButtonLink>}
+            </nav>
+          </Dialog>
+        )}
+        {sheet === "details" && !fits.details && piece !== null && (
+          <Dialog
+            sheet
+            title={detailsTitle}
+            onClose={() => {
+              setSheet(null);
+            }}
+          >
+            <div className="contents" {...staying}>
+              {panel}
+              {!isWide && (
+                <div className="about-line">
+                  <span>Text size</span>
+                  <TextSize />
+                </div>
+              )}
+            </div>
+          </Dialog>
+        )}
+        <SaidAloud state={saving} />
+        <Trouble {...{ id, here: { ...here, openAgain }, error, clearError }} />
+        {stuck !== null && (
+          <NotSaved
+            words={stuckWords(saving, stuck)}
+            go={stuck.signsOut ? "Sign out" : "Go on"}
+            onGo={stuck.go}
+            onClose={() => {
+              setStuck(null);
+              goOnHere();
+            }}
+          />
+        )}
+      </Layout>
+    </div>
+  );
+}
+
+interface Stuck {
+  go: () => void;
+  signsOut: boolean;
+  /** Whether only this window has them. */
+  isAtRisk: boolean;
+}
+
+function stuckWords({ is }: State, { signsOut, isAtRisk }: Stuck): string {
+  const refused = "The server did not accept them";
+  if (is === "refused")
+    return isAtRisk
+      ? `${refused}, and this browser cannot keep them, so they are only in this window. Copy them first. If you go on, keep this window open.`
+      : `${refused}. They are kept on this device, and are here again when you come back.`;
+  if (!isAtRisk)
+    return "They are kept on this device, and are sent the next time you sign in here.";
+  return signsOut
+    ? onlyInWindow
+    : "This browser cannot keep them. If you go on, keep this window open until they are sent.";
+}
+
+function headingAt(live: Heading[] | null, id: string | null): Heading | null {
+  if (live === null || id === null) return null;
+  return live.flatMap((one) => [one, ...one.topics]).find((one) => one.id === id) ?? null;
+}
+
+const ToOutline = () => (
+  <a className="link link-tall" href="/outline">
+    Open outline
+  </a>
+);
+
+function SideButton(props: {
+  side: Side;
+  shown: boolean;
+  onPress: (side: Side, on: boolean) => void;
+}) {
+  const { side, shown, onPress } = props;
+  const word = shown ? "Hide" : "Show";
+  return (
+    <button
+      type="button"
+      className="tool tool-words"
+      data-side={side}
+      aria-label={`${word} ${side}`}
+      title={shown ? undefined : `${word} ${side}`}
+      onClick={() => {
+        onPress(side, !shown);
+      }}
+    >
+      <Icon name={side === "chapters" ? "left" : "details"} />
+      {shown ? word : <span className="tool-name">{`${word} ${side}`}</span>}
+    </button>
+  );
+}
+
+/** On a phone there is room for one thing only: where the person is, and whether it is saved. */
+function PhoneBar(props: {
+  title: string;
+  state: ReactNode;
+  open: (side: Side) => void;
+  children: ReactNode;
+}) {
+  const { title, state, open, children } = props;
+  return (
+    <div className="phone-bar">
+      <button
+        type="button"
+        className="tool"
+        aria-label="Chapters"
+        onClick={() => {
+          open("chapters");
+        }}
+      >
+        <Icon name="menu" />
+      </button>
+      <div className="phone-bar-words">
+        <b dir="auto">{title}</b>
+        {state}
+      </div>
+      {children}
+      <button
+        type="button"
+        className="tool"
+        aria-label="Details"
+        onClick={() => {
+          open("details");
+        }}
+      >
+        <Icon name="info" />
+      </button>
+    </div>
+  );
+}
+
+function OpenElsewhere(props: { piece: PieceText; code: string; busy: boolean; take: () => void }) {
+  const { piece, code, busy, take } = props;
+  const { editing } = piece;
+  const where = editing?.device ?? "another device or window";
+  return (
+    <Notice tone="attention">
+      <p>
+        {editing === null || editing.mine
+          ? `This is open on ${where}. You can read it here, or go on writing here instead.`
+          : `${editing.name ?? "Someone else"} has this open on ${where}. ${
+              code === "still_writing" ? messageFor(code) : "You can read it here, or take over."
+            }`}
+      </p>
+      <HeldWords />
+      <Button kind="main" busy={busy} onClick={take}>
+        Continue here
+      </Button>
+    </Notice>
+  );
+}
+
+/** Told of in the offer of the words, which comes in a moment. */
+const gone = new Set(["not_found", "not_allowed", "in_trash"]);
+
+function takenBy(holder: PieceText["editing"]): string {
+  if (holder === null) return "This was opened in another place.";
+  const where = holder.device ?? "another device or window";
+  return holder.mine
+    ? `You went on writing on ${where}.`
+    : `${holder.name ?? "Someone else"} went on writing on ${where}.`;
+}
+
+/** What went wrong, over the page, with what can be done. At most one thing at a time. */
+function Trouble(props: {
+  id: number;
+  here: Omit<ReturnType<typeof useOpenPiece>, "openAgain"> & { openAgain: (take: boolean) => void };
+  error: string | null;
+  clearError: () => void;
+}) {
+  const { id, here, error, clearError } = props;
+  const { saving, busy, back, holder, openAgain, forgetBack, retry } = here;
+  const { is, code, kept, version, locked, ended } = saving;
+  const { offers } = useNews();
+  const offered = useOffered();
+  const { state, askToSignIn } = useSession();
+  const [warned, setWarned] = useState(false);
+  const isPutOff = state.status === "in" && state.expired === "later";
+
+  if (is === "moved" && locked) {
+    const offer = offers.find((one) => one.version !== null && one.version.id === version?.id);
+    return (
+      <Float
+        error={`${takenBy(holder)} ${
+          version === null
+            ? "What you typed here since is kept on this device, and goes to the earlier versions as soon as the server can be reached."
+            : "What you typed here and was not saved is kept with the earlier versions."
+        }`}
+        news={null}
+      >
+        {version !== null && (
+          <Button
+            kind="main"
+            busy={busy}
+            onClick={() => {
+              openAgain(true);
+            }}
+          >
+            Continue here
+          </Button>
+        )}
+        {offer !== undefined && <OfferButtons offer={offer} onMade={offered.onMade} />}
+      </Float>
+    );
+  }
+  if (locked && !ended && version === null && is !== "signed_out") {
+    const what =
+      is === "changed"
+        ? "was changed in another place"
+        : code === "in_trash"
+          ? "was deleted in another place"
+          : "is no longer there";
+    const safe = kept ? "It is kept on this device" : "It is only in this window, so keep it open";
+    return (
+      <Float
+        error={`This ${what}, so what you type here can no longer be saved in it. ${safe}, and it goes to the earlier versions as soon as the server can be reached.`}
+        news={null}
+      >
+        {null}
+      </Float>
+    );
+  }
+  if (isPutOff)
+    return (
+      <Float
+        error={`You are signed out, so nothing is saved now. ${
+          kept ? "Your words are kept on this device." : "Keep this window open."
+        }`}
+        news={null}
+      >
+        <Button
+          kind="main"
+          onClick={() => {
+            askToSignIn(true);
+          }}
+        >
+          Sign in
+        </Button>
+      </Float>
+    );
+  if (is === "refused" && !locked && code !== null && !gone.has(code))
+    return (
+      <Float
+        error={`${
+          code === "bad_text" || code === "too_large"
+            ? messageFor(code)
+            : `The server did not accept this text, so it is not saved.${kept ? " Reload the page and try again." : ""}`
+        } ${kept ? "Your words are kept on this device." : "Copy them first: they are only in this window."}`}
+        news={null}
+      >
+        {!kept && <CopyAll here={here} />}
+      </Float>
+    );
+  const own = offers.find((one) => one.version === null && one.piece === id);
+  if (is === "refused" && ended && code !== null && !gone.has(code) && own !== undefined)
+    return (
+      <Float error={wordsFor(own, null)} news={null}>
+        <OfferButtons offer={own} onMade={offered.onMade}>
+          <Button
+            busy={busy}
+            onClick={() => {
+              openAgain(false);
+            }}
+          >
+            Show the text as it is now
+          </Button>
+        </OfferButtons>
+      </Float>
+    );
+  if (offered.float !== null) return offered.float;
+  if (error !== null)
+    return (
+      <Float error={error} news={null}>
+        <Button onClick={clearError}>Close</Button>
+      </Float>
+    );
+  if (!kept && !warned)
+    return (
+      <Float
+        error="This browser cannot keep your words while they are not saved yet. Writing and saving still work, but keep this window open until it says that all changes are saved."
+        news={null}
+      >
+        {is === "offline" && <Button onClick={retry}>Try again</Button>}
+        <Button
+          onClick={() => {
+            setWarned(true);
+          }}
+        >
+          Close
+        </Button>
+      </Float>
+    );
+  return (
+    <Float
+      error={null}
+      news={back === null ? null : `Your unsent words from ${whenOf(back)} are back.`}
+    >
+      <Button onClick={forgetBack}>Close</Button>
+    </Float>
+  );
+}
+
+function CopyAll({ here: { opened } }: { here: Pick<ReturnType<typeof useOpenPiece>, "opened"> }) {
+  return (
+    <>
+      <Button
+        onClick={() => {
+          if (opened.is === "open") void copyWords(opened.desk.read());
+        }}
+      >
+        Copy the words
+      </Button>
+      <NotCopied />
+    </>
+  );
+}
+
+function Problem(props: { code: string; busy: boolean; forget: () => void; retry: () => void }) {
+  const { code, busy, forget, retry } = props;
+  const isGone = code === "not_found" || code === "in_trash";
+  const forgetIt = useRef(forget);
+  useEffect(() => {
+    if (isGone) forgetIt.current();
+  }, [isGone]);
+  return (
+    <div className="column">
+      <Title>
+        {code === "in_trash"
+          ? "This is in the trash"
+          : isGone
+            ? "This is no longer there"
+            : "This cannot be opened now"}
+      </Title>
+      <p>
+        {code === "in_trash"
+          ? "Put it back from the outline to write in it."
+          : code === "cannot_show"
+            ? "There is something in this text that this page cannot show. Nothing was changed. Reload the page, which may be out of date."
+            : isGone
+              ? "It may have been deleted, or it is now part of another chapter."
+              : messageFor(code)}
+      </p>
+      <HeldWords />
+      <div className="actions">
+        {isGone ? (
+          <ButtonLink kind="main" to="/outline">
+            Open the outline
+          </ButtonLink>
+        ) : (
+          <>
+            <Button kind="main" busy={busy} onClick={retry}>
+              Try again
+            </Button>
+            <ButtonLink to="/outline">Open the outline</ButtonLink>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

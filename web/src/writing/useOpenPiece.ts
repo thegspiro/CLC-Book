@@ -1,0 +1,174 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "../api";
+import { whenCalm } from "../calm";
+import { codeOf, useSession } from "../session";
+import { canShow } from "./canShow";
+import type { Desk } from "./desks";
+import { askToKeep } from "./drafts";
+import type { SaveState } from "./saving";
+import type { Doc, PieceText } from "./types";
+import { useDesks } from "./useDesks";
+
+export type Opened =
+  | { is: "opening" }
+  /** To write in. */
+  | { is: "open"; desk: Desk; text: Doc }
+  /** Only to read, because of what `code` says. */
+  | { is: "elsewhere"; piece: PieceText; code: string }
+  | { is: "problem"; code: string };
+
+const saved: SaveState = {
+  ...{ is: "saved", code: null, kept: true, locked: false, ended: false },
+  version: null,
+};
+
+const gonePiece = new Set(["not_found", "not_allowed", "in_trash"]);
+
+/** Opens a piece to write in, for as long as the screen shows it. */
+export function useOpenPiece(id: number) {
+  const { signedOut, hold } = useSession();
+  const desks = useDesks();
+  const [opened, setOpened] = useState<Opened>({ is: "opening" });
+  const [saving, setSaving] = useState<SaveState>(saved);
+  const [busy, setBusy] = useState(false);
+  /** When the words were typed that an earlier window left, and that are in the text again. */
+  const [back, setBack] = useState<number | null>(null);
+  /** Who has it now, when it was taken over from here. */
+  const [holder, setHolder] = useState<PieceText["editing"]>(null);
+  const desk = useRef<Desk | null>(null);
+  const gone = useRef(false);
+
+  const show = (found: Desk) => {
+    if (gone.current) {
+      void desks.close(found);
+      return;
+    }
+    if (!canShow(found.read())) {
+      void desks.close(found);
+      setOpened({ is: "problem", code: "cannot_show" });
+      return;
+    }
+    desk.current = found;
+    found.watcher = setSaving;
+    setSaving(found.saver.state());
+    setHolder(null);
+    setOpened({ is: "open", desk: found, text: found.read() });
+    void askToKeep();
+  };
+
+  const open = async (take: boolean) => {
+    const here = desks.here(id);
+    if (here !== undefined) {
+      show(here);
+      void here.saver.flush();
+      return;
+    }
+    setBusy(true);
+    try {
+      const { desk: found, back } = await desks.open(id, take);
+      show(found);
+      if (back !== null) setBack(back);
+    } catch (cause) {
+      const code = codeOf(cause);
+      if (code === "open_elsewhere" || code === "still_writing") await read(code);
+      else fail(code);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fail = (code: string) => {
+    if (code === "not_signed_in" || code === "other_person") signedOut(true);
+    else setOpened({ is: "problem", code });
+  };
+  const read = async (code: string) => {
+    try {
+      const piece = await api.get<PieceText>(`/pieces/${id}`);
+      setOpened(
+        canShow(piece.text)
+          ? { is: "elsewhere", piece, code }
+          : { is: "problem", code: "cannot_show" },
+      );
+    } catch (cause) {
+      fail(codeOf(cause));
+    }
+  };
+
+  /** What this window has and cannot save is among the earlier versions first, or nothing happens. */
+  const openAgain = async (take: boolean): Promise<void> => {
+    const old = desk.current;
+    if (old !== null) {
+      setBusy(true);
+      old.watcher = null;
+      await desks.close(old);
+      setBusy(false);
+      if (desks.here(id) === old) {
+        old.watcher = setSaving;
+        setSaving(old.saver.state());
+        return;
+      }
+      desk.current = null;
+    }
+    await open(take);
+  };
+
+  const latest = useRef({ open, openAgain });
+  useEffect(() => {
+    latest.current = { open, openAgain };
+  });
+  useEffect(() => {
+    gone.current = false;
+    // StrictMode takes the screen away and back at once. That must not open it twice.
+    queueMicrotask(() => {
+      if (!gone.current) void latest.current.open(false);
+    });
+    return () => {
+      gone.current = true;
+      const last = desk.current;
+      if (last === null) return;
+      last.watcher = null;
+      desk.current = null;
+      void desks.close(last);
+    };
+  }, [desks]);
+
+  // The page stays when the session ends.
+  const isOpen = opened.is === "open";
+  useEffect(() => (isOpen ? hold() : undefined), [isOpen, hold]);
+
+  // The text as it is now comes by itself when the words of this window are in a safe place.
+  const isOver = saving.is === "changed" && saving.version !== null;
+  useEffect(() => {
+    if (isOver) return whenCalm(() => void latest.current.openAgain(false));
+  }, [isOver]);
+
+  // So does it when they were discarded, or are a loose piece now, unless there is none any more.
+  const isFree = saving.is === "changed" && saving.ended && !gonePiece.has(saving.code ?? "");
+  useEffect(() => {
+    if (isFree) void latest.current.openAgain(false);
+  }, [isFree]);
+
+  const isTaken = saving.is === "moved" && saving.locked;
+  useEffect(() => {
+    if (!isTaken) return;
+    let isCurrent = true;
+    api.get<PieceText>(`/pieces/${id}`).then(
+      ({ editing }) => {
+        if (isCurrent) setHolder(editing);
+      },
+      () => undefined, // the page then says it without the name
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [isTaken, id]);
+
+  return {
+    ...{ opened, saving, busy, back, holder, openAgain },
+    forgetBack: () => {
+      setBack(null);
+    },
+    flush: () => desk.current?.saver.flush() ?? Promise.resolve(true),
+    keep: () => desk.current?.saver.keep() ?? Promise.resolve(true),
+    retry: () => desk.current?.saver.retry(),
+  };
+}

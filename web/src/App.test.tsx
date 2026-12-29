@@ -86,7 +86,7 @@ test("a page that is not there leads to the outline", async () => {
   fakeServer({ "GET /me": me });
   show();
   fireEvent.click(await screen.findByRole("link", { name: "Go to the outline" }));
-  expect(location.pathname).toBe("/");
+  expect(location.pathname).toBe("/outline");
 });
 
 test("signing out goes home, and a failure to sign out is said", async () => {

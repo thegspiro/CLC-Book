@@ -80,7 +80,7 @@ test("a page address that points outside goes home after a recovery code", async
   fireEvent.change(await screen.findByLabelText("Recovery code"), { target: { value: "x" } });
   fireEvent.click(await signIn());
   await screen.findByText("Test Admin");
-  expect(location.href).toBe(`${location.origin}/`);
+  expect(location.href).toBe(`${location.origin}/outline`);
 });
 
 test("without passkey support, the recovery code is still offered", async () => {

@@ -28,11 +28,30 @@ async function read(response: Response): Promise<unknown> {
   }
 }
 
-async function call<T>(method: string, path: string, body?: object): Promise<T> {
+interface Options {
+  /** Gives up when it is aborted, as if there had been no connection. */
+  signal?: AbortSignal | undefined;
+  /** Goes on when the page is closed, if it is small enough. A long chapter is not. */
+  outlives?: boolean;
+}
+
+/** Browsers allow 64 KB for all such requests together. */
+const OUTLIVES_BYTES = 60_000;
+
+async function call<T>(
+  method: string,
+  path: string,
+  body: object | undefined,
+  { signal, outlives = false }: Options,
+): Promise<T> {
   const init: RequestInit = { method };
+  if (signal !== undefined) init.signal = signal;
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
-    init.body = JSON.stringify(body);
+    const sent = JSON.stringify(body);
+    init.body = sent;
+    if (outlives && sent.length < OUTLIVES_BYTES && new Blob([sent]).size < OUTLIVES_BYTES)
+      init.keepalive = true;
   }
   let response: Response;
   try {
@@ -58,13 +77,18 @@ const SIGN_OUT_WAIT_MS = 4000;
  * Signing out is sent only when every other answer is in, or has had time to be, so that none
  * of them puts the dead cookie back afterwards.
  */
-async function send<T>(method: string, path: string, body?: object): Promise<T> {
+async function send<T>(
+  method: string,
+  path: string,
+  body?: object,
+  options: Options = {},
+): Promise<T> {
   if (path === "/auth/sign-out" && running.size > 0)
     await Promise.race([
       Promise.allSettled(running),
       new Promise((resolve) => setTimeout(resolve, SIGN_OUT_WAIT_MS)),
     ]);
-  const request = call<T>(method, path, body);
+  const request = call<T>(method, path, body, options);
   running.add(request);
   try {
     return await request;
@@ -75,8 +99,8 @@ async function send<T>(method: string, path: string, body?: object): Promise<T> 
 
 export const api = {
   get: <T>(path: string) => send<T>("GET", path),
-  post: <T>(path: string, body?: object) => send<T>("POST", path, body),
-  put: <T>(path: string, body: object) => send<T>("PUT", path, body),
+  post: <T>(path: string, body?: object, options?: Options) => send<T>("POST", path, body, options),
+  put: <T>(path: string, body: object, options?: Options) => send<T>("PUT", path, body, options),
   patch: <T>(path: string, body: object) => send<T>("PATCH", path, body),
   delete: <T = undefined>(path: string) => send<T>("DELETE", path),
 };

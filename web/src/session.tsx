@@ -1,6 +1,6 @@
 /** Who is signed in, as every screen sees it. */
 
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "./api";
 import { PasskeyError } from "./passkeys";
 
@@ -19,7 +19,19 @@ type State =
   | { status: "unknown" }
   | { status: "problem"; code: string }
   | { status: "out"; expired: boolean }
-  | { status: "in"; me: Me; arrival?: Arrival; wantsNewCode?: boolean };
+  | {
+      status: "in";
+      me: Me;
+      arrival?: Arrival;
+      wantsNewCode?: boolean;
+      /** The session has ended under a page that stays. The person is asked to sign in, or has put that off. */
+      expired?: "ask" | "later";
+      /**
+       * Someone else has signed in, and sees nothing of `me` from then on. `isAtRisk` once it is
+       * known that words of `me` are in this window and nowhere else.
+       */
+      visitor?: { me: Me; isAtRisk: boolean };
+    };
 
 interface Session {
   state: State;
@@ -29,7 +41,16 @@ interface Session {
    */
   load: () => Promise<void>;
   signedIn: (me: Me, arrival: Arrival) => void;
+  /** With `expired`, a page that is held stays, with the sign-in over it. */
   signedOut: (expired: boolean) => void;
+  /** Keeps the page when the session ends, until it is let go of, or if this is so just then. */
+  hold: (onlyIf?: () => boolean) => () => void;
+  /** Whether something that only this window has would be lost with the page. */
+  isAtRisk: () => boolean;
+  /** Hides the page from someone else who has signed in. Returns whether it is still about them. */
+  visited: (by: Me, isAtRisk: boolean) => () => boolean;
+  /** Asks a person whose session has ended to sign in again, or leaves them alone for now. */
+  askToSignIn: (ask: boolean) => void;
   update: (changes: Partial<Me>) => void;
   /** Opens the recovery code screen, which makes a new code. */
   startNewCode: () => void;
@@ -46,6 +67,15 @@ const Context = createContext<Session | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ status: "unknown" });
+  const holds = useRef(new Set<{ onlyIf: (() => boolean) | undefined }>());
+  const hold = useCallback((onlyIf?: () => boolean) => {
+    const one = { onlyIf };
+    holds.current.add(one);
+    return () => {
+      holds.current.delete(one);
+    };
+  }, []);
+  const visit = useRef<Me | null>(null);
   const session: Session = {
     state,
     async load() {
@@ -58,15 +88,47 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     },
     signedIn(me, arrival) {
-      setState({ status: "in", me, arrival });
+      visit.current = null;
+      setState((now) => {
+        if (now.status !== "in" || now.expired === undefined || now.me.user_key !== me.user_key)
+          return { status: "in", me, arrival };
+        // The page stays. A new recovery code is asked for the next time the book is opened.
+        const next: State = { ...now, me: { ...me, needs_recovery_code: false } };
+        delete next.expired;
+        delete next.visitor;
+        return next;
+      });
+    },
+    visited(by, isAtRisk) {
+      visit.current = by;
+      setState((now) =>
+        now.status === "in" ? { ...now, expired: "later", visitor: { me: by, isAtRisk } } : now,
+      );
+      return () => visit.current === by;
     },
     signedOut(expired) {
-      setState({ status: "out", expired });
+      const isHeld = expired && [...holds.current].some(({ onlyIf }) => onlyIf?.() ?? true);
+      if (!isHeld) visit.current = null;
+      setState((now) => {
+        if (!isHeld || now.status !== "in") return { status: "out", expired };
+        return now.expired === undefined ? { ...now, expired: "ask" } : now;
+      });
+    },
+    hold,
+    isAtRisk: () => [...holds.current].some(({ onlyIf }) => onlyIf?.() ?? false),
+    askToSignIn(ask) {
+      setState((now) =>
+        now.status === "in" && now.expired !== undefined
+          ? { ...now, expired: ask ? "ask" : "later" }
+          : now,
+      );
     },
     update(changes) {
       setState((now) => {
         if (now.status !== "in") return now;
         const next: State = { status: "in", me: { ...now.me, ...changes } };
+        if (now.expired !== undefined) next.expired = now.expired;
+        if (now.visitor !== undefined) next.visitor = now.visitor;
         // Whoever has seen their passkeys needs no more advice to look at them.
         if (now.arrival !== undefined && changes.passkey_count === undefined)
           next.arrival = now.arrival;

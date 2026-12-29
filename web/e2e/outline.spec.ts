@@ -47,10 +47,17 @@ async function smallBook(page: Page): Promise<void> {
   await expect(rowOf(page, "Preface")).toBeVisible();
 }
 
-const rowOf = (page: Page, title: string) =>
+/** A link to the writing, or a button for a part, which has none. */
+const titleOf = (page: Page, title: string) =>
   page
-    .locator("[data-key]")
-    .filter({ has: page.getByRole("button", { name: title, exact: true }) });
+    .locator("[data-part=title]")
+    .and(
+      page
+        .getByRole("link", { name: title, exact: true })
+        .or(page.getByRole("button", { name: title, exact: true })),
+    );
+const rowOf = (page: Page, title: string) =>
+  page.locator("[data-key]").filter({ has: titleOf(page, title) });
 const more = (page: Page, title: string) =>
   page.getByRole("button", { name: `More for ${title}`, exact: true });
 
@@ -112,16 +119,16 @@ test("from an empty book to a chapter, a section, a status, and a note", async (
   await expect(page.getByLabel("Title")).toBeFocused();
   await page.keyboard.type("A rented hall");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "A rented hall", exact: true })).toBeFocused();
+  await expect(titleOf(page, "A rented hall")).toBeFocused();
   await choose(page, "A rented hall", "Add section in it");
   await page.getByLabel("Title").fill("Finding a home");
   await page.getByRole("button", { name: "Add section" }).click();
   await expect(rowOf(page, "Finding a home")).toBeVisible();
 
-  await page.getByRole("button", { name: "Finding a home", exact: true }).click();
+  await choose(page, "Finding a home", "Rename");
   await page.keyboard.type("A home at last");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "A home at last", exact: true })).toBeFocused();
+  await expect(titleOf(page, "A home at last")).toBeFocused();
   await page.getByLabel("Status of A home at last").selectOption("Ready for review");
   await choose(page, "A home at last", "Note");
   await page.getByLabel("Planning note for A home at last").fill("Ask about the lease");
@@ -266,7 +273,7 @@ test("typing during a slow move goes on in the title, and nothing else happens",
   await slowly(page, 700);
   for (const what of ["Move up", "Move down", "Make it a topic"]) {
     await choose(page, "Finding a home", what);
-    await page.getByRole("button", { name: "Breaking ground", exact: true }).click();
+    await choose(page, "Breaking ground", "Rename");
     await page.keyboard.press("End");
     await page.keyboard.type(typed, { delay: 40 });
     await expect(page.getByLabel("Title of Breaking ground")).toHaveValue(
@@ -285,7 +292,7 @@ test("typing during a slow note and a slow add presses nothing", async ({ page }
   await choose(page, "Preface", "Note");
   await page.getByLabel("Planning note for Preface").fill("Ask");
   await page.getByRole("button", { name: "Save note" }).click();
-  await page.getByRole("button", { name: "Breaking ground", exact: true }).click();
+  await choose(page, "Breaking ground", "Rename");
   await page.keyboard.press("End");
   await page.keyboard.type(typed, { delay: 40 });
   await expect(page.getByLabel("Title of Breaking ground")).toHaveValue(`Breaking ground${typed}`);
@@ -421,7 +428,7 @@ test("the trash: back again, back elsewhere, and gone for good", async ({ page }
   // Its chapter is in the trash as well.
   await trash.getByRole("button", { name: "Put back The roof" }).click();
   await expect(page.getByText(/“The roof” is now in Loose pieces, because/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "The roof", exact: true })).toBeFocused();
+  await expect(titleOf(page, "The roof")).toBeFocused();
   await trash.getByRole("button", { name: "Delete for good The new building" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete “The new building” for good?" });
   await dialog.getByRole("button", { name: "Delete for good" }).click();
@@ -508,7 +515,7 @@ for (const width of [390, 820, 1280])
     test.setTimeout(90_000);
     await smallBook(page);
     await choose(page, "Preface", "Delete");
-    await page.getByRole("button", { name: "The new building", exact: true }).click();
+    await choose(page, "The new building", "Rename");
     await page.keyboard.type("The very long story of how the new building came to be ".repeat(3));
     await page.keyboard.press("Enter");
     await choose(page, "Finding a home", "Note");

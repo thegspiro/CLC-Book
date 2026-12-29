@@ -140,6 +140,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
     remove(gone);
     if (code === "not_signed_in") {
       drafts.lost = [first, ...rest, "You were signed out before that."].join(" ");
+      say(drafts.lost); // for a page that stays
       signedOut(true);
     } else say([first, ...rest].join(" "));
   };

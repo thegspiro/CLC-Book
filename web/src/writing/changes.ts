@@ -74,6 +74,17 @@ const add = (path: string, body: object, title: string): Change => ({
 
 export const addPiece = (piece: NewPiece, title: string) => add("/pieces", piece, title);
 
+/** Makes a loose piece of an earlier version, which stays where it is. */
+export const looseFrom = (version_id: number, title: string): Change => ({
+  key: `loose ${version_id}`,
+  send: async () => {
+    const path = `/versions/${version_id}/as-loose-piece`;
+    return (await api.post<{ outline: OutlineData }>(path)).outline;
+  },
+  failed: (was) => `The loose piece ${quoted(title)} ${was} made.`,
+  made: (before, now) => isNewStep(before, now, "add") && now.loose.length > before.loose.length,
+});
+
 export interface NewSection {
   piece_id: number;
   level: 1 | 2;

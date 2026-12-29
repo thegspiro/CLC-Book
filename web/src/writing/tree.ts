@@ -31,6 +31,10 @@ export const shelves: readonly Shelf[] = ["front", "body", "back", "loose", "asi
 export const keyOf = (item: Item) =>
   item.heading_id === undefined ? `${item.piece_id}` : `${item.piece_id}.${item.heading_id}`;
 
+/** Where a piece is written in, at that section. */
+export const addressOf = (item: Item) =>
+  `/write/${item.piece_id}${item.heading_id === undefined ? "" : `#${item.heading_id}`}`;
+
 const total = <T>(all: T[], of: (one: T) => number) => all.reduce((sum, one) => sum + of(one), 0);
 const words = (one: { words: number }) => one.words;
 const comeBack = (one: { come_back: number }) => one.come_back;
@@ -50,7 +54,8 @@ export function flat(piece: Piece): Heading[] {
   ]);
 }
 
-function nested(headings: Heading[]): Heading[] {
+/** Topics in the sections they follow. */
+export function nested(headings: Heading[]): Heading[] {
   const result: Heading[] = [];
   let section: Heading | undefined;
   for (const heading of headings) {

@@ -1,44 +1,52 @@
-import type { ReactNode } from "react";
-import { Link, NavLink, useNavigate } from "react-router";
+import { useState, type ReactNode } from "react";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { useAction } from "../action";
 import { api } from "../api";
 import { useBackups } from "../backups";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
+import { CalledOff, type Writing } from "../writing/CalledOff";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { Notice } from "./Notice";
+import { NotSaved, onlyInWindow } from "./NotSaved";
 
 interface Props {
   /** The links to the parts of the app, once signed in and set up. */
   menu?: boolean;
   /** Who is signed in, and the way out. */
   account?: boolean;
-  /** Called by "Sign out" instead of signing out, on a screen that has to ask first. */
-  askBeforeSignOut?: () => void;
+  /** Called by "Sign out" with what it would do, on a screen that has to ask first. */
+  askBeforeSignOut?: (signOut: () => void) => void;
+  /** Before the account: whether the work is saved. */
+  state?: ReactNode;
+  /** All that is in the bar, on a screen that needs the room for something else. */
+  bar?: ReactNode;
   /** Puts the content on a sheet of its own, for the screens on the way in. */
   sheet?: boolean;
+  /** The chapter on this screen, for what was typed on the way to one. */
+  writing?: Writing;
   children?: ReactNode;
 }
 
 /** The bar and the page below it, the same on every screen. */
 export function Layout(props: Props) {
   const { menu = false, account = false, sheet = false, askBeforeSignOut, children } = props;
+  const { state, bar, writing } = props;
   return (
     <div className="app">
       <header className="bar">
-        <span className="brand">CLC Book</span>
-        {menu && (
-          <nav aria-label="Main" className="menu">
-            <NavLink to="/" end>
-              Write
-            </NavLink>
-            <NavLink to="/settings">Settings</NavLink>
-          </nav>
+        {bar ?? (
+          <>
+            <span className="brand">CLC Book</span>
+            {menu && <Areas />}
+            {state}
+            {account && <Account ask={askBeforeSignOut} />}
+          </>
         )}
-        {account && <Account ask={askBeforeSignOut} />}
       </header>
       <BackupWarning />
+      {menu && <CalledOff writing={writing} />}
       {sheet ? (
         <main className="desk">
           <div className="sheet">{children}</div>
@@ -47,6 +55,20 @@ export function Layout(props: Props) {
         <main className="page">{children}</main>
       )}
     </div>
+  );
+}
+
+function Areas() {
+  const { pathname } = useLocation();
+  // The outline belongs to writing, but the link leads from it to the page.
+  const writes = /^\/write(\/|$)/.test(pathname) ? "page" : pathname === "/outline" && "true";
+  return (
+    <nav aria-label="Main" className="menu">
+      <Link to="/write" aria-current={writes || undefined}>
+        Write
+      </Link>
+      <NavLink to="/settings">Settings</NavLink>
+    </nav>
   );
 }
 
@@ -100,18 +122,37 @@ export function SignOutFailed({ code }: { code: string }) {
   );
 }
 
-function Account({ ask }: { ask: (() => void) | undefined }) {
+function Account({ ask }: { ask: Props["askBeforeSignOut"] }) {
   const { display_name } = useMe();
   const { busy, error, signOut } = useSignOut();
+  const { isAtRisk } = useSession();
+  const [asks, setAsks] = useState(false);
   return (
     <>
       <div className="account">
         <span className="account-name">{display_name}</span>
-        <Button busy={busy} onClick={ask ?? signOut}>
+        <Button
+          busy={busy}
+          onClick={() => {
+            if (ask !== undefined) ask(signOut);
+            else if (isAtRisk()) setAsks(true);
+            else signOut();
+          }}
+        >
           Sign out
         </Button>
       </div>
       {error !== null && <SignOutFailed code={error} />}
+      {asks && (
+        <NotSaved
+          words={onlyInWindow}
+          go="Sign out"
+          onGo={signOut}
+          onClose={() => {
+            setAsks(false);
+          }}
+        />
+      )}
     </>
   );
 }

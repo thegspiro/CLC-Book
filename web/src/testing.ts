@@ -2,6 +2,12 @@
 
 import { cleanup, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+import { browser, onlyHere } from "./writing/browser";
+import { memoryDrafts } from "./writing/drafts";
+import { typedAhead } from "./writing/typedAhead";
+
+/** What this browser keeps of unsent words, new for each test. jsdom has no IndexedDB. */
+export let kept = memoryDrafts();
 
 export const me = {
   user_key: "a",
@@ -40,10 +46,10 @@ export function fakeServer(given: Record<string, Handler>) {
   };
   const calls: string[] = [];
   const bodies: Record<string, unknown> = {};
-  const answerTo = async (url: string, init?: RequestInit) => {
-    const route = `${init?.method ?? "GET"} ${url.replace(/^\/api/, "")}`;
+  const answerTo = async (url: string, asked?: RequestInit) => {
+    const route = `${asked?.method ?? "GET"} ${url.replace(/^\/api/, "")}`;
     calls.push(route);
-    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const body: unknown = typeof asked?.body === "string" ? JSON.parse(asked.body) : undefined;
     bodies[route] = body;
     const handler = routes[route];
     if (handler === undefined) throw new Error(`no answer for ${route}`);
@@ -52,8 +58,10 @@ export function fakeServer(given: Record<string, Handler>) {
         ? await (handler as (body: unknown) => Answer | Promise<Answer>)(body)
         : handler;
     if (answer === null) return new Response(null, { status: 204 });
-    const { status = 200 } = answer as { status?: number };
-    return new Response(JSON.stringify(answer), { status });
+    // A piece has a status too, in words.
+    const { status } = answer as { status?: unknown };
+    const init = { status: typeof status === "number" ? status : 200 };
+    return new Response(JSON.stringify(answer), init);
   };
   vi.stubGlobal("fetch", vi.fn(answerTo));
   return {
@@ -74,6 +82,7 @@ export function findCode(code: string): Promise<void> {
 
 let dark = false;
 let finger = false;
+let rem = 80; // how wide the window is
 const listeners = new Set<() => void>();
 
 /** Pretends the device is set to dark, and tells the page when that changes. */
@@ -87,21 +96,53 @@ export function setDeviceFinger(on: boolean): void {
   finger = on;
 }
 
+/** Pretends that the window is so many rem wide. A phone has 24, a tablet 51. */
+export function setWidth(wide: number): void {
+  rem = wide;
+  for (const listener of listeners) listener();
+}
+
+function matches(query: string): boolean {
+  const least = /width >= ([\d.]+)rem/.exec(query)?.[1];
+  if (least !== undefined) return rem >= Number(least);
+  if (query.includes("coarse")) return finger;
+  return query.includes("pointer") ? !finger : dark;
+}
+
 beforeEach(() => {
   dark = false;
   finger = false;
+  rem = 80;
   localStorage.clear();
+  kept = memoryDrafts();
+  onlyHere.clear();
+  typedAhead.of(null);
+  for (const one of typedAhead.calledOff()) typedAhead.close(one);
+  browser.drafts = () => kept;
   history.replaceState(null, "", "/");
   vi.stubGlobal("matchMedia", (query: string) => ({
     get matches() {
-      return query.includes("pointer") ? !finger : dark;
+      return matches(query);
     },
     addEventListener: (_: string, listener: () => void) => listeners.add(listener),
     removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
   }));
+  // Nothing has a size here.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   vi.stubGlobal("PublicKeyCredential", function () {}); // so that passkeys seem to work
+  // The editor makes one to paste, and only asks whether it was stopped.
+  vi.stubGlobal("ClipboardEvent", class extends Event {});
   // jsdom has <dialog> but not these, and nothing to scroll.
   Element.prototype.scrollIntoView = () => undefined;
+  window.scrollTo = () => undefined;
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };

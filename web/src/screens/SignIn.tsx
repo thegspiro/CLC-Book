@@ -1,27 +1,20 @@
 import { Link, useLocation } from "react-router";
-import { useAction } from "../action";
-import { api } from "../api";
 import { messageFor, messages } from "../messages";
-import { passkeysWork, promptForPasskey, type Ceremony } from "../passkeys";
-import { useSession, type Me } from "../session";
+import { passkeysWork } from "../passkeys";
+import { useSession } from "../session";
 import { Button } from "../ui/Button";
 import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
+import { useSignIn } from "../useSignIn";
 
 /** Shown in place of any page while signed out, so signing in needs no address to return to. */
 export function SignIn({ expired }: { expired: boolean }) {
   const { signedIn } = useSession();
-  const { busy, error, run } = useAction();
+  const { busy, error, signIn } = useSignIn((me) => {
+    signedIn(me, "passkey");
+  });
   const { pathname, search } = useLocation();
-
-  const signIn = () =>
-    run(async () => {
-      const { challenge_id, options } = await api.post<Ceremony>("/auth/options");
-      const credential = await promptForPasskey(options);
-      if (credential === null) return;
-      signedIn(await api.post<Me>("/auth/verify", { challenge_id, credential }), "passkey");
-    });
 
   return (
     <Layout sheet>
@@ -35,7 +28,7 @@ export function SignIn({ expired }: { expired: boolean }) {
         <>
           <p>Your device will ask for your fingerprint, face, or screen lock.</p>
           <div className="actions">
-            <Button kind="main" busy={busy} onClick={() => void signIn()}>
+            <Button kind="main" busy={busy} onClick={signIn}>
               Sign in
             </Button>
           </div>
