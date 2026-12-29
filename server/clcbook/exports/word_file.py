@@ -117,10 +117,10 @@ def _blocks(blocks: list[Block]) -> list[Node]:
 def _block(block: Block) -> Node:
     match block["t"]:
         case "p":
-            return {"type": "paragraph", "content": _nodes(block["runs"])}
+            return {"type": "paragraph", "content": _line(block["runs"])}
         case "h":
             attrs = {"level": block["level"]}
-            return {"type": "heading", "attrs": attrs, "content": _nodes(block["runs"])}
+            return {"type": "heading", "attrs": attrs, "content": _line(block["runs"])}
         case "quote":
             return {"type": "blockquote", "content": _blocks(block["blocks"])}
         case "list":
@@ -129,6 +129,15 @@ def _block(block: Block) -> Node:
             return {"type": kind, "content": items}
         case "break":
             return {"type": "sceneBreak"}
+
+
+def _line(runs: list[Run]) -> list[Node]:
+    """Nothing if there is nothing to print, as has-words() in typeset/book/text.typ says. The
+    writer leaves such a line out, unless it is an item of a list."""
+    has_words = any(
+        run["t"] in ("note", "needed") or (run["t"] == "text" and run["s"].strip()) for run in runs
+    )
+    return _nodes(runs) if has_words else []
 
 
 def _nodes(runs: list[Run]) -> list[Node]:

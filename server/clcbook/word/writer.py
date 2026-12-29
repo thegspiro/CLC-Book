@@ -38,7 +38,7 @@ _EXTENSIONS = {
     "image/wmf": "wmf",
 }
 _FORBIDDEN = re.compile("[\0-\x08\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
-_OTHER_SPACE = re.compile("[\n\x0b\x0c\r]")
+_OTHER_SPACE = re.compile("[\n\x0b\x0c\r\x85\u2028\u2029]")  # signs that end a line
 _SOURCE_NEEDED = "[source needed]"
 _SCENE_BREAK = "* * *"
 # How the marks of a text look. The last three are only in what the formatter of citations gives.
@@ -512,7 +512,7 @@ class _Writer:
         result = []
         waiting = list(reversed(inserts))
         at = 0
-        last = ""  # the character before
+        last = " "  # the character before, and nothing needs a space at the beginning
 
         def insert() -> None:
             what = waiting.pop()[1]

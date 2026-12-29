@@ -208,6 +208,29 @@ def test_all_that_a_text_can_hold() -> None:
     assert footnotes(data) == [[("typed ", set()), ("words", {"i"})]]
 
 
+@pytest.mark.parametrize("sign", "\n\r\x0b\x0c\x85\u2028\u2029")
+def test_a_sign_that_ends_a_line_in_the_pdf_keeps_the_words_apart(sign: str) -> None:
+    of = book(chapter(1, "One", p(f"a{sign}b", note(f"c{sign}d"))))
+    assert styled(write(of), "BodyText") == ["a b"]
+    assert footnotes(write(of)) == [[("c d", set())]]
+
+
+def test_a_line_that_the_pdf_leaves_out_is_not_here_either() -> None:
+    """Such as the ones that come along when something is pasted."""
+    blank: list[Block] = [p(" "), p("\u00a0"), p({"t": "br"}), h(1, "\u00a0"), h(2, " ")]
+    lists = numbered([p("one"), p(" ")], [p(" ")])
+    of = book(chapter(1, "One", *blank, lists, p({"t": "needed"}, "b")), contents=True)
+    assert paragraphs(write(of)) == [
+        ("TOCHeading", "Contents"),
+        ("TOC1", "Chapter 1. One"),
+        ("BodyText", ""),  # carries the end of the page
+        ("Heading1", "One"),
+        ("ListParagraph", "one"),
+        ("ListParagraph", ""),  # keeps its number
+        ("BodyText", "[source needed]b"),
+    ]
+
+
 # --- as in the PDF
 
 
