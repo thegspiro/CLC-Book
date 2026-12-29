@@ -169,8 +169,9 @@ _NOT_PRINTED = {
 }
 
 # What giveTitle() in citations/src/item.ts can name a source by, among those that are printed.
+# A letter can also be named by whom it went to.
 _NAMING = {
-    *("title", "author", "editor", "translator", "genre", "recipient", "interviewer"),
+    *("title", "author", "editor", "translator", "genre", "interviewer"),
     *("container-title", "collection-title", "event-title"),
     *("publisher", "archive", "archive_collection"),
 }
@@ -180,7 +181,8 @@ def printed_strings(kind: str, fields: Json) -> list[str]:
     """Every string in the fields that a source of this kind prints."""
     printed = {name: fields[name] for name in fields if name in _ALL - _NOT_PRINTED[kind]}
     # With nothing to name it by, the formatter takes a name from any of the others.
-    return list(strings(printed if _NAMING & printed.keys() else fields))
+    naming = _NAMING | {"recipient"} if kind == "letter" else _NAMING
+    return list(strings(printed if naming & printed.keys() else fields))
 
 
 def strings(value: object) -> Iterator[str]:

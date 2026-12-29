@@ -516,6 +516,10 @@ def test_what_a_source_keeps_from_another_kind_is_not_looked_at() -> None:
     # With nothing else to name it by, it is named by what its kind does not print.
     nameless = [source(2, fields={"container-title": "漢"}, always_listed=True)]
     assert "missing_characters" in found_in(piece(1), sources=nameless)
+    # Whom it went to names a letter only.
+    sent = {"event-title": "漢", "recipient": [{"family": "Doe"}]}
+    assert printed_strings("letter", sent) == ["Doe"]
+    assert printed_strings("archive", sent) == ["漢", "Doe"]
 
 
 def test_the_fields_that_are_printed_are_those_of_the_formatter() -> None:
