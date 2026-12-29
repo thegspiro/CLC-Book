@@ -555,6 +555,17 @@ def _strings(value: object) -> Iterator[str]:
             yield from _strings(inner)
 
 
+# In this order, as nameWords() in web/src/sources/words.ts has them: "Jo van Dyke Jr."
+_IN_A_NAME = (
+    "literal",
+    "given",
+    "dropping-particle",
+    "non-dropping-particle",
+    "family",
+    "suffix",
+)
+
+
 def _name_of(source: Source) -> str:
     """What tells a person which source it is. Each has one of these: see sources/fields.py."""
     fields = source.fields
@@ -564,8 +575,7 @@ def _name_of(source: Source) -> str:
             return value
         if value:
             first: Json = value[0]
-            parts = (first.get(part) for part in ("literal", "given", "family"))
-            return " ".join(part for part in parts if part)
+            return " ".join(first[part] for part in _IN_A_NAME if part in first)
     return ""
 
 

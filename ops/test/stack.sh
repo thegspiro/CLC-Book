@@ -311,7 +311,7 @@ sql "UPDATE alembic_version SET version_num = '$head'" || fail "put the version 
 dc up -d --wait --wait-timeout 300 || fail "recovery"
 ok "a database at the wrong migration stops the server with a plain message"
 
-# 15, after the worker had to stand aside
+# 16, after the worker had to stand aside
 pdf_is() {
     [ "$(send pdfs GET /exports)" = 200 ] || fail "the PDFs are not listed"
     grep -q "\"state\":\"$1\"" "$tmp/pdfs.body"
@@ -353,7 +353,21 @@ has_pdf 2
 [ "$(sql 'SELECT tries FROM jobs WHERE id = 2')" = 2 ] || fail "it was not begun twice"
 ok "a PDF is made, comes down and is kept, also if the worker is killed in the middle of it"
 
-# 16
+# 17
+[ "$(send source POST /sources -d '{"key":"a1b2c3d4e5f6","kind":"book","note":"","always_listed":true,
+    "fields":{"title":"Stone River","author":[{"given":"Ann","family":"Doe"}]}}')" = 200 ] ||
+    fail "a source is not added: $(cat "$tmp/source.body")"
+# The whole book is typeset to learn the page, and the large chapters would only take time.
+sql "UPDATE pieces SET text = '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}'" ||
+    fail "empty the chapters"
+[ "$(send asked POST /exports -d '{"layout":"draft","piece_ids":null,"only":"bibliography"}')" = 201 ] ||
+    fail "the bibliography cannot be asked for: $(cat "$tmp/asked.body")"
+wait_for 60 pdf_ends || fail "no bibliography within a minute: $(cat "$tmp/pdfs.body")"
+if pdf_is failed; then fail "the bibliography failed: $(cat "$tmp/pdfs.body")"; fi
+has_pdf 3
+ok "the bibliography is made alone, by the formatter in the worker, comes down and is kept"
+
+# 18
 mkdir "$tmp/locked"
 chmod 555 "$tmp/locked"
 sed "s|^DATA_PATH=.*|DATA_PATH=$tmp/locked|" "$tmp/env" >"$tmp/env.folder"
@@ -366,7 +380,7 @@ grep -q "DATA_PATH" "$tmp/folder.out" || fail "the setting is not named"
 if grep -q Traceback "$tmp/folder.out"; then fail "a traceback is shown"; fi
 ok "a folder with the wrong owner is named, with the fix"
 
-# 17
+# 19
 dc logs --no-color >"$tmp/logs"
 if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi
 for service in db api web worker backup; do
@@ -390,7 +404,7 @@ for service in db api web worker; do
 done
 ok "no password in logs or health output; the worker goes first if memory runs out; restarts, log limits and no new privileges are set"
 
-# 18, last: it takes the stack down
+# 20, last: it takes the stack down
 for setting in DB_PATH DATA_PATH BACKUP_PATH; do
     dc down --timeout 60 || fail "down before a missing $setting"
     sed "s|^$setting=.*|$setting=$tmp/unmounted|" "$tmp/env" >"$tmp/env.folder"

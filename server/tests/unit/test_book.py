@@ -458,6 +458,20 @@ def test_sources_that_were_removed_or_are_not_there() -> None:
     }
 
 
+def test_a_source_that_is_named_by_a_person_has_the_whole_name() -> None:
+    def named(**name: str) -> str:
+        sources = [source(1, fields={"author": [name]}, removed_at=DAY)]
+        found = found_in(piece(1, text=doc(p(footnote(cite(1))))), sources=sources)
+        return str(found["source_removed"][0]["excerpt"])
+
+    # As nameWords() in web/src/sources/words.ts has it.
+    jo = {"given": "Jo", "family": "Dyke", "suffix": "Jr."}
+    assert named(**jo, **{"non-dropping-particle": "van"}) == "Jo van Dyke Jr."
+    both = {"dropping-particle": "de", "non-dropping-particle": "la"}
+    assert named(given="Ann", family="Rue", **both) == "Ann de la Rue"
+    assert named(literal="A Club") == "A Club"
+
+
 def test_characters_that_only_a_cited_source_has() -> None:
     fields = {
         "title": "漢 rivers",
