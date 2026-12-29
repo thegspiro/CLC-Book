@@ -662,7 +662,10 @@ test("2,000 versions are listed soon, and most of them folded", async ({ page, s
 
 test("of a version only the title and the text are printed, and of a comparison only the words", async ({
   page,
+  stack,
 }) => {
+  const shorter = { ...now, content: now.content.slice(0, -1) };
+  await writeVersions(stack.database, [{ id: 71, minutes: 5, text: shorter }]);
   /** What would be on paper beside the title, the text and the compared words. */
   const others = () =>
     page.evaluate(() => {
@@ -694,6 +697,23 @@ test("of a version only the title and the text are printed, and of a comparison 
     await page.emulateMedia({ media: "print" });
     expect(await others(), `a comparison at ${width}`).toEqual([]);
     await expect(page.locator(".words-added", { hasText: "cold" })).toBeVisible();
+    // What is folded away is not there, and that is said. What was unfolded is.
+    await page.emulateMedia({ media: "screen" });
+    await page.goto("/write/3/versions?version=71&with=now");
+    await expect(page.locator(".diff-fold").first()).toBeVisible();
+    await page.emulateMedia({ media: "print" });
+    expect(await others(), `with a fold at ${width}`).toEqual([]);
+    const leftOut = page.locator(".diff-left-out:visible");
+    const folds = page.locator(".diff-fold");
+    const count = await folds.count();
+    expect(count).toBeGreaterThan(0);
+    await expect(leftOut).toHaveCount(count);
+    await expect(leftOut.first()).toHaveText(/^\d+ paragraphs? with no change, left out here\.$/);
+    await page.emulateMedia({ media: "screen" });
+    await expect(leftOut).toHaveCount(0);
+    await folds.first().click();
+    await page.emulateMedia({ media: "print" });
+    await expect(leftOut).toHaveCount(count - 1);
   }
 });
 

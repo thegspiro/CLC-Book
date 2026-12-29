@@ -185,7 +185,11 @@ function Fold({ row }: { row: Extract<Row, { is: "fold" }> }) {
           {to !== null && !isAround && `, as far as “${titled(to)}”`}
         </span>
       </button>
-      {open && <Blocks blocks={blocks} />}
+      {open ? (
+        <Blocks blocks={blocks} />
+      ) : (
+        <p className="diff-left-out">{`${words}, left out here.`}</p>
+      )}
     </>
   );
 }
