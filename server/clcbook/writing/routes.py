@@ -311,7 +311,7 @@ def list_versions(piece_id: PathId, db: DbSession, user: Writer) -> list[texts.V
 
 
 @texts_router.post("/pieces/{piece_id}/versions")
-def keep_version(piece_id: PathId, body: KeepBody, db: DbSession, user: Writer) -> texts.VersionOut:
+def keep_version(piece_id: PathId, body: KeepBody, db: DbSession, user: Writer) -> texts.KeptOut:
     now, person = datetime.now(UTC), _person(user)
     if body.name is not None:
         name = _version_name(body.name)

@@ -309,7 +309,7 @@ head -n 60 "$tmp/dump.sql" | damaged short.sql.gz
 refused short.sql.gz "the line that ends every complete copy is missing"
 printf 'hello\n-- Dump completed on 2026-01-01\n' | damaged other.sql.gz
 refused other.sql.gz "not a copy of the book"
-sed "s/^INSERT INTO \`alembic_version\` VALUES ('0002')/INSERT INTO \`alembic_version\` VALUES ('9999')/" \
+sed "s/^INSERT INTO \`alembic_version\` VALUES ('0003')/INSERT INTO \`alembic_version\` VALUES ('9999')/" \
     "$tmp/dump.sql" | damaged newer.sql.gz
 refused newer.sql.gz "made by a newer version"
 # As when root copies one with plain cp. It must not pass for a damaged file.
@@ -516,15 +516,53 @@ contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 [ "$(person sign-in)" = 'Ἀθηνᾶ 😀 שָׁלוֹם' ] || fail "the passkey does not sign in"
 ok "when MySQL cannot start, the backups can still be listed, and an empty one takes its place"
 
-# 10, an older backup under a newer version, which here is this one with one more migration
-cat >"$tmp/next/0003_test_only.py" <<'END'
+# 10, a backup from before migration 0003, as the version of that time left it: the draft of a
+# piece that is hidden in a hidden one, and a step that does not say what went where
+[ "$(sql 'SELECT version_num FROM alembic_version')" = 0003 ] || fail "the version"
+sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}';
+    INSERT INTO pieces (id, kind, place, position, title, note, text, came_from, updated_at) VALUES
+        (11, 'chapter', 'body', 1, 'One', '', JSON_ARRAY_APPEND(@text, '\$.content', JSON_OBJECT(
+            'type', 'heading', 'attrs', JSON_OBJECT('id', 'aaaaaaaaaaaa', 'level', 1, 'note', '',
+            'status', 'drafting', 'marks', JSON_ARRAY()))), NULL, NOW(6)),
+        (12, 'chapter', 'trash', 0, 'Two', '', @text,
+            '{\"joined\": 11, \"heading\": \"aaaaaaaaaaaa\"}', NOW(6)),
+        (13, 'chapter', 'trash', 0, 'Three', '', @text,
+            '{\"joined\": 12, \"heading\": null}', NOW(6));
+    INSERT INTO piece_versions (id, piece_id, revision, title, text, words, created_at, reason)
+        VALUES (99, 13, 0, 'Three', @text, 0, NOW(6), 'unsent');
+    INSERT INTO outline_steps (id, at, label, \`undo\`) VALUES (99, NOW(6), 'rename', '{
+        \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
+        \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
+        \"where\": {\"11\": [\"body\", null, null]}}');
+    UPDATE alembic_version SET version_num = '0002'"
+clock "2026-12-29 12:00"
+must_back_up
+dc stop api >/dev/null 2>&1
+must_restore db-2026-12-29.sql.gz
+[ "$(sql 'SELECT version_num FROM alembic_version')" = 0002 ] || fail "the old version"
+up api web
+dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration did not run"
+[ "$(sql 'SELECT version_num FROM alembic_version')" = 0003 ] || fail "the version after"
+[ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
+    "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
+[ "$(sql "SELECT \`undo\`->'\$.went' FROM outline_steps WHERE id = 99")" = "[]" ] || fail "the step"
+[ "$(sql 'SELECT COUNT(*) FROM piece_versions WHERE id = 99')" = 1 ] || fail "the draft is gone"
+dc stop api >/dev/null 2>&1
+must_restore "$good"
+up api web
+contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
+as_root 'rm /t/backup/daily/db-2026-12-29.sql.gz'
+ok "a backup from before migration 0003 is restored and brought up to date"
+
+# 11, an older backup under a newer version, which here is this one with one more migration
+cat >"$tmp/next/0004_test_only.py" <<'END'
 """Test only: one more."""
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0003"
-down_revision = "0002"
+revision = "0004"
+down_revision = "0003"
 branch_labels = None
 depends_on = None
 
@@ -537,7 +575,7 @@ def upgrade() -> None:
 def downgrade() -> None: ...
 END
 # shellcheck disable=SC2016  # Docker fills them in
-printf 'ARG BASE\nFROM $BASE\nARG TO\nCOPY --chmod=644 0003_test_only.py $TO\n' >"$tmp/next/Dockerfile"
+printf 'ARG BASE\nFROM $BASE\nARG TO\nCOPY --chmod=644 0004_test_only.py $TO\n' >"$tmp/next/Dockerfile"
 newer() { docker build -q -t "$1-next" --build-arg "BASE=$1" --build-arg "TO=$2" "$tmp/next" >/dev/null; }
 newer "$project-server" /app/migrations/versions/
 newer "$project-backup" /usr/local/share/clcbook/migrations/
@@ -560,8 +598,8 @@ if timeout 60 docker compose --progress quiet --env-file "$tmp/env" -p "$project
     --no-deps api >"$tmp/serve.out" 2>&1; then fail "the server accepts an old database"; fi
 grep -q "not up to date" "$tmp/serve.out" || fail "$(cat "$tmp/serve.out")"
 up api web
-dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration did not run"
-[ "$(sql 'SELECT version_num FROM alembic_version')" = 0003 ] || fail "the version"
+dc logs --no-color migrate | grep -q "Ran migration 0004" || fail "the migration did not run"
+[ "$(sql 'SELECT version_num FROM alembic_version')" = 0004 ] || fail "the version"
 [ "$(sql 'SELECT COUNT(*) FROM chapters_test')" = 0 ] || fail "newer rows are left behind"
 [ "$(sql 'SELECT motto FROM users')" = new ] || fail "the new column"
 [ "$(person sign-in)" = 'Ἀθηνᾶ 😀 שָׁלוֹם' ] || fail "the passkey does not sign in"
@@ -573,7 +611,7 @@ up api web
 as_root 'rm /t/backup/daily/db-2026-12-30.sql.gz'
 ok "an older backup is brought up to date under a newer version, and a newer one is refused"
 
-# 11
+# 12
 as_root "find /t/backup -mindepth 1 -delete"
 night=0
 while [ "$night" -lt 20 ]; do # 20 January to 8 February
@@ -609,7 +647,7 @@ must_back_up
 as_root 'rm /t/backup/daily/db-1970-01-03.sql.gz /t/backup/monthly/db-1970-01.sql.gz'
 ok "14 nights and each month are kept, by number and not by age"
 
-# 12, what must not count as a backup
+# 13, what must not count as a backup
 clock "2026-03-21 03:00 UTC"
 must_back_up
 files "$backups/daily" >"$tmp/daily"
@@ -642,7 +680,7 @@ as_root "chown -R $app_uid:$app_gid /t/backup"
 must_back_up
 ok "an empty or unmigrated database, a stopped one, and a closed folder are failures that cost nothing"
 
-# 13
+# 14
 printf 'a picturE' >"$data/photos/1910 – façade/שלום 😀.jpg"
 backup_fails
 status_is false "is not the same as its backup copy"
@@ -681,7 +719,7 @@ as_root 'rmdir /t/data && mv /t/away /t/data'
 must_back_up
 ok "a file that differs from its copy is reported, and neither is touched; nothing is deleted"
 
-# 14
+# 15
 held() { [ -e "$tmp/say/held" ]; }
 begin_and_hold() {
     rm -f "$tmp/say/held"
@@ -711,7 +749,7 @@ must_back_up
 [ -e "$backups/daily/db-2026-03-23.sql.gz" ] || fail "no backup after that"
 ok "one at a time; a killed or stopped backup leaves nothing that looks real, and blocks nobody"
 
-# 15, on a real file system of 1 MB
+# 16, on a real file system of 1 MB
 sql "CREATE TABLE bulk (id INT PRIMARY KEY AUTO_INCREMENT, bytes BLOB)"
 sql "INSERT INTO bulk (bytes) VALUES $(printf '(RANDOM_BYTES(1024)),%.0s' $(seq 1 1999))(RANDOM_BYTES(1024))"
 cat >"$tmp/small.yaml" <<END
@@ -747,7 +785,7 @@ grep -q '"last_success": "2026-03-23T' "$tmp/copy/status.json" || fail "$(cat "$
 [ "$(state_of "$tmp/copy" 0)" = failed ] || fail "a full drive is not a failure"
 ok "with the drive full, yesterday's backup survives, nothing looks like a backup, and it is said"
 
-# 16, so full that not even that can be written
+# 17, so full that not even that can be written
 in_small 'cat >/backups/status.json' <<END
 {
   "finished_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
@@ -770,7 +808,7 @@ COMPOSE_FILE=$this_version
 sql "DROP TABLE bulk"
 ok "when even the status cannot be written, it turns late"
 
-# 17, the nightly service and the clock
+# 18, the nightly service and the clock
 night() {
     # shellcheck disable=SC2016
     dc run --rm -T --no-deps -e TZ="$1" backup sh -c '

@@ -15,12 +15,12 @@ from sqlalchemy.orm import Session
 
 from clcbook.models import Piece, PieceKind, PieceStatus, Place
 from clcbook.writing.document import EMPTY, MarkPlace, Section, marks, sections
+from clcbook.writing.hidden import is_hidden
 from clcbook.writing.outline import (
     TRASH_LIFE,
     Code,
     chapters,
     is_expired,
-    is_hidden,
     may_undo,
     members,
     newest_step,
