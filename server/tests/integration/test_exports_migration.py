@@ -1,4 +1,4 @@
-"""Migration 0004, on a book that the server at 0003 wrote."""
+"""The migration for exports, on a book that the server at 0003 wrote."""
 
 from collections.abc import Callable
 from typing import Any
@@ -17,7 +17,7 @@ from clcbook.models import (
     Layout,
     User,
 )
-from tests.integration.conftest import NOW, Alembic, make_user
+from tests.integration.conftest import HEAD, NOW, Alembic, make_user
 from tests.integration.test_migrating_hidden import stops_after
 from tests.integration.test_migrations import (
     ACCOUNT_TABLES,
@@ -146,7 +146,7 @@ def test_the_downgrade_refuses_to_discard_what_was_made(
     with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
         alembic.downgrade("0003")
     assert tables(engine) == BEFORE | set(EXPORT_TABLES)
-    assert version_number(engine) == "0004"
+    assert version_number(engine) == HEAD
     monkeypatch.setenv("ALLOW_DATA_LOSS", "yes")
     alembic.downgrade("0003")
     assert tables(engine) == BEFORE

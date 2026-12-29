@@ -11,9 +11,11 @@ from collections.abc import Callable, Iterator
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, text, update
+from sqlalchemy import Engine, event, select, text, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from testcontainers.community.mysql import MySqlContainer
 
@@ -23,7 +25,7 @@ from clcbook.exports import jobs, worker
 from clcbook.exports.worker import Handlers, JobFailed, Running, Stopped, work
 from clcbook.locks import WORKER_LOCK
 from clcbook.models import Job, JobState, Piece, User
-from tests.integration.conftest import Alembic
+from tests.integration.conftest import HEAD, Alembic
 from tests.integration.test_cli import finish, start
 from tests.integration.test_migrations import piece
 from tests.integration.test_restore_guards import wait_until
@@ -181,11 +183,11 @@ def test_it_stands_aside_while_a_restore_has_the_lock(
     [
         (
             "UPDATE alembic_version SET version_num = '9999'",
-            "UPDATE alembic_version SET version_num = '0004'",
+            f"UPDATE alembic_version SET version_num = '{HEAD}'",
         ),
         (
-            "UPDATE alembic_version SET version_num = '0003'",
-            "UPDATE alembic_version SET version_num = '0004'",
+            "UPDATE alembic_version SET version_num = '0001'",
+            f"UPDATE alembic_version SET version_num = '{HEAD}'",
         ),
         ("CREATE TABLE restore_unfinished (saved VARCHAR(255))", "DROP TABLE restore_unfinished"),
     ],
@@ -267,6 +269,57 @@ def test_a_job_that_loses_the_database_is_tried_again(
     has_ended(db, job_id)
     assert look(db, job_id) == (JobState.DONE, None)
     assert len(tries) == 2
+
+
+def test_a_wrong_query_is_a_failure_and_not_a_lost_database(
+    db: Session, admin: User, begin: Begin, caplog: pytest.LogCaptureFixture
+) -> None:
+    def wrong(running: Running) -> None:
+        with running.reading() as session:
+            session.execute(text("SELECT no_such_column FROM pieces"))
+
+    job_id = add(db, admin)
+    begin(draft=wrong)
+    wait_until(lambda: "Job" in caplog.text)
+    has_ended(db, job_id)
+    assert look(db, job_id) == (JobState.FAILED, "server_error")
+    assert db.scalar(select(Job.tries)) == 1
+    assert "OperationalError 1054 at" in caplog.text and "test_worker.py:" in caplog.text
+    assert "no_such_column" not in caplog.text
+
+
+@pytest.mark.parametrize("number", [1053, 1205, 1213])
+def test_a_job_that_met_a_busy_database_is_left_for_later(
+    db: Session, admin: User, begin: Begin, caplog: pytest.LogCaptureFixture, number: int
+) -> None:
+    def busy(running: Running) -> None:
+        with running.reading() as session:
+            signal_it = f"SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = {number}"
+            session.execute(text(signal_it))
+
+    job_id = add(db, admin)
+    begin(draft=busy)
+    wait_until(lambda: f"lost the database: OperationalError {number}" in caplog.text)
+    time.sleep(0.5)
+    assert look(db, job_id) == (JobState.RUNNING, None)
+
+
+def test_a_lost_connection_is_not_opened_again_to_free_the_lock(
+    db: Session, settings: Settings, root_engine: Engine, tmp_path: Path
+) -> None:
+    said: list[str] = []
+
+    def hear(_c: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        said.append(statement)
+
+    database = worker._Database(settings, threading.Event(), tmp_path / "alive")
+    event.listen(database._engine, "before_cursor_execute", hear)
+    with pytest.raises(OperationalError), database.session() as session:
+        own = session.scalar(text("SELECT CONNECTION_ID()"))
+        with root_engine.connect() as root:
+            root.execute(text(f"KILL {own}"))
+        session.execute(text("SELECT 'the last'"))
+    assert said[-1] == "SELECT 'the last'"
 
 
 # --- What a handler gets ---

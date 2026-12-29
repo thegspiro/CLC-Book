@@ -385,7 +385,7 @@ def test_downgrade_refuses_to_discard_writing(alembic: Alembic, db: Session, tab
         alembic.downgrade("0001")
     db.rollback()
     assert db.scalar(text(f"SELECT COUNT(*) FROM {table}")) == 1
-    # Those of 0004 had nothing in them.
+    # Those for exports had nothing in them.
     left = set(inspect(db.get_bind()).get_table_names())
     assert left == ACCOUNT_TABLES | set(WRITING_TABLES) | {"alembic_version"}
 

@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import Connection, text
-from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from clcbook.config import Settings
@@ -36,6 +36,9 @@ KEEP_SECONDS = 15.0
 ANSWER_SECONDS = 10.0
 # How soon it notices that a process has ended, or that it was told to stop.
 _POLL_SECONDS = 0.5
+# MySQL's numbers for what may go well the next time: it is shutting down, a lock was not had in
+# time, or two transactions waited for each other.
+_PASSING = frozenset({1053, 1205, 1213})
 _log = logging.getLogger("clcbook")
 
 
@@ -74,12 +77,8 @@ class _Database:
     @contextmanager
     def session(self) -> Iterator[Session]:
         """Raises _NotNow at once if it may not be used. Whatever is not committed is dropped."""
-        connection = self._open()
-        try:
-            with Session(connection) as db:
-                yield db
-        finally:
-            self._close(connection)
+        with self._using(self._open()) as db:
+            yield db
 
     @contextmanager
     def session_when_free(self) -> Iterator[Session]:
@@ -92,6 +91,11 @@ class _Database:
             except _NotNow:
                 if self._stop.wait(LOOK_SECONDS):
                     raise Stopped from None
+        with self._using(connection) as db:
+            yield db
+
+    @contextmanager
+    def _using(self, connection: Connection) -> Iterator[Session]:
         try:
             with Session(connection) as db:
                 yield db
@@ -125,10 +129,12 @@ class _Database:
         raise _NotNow
 
     def _close(self, connection: Connection) -> None:
-        with suppress(SQLAlchemyError):
-            connection.rollback()
-            # MySQL would free it too, but only once it notices that the connection is gone.
-            connection.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": WORKER_LOCK})
+        # One that was lost has lost the lock too, and would be opened again only to say so.
+        if not connection.invalidated:
+            with suppress(SQLAlchemyError):
+                connection.rollback()
+                # MySQL would free it too, but only once it notices that the connection is gone.
+                connection.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": WORKER_LOCK})
         with suppress(SQLAlchemyError):
             connection.close()
 
@@ -219,11 +225,9 @@ class Running:
         except JobFailed as error:
             self._fail(error.code)
         except Exception as error:
-            if isinstance(error, OperationalError) or (
-                isinstance(error, DBAPIError) and error.connection_invalidated
-            ):
-                # MySQL went away in the middle, which is not the job's fault. It is left as it
-                # is: after jobs.UNSEEN it is free again, with one try less.
+            if _database_failed(error):
+                # That is not the job's fault. It is left as it is: after jobs.UNSEEN it is free
+                # again, with one try less.
                 _log.warning("Job %d lost the database: %s", self.job_id, _named(error))
                 return
             _log.error("Job %d failed: %s at %s", self.job_id, _named(error), _place(error))
@@ -247,11 +251,24 @@ Handlers = Mapping[str, Callable[[Running], None]]
 HANDLERS: Handlers = {}
 
 
-def _named(error: BaseException) -> str:
-    """The error's type, with MySQL's number for it. Its text can quote what is in the book."""
+def _number(error: BaseException) -> int | None:
+    """MySQL's number for the error, if it is one of its."""
     cause = error.orig if isinstance(error, DBAPIError) else None
     number = cause.args[0] if cause is not None and cause.args else None
-    return type(error).__name__ + (f" {number}" if isinstance(number, int) else "")
+    return number if isinstance(number, int) else None
+
+
+def _database_failed(error: Exception) -> bool:
+    """Whether MySQL went away or was busy. A wrong query is a fault of ours, and not that."""
+    return isinstance(error, DBAPIError) and (
+        error.connection_invalidated or _number(error) in _PASSING
+    )
+
+
+def _named(error: BaseException) -> str:
+    """The error's type, with MySQL's number for it. Its text can quote what is in the book."""
+    number = _number(error)
+    return type(error).__name__ + ("" if number is None else f" {number}")
 
 
 def _place(error: BaseException) -> str:
