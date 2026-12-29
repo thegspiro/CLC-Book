@@ -617,7 +617,7 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 ## Good to know
 
-- **The PDFs that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are only long numbers, so it is easier to download them in the book. The nightly backup saves them too.
+- **The PDFs that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too.
 - **If you lose a device, remove its passkey.** Go to **Settings**, **Passkeys**, on another device. That shuts the lost one out: its passkey no longer works, and every browser but the one you are using is signed out. Your other passkeys still work, so you can sign in there again.
 - **Making a new recovery code signs nobody out.** It only makes the old printed code useless. Using a recovery code or a setup link does sign out every other browser, but it removes no passkey.
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.
@@ -626,6 +626,6 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 ### How much memory it takes
 
-We measured it on a test machine with an almost empty book. Running and at rest, the whole book took about 650 MB, of which the database took 460 MB. While a new version was being built beside the running book, the whole machine, with its own system and the test programs, stayed just under 2 GB. Making a PDF takes more for a moment: for a book of 150,000 words, on 500 pages, about 750 MB on top, for some seconds.
+We measured it on a test machine with an almost empty book. Running and at rest, the whole book took about 650 MB, of which the database took 460 MB. While a new version was being built beside the running book, the whole machine, with its own system and the test programs, stayed just under 2 GB. Making a PDF takes more for a moment: for a book of 150,000 words, on 500 pages, about 750 MB on top, for some seconds. A single, very long chapter can take several GB for a moment.
 
 So a machine with 1 GB is too small. One with 2 GB would be tight, above all during an update or while a long PDF is made. With 4 GB there is room to spare. On Unraid, that is what it adds to everything else you run. Many pictures need room on the drive, not more memory.

@@ -330,14 +330,25 @@ ok "on a new machine everything is back: rows, texts, files, passkey, and no old
 
 dc stop backup >/dev/null 2>&1 # from here on, only when asked
 
-# 4, while the worker runs: only the server is stopped for a restore
+# 4, while a PDF is being made: only the server is stopped for a restore
 worker_since() { docker inspect -f '{{.State.StartedAt}} {{.State.Running}}' "$(dc ps -q worker)"; }
 worker_since >"$tmp/worker"
 person pdf 2 || fail "no PDF is made after a restore"
 [ "$(person pdfs | wc -l)" = 2 ] || fail "the second PDF is not listed"
 as_root "find /t/data/exports -name '*.pdf' -delete"
+person ask 3 || fail "the PDF of the long chapter cannot be asked for"
+last_job_runs() { [ "$(sql 'SELECT state FROM jobs ORDER BY id DESC LIMIT 1')" = running ]; }
+wait_for 60 last_job_runs || fail "the PDF of the long chapter is not begun"
 dc stop api >/dev/null 2>&1
-must_restore "$good"
+begin_restore "$good" "press Enter"
+# From here on the worker is kept out, so this cannot change before the book is replaced.
+last_job_runs || fail "the PDF was finished before the restore"
+echo restore >&7
+end_restore
+[ "$code" = 0 ] || fail "restore: $(cat "$tmp/restore.out")"
+# What the worker had begun is dropped, and only then can nothing come late.
+dropped() { dc exec -T worker sh -c '[ -z "$(find /tmp -maxdepth 1 -name "clcbook-*")" ]'; }
+wait_for 120 dropped || fail "the worker goes on with a PDF that is gone"
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 up api web
 person sign-in >/dev/null || fail "the passkey does not sign in"
@@ -345,7 +356,7 @@ person pdfs | diff "$tmp/pdfs" - >&2 || fail "not the PDFs of the day of the bac
 worker_since | diff "$tmp/worker" - >&2 || fail "the worker was stopped"
 grep -q ' true$' "$tmp/worker" || fail "the worker does not run"
 files "$data" | diff "$tmp/files" - >&2 || fail "the files are not the same"
-ok "a restore while the worker runs brings back the PDFs of that day, with their files"
+ok "a restore while a PDF is being made keeps nothing of it, and brings back the PDFs of that day, with their files"
 
 # 5
 refused "$good" "docker compose stop api"

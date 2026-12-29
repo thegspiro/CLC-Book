@@ -367,7 +367,13 @@ for service in db api web worker backup; do
     *) fail "$service may gain privileges" ;;
     esac
 done
-ok "no password in logs or health output; restarts, log limits and no new privileges are set"
+for service in db api web worker; do
+    expected=0
+    [ "$service" != worker ] || expected=500
+    [ "$(dc exec -T "$service" cat /proc/1/oom_score_adj)" = "$expected" ] ||
+        fail "$service: what goes first when memory runs out"
+done
+ok "no password in logs or health output; the worker goes first if memory runs out; restarts, log limits and no new privileges are set"
 
 # 18, last: it takes the stack down
 for setting in DB_PATH DATA_PATH BACKUP_PATH; do

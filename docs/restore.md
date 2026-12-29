@@ -202,6 +202,7 @@ You should see: `An admin already exists`, which is right, and then a web addres
 - A backup holds your texts, their earlier versions, and the trash. Words that a device has not sent yet are not in it: see [what to know when you write](install.md#what-to-know-when-you-write).
 - After a restore, everything that was in the trash on the day of the backup stays there for 30 more days.
 - The PDFs that you made are in the backup too, up to that day. One that you made later is no longer listed after a restore. Make it again.
+- A restore also brings back the files of PDFs that you had deleted in the book. They are not listed there, and do no harm.
 - To make a backup right now, at any time: open a terminal as in step 1 of [Part 1](#part-1-on-the-same-server), and run `docker compose run --rm backup backup-now`
 - A backup on the same server does not protect against fire or theft. Now and then, copy the whole backup folder and the file `.env` to a drive that you keep somewhere else. Keep that drive safe: those two are the whole book.
 - A restore brings back uploaded files that are missing, but never replaces one that is there. If one is not the same as its copy, it is named, and you can copy the right one yourself from the folder `files` in the backup folder.

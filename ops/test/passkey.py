@@ -2,7 +2,7 @@
 PDFs made.
 
 Run in the server's image, which has the packages it needs, with server/tests in /t/tests:
-    passkey.py ADDRESS ORIGIN setup LINK | sign-in | me | backups | pdf PIECE | pdfs
+    passkey.py ADDRESS ORIGIN setup LINK | sign-in | me | backups | ask PIECE | pdf PIECE | pdfs
 What a browser and a device would keep, the cookie and the key, is kept in /state.
 """
 
@@ -95,11 +95,11 @@ elif command == "me":
     print(call("GET", "/me")["display_name"])
 elif command == "backups":
     print(json.dumps(call("GET", "/backups/status")))
-elif command == "pdf":  # asks for one of this piece, and waits for it
+elif command in ("ask", "pdf"):  # asks for one of this piece; "pdf" waits for it too
     wanted = {"layout": "draft", "piece_ids": [int(rest[0])]}
     asked = call("POST", "/exports", wanted)["id"]
     until = time.monotonic() + 60
-    while True:
+    while command == "pdf":
         found = next(pdf for pdf in call("GET", "/exports")["exports"] if pdf["id"] == asked)
         if found["state"] == "done":
             break

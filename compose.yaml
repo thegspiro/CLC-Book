@@ -178,6 +178,9 @@ services:
     pull_policy: never  # built by api
     command: ["clcbook", "work", "--check-folders"]
     restart: unless-stopped
+    # A very long PDF can take gigabytes. If memory runs out, Linux ends what makes it before
+    # MySQL, and the PDF is then reported as not made.
+    oom_score_adj: 500
     environment: *server-settings
     volumes:
       - type: bind
