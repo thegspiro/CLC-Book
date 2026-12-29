@@ -68,6 +68,7 @@ function Areas() {
       <Link to="/write" aria-current={writes || undefined}>
         Write
       </Link>
+      <NavLink to="/sources">Sources</NavLink>
       <NavLink to="/settings">Settings</NavLink>
     </nav>
   );

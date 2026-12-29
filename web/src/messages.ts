@@ -37,6 +37,12 @@ export const messages = {
   bad_text:
     "The server could not accept something in this text, so it was not saved. Undo the last thing you added, then try again.",
   bad_name: "Give it a name of 1 to 120 characters, with no tabs or line breaks.",
+  bad_source:
+    "This is not enough to find it by. Fill in a title or a name first, or a web address if it has one.",
+  source_changed:
+    "This was changed in another place, so it was not saved. Press Save again to choose which is right.",
+  source_removed:
+    "This source was removed, so it was not saved. What you typed is still here. Put the source back first.",
   // Made by the web server in front of it.
   slow_down: "There were too many tries. Wait a minute, then try again.",
   // Made in the browser, or by something between it and the server.

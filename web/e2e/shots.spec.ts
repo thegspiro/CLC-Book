@@ -1,6 +1,7 @@
 import { longBook, markedBook, smallBook, writeBook, writtenBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { sql } from "./run";
+import { addSources } from "./sources";
 
 /** Pictures of every screen, to look at: SHOTS_DIR=somewhere npx playwright test shots */
 const folder = process.env.SHOTS_DIR ?? "";
@@ -449,4 +450,107 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await press("Leave focus");
       await press("Writing");
       await shot("back");
+    });
+
+for (const scheme of ["Light", "Dark", "High contrast"])
+  for (const [width, height] of sizes)
+    test(`the sources in ${scheme} at ${width}`, async ({ page, setupUrl }) => {
+      test.setTimeout(90_000);
+      await setUp(page, setupUrl);
+      await page.setViewportSize({ width, height });
+      await page.goto("/settings");
+      await page.getByRole("radio", { name: scheme, exact: true }).check();
+      const look = scheme.toLowerCase().replace(" ", "-");
+      const shot = async (name: string, fullPage = true) => {
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(350);
+        await page.screenshot({ path: `${folder}/sources-${name}-${look}-${width}.png`, fullPage });
+      };
+      const button = (name: string | RegExp) => page.getByRole("button", { name });
+      const heading = page.getByRole("heading", { level: 1 });
+      await page.goto("/sources");
+      await expect(page.getByText(/This is the list of the books/)).toBeVisible();
+      await shot("empty");
+      await page.getByRole("link", { name: "Add a source" }).click();
+      await expect(heading).toHaveText("Add a source");
+      await shot("new");
+      await button("Save").click();
+      await page.getByLabel("Publisher").fill("Example Press");
+      await button("Save").click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await shot("new-refused", false);
+      const ids = await addSources(page);
+      await page.goto("/sources");
+      await page.getByRole("link", { name: "The Lantern" }).waitFor();
+      await shot("list");
+      await page.getByRole("link", { name: "The Lantern" }).focus();
+      await page.keyboard.press("Shift+Tab");
+      await shot("list-focus", false);
+      await page.getByRole("searchbox").fill("cafe");
+      await shot("found", false);
+      await page.getByRole("searchbox").fill("nothing");
+      await shot("not-found", false);
+      const open = async (index: number) => {
+        await page.goto(`/sources/${ids[index]}`);
+        await expect(page.locator(".printed")).toBeVisible();
+      };
+      await open(1);
+      await shot("book");
+      await shot("book-top", false);
+      await button("More").click();
+      await page.getByLabel("Edition").fill("2nd");
+      await page.getByLabel("Year").fill("around 1999");
+      await page.getByLabel("Kind of source").selectOption("letter");
+      await shot("changed");
+      await page.getByLabel("Kind of source").selectOption("book");
+      await button("Save").click();
+      await expect(page.getByText("All changes saved")).toBeVisible();
+      await button("Earlier versions").click();
+      await button(/^Put back/).waitFor();
+      await shot("versions");
+      await open(4);
+      await shot("letter");
+      await open(6);
+      await shot("interview");
+      await page.route("**/api/sources/*", (route) =>
+        route.request().method() === "PUT" ? route.abort() : route.continue(),
+      );
+      await page.getByLabel("Date of the interview").fill("6/7/2020");
+      await button("Save").click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await shot("save-failed", false);
+      await button("Sign out").click();
+      await shot("sign-out", false);
+      await button("Stay here").click();
+      await page.unroute("**/api/sources/*");
+      const other = await page.request.put(`/api/sources/${ids[6]}`, {
+        data: {
+          ...{ revision: 1, kind: "interview", note: "", always_listed: true },
+          fields: { author: [{ given: "Ruth", family: "Ellison" }], title: "The rented hall" },
+        },
+        headers: { Origin: new URL(page.url()).origin },
+      });
+      expect(other.ok()).toBe(true);
+      await button("Save").click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await shot("two-places", false);
+      await page.keyboard.press("Escape");
+      await button("Remove").first().click();
+      await expect(button("Undo")).toBeVisible();
+      await button("Removed").click();
+      await shot("removed");
+      await page.getByRole("link", { name: "The rented hall" }).click();
+      await expect(page.getByText("This source was removed")).toBeVisible();
+      await shot("removed-source");
+      await page.route("**/api/me", async (route) => {
+        const answer = await route.fetch();
+        const me = (await answer.json()) as object;
+        await route.fulfill({ json: { ...me, role: "reviewer" } });
+      });
+      await open(1);
+      await shot("reviewer");
+      await page.route("**/assets/chicago*", (route) => route.abort());
+      await page.goto(`/sources/${ids[2]}`);
+      await expect(page.getByText("The preview could not be loaded")).toBeVisible();
+      await shot("no-preview", false);
     });
