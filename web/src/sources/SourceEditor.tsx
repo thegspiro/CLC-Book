@@ -136,7 +136,7 @@ function Editor(props: EditorProps) {
     latest.current = { typed, isChanged };
   });
   // With words that are not saved the page stays when the session ends.
-  useEffect(() => hold(() => latest.current.isChanged, { asksItself: true, byHand: true }), [hold]);
+  useEffect(() => hold(() => latest.current.isChanged, { asksItself: true }), [hold]);
 
   // The key that the page knows of. At first it may know one that is gone, or none.
   const told = useRef<string | null | undefined>(undefined);
