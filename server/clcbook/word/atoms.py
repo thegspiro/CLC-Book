@@ -93,6 +93,7 @@ class Line:
     list_id: str = ""
     list_level: int = 0
     indent: int = 0
+    text_left: int = 0  # where the words of a numbered one begin, in twentieths of a point
     atoms: list[Atom] = field(default_factory=list)
     made: Literal["contents", "index"] | None = None  # some of it was made by Word
     made_words: str = ""

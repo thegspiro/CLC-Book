@@ -525,3 +525,52 @@ def test_a_file_without_a_body_is_not_a_word_file() -> None:
     with pytest.raises(WordError) as caught:
         lines("", parts={"word/document.xml": part("workbook", "")})
     assert caught.value.code == "not_word"
+
+
+# --- found on the pull request
+
+
+def test_a_deleted_row_is_reported_and_not_brought_along() -> None:
+    def row(words: str, properties: str = "") -> str:
+        return f"<w:tr>{properties}<w:tc>{par(words)}</w:tc><w:tc>{par('9')}</w:tc></w:tr>"
+
+    deleted = "<w:trPr><w:del w:id='1' w:author='x'/></w:trPr>"
+    result = lines(f"<w:tbl>{row('Old', deleted)}{row('New')}</w:tbl>" + par("After"))
+    assert [plain(line.atoms) for line in result] == ["New", "9", "After"]
+    said = [(each.what.kind, each.what.words) for each in places(result[0])]
+    assert sorted(said) == [("deleted", "Old | 9"), ("table", "New | 9")]
+
+
+def test_a_deleted_paragraph_has_no_number() -> None:
+    numbered = '<w:numPr><w:numId w:val="3"/></w:numPr><w:rPr><w:del w:id="1"/></w:rPr>'
+    [gone, kept] = lines(
+        par(f"<w:del>{run('Old')}</w:del>", "Heading1", numbered) + par("New", "", numbered)
+    )
+    assert (gone.form, gone.level) == (None, None)
+    assert kept.form == "decimal"
+
+
+def test_a_chart_is_reported_with_its_names_and_not_its_numbers() -> None:
+    chart = (
+        '<w:r><w:drawing><wp:inline><a:graphic><a:graphicData><c:chart r:id="rC"/>'
+        "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
+    )
+
+    def series(name: str) -> str:
+        return (
+            f"<c:ser><c:tx>{name}</c:tx><c:cat><c:strRef><c:f>Sheet1!A2</c:f><c:strCache><c:pt>"
+            "<c:v>Elders</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache>"
+            "<c:pt><c:v>12</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"
+        )
+
+    cached = "<c:strRef><c:strCache><c:pt><c:v>Members</c:v></c:pt></c:strCache></c:strRef>"
+    data = part(
+        "data",
+        "<a:p><a:r><a:t>Growth</a:t></a:r></a:p>" + series(cached) + series("<c:v>Guests</c:v>"),
+    )
+    more: dict[str, Any] = {
+        "parts": {"word/charts/chart1.xml": data},
+        "links": {"rC": ("chart", "charts/chart1.xml")},
+    }
+    [drawing] = found(par(chart), **more)
+    assert drawing.what.words == "Growth\nMembers\nElders\nGuests"

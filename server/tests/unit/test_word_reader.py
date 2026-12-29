@@ -8,6 +8,7 @@ from typing import Any
 from clcbook.word.model import Book, Doubt, Entry, IndexMark, Link, Picture, Piece, Spot
 from clcbook.word.reader import read
 from tests.word_files import (
+    NUMBERING,
     allowed,
     bookmark,
     field,
@@ -24,6 +25,7 @@ from tests.word_files import (
     word_file,
 )
 
+DELETED = '<w:trPr><w:del w:id="1"/></w:trPr>'
 CHAPTER, TITLE, SECTION, SMALL = "Heading1", "PlainTitle", "SectionHead", "SmallHead"
 
 
@@ -344,6 +346,10 @@ def test_labels_of_captions_go_and_other_words_stay() -> None:
         ("1980 supper", "1980 supper"),
         ("Photo 1945, Main Street", "Photo 1945, Main Street"),
         ("Photo 4", ""),
+        ("Photo 42nd Street", "Photo 42nd Street"),
+        ("Photo 1950s supper", "Photo 1950s supper"),
+        ("Figure 2-5th Street", "Figure 2-5th Street"),
+        ("Figure 12.The barn", "The barn"),
     ):
         [shown] = chapter(par(picture()) + par(words, "Caption")).pictures
         assert "".join(node["text"] for node in shown.caption) == left
@@ -539,6 +545,9 @@ def test_no_word_is_lost_whatever_the_file_is_made_of() -> None:
         lambda: par(picture() + run(word())),
         lambda: par(word(), "Quote"),
         lambda: item(word(), chance.choice((2, 3)), chance.randrange(9)),
+        lambda: item("", chance.choice((2, 3)), chance.randrange(9)),
+        lambda: par(word(), "ListText"),
+        lambda: f"<w:tbl><w:tr>{DELETED}<w:tc>{par(word())}</w:tc></w:tr></w:tbl>",
         lambda: par(field(" TOC ", word()) + run(word())),
         lambda: par("Bibliography", TITLE) + par(word(), "BibliographyText") + par(word()),
         lambda: par(run(word()) + f"<w:del>{run(word())}</w:del>" + run(word(), "<w:vanish/>")),
@@ -634,3 +643,72 @@ def test_headings_without_any_style() -> None:
     )
     result = book(body, parts={"word/styles.xml": part("styles", "")})
     assert shape(result.pieces[0].text) == [("#", "1"), ("##", "2"), ("##", "3")]
+
+
+# --- found on the pull request
+
+
+def test_a_short_chapter_that_begins_with_a_reference_is_no_credit() -> None:
+    first = par("One", CHAPTER) + par(picture()) + par(run("A barn") + bookmark("one"), "Caption")
+    said = par(field(" REF one ", "Figure 1") + run(" survived the flood."))
+    for title, style in (("Two", CHAPTER), ("Pictures", CHAPTER), ("Conclusion", TITLE)):
+        result = book(first + par(title, style) + said)
+        assert [piece.title for piece in result.pieces] == ["One", title]
+        assert shape(result.pieces[1].text) == ["Figure 1 survived the flood."]
+        assert result.pieces[0].pictures[0].credit == ""
+
+
+def test_chapters_begin_at_the_number_that_the_list_begins_at() -> None:
+    def numbered(words: str, number: int) -> str:
+        return par(words, CHAPTER, f'<w:numPr><w:numId w:val="{number}"/></w:numPr>')
+
+    def begun(number: int, start: int) -> str:
+        return (
+            f'<w:num w:numId="{number}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0">'
+            f'<w:startOverride w:val="{start}"/></w:lvlOverride></w:num>'
+        )
+
+    numbering = part("numbering", NUMBERING + begun(7, 7) + begun(8, 3))
+    result = book(
+        numbered("a", 7) + numbered("b", 7) + numbered("c", 1) + numbered("d", 8)
+        + numbered("e", 8) + numbered("f", 7),
+        parts={"word/numbering.xml": numbering},
+    )  # fmt: skip
+    assert [piece.number for piece in result.pieces] == [7, 8, 9, 3, 4, 5]
+
+
+def test_a_list_may_have_its_own_start() -> None:
+    numbering = part("numbering", NUMBERING.replace('<w:start w:val="1"/>', '<w:start w:val="4"/>'))
+    result = book(par("a", CHAPTER) + par("b", CHAPTER), parts={"word/numbering.xml": numbering})
+    assert [piece.number for piece in result.pieces] == [4, 5]
+
+
+def test_an_item_may_have_more_than_one_paragraph() -> None:
+    piece = chapter(
+        item("a", 3) + par("more of a", "ListText") + item("b", 3) + par("x") + par("y", "ListText")
+    )
+    assert shape(piece.text) == [
+        ("orderedList", ("listItem", "a", "more of a"), ("listItem", "b")),
+        "x",
+        "y",
+    ]
+
+
+def test_an_empty_item_keeps_its_place() -> None:
+    piece = chapter(item("a", 3) + item("", 3) + item("c", 3) + item("d") + item(""))
+    assert shape(piece.text) == [
+        ("orderedList", ("listItem", "a"), ("listItem", ""), ("listItem", "c")),
+        ("bulletList", ("listItem", "d"), ("listItem", "")),
+    ]
+
+
+def test_as_many_captions_as_pictures_go_to_them_in_order() -> None:
+    result = book(
+        par("One", CHAPTER)
+        + par(picture() + picture())
+        + par("Barn", "Caption")
+        + par("Mill", "Caption")
+        + par("a")
+    )
+    named = [shown.caption[0]["text"] for shown in result.pieces[0].pictures]
+    assert (named, shape(result.pieces[0].text), result.doubts) == (["Barn", "Mill"], ["a"], [])

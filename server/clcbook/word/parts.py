@@ -32,9 +32,14 @@ BIBLIOGRAPHY = re.compile(
     r"((selected|select|annotated) )?bibliography|works (cited|consulted)|references|sources",
     re.IGNORECASE,
 )
+_CREDITS = re.compile(
+    r"\b(credits?|permissions|pictures|photos|photographs|illustrations|images|figures|plates)\b",
+    re.IGNORECASE,
+)
 _LABEL = re.compile(
     r"\s*(?:figure|fig\.|picture|photo|illustration|table|plate)\s*"
-    r"(?!1[5-9]\d\d\b|20\d\d\b)\d[\d.\u2011-]*(?![^\W\d_])",
+    r"(?!1[5-9]\d\d\b|20\d\d\b)\d+(?:[.\u2011-]\d+)*"
+    r"(?![^\W_]|[.\u2011-]\d)",  # not the start of 42nd
     re.IGNORECASE,
 )
 _AFTER_LABEL = " \t\n:.-\u2010\u2011\u2013\u2014"
@@ -76,6 +81,17 @@ def is_numbered(line: Line) -> bool:
     return line.form not in (None, "bullet")
 
 
+def is_empty_item(line: Line) -> bool:
+    """A line of a list on which only its number or bullet is seen."""
+    if line.form is None or line.level is not None or line.made:
+        return False
+    return is_blank(line.atoms) and not has_picture(line)
+
+
+def is_shown(line: Line) -> bool:
+    return not is_blank(line.atoms) or has_picture(line) or is_empty_item(line)
+
+
 def rank(line: Line) -> tuple[int, int]:
     """Lower is higher up: by outline level, and then by the size of the letters."""
     assert line.level is not None
@@ -90,7 +106,7 @@ def without_blanks(lines: list[Line]) -> tuple[list[Line], list[Atom]]:
     kept: list[Line] = []
     waiting: list[Atom] = []
     for line in lines:
-        if is_blank(line.atoms) and not (has_picture(line) or is_heading(line) or line.made):
+        if not (is_shown(line) or is_heading(line) or line.made):
             waiting += [
                 atom for atom in line.atoms if not isinstance(atom.value, Linking | LinkEnd | str)
             ]
@@ -156,6 +172,13 @@ def caption_marks(lines: Iterable[Line]) -> set[str]:
         for what in between(line)
         if isinstance(what, Bookmark)
     }
+
+
+def may_be_credits(part: Part) -> bool:
+    """A chapter may begin with a reference to a picture too, so the title has to say it."""
+    if part.head is None or is_numbered(part.head):
+        return False
+    return _CREDITS.search(part.title) is not None
 
 
 def is_credit(line: Line, captions: set[str]) -> bool:

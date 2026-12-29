@@ -441,3 +441,44 @@ def test_source_needed_after_a_space_has_one_space() -> None:
 def test_signs_in_index_entries() -> None:
     marks = [IndexMark(Spot(0), "Roe; Jane: a\\b"), IndexMark(Spot(0), "x", see="Time: 9")]
     assert back(chapter(para("a"), index_marks=marks)).pieces[0].index_marks == marks
+
+
+# --- found on the pull request
+
+
+def test_each_caption_comes_back_to_its_own_picture() -> None:
+    barn, mill = [text("Barn")], [text("Mill")]
+    for captions in ([barn, mill], [barn, []], [[], mill], [barn, [], mill]):
+        pictures = [shot(Spot(0, at), alone=False, caption=c) for at, c in enumerate(captions)]
+        result = back(chapter(para("abcd"), para("e"), pictures=pictures))
+        assert [shown.caption for shown in result.pieces[0].pictures] == captions
+        assert shape(result.pieces[0].text) == ["abcd", "e"]
+
+
+def test_the_caption_of_a_picture_that_word_cannot_show_goes_to_no_other() -> None:
+    odd = shot(Spot(0, 1), alone=False, caption=[text("Barn")])
+    odd.content_type = "image/x-odd"
+    mill = shot(Spot(0, 2), alone=False, caption=[text("Mill")])
+    [shown] = back(chapter(para("abc"), pictures=[odd, mill])).pieces[0].pictures
+    assert shown.caption == [text("Mill")]
+
+
+def test_a_caption_that_was_typed_again_in_word_still_finds_its_picture() -> None:
+    file = written(chapter(para("a"), pictures=[shot(Spot(0), caption=[text("Barn")])]))
+    changed = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(file)) as old, zipfile.ZipFile(changed, "w") as new:
+        for name in old.namelist():
+            new.writestr(name, old.read(name).replace(b'w:name="_Picture1"', b'w:name="other"'))
+    [shown] = read(changed).pieces[0].pictures
+    assert shown.caption == [text("Barn")]
+
+
+def test_an_excerpt_comes_back_with_its_numbers() -> None:
+    result = back(chapter(para("a"), number=7), chapter(para("b"), number=8), chapter(number=3))
+    assert [piece.number for piece in result.pieces] == [7, 8, 3]
+
+
+def test_all_of_an_item_comes_back_to_it() -> None:
+    inner = items("orderedList", [para("b"), para("c")])
+    first = items("orderedList", [para("a"), inner, para("d")], [para()], [para("e")])
+    assert shape(back(chapter(first)).pieces[0].text) == shape(doc(first))

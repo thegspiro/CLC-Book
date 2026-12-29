@@ -29,7 +29,7 @@ from clcbook.word.atoms import (
 from clcbook.word.model import Picture, Spot, WordError
 from clcbook.word.package import Element, Package, child
 from clcbook.word.signs import reminder
-from clcbook.word.styles import Numbering, Styles, indent, number, on, value
+from clcbook.word.styles import Numbering, Styles, indent, number, on, text_left, value
 from clcbook.writing.document import Node, new_id
 
 MAX_CHARACTERS = 2_000_000  # some ten long books
@@ -223,6 +223,11 @@ class _Reader:
         start = len(self.lines)
         rows = []
         for row in _under(element, "w:tr"):
+            if child(row, "w:trPr", "w:del") is not None:
+                said = " | ".join(filter(None, map(_all_words, _under(row, "w:tc"))))
+                if said:
+                    self.waiting.append(Atom("between", Doubtful("deleted", said)))
+                continue
             cells = []
             for cell in _under(row, "w:tc"):
                 before = len(self.lines)
@@ -250,6 +255,7 @@ class _Reader:
             list_id=list_id,
             list_level=list_level,
             indent=style.indent if set_in is None else set_in,
+            text_left=text_left(properties, self.shared.numbering.left(list_id, list_level)),
         )
         line.atoms, self.waiting = self.waiting, []
         self.lines.append(line)
@@ -262,6 +268,9 @@ class _Reader:
             self.between(LinkEnd())
         if self.contents_block and line.made is None:
             line.made = "contents"
+        is_deleted = child(properties, "w:rPr", "w:del") is not None
+        if is_deleted and all(atom.what == "between" for atom in line.atoms):
+            line.form = line.level = None  # all of it is gone, its number too
         boxes, self.boxes = self.boxes, []
         for box in boxes:
             start = len(self.lines)
@@ -574,6 +583,22 @@ def _words(element: Element) -> str:
     ).strip()
 
 
+def _all_words(element: Element) -> str:
+    """The words of all paragraphs in it."""
+    return " ".join(filter(None, (_words(each) for each in element.iter("w:p"))))
+
+
+def _words_of_chart(root: Element) -> list[str]:
+    """The names of its rows and columns, each once. The numbers are not words of the book."""
+    names: dict[str, None] = {}
+    for found in root.iter():
+        if found.tag in ("c:strCache", "c:strLit", "c:multiLvlStrCache"):
+            names |= {(each.text or "").strip(): None for each in found.iter("c:v")}
+        elif found.tag == "c:tx":
+            names |= {(each.text or "").strip(): None for each in found if each.tag == "c:v"}
+    return list(names)
+
+
 class _Shared:
     """What every part of the file uses."""
 
@@ -591,9 +616,7 @@ class _Shared:
         self._drawn: dict[str, list[str]] = {}
         self._pictures: dict[str, bytes] = {}
         self._comments = {
-            comment.get("w:id"): " ".join(
-                filter(None, (_words(each) for each in comment.iter("w:p")))
-            )
+            comment.get("w:id"): _all_words(comment)
             for comment in self.each("comments", "w:comment")
         }
         self._readers: dict[str, _Reader] = {}
@@ -631,10 +654,11 @@ class _Shared:
     def drawn(self, name: str) -> list[str]:
         """The words of a diagram or chart, line by line."""
         if name not in self._drawn:
+            root = self.package.xml(name)
             self._drawn[name] = [
                 "".join(each.text or "" for each in paragraph.iter("a:t")).strip()
-                for paragraph in self.package.xml(name).iter("a:p")
-            ]
+                for paragraph in root.iter("a:p")
+            ] + _words_of_chart(root)
         return self._drawn[name]
 
     def data(self, name: str) -> bytes:
@@ -648,6 +672,7 @@ class _Shared:
 class Lines:
     lines: list[Line]
     unused_notes: list[str]  # the words of the notes that nothing in the text refers to
+    numbering: Numbering
 
 
 def read_lines(package: Package) -> Lines:
@@ -658,7 +683,7 @@ def read_lines(package: Package) -> Lines:
         raise WordError("not_word")
     shared = _Shared(package)
     lines = _Reader(package, package.main, shared).read(body)
-    return Lines(lines, shared.unused_notes())
+    return Lines(lines, shared.unused_notes(), shared.numbering)
 
 
 def words_around(package: Package) -> list[str]:

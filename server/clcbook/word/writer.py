@@ -573,6 +573,14 @@ class _Writer:
             max(room, 1) / width,
             self.layout.text_height * _PICTURE_HEIGHT / height,
         )
+        # Word keeps bookmarks, so the reader can tell which caption belongs to which picture.
+        named = ""
+        if shown.caption:
+            number = len(self.captioned) + self.captioned[id(shown)]
+            named = (
+                f'<w:bookmarkStart w:id="{number}" w:name="{self.name(shown)}_shown"/>'
+                f'<w:bookmarkEnd w:id="{number}"/>'
+            )
         size = f'cx="{round(width * fit * _POINT)}" cy="{round(height * fit * _POINT)}"'
         key = f"rPicture{hashlib.sha256(shown.data).hexdigest()}"
         self.media.setdefault(key, (f"image{len(self.media) + 1}.{extension}", shown.data))
@@ -587,7 +595,7 @@ class _Writer:
             if part
         )
         return (
-            f'<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+            f'{named}<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
             f"<wp:extent {size}/>"
             f"<wp:docPr {naming}/><a:graphic>"
             '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'

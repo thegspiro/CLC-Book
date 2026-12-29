@@ -41,6 +41,27 @@ def indent(properties: Element | None) -> int | None:
     return left
 
 
+def _left(properties: Element | None) -> int | None:
+    """Where the words begin, also if the first line hangs out."""
+    found = child(properties, "w:ind")
+    return None if found is None else number(found.get("w:left") or found.get("w:start"))
+
+
+def text_left(properties: Element | None, by_list: int) -> int:
+    """Where the words of a numbered paragraph begin. The list says, or the paragraph itself."""
+    own = _left(properties)
+    return by_list if own is None else own
+
+
+@dataclass(frozen=True)
+class Counting:
+    """How the numbers of a list go. Lists of one series count on from each other."""
+
+    series: str
+    start: int = 1
+    is_own_start: bool = False  # the list begins there even if the series has numbers already
+
+
 _MOST_NAMES = 50  # no real style is based on so many
 _HEADING = re.compile(r"heading ([1-9])")
 
@@ -124,10 +145,12 @@ class Styles:
 
 
 class Numbering:
-    """The forms of the lists: bullet, decimal, and so on."""
+    """The forms of the lists: bullet, decimal, and so on, and how they count."""
 
     def __init__(self, root: Element | None, styles: Styles | None = None) -> None:
         self._forms: dict[tuple[str, int], str] = {}
+        self._counting: dict[tuple[str, int], Counting] = {}
+        self._lefts: dict[tuple[str, int], int] = {}
         if root is None:
             return
         kinds = {
@@ -145,18 +168,32 @@ class Numbering:
                 meant = kind_of.get(styles.get(named).list_id)
                 kinds[element.get("w:abstractNumId")] = kinds.get(meant, {})
         for element in root.iter("w:num"):
-            levels = dict(kinds.get(value(element, "w:abstractNumId"), {}))
+            series = value(element, "w:abstractNumId") or ""
+            levels = dict(kinds.get(series, {}))
+            starts: dict[int, int] = {}
             for changed in element.iter("w:lvlOverride"):
                 levels |= self._levels(changed)
-            for level, form in levels.items():
-                self._forms[element.get("w:numId", ""), level] = form
+                start = number(value(changed, "w:startOverride"))
+                if start is not None:
+                    starts[number(changed.get("w:ilvl")) or 0] = start
+            for level, found in levels.items():
+                key = element.get("w:numId", ""), level
+                self._forms[key] = value(found, "w:numFmt") or "decimal"
+                self._lefts[key] = _left(child(found, "w:pPr")) or 0
+                usual = number(value(found, "w:start"))
+                self._counting[key] = Counting(
+                    series, starts.get(level, 1 if usual is None else usual), level in starts
+                )
 
     @staticmethod
-    def _levels(element: Element) -> dict[int, str]:
-        return {
-            number(level.get("w:ilvl")) or 0: value(level, "w:numFmt") or "decimal"
-            for level in element.iter("w:lvl")
-        }
+    def _levels(element: Element) -> dict[int, Element]:
+        return {number(level.get("w:ilvl")) or 0: level for level in element.iter("w:lvl")}
 
     def form(self, list_id: str, level: int) -> str | None:
         return self._forms.get((list_id, level))
+
+    def left(self, list_id: str, level: int) -> int:
+        return self._lefts.get((list_id, level), 0)
+
+    def counting(self, list_id: str, level: int) -> Counting:
+        return self._counting.get((list_id, level), Counting(list_id))

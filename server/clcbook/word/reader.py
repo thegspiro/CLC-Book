@@ -33,8 +33,8 @@ The kinds of doubt:
 from dataclasses import replace
 from typing import BinaryIO, Literal
 
-from clcbook.word.atoms import Atom, Doubtful, Line, is_blank, plain, settle
-from clcbook.word.inline import read_lines, words_around
+from clcbook.word.atoms import Atom, Doubtful, Line, plain, settle
+from clcbook.word.inline import Lines, read_lines, words_around
 from clcbook.word.model import Book, Doubt, Entry, LeftOut, Picture, Spot
 from clcbook.word.package import Package
 from clcbook.word.parts import (
@@ -46,6 +46,8 @@ from clcbook.word.parts import (
     is_credit,
     is_heading,
     is_numbered,
+    is_shown,
+    may_be_credits,
     parts_of,
     rank,
     without_blanks,
@@ -64,9 +66,9 @@ def read(file: BinaryIO) -> Book:
     topics = _topics(book, parts)
     makers: list[Maker] = []
     credited: list[tuple[str, str]] = []
-    chapters = 0
+    numbers = _chapter_numbers(found, parts)
     for part in parts:
-        shown = [line for line in part.lines if has_picture(line) or not is_blank(line.atoms)]
+        shown = [line for line in part.lines if is_shown(line)]
         kept = set(map(id, shown))
         for line in part.lines:
             if id(line) not in kept:
@@ -77,7 +79,7 @@ def read(file: BinaryIO) -> Book:
             _report(book, part.head.atoms if part.head else [])
             continue
         if shown and not any(map(has_picture, shown)):
-            if all(is_credit(line, captions) for line in shown):
+            if may_be_credits(part) and all(is_credit(line, captions) for line in shown):
                 credited += credits_in(shown, captions)
                 _leave_out(book, "credits", part, shown)
                 continue
@@ -88,14 +90,12 @@ def read(file: BinaryIO) -> Book:
         maker = Maker(book, topics)
         maker.make(part, shown)
         makers.append(maker)
-        if part.head is not None and is_numbered(part.head):
-            chapters += 1
-            book.pieces[-1].number = chapters
+        book.pieces[-1].number = numbers.get(id(part.head))
         title = book.pieces[-1].title
         if part.head is None and part.place == "body":
             book.doubts.append(Doubt("no_headings", "", maker.number))
         elif not title:
-            first = next((plain(line.atoms).strip() for line in shown), "")
+            first = next(filter(None, (plain(line.atoms).strip() for line in shown)), "")
             named = "" if part.head else first
             book.doubts.append(Doubt("untitled", named, maker.number))
     _join(book, makers, credited)
@@ -111,6 +111,24 @@ def _report(book: Book, atoms: list[Atom]) -> None:
     for each in settle(atoms)[1]:
         if isinstance(each.what, Doubtful):
             book.doubts.append(Doubt(each.what.kind, each.what.words))
+
+
+def _chapter_numbers(found: Lines, parts: list[Part]) -> dict[int, int]:
+    """The number that Word prints before each title that has one, by the id of the line."""
+    numbers: dict[int, int] = {}
+    last: dict[tuple[str, int], int] = {}  # by series and level
+    begun: set[tuple[str, int]] = set()
+    for part in parts:
+        head = part.head
+        if head is None or not is_numbered(head):
+            continue
+        counting = found.numbering.counting(head.list_id, head.list_level)
+        series = counting.series, head.list_level
+        begins = counting.is_own_start and (head.list_id, head.list_level) not in begun
+        begun.add((head.list_id, head.list_level))
+        goes_on = series in last and not begins
+        last[series] = numbers[id(head)] = last[series] + 1 if goes_on else counting.start
+    return numbers
 
 
 def _topics(book: Book, parts: list[Part]) -> set[tuple[int, int]]:
