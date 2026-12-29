@@ -5,7 +5,7 @@ import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
 import { afterEach, expect, test } from "vitest";
 import { toClipboard } from "../testing";
-import { toBody, toggleHeading, toggleList } from "./commands";
+import { setHeading, toBody, toggleHeading, toggleList } from "./commands";
 import { makeEditor } from "./makeEditor";
 import {
   canMark,
@@ -574,6 +574,72 @@ test("what was written in the note after the paste comes along to the next one",
   select(at("last", true));
   paste(html);
   expect(marksOf(editor.state.doc)).toMatchObject([{ id, note: "second" }]);
+});
+
+/** The planning notes of the sections with this title. */
+const planned = (title: string) =>
+  editor.state.doc.children
+    .filter(({ type, textContent }) => type.name === "heading" && textContent === title)
+    .map(({ attrs }) => attrs.note as string);
+
+for (const isMarked of [true, false])
+  test(`a planning note changed between two pastes stays as it is, ${isMarked ? "with" : "without"} marks`, () => {
+    start(heading(1, "Alpha", "alpha", { note: "older" }), p("one"), p("last"));
+    if (isMarked) markSection(editor, "alpha0000000", "reEdit");
+    select(at("Alpha"), at("one", true));
+    const html = taken("cut");
+    select(at("last", true));
+    paste(html);
+    expect(planned("Alpha")).toEqual(["older"]);
+    const pasted = editor.state.doc.children.find(({ type }) => type.name === "heading");
+    setHeading(editor, pasted?.attrs.id as string, { note: "newer" });
+    // While the first is there, a second one says the same.
+    select(at("one", true));
+    paste(html);
+    expect(planned("Alpha")).toEqual(["newer", "newer"]);
+    editor.commands.undo();
+    // Deleted by hand, and pasted again.
+    select(at("Alpha"), at("one", true));
+    editor.commands.deleteSelection();
+    expect(planned("Alpha")).toEqual([]);
+    paste(html);
+    expect(planned("Alpha")).toEqual(["newer"]);
+  });
+
+test("what an older version kept of a cut does no harm, and the rest is still there", () => {
+  start(p("one two"), p("last"));
+  over("two");
+  toggleMark(editor, "reEdit");
+  const id = marksOf(editor.state.doc)[0]?.id ?? "";
+  setNote(editor, id, "secret");
+  const html = taken("cut");
+  const key = Object.keys(localStorage).find((name) => name.startsWith("clc.taken.")) ?? "";
+  const { all } = JSON.parse(localStorage.getItem(key) ?? "") as { all: object[] };
+  const older = [
+    null,
+    "words",
+    { notes: { [id]: "older" } },
+    { notes: { [id]: "older" }, cut: [id], pasted: [] },
+    { notes: { [id]: "older" }, cut: { [id]: 3 }, pasted: { [id]: true } },
+    { notes: { [id]: 7 }, cut: {}, pasted: {} },
+    { notes: null, cut: { [id]: "3" }, pasted: {} },
+  ];
+  const keep = (kept: object) => {
+    localStorage.setItem(key, JSON.stringify(kept));
+  };
+  keep({ changed: Date.now() + 1000, all: [...older, ...all] });
+  select(at("last"));
+  paste(html);
+  expect(marksOf(editor.state.doc)).toMatchObject([{ id, note: "secret" }]);
+  editor.commands.undo();
+  // One that does not say when it was, or has no list, is none.
+  keep({ all: older });
+  over("last");
+  expect(() => taken("cut")).not.toThrow();
+  keep({ changed: Date.now() + 5000, all: { 0: older } });
+  expect(() => {
+    paste(html);
+  }).not.toThrow();
 });
 
 test("a part that is pasted, deleted by hand, and pasted again is marked again", () => {

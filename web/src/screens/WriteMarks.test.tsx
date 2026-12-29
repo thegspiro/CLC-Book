@@ -410,6 +410,24 @@ test("in Editing each kind is counted across the book, and opens into its places
   expect(list.getByRole("button", { name: /Re-edit/ }).textContent).toBe("Re-edit3");
 });
 
+test("a mark that is in two chapters is where the cursor is only in this one", async () => {
+  const twice = place("like", "like11111111", "", "They met");
+  open({ "GET /outline/marks": { pieces: [{ id: 13, revision: 1, marks: [twice] }] } });
+  await text();
+  fireEvent.click(view("Editing"));
+  await goTo("on a wet Sunday");
+  const list = within(chapters().getByRole("region", { name: "Your marks" }));
+  fireEvent.click(list.getByRole("button", { name: /I like this/ }));
+  await waitFor(() => {
+    expect(list.getAllByRole("link")).toHaveLength(2);
+  });
+  const links = list.getAllByRole("link");
+  expect(links.map((one) => one.getAttribute("href"))).toEqual([
+    ...["/write/11#like11111111", "/write/13#like11111111"],
+  ]);
+  expect(links.map((one) => one.getAttribute("aria-current"))).toEqual(["location", null]);
+});
+
 test("marks that cannot be read are said, and asked for again", async () => {
   const server = open({ "GET /outline/marks": { error: "unavailable", status: 503 } });
   await text();
@@ -446,7 +464,7 @@ test("notes that stayed in another browser are told of", async () => {
   const own = '<span data-mark="like" data-id="else11111111" data-noted="">fine</span>';
   act(() => void page.pasteHTML(`<p data-pm-slice="1 1 []">${own}</p>`));
   await settle(200);
-  const words = "The private notes stayed in the browser where you cut this.";
+  const words = "The private notes stayed in the browser where you cut or copied this.";
   expect(screen.getByText(words)).toBeTruthy();
   fireEvent.click(button("Close"));
   expect(screen.queryByText(words)).toBeNull();
