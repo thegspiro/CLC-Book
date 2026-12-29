@@ -289,6 +289,29 @@ def test_a_line_break_and_a_needed_source(tmp_path: Path) -> None:
     assert body(pdf).count("[source needed]") == 2
 
 
+def test_a_needed_source_stands_apart_from_the_word_before_as_in_word(tmp_path: Path) -> None:
+    needed: Run = {"t": "needed"}
+    pdf = draft(
+        tmp_path,
+        book(
+            chapter(
+                1,
+                "T",
+                p(needed, " at first"),
+                p("winter.", needed, " Then"),
+                p("spring ", needed),
+                p("a", {"t": "br"}, needed),
+                p(text("bold", b=True), note("N"), needed),
+            )
+        ),
+    )
+    read = pdf.pages[0].extract_text()
+    assert "winter. [source needed] Then" in read
+    assert "spring [source needed]" in read
+    assert read.count("[source needed]") == 5
+    assert re.search(r"bold\s?1 ?\[source needed\]", read)
+
+
 # --- footnotes
 
 
@@ -1023,6 +1046,41 @@ def test_the_file_knows_its_title_author_date_and_chapters(tmp_path: Path) -> No
         "Part 1. The Early Years",
         "1. A Room",
     ]
+
+
+@every_look
+def test_the_bookmark_of_a_heading_has_its_words_and_not_those_of_its_notes(
+    tmp_path: Path, look: str
+) -> None:
+    def titled(level: int, *runs: Run | str) -> Block:
+        return {**p(*runs), "t": "h", "level": level}  # type: ignore[return-value]
+
+    pdf = draft(
+        tmp_path,
+        book(
+            chapter(
+                1,
+                "T",
+                titled(1, "The first", note("Private NOTEWORDS"), " gathering"),
+                p("x"),
+                titled(2, "In spring", note("More NOTEWORDS")),
+                p("y"),
+            ),
+            look=look,
+        ),
+    )
+
+    def titles(entries: Any) -> list[str]:
+        return [
+            title
+            for entry in entries
+            for title in (titles(entry) if isinstance(entry, list) else [str(entry.title)])
+        ]
+
+    assert titles(pdf.outline) == ["1. T", "The first gathering", "In spring"]
+    read = pdf.pages[0].extract_text()
+    assert "1. Private NOTEWORDS" in read and "2. More NOTEWORDS" in read
+    assert read.count("NOTEWORDS") == 2
 
 
 @every_look

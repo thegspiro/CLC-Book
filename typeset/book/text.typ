@@ -91,25 +91,32 @@
   style(placed(each.join(" ")))
 })
 
-#let runs(all) = {
+// In a heading, `aside` keeps its notes out of the bookmark: Typst takes no words for that from
+// what it can only make in its place.
+#let runs(all, aside: it => it) = {
+  let last = " " // the character before, and nothing needs a space at the beginning
   for (index, run) in all.enumerate() {
     let after-text = index > 0 and all.at(index - 1).t == "text"
     if run.t == "text" {
       let next = all.at(index + 1, default: (t: none))
-      let it = say(run.s, note: if next.t == "note" { footnote(runs(next.runs)) })
+      let it = say(run.s, note: if next.t == "note" { aside(footnote(runs(next.runs))) })
       // Only what the formatter of citations writes has these.
       if run.at("sc", default: false) { it = smallcaps(it) }
       if run.at("sup", default: false) { it = super(it) }
       if run.at("sub", default: false) { it = sub(it) }
       if run.b { it = strong(it) }
       if run.i { it = emph(it) }
+      if run.s != "" { last = run.s.clusters().last() }
       it
     } else if run.t == "br" {
+      last = " "
       linebreak()
     } else if run.t == "needed" {
+      // As in the Word file.
+      if last.trim() != "" { " " }
       "[source needed]"
     } else if run.t == "note" and not after-text {
-      footnote(runs(run.runs))
+      aside(footnote(runs(run.runs)))
     }
   }
 }
@@ -191,7 +198,7 @@
     if one.t == "p" {
       if has-words(one.runs) { par(runs(one.runs)) }
     } else if one.t == "h" {
-      if has-words(one.runs) { heading(level: one.level + 1, runs(one.runs)) }
+      if has-words(one.runs) { heading(level: one.level + 1, runs(one.runs, aside: it => context it)) }
     } else if one.t == "quote" {
       apart(quote(block: true, blocks(one.blocks, none)))
     } else if one.t == "list" {

@@ -307,7 +307,7 @@ function Making(props: {
     <div
       className="source-making"
       onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || isInWord(event.nativeEvent)) return;
         event.preventDefault(); // and the dialog stays
         event.stopPropagation();
         onBack();

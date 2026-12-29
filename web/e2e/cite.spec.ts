@@ -217,6 +217,20 @@ test("the Escape that ends a word in a new note does not leave it", async ({ pag
   await expect(text(page)).toBeFocused();
 });
 
+test("the Escape that ends a word in a new source does not leave its form", async ({ page }) => {
+  await goAfter(page, "Alpha beta");
+  await cite(page, "Cite a source");
+  await page.getByRole("button", { name: "Add a new source" }).click();
+  const title = page.getByRole("textbox", { name: "Title of the book" });
+  await title.evaluate((dom) => {
+    const init = { key: "Escape", isComposing: true, bubbles: true, cancelable: true };
+    dom.dispatchEvent(new KeyboardEvent("keydown", init));
+  });
+  await expect(title).toBeVisible();
+  await title.press("Escape");
+  await expect(title).toHaveCount(0);
+});
+
 test("a word that is selected with its space gets the note at the word", async ({ page }) => {
   await goAfter(page, "beta ", true);
   await cite(page, "Source needed");

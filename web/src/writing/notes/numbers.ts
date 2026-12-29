@@ -79,7 +79,16 @@ export function names(): Plugin {
       init: (_, { doc }) => named(doc),
       apply: ({ docChanged, doc }, before) => (docChanged ? named(doc) : before),
     },
-    props: { decorations: (state) => plugin.getState(state) },
+    props: {
+      decorations: (state) => {
+        const all = plugin.getState(state);
+        const now = noteAt(state);
+        if (now === null || all === undefined) return all;
+        // The one that the details tell of.
+        const { pos } = now;
+        return all.add(state.doc, [Decoration.node(pos, pos + 1, { class: "note-current" })]);
+      },
+    },
   });
   return plugin;
 }
