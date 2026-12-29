@@ -181,11 +181,12 @@ test("cut here and pasted into another chapter, a footnote is there whole, and n
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);
+  await expect(page.getByText("[source missing], 12.")).toBeVisible();
   await text(page).getByText("By spring there").click({ clickCount: 3 });
   await page.keyboard.press("ControlOrMeta+x");
   const plain = await page.evaluate(() => navigator.clipboard.readText());
   expect(plain).toBe(
-    "Nobody expected it to last the winter. By spring there was a list of families[2] who wanted to come.[3]\n\n[2] a source, p. 12\n[3] a source",
+    "Nobody expected it to last the winter. By spring there was a list of families[2] who wanted to come.[3]\n\n[2] [source missing], 12.\n[3] [source missing].",
   );
   await expect(text(page).getByRole("img")).toHaveCount(1);
   await saved(page);

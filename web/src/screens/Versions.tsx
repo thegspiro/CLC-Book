@@ -1,3 +1,4 @@
+import type { Editor as TextEditor } from "@tiptap/core";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, apiFor } from "../api";
@@ -22,9 +23,12 @@ import { displaced, type Displaced } from "../writing/displaced";
 import { same } from "../writing/drafts";
 import { Editor } from "../writing/Editor";
 import { kinds } from "../writing/kinds";
-import { useSources } from "../sources/SourcesProvider";
-import { lineFor } from "../sources/words";
+import { toMark } from "../writing/cursor";
+import { placeOf } from "../writing/marking";
 import { NameDialog } from "../writing/NameDialog";
+import { NoteList } from "../writing/notes/NoteList";
+import { footnotesIn, usePrinter, type Printed } from "../writing/notes/useNotes";
+import { plainly, type Say } from "../writing/notes/words";
 import { useOutline } from "../writing/outline";
 import { may } from "../writing/places";
 import { notRestored, restore, settled, Unsure } from "../writing/restore";
@@ -283,17 +287,32 @@ function PieceVersions({ id }: { id: number }) {
     [chosen, other],
   );
 
-  const { sources } = useSources();
-  /** For what footnotes cite. Before the sources are read, or without a connection, it is null. */
-  const nameOf = useMemo(() => {
-    const all = new Map(sources?.map((one) => [one.id, one]));
-    return (source: number) => {
-      const one = all.get(source);
-      if (one === undefined) return null;
-      const { who, what } = lineFor(one);
-      return [who, what].filter((words) => words !== "").join(", ");
-    };
-  }, [sources]);
+  const texts = useMemo(
+    () =>
+      shown === null
+        ? []
+        : [
+            shown.version.text,
+            ...(shown.other === null
+              ? []
+              : [shown.other.is === "now" ? shown.other.text : shown.other.version.text]),
+          ].map(footnotesIn),
+    [shown],
+  );
+  const printer = usePrinter(texts.some((notes) => notes.length > 0));
+  const { print } = printer;
+  /** The footnotes of the version, and what those of it and of the other text say. */
+  const { printed, say } = useMemo(() => {
+    const all = texts.map(print);
+    const own = new Map(
+      texts.flatMap((notes, index) => {
+        const its = all[index]?.say ?? plainly;
+        return notes.map((note) => [note.parts, its] as const);
+      }),
+    );
+    const say: Say = (note) => (own.get(note.parts) ?? plainly)(note);
+    return { printed: all[0] ?? null, say };
+  }, [texts, print]);
   /** With the text now, or with the other version, the earlier one first. */
   const compared = useMemo((): {
     comparison: Comparison;
@@ -305,7 +324,7 @@ function PieceVersions({ id }: { id: number }) {
     if (shown.other.is === "now") {
       const part = version.from_title === null ? null : "old";
       return {
-        comparison: compare(version.text, shown.other.text, part, nameOf),
+        comparison: compare(version.text, shown.other.text, part, say),
         first: version,
         last: null,
       };
@@ -313,8 +332,8 @@ function PieceVersions({ id }: { id: number }) {
     const [first, last] = inOrder(version, shown.other.version);
     const isPart = (one: Version) => one.from_title !== null;
     const part = isPart(first) === isPart(last) ? null : isPart(first) ? "old" : "now";
-    return { comparison: compare(first.text, last.text, part, nameOf), first, last };
-  }, [shown, nameOf]);
+    return { comparison: compare(first.text, last.text, part, say), first, last };
+  }, [shown, say]);
 
   const isTrash = listed?.piece.place === "trash";
   const isPresent =
@@ -460,7 +479,7 @@ function PieceVersions({ id }: { id: number }) {
       });
   };
   const copy = async (one: VersionText) => {
-    const isCopied = await copyWords(one.text, nameOf);
+    const isCopied = await copyWords(one.text, say);
     setSaid(
       isCopied
         ? { news: "Copied. You can paste them anywhere." }
@@ -626,7 +645,11 @@ function PieceVersions({ id }: { id: number }) {
         ) : compared !== null ? (
           <Changes key={shown.key} comparison={compared.comparison} />
         ) : (
-          <Reading key={shown.key} version={shown.version} />
+          <Reading
+            key={shown.key}
+            {...{ version: shown.version, printed }}
+            tryAgain={printer.tryAgain}
+          />
         )}
       </>
     );
@@ -796,7 +819,15 @@ function Summary(props: { comparison: Comparison; last: Version | null; isPart: 
 }
 
 /** The version as a page, with its private marks, and their notes and those of its sections. */
-function Reading({ version }: { version: VersionText }) {
+function Reading(props: {
+  version: VersionText;
+  /** Its footnotes. */
+  printed: Printed | null;
+  tryAgain: () => void;
+}) {
+  const { version, printed, tryAgain } = props;
+  const [editor, setEditor] = useState<TextEditor | null>(null);
+  const [current, setCurrent] = useState<string | null>(null);
   const { text, title } = version;
   const [isShown] = useState(() => canShow(text));
   const notes = useMemo(() => notesOf(text), [text]);
@@ -822,16 +853,32 @@ function Reading({ version }: { version: VersionText }) {
           </h2>
         </div>
         {isShown ? (
-          <Editor
-            text={text}
-            editable={false}
-            label={`${titled(title)} as it was then`}
-            onChange={nothing}
-            onPlace={nothing}
-            onMarks={nothing}
-            onReady={nothing}
-            onNotesMissing={nothing}
-          />
+          <>
+            <Editor
+              text={text}
+              editable={false}
+              label={`${titled(title)} as it was then`}
+              onChange={nothing}
+              onPlace={({ note }) => {
+                setCurrent(note);
+              }}
+              onMarks={nothing}
+              onNote={(note) => {
+                document.getElementById(`note-${note}`)?.scrollIntoView({ block: "center" });
+              }}
+              onReady={setEditor}
+              onNotesMissing={nothing}
+            />
+            {printed !== null && (
+              <NoteList
+                {...{ printed, current, tryAgain }}
+                onNumber={(note) => {
+                  const at = editor === null ? null : placeOf(editor.state.doc, note);
+                  if (editor !== null && at !== null) toMark(editor, at);
+                }}
+              />
+            )}
+          </>
         ) : (
           <>
             <Notice tone="attention">

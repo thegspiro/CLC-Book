@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import "../screens/Versions"; // or they would be loaded while the clock of the tests stands still
 import "../screens/Write";
+import { loadFormatter } from "../../../citations/src/index.ts";
 import { cafe, rivers } from "../sources/sample";
 import { fakeServer, kept, me, setWidth } from "../testing";
 import { restores } from "../writing/restores";
@@ -13,6 +14,8 @@ import type { PieceText, Version, VersionText } from "../writing/types";
 import { unsaved } from "../writing/unsaved";
 
 vi.mock("@simplewebauthn/browser", () => ({ browserSupportsWebAuthn: () => true }));
+
+await loadFormatter("18"); // for the same reason
 
 const zone = process.env.TZ;
 beforeEach(() => {
@@ -136,13 +139,35 @@ test("a footnote that was changed is told with what it cites, and its number is 
     "GET /versions/5": { ...all[4], piece_id: 11, title: "A rented hall", text: text(cafe.id) },
     "GET /sources": { edition: "18", sources: [rivers, cafe] },
   });
-  const said = await screen.findByText(/^Footnote 1 was/);
   await waitFor(() => {
-    expect(said.textContent).toBe(
-      "Footnote 1 was “Šimek, Zoë, The café that was a chapel, p. 12”, and is “Doe, Ann, and Bo Roe, A History of Rivers, p. 12” now.",
+    expect(document.querySelector(".diff-note")?.textContent).toBe(
+      "Footnote 1 was “Zoë Šimek, “The Café That Was a Chapel,” Springfield Courier, May 2, 1951, 12.”, and is “Ann Doe and Bo Roe, A History of Rivers (Example Press, 1987), 12.” now.",
     );
   });
+  const titles = [...document.querySelectorAll(".diff-note i")].map((one) => one.textContent);
+  expect(titles).toEqual(["Springfield Courier", "A History of Rivers"]);
   expect(document.querySelector(".compared sup")?.textContent).toBe(" Footnote 1");
+});
+
+test("a version is read with its footnotes under it, and their numbers lead to them", async () => {
+  const text = block(
+    "doc",
+    line(words("They met."), footnote("a", cited(rivers.id, "12"))),
+    line(words("They sang."), footnote("b", cited(rivers.id, "13"))),
+  );
+  open("/write/11/versions?version=5", {
+    "GET /versions/5": { ...all[4], piece_id: 11, title: "A rented hall", text },
+    "GET /sources": { edition: "18", sources: [rivers] },
+  });
+  const list = within(await screen.findByRole("region", { name: "Footnotes" }));
+  await waitFor(() => {
+    expect(list.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
+      "1. Ann Doe and Bo Roe, A History of Rivers (Example Press, 1987), 12.",
+      "2. Doe and Roe, A History of Rivers, 13.",
+    ]);
+  });
+  fireEvent.click(list.getByRole("button", { name: "Footnote 2, go to it in the text" }));
+  expect(list.getAllByRole("listitem")[1]?.getAttribute("aria-current")).toBe("location");
 });
 
 test("a text with no versions yet says when there will be some", async () => {

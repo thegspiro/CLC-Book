@@ -1,8 +1,16 @@
 import type { ReactNode } from "react";
-import type { Run } from "./formatter";
+
+interface Look {
+  text: string;
+  small_caps?: boolean;
+  superscript?: boolean;
+  subscript?: boolean;
+  bold?: boolean;
+  italic?: boolean;
+}
 
 /** Text with its italics and the rest, as the formatter made it. */
-export function Runs({ runs }: { runs: Run[] }) {
+export function Runs({ runs }: { runs: readonly Look[] }) {
   return runs.map((run, index) => {
     let words: ReactNode = run.text;
     if (run.small_caps) words = <span className="source-small-caps">{words}</span>;

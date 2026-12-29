@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { block, cited, everyKind, footnote, line, needed, said, words } from "./sampleText";
 import { asHtml, plainWords } from "./copyWords";
+import { byName } from "./notes/words";
 import { schema } from "./schema";
 
 test("every word is copied, one paragraph after another", () => {
@@ -27,7 +28,7 @@ test("also those of a text that this page does not know how to show", () => {
 });
 
 test("a footnote is its number in brackets, and the notes are lines below", () => {
-  const nameOf = (id: number) => (id === 1 ? "Ellison, The Hall & the <Bell>" : null);
+  const say = byName((id: number) => (id === 1 ? "Ellison, The Hall & the <Bell>" : null));
   const text = block(
     "doc",
     line(words("One"), footnote("a", said(words("Said "), words("so", "italic"))), words(" two")),
@@ -35,9 +36,9 @@ test("a footnote is its number in brackets, and the notes are lines below", () =
     line(needed("c", "secret")),
   );
   const last = "[2] See Ellison, The Hall & the <Bell>, p. 12, and after a source";
-  expect(plainWords(text, nameOf)).toBe(`One[1] two\n\n[2]\n\n\n\n[1] Said so\n${last}`);
+  expect(plainWords(text, say)).toBe(`One[1] two\n\n[2]\n\n\n\n[1] Said so\n${last}`);
   const page = document.createElement("div");
-  page.innerHTML = asHtml(text, nameOf) ?? "";
+  page.innerHTML = asHtml(text, say) ?? "";
   expect(page.innerHTML).not.toContain("secret");
   expect(Array.from(page.querySelectorAll("p"), (one) => one.textContent)).toEqual([
     ...["One[1] two", "[2]", "", "[1] Said so", last],

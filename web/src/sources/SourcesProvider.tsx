@@ -127,10 +127,13 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
   return <Context value={shared}>{children}</Context>;
 }
 
-/** The sources, asked for anew whenever a screen that uses them opens. */
-export function useSources(): Shared {
+/**
+ * The sources, asked for anew whenever a screen that uses them opens, or once it has something to
+ * use them for.
+ */
+export function useSources(isWanted = true): Shared {
   const shared = useContext(Context);
   if (shared === null) throw new Error("useSources needs a SourcesProvider");
-  useOnce(shared.reload);
+  useOnce(shared.reload, isWanted);
   return shared;
 }

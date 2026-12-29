@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { forReaders, keysOf } from "../keyNames";
+import { Runs } from "../sources/Runs";
 import { Icon } from "../ui/Icon";
 import {
   rowsOf,
@@ -164,7 +165,7 @@ function BlockView({ block }: { block: Block }) {
       )}
       {notes.map((note, index) => (
         <p key={index} className="diff-note">
-          {note}
+          {typeof note === "string" ? note : <Runs runs={note} />}
         </p>
       ))}
     </div>

@@ -28,7 +28,7 @@ import * as changes from "../writing/changes";
 import { copyWords } from "../writing/copyWords";
 import { ChapterList } from "../writing/ChapterList";
 import { setHeading, typeIn } from "../writing/commands";
-import { showCursor } from "../writing/cursor";
+import { elementAt, showCursor, toMark } from "../writing/cursor";
 import { Editor } from "../writing/Editor";
 import { forgetPlace, keepPlace, placeIn } from "../writing/lastPlace";
 import { markSection, marksOf, placeOf, removeMark, setNote, stopHere } from "../writing/marking";
@@ -42,6 +42,11 @@ import {
   titleOf,
 } from "../writing/Marks";
 import { HeldWords } from "../writing/HeldWords";
+import { NoteList } from "../writing/notes/NoteList";
+import { noteIn, NotePanel } from "../writing/notes/NotePanel";
+import { noteAt } from "../writing/notes/numbers";
+import { useNotes } from "../writing/notes/useNotes";
+import { wordsOf } from "../writing/notes/words";
 import { useOutline } from "../writing/outline";
 import { PageTitle } from "../writing/PageTitle";
 import { usePanels, type Side } from "../writing/panels";
@@ -133,7 +138,7 @@ function WritePiece({ id }: { id: number }) {
   const [editor, setEditor] = useState<TextEditor | null>(null);
   const [text, setText] = useState<Node | null>(null);
   const [place, setPlace] = useState<Place>({
-    ...{ heading_id: null, marks: [], in_title: false },
+    ...{ heading_id: null, marks: [], in_title: false, note: null },
   });
   const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set([id]));
   const [stuck, setStuck] = useState<Stuck | null>(null);
@@ -532,9 +537,12 @@ function WritePiece({ id }: { id: number }) {
     editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
     openNote(next, !hasFinger);
   };
+  const notes = useNotes(editor);
+  const noteHere = noteIn(text, place.note);
   const [only] = atCursor;
   const detailsTitle =
-    only === undefined ? headingTitle : atCursor.length === 1 ? titleOf(only) : "Your marks here";
+    noteHere?.title ??
+    (only === undefined ? headingTitle : atCursor.length === 1 ? titleOf(only) : "Your marks here");
   const markActions = {
     editable,
     onNote: (mark: string, words: string, visit: number) => {
@@ -562,7 +570,11 @@ function WritePiece({ id }: { id: number }) {
   const heard = place.in_title ? [...ofSection, ...atCursor] : atCursor;
   const heardOf = heard.map(({ id }) => id).join(" ");
   // Said when the cursor comes to them, and not at each letter of a note.
-  const said = useMemo(() => spoken(heard), [heardOf]);
+  const said = useMemo(() => {
+    const line = notes.lines.find(({ id }) => id === place.note);
+    const its = line === undefined ? "" : `Footnote ${line.number}. ${wordsOf(line.runs)}`;
+    return `${its} ${spoken(heard)}`.trim();
+  }, [heardOf, place.note]);
 
   // --- the screen
 
@@ -578,8 +590,23 @@ function WritePiece({ id }: { id: number }) {
     </>
   );
   const panel =
-    atCursor.length > 0 ? (
-      <MarkPanel marks={atCursor} title={about.title} {...markActions} />
+    noteHere !== null || atCursor.length > 0 ? (
+      <>
+        {noteHere !== null && editor !== null && text !== null && place.note !== null && (
+          <NotePanel
+            key={place.note}
+            {...{ editor, editable, text, notes, id: place.note, onLeave: toText }}
+            onChanged={() => {
+              settle.current();
+            }}
+            onRemoved={() => {
+              setSheet(null);
+              if (!hasFinger) toText();
+            }}
+          />
+        )}
+        {atCursor.length > 0 && <MarkPanel marks={atCursor} title={about.title} {...markActions} />}
+      </>
     ) : (
       piece !== null && (
         <SidePanel
@@ -709,10 +736,24 @@ function WritePiece({ id }: { id: number }) {
                   soon();
                 }}
                 onMarks={onMarks}
+                onNote={(note) => {
+                  // The press has selected it already, but not in every browser.
+                  const at = editor === null ? null : placeOf(editor.state.doc, note);
+                  if (editor !== null && at !== null && noteAt(editor.state)?.attrs.id !== note)
+                    editor.commands.setTextSelection(at);
+                  if (!isShown("details") || isFocus) setSheet("details");
+                }}
                 onNotesMissing={() => {
                   setNotesMissing(true);
                 }}
                 onReady={ready}
+              />
+              <NoteList
+                {...{ printed: notes, current: place.note, tryAgain: notes.tryAgain }}
+                onNumber={(note) => {
+                  stay();
+                  jump(note);
+                }}
               />
             </>
           )}
@@ -792,7 +833,7 @@ function WritePiece({ id }: { id: number }) {
             </nav>
           </Dialog>
         )}
-        {sheet === "details" && !fits.details && piece !== null && (
+        {sheet === "details" && (!isShown("details") || isFocus) && piece !== null && (
           <Dialog
             sheet
             title={detailsTitle}
@@ -846,22 +887,6 @@ function WritePiece({ id }: { id: number }) {
       </Layout>
     </div>
   );
-}
-
-/** The cursor at a mark, in the middle of the window. */
-function toMark(editor: TextEditor, at: number) {
-  const { doc, tr } = editor.state;
-  editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
-  elementAt(editor)?.scrollIntoView({ block: "center" });
-}
-
-/** What the cursor is at: the sign before it, as of a footnote, or else its paragraph. */
-function elementAt({ view, state }: TextEditor): Element | null {
-  const { head } = state.selection;
-  const sign = head > 0 ? view.nodeDOM(head - 1) : null;
-  if (sign instanceof Element) return sign;
-  const { node } = view.domAtPos(head);
-  return node instanceof Element ? node : node.parentElement;
 }
 
 interface Stuck {

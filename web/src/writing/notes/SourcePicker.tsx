@@ -1,0 +1,225 @@
+/** Finds a source by any words of it, and then asks for the place in it. Goes into a dialog. */
+
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import type { Locator } from "../../../../citations/src/types.ts";
+import { useMe } from "../../session";
+import { kinds } from "../../sources/kinds";
+import { searchSources } from "../../sources/search";
+import { useSources } from "../../sources/SourcesProvider";
+import type { Source } from "../../sources/types";
+import { lineFor } from "../../sources/words";
+import { recall, remember } from "../../stored";
+import { Button } from "../../ui/Button";
+import { count } from "../words";
+import { PlaceField } from "./PlaceField";
+
+export interface Picked {
+  source_id: number;
+  locator: Locator | null;
+}
+
+const USED = "notes.used";
+/** So many of those that were used last come first. */
+const LAST = 8;
+/** So many are listed. Whoever looks for another one types more of it. */
+const MOST = 30;
+
+function usedLast(userKey: string): number[] {
+  const stored = recall(USED, userKey);
+  return Array.isArray(stored) ? stored.filter((id): id is number => typeof id === "number") : [];
+}
+
+/** By whom it is, what kind it is, and from when: "Doe, Ann. Book, 1987". */
+export function aboutSource(source: Source): string {
+  const { who, when } = lineFor(source);
+  const kind = [kinds[source.kind].label, when].filter((words) => words !== "").join(", ");
+  return who === "" ? kind : `${who.replace(/\.$/, "")}. ${kind}`;
+}
+
+export function SourceName({ source }: { source: Source }) {
+  return (
+    <>
+      <b dir="auto">{lineFor(source).what}</b>
+      <span dir="auto">{aboutSource(source)}</span>
+    </>
+  );
+}
+
+interface Props {
+  /** The place to begin with, such as that of the source which another one takes the place of. */
+  locator?: Locator | null;
+  /** On the button that ends it. */
+  done: string;
+  onDone: (picked: Picked) => void;
+  onCancel: () => void;
+  /** What else can be done when no source has these words. */
+  none?: (words: string) => ReactNode;
+}
+
+export function SourcePicker(props: Props) {
+  const { locator = null, done, onDone, onCancel, none } = props;
+  const { user_key } = useMe();
+  const { sources, error, busy, reload } = useSources();
+  const id = useId();
+  const [words, setWords] = useState("");
+  const [at, setAt] = useState(0);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [place, setPlace] = useState(locator);
+  const [used] = useState(() => usedLast(user_key));
+  const form = useRef<HTMLFormElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+
+  const all = useMemo(() => sources?.filter(({ removed }) => !removed) ?? [], [sources]);
+  const found = useMemo(() => {
+    const some = searchSources(all, words);
+    if (words.trim() !== "") return some;
+    const last = used.flatMap((one) => some.find((source) => source.id === one) ?? []);
+    return [...last, ...some.filter((source) => !last.includes(source))];
+  }, [all, words, used]);
+  const shown = found.slice(0, MOST);
+  const chosen = all.find((source) => source.id === picked);
+  const hasPicked = chosen !== undefined;
+
+  // The next thing to type in.
+  const wasPicked = useRef(false);
+  useEffect(() => {
+    if (wasPicked.current === hasPicked) return;
+    wasPicked.current = hasPicked;
+    form.current?.querySelector<HTMLInputElement>("input")?.focus();
+  }, [hasPicked]);
+  useEffect(() => {
+    list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+  }, [at]);
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      pick(shown[at]);
+      return;
+    }
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    if (shown.length > 0) setAt((to + shown.length) % shown.length);
+  };
+  const pick = (source: Source | undefined) => {
+    if (source !== undefined) setPicked(source.id);
+  };
+  const isKnown = sources !== null;
+  let say = "";
+  if (!isKnown) say = error === null || busy ? "Getting your sources" : "";
+  else if (all.length === 0) say = "There are no sources yet.";
+  else if (found.length === 0) say = "No source has these words.";
+  else if (found.length > MOST)
+    say = `These are ${count(MOST)} of ${count(found.length)}. Type more to find another.`;
+
+  return (
+    <form
+      ref={form}
+      className="source-picker"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (chosen === undefined) return;
+        remember(
+          USED,
+          user_key,
+          [chosen.id, ...used.filter((one) => one !== chosen.id)].slice(0, LAST),
+        );
+        onDone({ source_id: chosen.id, locator: place });
+      }}
+    >
+      {chosen === undefined ? (
+        <>
+          <div className="field">
+            <label htmlFor={id}>Find a source</label>
+            <input
+              id={id}
+              type="text"
+              role="combobox"
+              autoComplete="off"
+              data-focus=""
+              dir="auto"
+              aria-expanded={shown.length > 0}
+              aria-controls={`${id}-list`}
+              aria-autocomplete="list"
+              aria-activedescendant={shown.length > 0 ? `${id}-${at}` : undefined}
+              aria-describedby={`${id}-say`}
+              value={words}
+              onChange={(event) => {
+                setWords(event.target.value);
+                setAt(0);
+              }}
+              onKeyDown={onKeyDown}
+            />
+          </div>
+          <ul
+            ref={list}
+            id={`${id}-list`}
+            role="listbox"
+            aria-label="Sources"
+            hidden={shown.length === 0}
+          >
+            {shown.map((source, index) => (
+              <li
+                key={source.id}
+                id={`${id}-${index}`}
+                role="option"
+                aria-selected={index === at}
+                // The field keeps the focus, and the keys of a phone stay.
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                }}
+                onClick={() => {
+                  pick(source);
+                }}
+              >
+                <SourceName source={source} />
+              </li>
+            ))}
+          </ul>
+          <p id={`${id}-say`} role="status" className="quiet">
+            {say}
+          </p>
+          {isKnown && found.length === 0 && none?.(words.trim())}
+          {!isKnown && error !== null && !busy && (
+            <div className="source-picker-failed">
+              <p role="alert">Your sources could not be read.</p>
+              <Button onClick={() => void reload()}>Try again</Button>
+            </div>
+          )}
+          <div className="actions">
+            <Button onClick={onCancel}>Cancel</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="source-picked">
+            <SourceName source={chosen} />
+          </p>
+          <PlaceField value={place} editable onChange={setPlace} />
+          <div className="actions">
+            <Button
+              onClick={() => {
+                setPicked(null);
+              }}
+            >
+              Choose another
+            </Button>
+            <Button kind="main" type="submit">
+              {done}
+            </Button>
+          </div>
+        </>
+      )}
+    </form>
+  );
+}

@@ -2,6 +2,10 @@ import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import type { Transaction } from "@tiptap/pm/state";
 
+let last = 0;
+/** Someone has come to a field that is written into the text. */
+export const newVisit = () => ++last;
+
 /** The last visit to a note in each editor. */
 const visits = new WeakMap<Editor, number>();
 

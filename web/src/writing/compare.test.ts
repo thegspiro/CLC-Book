@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { align, compare, rowsOf, type Comparison } from "./compare";
+import { byName, wordsOf, type Told } from "./notes/words";
 import { block, cited, footnote, heading, line, needed, said, words } from "./sampleText";
 
 const p = (text: string) => line(words(text));
@@ -9,6 +10,7 @@ const own = (type: string, id: string, note = "") => ({
   attrs: { id: id.padEnd(12, "0"), note },
 });
 
+const plain = (note: Told) => (typeof note === "string" ? note : wordsOf(note));
 /** As lines: = the same, + added, - removed, ~ changed, > moved to here, < from here. */
 const told = ({ blocks }: Comparison) =>
   blocks.map((one) => {
@@ -21,7 +23,7 @@ const told = ({ blocks }: Comparison) =>
     const sign = { same: "=", added: "+", removed: "-", changed: "~", moved: ">", left: "<" }[
       one.is
     ];
-    return [`${sign}${sign === "~" ? parts : one.line.text}`, ...one.notes].join(" | ");
+    return [`${sign}${sign === "~" ? parts : one.line.text}`, ...one.notes.map(plain)].join(" | ");
   });
 
 test("two texts that are the same", () => {
@@ -241,7 +243,7 @@ test("a mark around words that were rewritten is only told of when it covers oth
 
 const from = (id: string, text: string) => footnote(id, said(words(text)));
 test("footnotes that are new, gone, changed, or in another place are told with their words", () => {
-  const nameOf = (id: number) => (id === 1 ? "Ellison, The Hall" : null);
+  const say = byName((id: number) => (id === 1 ? "Ellison, The Hall" : null));
   const before = doc(
     line(words("They met on Sundays."), from("a", "So she said."), words(" It rained.")),
     line(words("The piano was old."), footnote("b", cited(1, "12")), words(" Nobody minded.")),
@@ -259,7 +261,7 @@ test("footnotes that are new, gone, changed, or in another place are told with t
   );
   const last = now as { content: { content: object[] }[] };
   last.content[1]?.content.push(words(" Nobody minded."));
-  const found = compare(before, now, null, nameOf);
+  const found = compare(before, now, null, say);
   expect(told(found)).toEqual([
     "~They met on Sundays. It rained. | Footnote 1 is in another place now.",
     "~The piano was old. Nobody minded. | + Footnote 2 was added after “The piano”: “A gift.” | Footnote 3 was “Ellison, The Hall, p. 12”, and is “a source, p. 12” now.",
@@ -300,7 +302,7 @@ test("in a line that is new or gone, or was written anew, and with an id of its 
 
 test("a source that is needed, its note, and what became of it", () => {
   const at = (...more: object[]) => doc(line(words("One two."), ...more));
-  const notes = (one: object, other: object) => compare(one, other).blocks[0]?.notes;
+  const notes = (one: object, other: object) => compare(one, other).blocks[0]?.notes ?? [];
   const [none, bare, noted] = [at(), at(needed("a")), at(needed("a", "Ask Ruth"))];
   expect(notes(none, noted)).toEqual([
     "+ The mark Source needed was added after “One two.”, with the note “Ask Ruth”.",
@@ -319,9 +321,10 @@ test("a source that is needed, its note, and what became of it", () => {
   const both = [at({ ...unsure, attrs: { ...unsure.attrs, unsure: true } }), at(unsure)] as const;
   expect(notes(...both)).toEqual(["Footnote 1 is checked now."]);
   const bold = { type: "text", text: "She said.", marks: [{ type: "bold" }] };
-  expect(notes(at(unsure), at(footnote("a", said(bold))))).toEqual([
-    "Footnote 1 is not the same as before: “She said.”",
-  ]);
+  const [looks = ""] = notes(at(unsure), at(footnote("a", said(bold))));
+  expect(plain(looks)).toBe("Footnote 1 is not the same as before: “She said.”");
+  // It looks here as it does in the footnote.
+  expect(looks).toContainEqual({ text: "She said.", bold: true, italic: false });
 });
 
 test("a footnote in words that look otherwise is not taken for another look", () => {

@@ -4,8 +4,8 @@
  * the editor puts it where it was, or else at the first line.
  */
 
-import { Extension } from "@tiptap/core";
-import { NodeSelection, Plugin, Selection } from "@tiptap/pm/state";
+import { Extension, type Editor } from "@tiptap/core";
+import { NodeSelection, Plugin, Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 /** Whether letters have a place to go. What is selected in a label is left alone. */
@@ -31,6 +31,22 @@ export function showCursor(view: EditorView): void {
   const under = at.bottom - (window.innerHeight - bottom);
   if (at.top < top) window.scrollBy(0, at.top - top);
   else if (under > 0) window.scrollBy(0, under);
+}
+
+/** The cursor at a mark or a note, in the middle of the window. */
+export function toMark(editor: Editor, at: number) {
+  const { doc, tr } = editor.state;
+  editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
+  elementAt(editor)?.scrollIntoView({ block: "center" });
+}
+
+/** What the cursor is at: the sign before it, as of a footnote, or else its paragraph. */
+export function elementAt({ view, state }: Editor): Element | null {
+  const { head } = state.selection;
+  const sign = head > 0 ? view.nodeDOM(head - 1) : null;
+  if (sign instanceof Element) return sign;
+  const { node } = view.domAtPos(head);
+  return node instanceof Element ? node : node.parentElement;
 }
 
 /** A scene break at the start is selected, and a letter would take its place. */

@@ -12,7 +12,9 @@ export interface NoteRun {
 }
 /** What a source is called, or null if it is not known. */
 export type NameOf = (source_id: number) => string | null;
-export const nobody: NameOf = () => null;
+const nobody: NameOf = () => null;
+/** What a footnote says. */
+export type Say = (note: Pick<FootnoteAttrs, "parts">) => readonly NoteRun[];
 
 const LABELS = {
   ...{ page: "p.", time: "at", chapter: "chap.", section: "sec.", number: "no.", volume: "vol." },
@@ -50,6 +52,13 @@ export function runsOf(parts: readonly Part[], nameOf: NameOf = nobody): NoteRun
   return runs;
 }
 
+/** As words can say it that know no more of a source than its name. */
+export const byName =
+  (nameOf: NameOf = nobody): Say =>
+  ({ parts }) =>
+    runsOf(parts, nameOf);
+export const plainly = byName();
+
 /** What can be read of a note that is not as this page knows them. */
 export function anyWords(value: unknown): string {
   if (typeof value !== "object" || value === null) return "";
@@ -57,6 +66,15 @@ export function anyWords(value: unknown): string {
     .map(([key, one]) => (key === "text" && typeof one === "string" ? one : anyWords(one)))
     .filter((words) => words !== "")
     .join(" ");
+}
+
+/** A sentence about a note, and as runs only if some of it is bold or italic. */
+export type Told = string | readonly NoteRun[];
+export function told(...parts: Told[]): Told {
+  const runs = parts.flatMap((one) => (typeof one === "string" ? [{ text: one }] : one));
+  return runs.some(({ bold, italic }: NoteRun) => bold === true || italic === true)
+    ? runs
+    : wordsOf(runs);
 }
 
 export const wordsOf = (runs: readonly NoteRun[]) => runs.map(({ text }) => text).join("");

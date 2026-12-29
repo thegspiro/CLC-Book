@@ -1,7 +1,7 @@
 /** What a comparison of two texts says of their footnotes, and of the sources that are needed. */
 
 import type { FootnoteAttrs, NeededAttrs } from "./shape";
-import { runsOf, wordsOf, type NameOf } from "./words";
+import { told, wordsOf, type NoteRun, type Say, type Told } from "./words";
 
 /** One in a line, and how many letters stand before it there. */
 export interface NoteThere {
@@ -11,6 +11,8 @@ export interface NoteThere {
   at: number;
   /** What it says, or the private note of a source that is needed. */
   words: string;
+  /** The same as it looks. */
+  runs: readonly NoteRun[];
   /** All that is in it. */
   content: string;
   unsure: boolean;
@@ -24,16 +26,18 @@ export function noteThere(
   node: { type?: string; attrs?: unknown },
   at: number,
   count: () => number,
-  nameOf: NameOf,
+  say: Say,
 ): NoteThere | null {
   if (node.type === "sourceNeeded") {
     const { id, note } = node.attrs as NeededAttrs;
-    return { ...{ id, number: null, at, words: note, content: note }, unsure: false };
+    const runs = [{ text: note }];
+    return { ...{ id, number: null, at, words: note, runs, content: note }, unsure: false };
   }
   if (node.type !== "footnote") return null;
   const { id, parts, unsure } = node.attrs as FootnoteAttrs;
-  const words = wordsOf(runsOf(parts, nameOf));
-  return { ...{ id, number: count(), at, words, unsure }, content: JSON.stringify(parts) };
+  const runs = say({ parts });
+  const own = { words: wordsOf(runs), runs, content: JSON.stringify(parts) };
+  return { ...{ id, number: count(), at, unsure }, ...own };
 }
 
 /** What stands in the text for it. */
@@ -41,6 +45,7 @@ export const signOf = ({ number, unsure }: NoteThere) =>
   number === null ? "[?]" : unsure ? `${number}?` : `${number}`;
 
 const quoted = (words: string) => `“${words}”`;
+const says = ({ runs }: NoteThere): Told => told("“", runs, "”");
 const nameOfNote = ({ number }: NoteThere) =>
   number === null ? "The mark Source needed" : `Footnote ${number}`;
 
@@ -83,8 +88,8 @@ export class ComparedNotes {
     now: readonly LineOfNotes[],
     isWhole: boolean,
     stays: (old: [LineOfNotes, number], now: [LineOfNotes, number]) => boolean | null,
-  ): string[] {
-    const notes: string[] = [];
+  ): Told[] {
+    const notes: Told[] = [];
     const inOld = new Map(
       old.flatMap((line) => line.footnotes.map((one) => [one.id, { line, one }] as const)),
     );
@@ -109,20 +114,20 @@ export class ComparedNotes {
     return notes;
   }
 
-  private changed(was: NoteThere, is: NoteThere, isElsewhere: boolean): string[] {
+  private changed(was: NoteThere, is: NoteThere, isElsewhere: boolean): Told[] {
     const name = nameOfNote(is);
-    const notes = isElsewhere ? [`${name} is in another place now.`] : [];
+    const notes: Told[] = isElsewhere ? [`${name} is in another place now.`] : [];
     if (is.number !== null && was.number === null)
       return [
         ...notes,
-        `${name} is there now, where a source was needed: ${quoted(is.words)}`,
+        told(`${name} is there now, where a source was needed: `, says(is)),
         ...(was.words === "" ? [] : [`The note of what was needed was ${quoted(was.words)}.`]),
       ];
     if (was.content !== is.content) {
       if (is.number === null) notes.push(noteChanged(was.words, is.words));
       else if (was.words !== is.words)
-        notes.push(`${name} was ${quoted(was.words)}, and is ${quoted(is.words)} now.`);
-      else notes.push(`${name} is not the same as before: ${quoted(is.words)}`);
+        notes.push(told(`${name} was `, says(was), ", and is ", says(is), " now."));
+      else notes.push(told(`${name} is not the same as before: `, says(is)));
     }
     if (was.unsure !== is.unsure)
       notes.push(is.unsure ? `${name} is not checked yet.` : `${name} is checked now.`);
@@ -134,11 +139,11 @@ const noteChanged = (was: string, is: string) =>
   was === ""
     ? `The note of the mark Source needed is ${quoted(is)} now. There was none.`
     : `The note of the mark Source needed was ${quoted(was)}, and is ${is === "" ? "gone" : quoted(is)} now.`;
-const added = (one: NoteThere, where: string) =>
+const added = (one: NoteThere, where: string): Told =>
   one.number === null
     ? `+ The mark Source needed was added${where}${one.words === "" ? "" : `, with the note ${quoted(one.words)}`}.`
-    : `+ Footnote ${one.number} was added${where}: ${quoted(one.words)}`;
-const removed = (one: NoteThere, where: string) =>
+    : told(`+ Footnote ${one.number} was added${where}: `, says(one));
+const removed = (one: NoteThere, where: string): Told =>
   one.number === null
     ? `− The mark Source needed was taken away${where}.${one.words === "" ? "" : ` Its note was ${quoted(one.words)}.`}`
-    : `− Footnote ${one.number} was taken out${where}. It was ${quoted(one.words)}`;
+    : told(`− Footnote ${one.number} was taken out${where}. It was `, says(one));

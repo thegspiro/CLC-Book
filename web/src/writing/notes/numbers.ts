@@ -51,7 +51,7 @@ export type NoteAt =
   | { kind: "sourceNeeded"; pos: number; attrs: NeededAttrs };
 
 /** The one that is selected, or that the cursor is right after. */
-export function noteAt({ doc, selection }: EditorState): NoteAt | null {
+export function noteAt({ doc, selection }: Pick<EditorState, "doc" | "selection">): NoteAt | null {
   const { from, to, empty, $from } = selection;
   const isOne = empty || selection instanceof NodeSelection || selection instanceof TextSelection;
   if (!isOne || (!empty && to !== from + 1)) return null;

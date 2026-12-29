@@ -23,7 +23,7 @@ import {
   type LineOfNotes,
   type NoteThere,
 } from "./notes/compared";
-import { nobody, type NameOf } from "./notes/words";
+import { plainly, type Say, type Told } from "./notes/words";
 import { titled } from "./tree";
 import type { Doc, Status } from "./types";
 import { statuses, wordsIn } from "./words";
@@ -80,7 +80,7 @@ export interface Block {
   /** For `changed`: its words, old and new. */
   parts: Part[];
   /** What cannot be seen from the words. */
-  notes: string[];
+  notes: Told[];
   /** It is only the rest of the chapter that the other text went into. */
   isAround?: true;
 }
@@ -110,7 +110,7 @@ const LISTS: Record<string, "bullets" | "numbers"> = {
   ...{ bulletList: "bullets", orderedList: "numbers" },
 };
 
-export function linesOf(text: Doc, nameOf: NameOf = nobody): Line[] {
+export function linesOf(text: Doc, say: Say = plainly): Line[] {
   const lines: Line[] = [];
   let made = 0;
   let number = 0;
@@ -139,7 +139,7 @@ export function linesOf(text: Doc, nameOf: NameOf = nobody): Line[] {
       const words = one.type === "hardBreak" ? "\n" : (one.text ?? "");
       for (const { type: kind, attrs: from } of own) mark(kind, from, words.length);
       if (one.type === "stop") mark("comeBack", one.attrs);
-      const footnote = noteThere(one, at, () => ++number, nameOf);
+      const footnote = noteThere(one, at, () => ++number, say);
       if (footnote !== null) {
         footnotes.push(footnote);
         const before = runs.at(-1) ?? { text: "", bold: false, italic: false };
@@ -877,10 +877,10 @@ export function compare(
   old: Doc,
   now: Doc,
   part: "old" | "now" | null = null,
-  nameOf: NameOf = nobody,
+  say: Say = plainly,
 ): Comparison {
-  const b = linesOf(now, nameOf);
-  const { lines: a, notes: movedNotes } = arranged(linesOf(old, nameOf), b);
+  const b = linesOf(now, say);
+  const { lines: a, notes: movedNotes } = arranged(linesOf(old, say), b);
   const marks = new Marks(a, b);
   const footnotes = new ComparedNotes(a, b);
   const blocks: Block[] = [];
@@ -934,7 +934,7 @@ export function compare(
     const [first, line] = [olds[0] as Line, nows[0] as Line];
     const isSame = olds.length === 1 && nows.length === 1 && first.text === line.text;
     let parts: Part[] = [{ how: "same", runs: line.runs }];
-    const notes: string[] = [];
+    const notes: Told[] = [];
     const moved = line.heading === null ? undefined : movedNotes.get(line.heading.id);
     if (moved !== undefined && first.heading?.id === line.heading?.id) notes.push(moved);
     const [was, is] = [placeOf(first), placeOf(line)];

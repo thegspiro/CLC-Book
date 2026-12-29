@@ -157,12 +157,17 @@ const HardBreak = Node.create({
   renderText: () => "\n",
 });
 
+/** Bold and italic are the same in the words of a footnote. */
 const style = (name: string, tag: "strong" | "em") =>
   Mark.create({
     name,
     parseHTML: () => [{ tag }],
     renderHTML: () => [tag, 0],
   });
+
+const bold = style("bold", "strong");
+const italic = style("italic", "em");
+export { Text as text, bold, italic };
 
 const ownAttributes = () => ({
   id: { default: null, rendered: false },
@@ -227,7 +232,7 @@ const nodesAndMarks: Extensions = [
   ...[Doc, Text, Paragraph, Heading, Blockquote],
   ...[list("bulletList", "ul"), list("orderedList", "ol"), ListItem],
   ...[SceneBreak, HardBreak, Stop, Footnote, SourceNeeded],
-  ...[style("bold", "strong"), style("italic", "em")],
+  ...[bold, italic],
   ...privateKinds.map(privateMark),
 ];
 
