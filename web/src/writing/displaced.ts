@@ -4,8 +4,11 @@ import { everyPiece, flat, numbered, titled } from "./tree";
 import type { Doc, OutlineData } from "./types";
 
 export interface Displaced {
-  /** In the version, and in another piece by now: it would be in the book twice. */
-  twice: { title: string; where: string }[];
+  /**
+   * In the version, and in another piece by now: it would be in the book twice. It is not sure if
+   * only the title is the same.
+   */
+  twice: { title: string; where: string; sure: boolean }[];
   /** Only in the text now: it would be in the book no more. */
   gone: string[];
 }
@@ -55,7 +58,9 @@ export function displaced(id: number, version: Doc, now: Doc, outline: OutlineDa
   return {
     twice: chosen(old, (one) => !inNow.has(one.id) && homeOf(one) !== undefined).flatMap((one) => {
       const home = homeOf(one);
-      return home === undefined ? [] : [{ title: titled(one.title), where: numbered(home) }];
+      return home === undefined
+        ? []
+        : [{ title: titled(one.title), where: numbered(home), sure: homes.has(one.id) }];
     }),
     gone: chosen(present, (one) => !inOld.has(one.id) && !homes.has(one.id)).map((one) =>
       titled(one.title),

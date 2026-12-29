@@ -856,12 +856,25 @@ const Some = ({ all }: { all: string[] }) => (
 /** Before a restore that would double a section, or take one out of the book. */
 function AboutMoved(props: { moved: Displaced; onRestore: () => void; onClose: () => void }) {
   const { moved, onRestore, onClose } = props;
+  const surely = moved.twice.filter(({ sure }) => sure);
+  const perhaps = moved.twice.filter(({ sure }) => !sure);
   return (
     <Dialog title="Restore this version?" onClose={onClose}>
-      {moved.twice.length > 0 && (
+      {surely.length > 0 && (
         <div>
           <p>In this version, but in another place by now. It would be in the book twice:</p>
-          <Some all={moved.twice.map(({ title, where }) => `“${title}”, now in “${where}”`)} />
+          <Some all={surely.map(({ title, where }) => `“${title}”, now in “${where}”`)} />
+        </div>
+      )}
+      {perhaps.length > 0 && (
+        <div>
+          <p>
+            In this version, and something with the same name is in another place. If that is the
+            same text, it would be in the book twice:
+          </p>
+          <Some
+            all={perhaps.map(({ title, where }) => `“${title}”, which may be “${where}” now`)}
+          />
         </div>
       )}
       {moved.gone.length > 0 && (
