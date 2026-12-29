@@ -11,8 +11,8 @@ import { askedFor, type BookLayout as Layouts, type BookLook, type Pdf } from ".
 import { useBookLayout } from "../exports/useBookLayout";
 import { useExports } from "../exports/useExports";
 import { useStay } from "../exports/useStay";
-import { onlyOf, useChoice, useScope, WhatToInclude } from "../exports/WhatToInclude";
-import { listed, lookAbout, lookName, sizeName, unsavedIn } from "../exports/words";
+import { onlyOf, useChoice, useScope, WhatToInclude, WhatToMake } from "../exports/WhatToInclude";
+import { kindName, listed, lookAbout, lookName, sizeName, unsavedIn } from "../exports/words";
 import { exportMessage } from "../messages";
 import { codeOf, useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
@@ -47,6 +47,12 @@ export function Export() {
   const [choice, setChoice] = useChoice(user_key);
   const scope = useScope(outline, choice);
   const only = onlyOf(choice);
+  const name = kindName(choice.kind);
+  const choose = (now: typeof choice) => {
+    setChoice(now);
+    setEmpty(false);
+    making.clear();
+  };
   const list = useExports();
   const making = useAction();
   const [isEmpty, setEmpty] = useState(false);
@@ -64,7 +70,7 @@ export function Export() {
 
   const make = () =>
     void making.run(async () => {
-      const body = { layout: "draft", ...askedFor(scope, only) };
+      const body = { layout: choice.kind, ...askedFor(scope, only) };
       try {
         list.add(await apiFor(user_key).post<Pdf>("/exports", body));
       } catch (cause) {
@@ -85,10 +91,10 @@ export function Export() {
       ? "Choose at least one chapter first."
       : error === null
         ? "The outline is still being opened. Choose from it when it is there."
-        : "The outline could not be opened, so there is nothing to choose from yet. Try again above, or make a PDF of the whole book."
+        : "The outline could not be opened, so there is nothing to choose from yet. Try again above, or make the whole book."
     : making.error === null
       ? null
-      : `The PDF was not begun. ${exportMessage(making.error)}`;
+      : `The ${name} was not begun. ${exportMessage(making.error)}`;
 
   return (
     <Layout menu account>
@@ -97,7 +103,8 @@ export function Export() {
         {isSaved && (
           <Notice tone="done">
             <p role="status">
-              The look is saved. The next PDF has it. Those that are made already stay as they are.
+              The look is saved. The next PDF or Word file has it. Those that are made already stay
+              as they are.
             </p>
           </Notice>
         )}
@@ -105,29 +112,22 @@ export function Export() {
         <div className="export-columns">
           <Checks
             {...{ scope, only, outline }}
+            kind={choice.kind}
             // What was on its way may be saved now, and is in the book then.
             now={`${news.waiting.map(({ piece }) => piece).join()} ${saves}`}
           />
           <section className="export-part export-choice" aria-labelledby={id}>
             <h2 id={id}>What to include</h2>
-            <WhatToInclude
-              {...{ outline, choice }}
-              labelledBy={id}
-              onChoose={(now) => {
-                setChoice(now);
-                setEmpty(false);
-                making.clear();
-              }}
-            />
+            <WhatToInclude {...{ outline, choice }} labelledBy={id} onChoose={choose} />
             {choice.what === "some" && outline === null && error !== null && (
               <Notice tone="error">
                 <p>{error}</p>
                 <Button onClick={() => void reload()}>Try again</Button>
               </Notice>
             )}
-            <p>Editing draft: letter, double-spaced, with line numbers</p>
+            <WhatToMake choice={choice} onChoose={choose} />
             <Button kind="main" busy={making.busy} onClick={start}>
-              Make PDF
+              Make {name}
             </Button>
             {problem !== null && (
               <Notice tone="error">
@@ -149,7 +149,7 @@ export function Export() {
           }}
         >
           <p>
-            {`What you changed last in ${listed(unsaved)} is not saved yet, so it would not be in the PDF.`}
+            {`What you changed last in ${listed(unsaved)} is not saved yet, so it would not be in the ${name}.`}
           </p>
           <div className="actions">
             <Button

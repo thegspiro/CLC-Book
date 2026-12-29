@@ -1,11 +1,15 @@
-/** What the server says about PDFs: see server/clcbook/exports/routes.py. */
+/** What the server says about PDFs and Word files: see server/clcbook/exports/routes.py. */
 
 /** What can be made of the whole book instead of all of it. */
 export type Only = "bibliography";
 
+/** The editing draft is a PDF. */
+export type Kind = "draft" | "word";
+
+/** A PDF, or a Word file. */
 export interface Pdf {
   id: number;
-  layout: "draft";
+  layout: Kind;
   state: "waiting" | "running" | "done" | "failed";
   error: string | null;
   created_at: string;
@@ -15,6 +19,7 @@ export interface Pdf {
   /** Null for the whole book, and for what `only` names. */
   pieces: { id: number; title: string }[] | null;
   only: Only | null;
+  /** Null for a Word file too: only Word knows them. */
   pages: number | null;
   bytes: number | null;
   notices: string[];
@@ -59,7 +64,7 @@ export interface BookLayout extends BookLook {
   page_sizes: string[];
 }
 
-/** The pieces a PDF is made of. Null is the whole book. */
+/** The pieces a file is made of. Null is the whole book. */
 export type Scope = readonly number[] | null;
 
 /** What the server is asked for. `only` goes with the whole book, and is left out without it. */

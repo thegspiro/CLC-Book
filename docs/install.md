@@ -292,7 +292,7 @@ You should see: many lines, and at the end a list like this, in some order:
  ✔ Container clcbook-backup-1   Healthy
 ```
 
-`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done. `worker` makes the PDFs of your book.
+`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done. `worker` makes the PDFs and Word files of your book.
 
 **2. Ask the site itself.**
 
@@ -636,7 +636,7 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 ## Good to know
 
-- **The PDFs that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too. A small text file, `about-this-folder.txt`, comes with the first PDF. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
+- **The PDFs and Word files that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too. A small text file, `about-this-folder.txt`, comes with the first PDF. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
 - **If you lose a device, remove its passkey.** Go to **Settings**, **Passkeys**, on another device. That shuts the lost one out: its passkey no longer works, and every browser but the one you are using is signed out. Your other passkeys still work, so you can sign in there again.
 - **Making a new recovery code signs nobody out.** It only makes the old printed code useless. Using a recovery code or a setup link does sign out every other browser, but it removes no passkey.
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.
