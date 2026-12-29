@@ -241,8 +241,19 @@ test("what is typed for a chapter that is open elsewhere is shown, and goes on i
   await openPiece(page, "/write/4");
   const second = await page.context().newPage();
   await openPiece(second);
+  // Only a sentence that has begun by then is still listened to.
+  let begin: () => void = () => undefined;
+  const begun = new Promise<void>((resolve) => {
+    begin = resolve;
+  });
+  await second.route("**/api/pieces/4/editing", async (route) => {
+    await begun;
+    await route.continue();
+  });
   await chapters(second).getByRole("link", { name: "2. Breaking ground" }).click();
-  await second.keyboard.type("Nothing of this is lost.", { delay: 60 });
+  await second.keyboard.type("Nothing");
+  begin();
+  await second.keyboard.type(" of this is lost.", { delay: 60 });
   await expect(second.getByText(`This is open on ${await deviceHere(page)}`)).toBeVisible();
   await expect(second.getByText("Nothing of this is lost.")).toBeVisible();
   await expect(text(second)).toHaveText("");
