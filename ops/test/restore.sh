@@ -131,22 +131,50 @@ end_restore() { # sets $code
 }
 # refused NAME WORDS: and the database is exactly as it was
 refused() {
-    contents >"$tmp/before"
+    { contents && numbers; } >"$tmp/before"
     if restore "$1"; then fail "restore accepts $1"; fi
     grep -q "$2" "$tmp/restore.out" || fail "restore $1 does not say '$2': $(cat "$tmp/restore.out")"
-    contents >"$tmp/after"
+    { contents && numbers; } >"$tmp/after"
     diff "$tmp/before" "$tmp/after" >&2 || fail "restore $1 was refused, but the database changed"
 }
 up() {
     dc up -d --wait --wait-timeout 300 "$@" || fail "up"
 }
 
-# Every table with its number of rows and a checksum of them all, but for what a restore ends.
+# Every table with its number of rows and a checksum of them all, but for what a restore ends or
+# gives anew: see numbers.
 contents() {
     for table in $(sql "SELECT table_name FROM information_schema.tables
         WHERE table_schema = DATABASE() ORDER BY 1"); do
         case $table in login_sessions | challenges | setup_links) continue ;; esac
-        echo "$table $(sql "SELECT COUNT(*) FROM $table") $(sql "CHECKSUM TABLE $table")"
+        sum=$(sql "CHECKSUM TABLE $table")
+        if [ "$table" = pieces ]; then
+            columns=$(sql "SET SESSION group_concat_max_len = 10000;
+                SELECT GROUP_CONCAT('QUOTE(\`', column_name, '\`)' ORDER BY ordinal_position)
+                FROM information_schema.columns WHERE table_schema = DATABASE()
+                AND table_name = 'pieces' AND column_name <> 'revision'
+                AND column_name NOT LIKE 'editor%'")
+            sum=$(sql "SELECT BIT_XOR(CRC32(CONCAT_WS(',', $columns))) FROM pieces")
+        fi
+        echo "$table $(sql "SELECT COUNT(*) FROM $table") $sum"
+    done
+}
+# What a page that is open could still save with.
+numbers() {
+    sql "SELECT id, revision, HEX(editor_hash), editor_id, editor_device, editor_saved
+        FROM pieces ORDER BY id"
+}
+next_id() {
+    sql "SHOW CREATE TABLE $1" | sed -n 's/.* AUTO_INCREMENT=\([0-9]*\) .*/\1/p'
+}
+# After a restore nobody has a piece open, and every number and id is new. Sets $number.
+no_page_goes_on() {
+    [ "$(sql "SELECT COUNT(*) FROM pieces WHERE editor_hash IS NOT NULL
+        OR editor_id IS NOT NULL OR editor_saved")" = 0 ] || fail "a piece is still open"
+    number=$(sql "SELECT DISTINCT revision FROM pieces")
+    [ "$number" -gt "$1" ] || fail "the numbers: $number, after $1"
+    for table in pieces piece_versions outline_steps users; do
+        [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
     done
 }
 # The bytes of every text in the book, as MySQL gives them out.
@@ -266,7 +294,9 @@ sql "SET NAMES utf8mb4;
     INSERT INTO piece_versions (piece_id, revision, title, text, words, created_at, reason)
         SELECT id, revision, title, text, words, NOW(6), 'writing' FROM pieces WHERE text IS NOT NULL;
     INSERT INTO outline_steps (at, user_id, label, \`undo\`)
-        SELECT NOW(6), 1, 'Moved a chapter', JSON_OBJECT('text', text) FROM pieces WHERE id = 2"
+        SELECT NOW(6), 1, 'Moved a chapter', JSON_OBJECT('text', text) FROM pieces WHERE id = 2;
+    UPDATE pieces SET revision = 7, editor_hash = RANDOM_BYTES(32), editor_id = 1,
+        editor_device = 'Laptop', editor_seen_at = NOW(6), editor_saved = 1 WHERE id = 2"
 must_back_up
 good=$(find "$backups/daily" -name '*.gz' -printf '%f\n')
 contents >"$tmp/book"
@@ -288,12 +318,13 @@ grep -q "docker compose up -d --wait" "$tmp/restore.out" || fail "the last step 
 grep -q "nothing to save first" "$tmp/restore.out" || fail "$(cat "$tmp/restore.out")"
 up
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
+no_page_goes_on 10000000
 texts | cmp "$tmp/texts" - >&2 || fail "the texts are not the same, byte for byte"
 files "$data" | diff "$tmp/files" - >&2 || fail "the files are not the same"
 if person me 2>"$tmp/me"; then fail "a session came back to life"; fi
 grep -q '^401' "$tmp/me" || fail "$(cat "$tmp/me")"
 [ "$(person sign-in)" = 'Ἀθηνᾶ 😀 שָׁלוֹם' ] || fail "the passkey does not sign in"
-ok "on a new machine everything is back: rows, texts, files, passkey, and no old sessions"
+ok "on a new machine everything is back: rows, texts, files, passkey, and no old sessions or pages"
 
 dc stop backup >/dev/null 2>&1 # from here on, only when asked
 
@@ -372,6 +403,7 @@ printf 'a picture' >"$data/photos/1910 – façade/שלום 😀.jpg"
 [ -z "$(sql "SHOW TABLES LIKE 'only_in_newer'")" ] || fail "a newer table is left behind"
 up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
+no_page_goes_on "$number" # a second restore of the same backup
 ok "a restore that fails half-way is known as such everywhere, and its way back works as printed"
 
 # 6, no file may stand in the way of the writing
@@ -553,7 +585,20 @@ must_restore "$good"
 up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
-ok "a backup from before migration 0003 is restored and brought up to date"
+# From before there were any texts. A page of those that were written since is still open.
+sql "DROP TABLE outline_steps, piece_versions, pieces;
+    UPDATE alembic_version SET version_num = '0001'"
+must_back_up
+dc stop api >/dev/null 2>&1
+must_restore db-2001-02-03.sql.gz
+up api web
+[ "$(sql 'SELECT version_num FROM alembic_version')" = 0003 ] || fail "the version after 0001"
+[ "$(next_id pieces)" -gt "$number" ] || fail "the next piece: $(next_id pieces)"
+dc stop api >/dev/null 2>&1
+must_restore "$good"
+up api web
+as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
+ok "backups from before migrations 0002 and 0003 are restored and brought up to date"
 
 # 11, an older backup under a newer version, which here is this one with one more migration
 cat >"$tmp/next/0004_test_only.py" <<'END'

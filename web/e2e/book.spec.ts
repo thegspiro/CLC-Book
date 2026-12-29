@@ -118,7 +118,11 @@ async function get<T>(page: Page, path: string): Promise<T> {
   return (await response.json()) as T;
 }
 async function everything(page: Page): Promise<Everything> {
-  const outline = await get<OutlineData>(page, "/outline");
+  const found = await get<OutlineData>(page, "/outline");
+  // A restore gives every text a new number, so that no page from before can pass for a newer one.
+  const outline = JSON.parse(
+    JSON.stringify(found, (name, value: unknown) => (name === "revision" ? undefined : value)),
+  ) as OutlineData;
   const { front, body, back, loose, aside, trash } = outline;
   const inBody = body.flatMap((entry) => (entry.kind === "part" ? entry.chapters : [entry]));
   const all: Everything = { outline, texts: [], versions: [] };
@@ -408,6 +412,20 @@ test("a book is written, lost, and restored, and every word is there", async ({
     expect(await everything(tablet)).toEqual(atBackup);
   });
 
+  const first = "The tablet was quicker this time.";
+  await test.step("the tablet goes on in the chapter that is still open on the laptop", async () => {
+    await open(tablet, "The long pier");
+    await atEnd(tablet);
+    await write(tablet, first);
+    await saved(tablet);
+    // Then it lets go, so that for the server nobody has the chapter open.
+    const id = /\/write\/(\d+)/.exec(tablet.url())?.[1] ?? "";
+    await tablet.goto("/settings");
+    await expect
+      .poll(async () => (await get<PieceText>(tablet, `/pieces/${id}`)).editing)
+      .toBeNull();
+  });
+
   await test.step("the laptop signs in over its page, and its newer words are kept", async () => {
     const dialog = laptop.getByRole("dialog", { name: "Sign in to go on" });
     await expect(dialog).toBeVisible({ timeout: 60_000 });
@@ -415,6 +433,7 @@ test("a book is written, lost, and restored, and every word is there", async ({
     await expect(alert(laptop)).toContainText("It is kept with the earlier versions.");
     await expect(text(laptop)).toHaveAttribute("contenteditable", "true");
     await expect(text(laptop)).not.toContainText(later);
+    await expect(text(laptop)).toContainText(first);
     await atEnd(laptop);
     await write(laptop, "And the lamp was lit once more.");
     await saved(laptop);
@@ -423,7 +442,7 @@ test("a book is written, lost, and restored, and every word is there", async ({
   await test.step("find every word", async () => {
     const all = await everything(tablet);
     expect(typed).toHaveLength(new Set(typed).size);
-    expect(typed).toEqual(expect.arrayContaining([later, unsent]));
+    expect(typed).toEqual(expect.arrayContaining([later, unsent, first]));
     expect(lost(typed, all)).toEqual([]);
     // The search itself can fail.
     expect(lost(["Nobody ever typed this."], all)).toHaveLength(1);

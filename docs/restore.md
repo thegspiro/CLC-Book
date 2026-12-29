@@ -69,7 +69,7 @@ You should see: lines that end in `Healthy` or `Started`, and one for `migrate` 
 
 **7. Open the book in your browser and sign in.** Everyone was signed out, so you have to sign in again. Look at a few of your last pages.
 
-**If a chapter is still open on the device that you wrote on last,** do not close or reload that page yet. It may hold words that are newer than the backup. Before you write anywhere else, type a letter there, and sign in when it asks. The whole text of that page is then kept with the **Earlier versions** of the chapter. On every other device, reload the page before you write.
+**If a chapter is still open on the device that you wrote on last,** do not close or reload that page yet. It may hold words that are newer than the backup. Type a letter there, and sign in when it asks. The whole text of that page is then kept with the **Earlier versions** of the chapter. You can do this before or after you write on another device: a page from before the restore never writes over what is newer. If the page says that the chapter is no longer there, because it was made after the backup, press **Make a loose piece** there, so that its words are in the book again.
 
 Passkeys and the recovery code are now those from the day of the backup. If you made a new recovery code after that day, the printed code from before is the one that works. A passkey that you removed after that day, for a lost device perhaps, is back too: remove it again in **Settings**, **Passkeys**. If you cannot sign in at all, see [If you cannot sign in](#if-you-cannot-sign-in).
 
