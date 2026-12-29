@@ -782,8 +782,9 @@ def test_pages_that_take_too_long(
     monkeypatch.setattr(pictures, "MOST_SECONDS", 1.0)
 
     def slow(folder: Path, *_: Any) -> Any:
-        # Nobody else has to wait for a connection meanwhile.
-        assert app.state.engine.pool.checkedout() == 0
+        # Nobody else has to wait for a connection meanwhile. The other request of the two may
+        # still be reading.
+        wait_until(lambda: app.state.engine.pool.checkedout() == 0)
         processes.append((subprocess.Popen(["sleep", "60"]), folder))
         return processes[-1][0]
 
@@ -798,6 +799,41 @@ def test_pages_that_take_too_long(
         assert process.returncode == -9 and not folder.exists()
     monkeypatch.setattr(pictures, "MOST_SECONDS", 20.0)
     assert page(admin)[0] == 200
+
+
+def test_two_people_see_every_page_at_once_and_one_more_is_refused(
+    admin: Maker, app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each asks for two pages in three looks, and nothing is kept yet."""
+    other = Maker(app, db, Role.ADMIN)
+    admin.chapter("One", p("word " * 1000))
+    everyone_is_there = threading.Event()
+    start, kinds = typesetting.start, []
+
+    def held(folder: Path, book: Any, kind: Any) -> Any:
+        assert everyone_is_there.wait(15)
+        kinds.append((book["look"], book["page_size"]))
+        return start(folder, book, kind)
+
+    monkeypatch.setattr(typesetting, "start", held)
+    asked = [
+        (who, look, size, n)
+        for who, size in ((admin, "6x9"), (other, "7x10"))
+        for look in ("open", "old_style", "modern")
+        for n in (1, 2)
+    ]
+    with ThreadPoolExecutor(len(asked)) as pool:
+        answers = [pool.submit(page, *one) for one in asked]
+        try:
+            wait_until(lambda: app.state.pictures._asking == len(asked))
+            began = time.monotonic()
+            assert page(admin, size="5.5x8.5") == (503, b'{"error":"busy"}')
+            assert time.monotonic() - began < 2
+        finally:
+            everyone_is_there.set()
+        assert [answer.result(timeout=40)[0] for answer in answers] == [200] * len(asked)
+    assert len(kinds) == len(set(kinds)) == 6  # one run for the two pages of a look
+    assert page(admin, size="5.5x8.5")[0] == 200
 
 
 def test_pages_that_cannot_be_asked_for_or_made(

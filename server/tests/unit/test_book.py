@@ -346,6 +346,17 @@ def test_characters_missing_in_titles() -> None:
     assert found_in(piece(1), whole=False, title="", author="字") == {}
 
 
+def test_a_long_list_of_characters_says_that_there_are_more() -> None:
+    def excerpt(count: int) -> str:
+        title = "".join(chr(0x4E00 + n) for n in range(count))
+        (found,) = found_in(piece(1, title=title))["missing_characters"]
+        return str(found["excerpt"])
+
+    assert len(excerpt(40)) == 79 and not excerpt(40).endswith("…")
+    assert len(excerpt(41)) <= 80 and excerpt(41).endswith(" …")
+    assert excerpt(41).startswith(excerpt(38))
+
+
 # --- the pages for choosing a look
 
 

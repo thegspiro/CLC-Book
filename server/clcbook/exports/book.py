@@ -415,7 +415,10 @@ def _find_missing(
 ) -> None:
     characters = missing(look, printed)
     if characters:
-        excerpt = " ".join(characters)[:EXCERPT_LENGTH].strip()
+        excerpt = " ".join(characters)
+        if len(excerpt) > EXCERPT_LENGTH:
+            # Each takes two places with its space, and the sign that there are more takes one.
+            excerpt = " ".join([*characters[: (EXCERPT_LENGTH - 1) // 2], "…"])
         place = CheckPlace(piece_id=piece_id, heading_id=heading_id, title=title, excerpt=excerpt)
         found["missing_characters"].append(place)
 

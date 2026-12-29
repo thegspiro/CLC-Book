@@ -321,6 +321,8 @@ def get_file(export_id: PathId, request: Request, db: DbSession, user: Writer) -
     path = files.path_of(_data_dir(request), export.sha256)
     if not path.is_file():
         raise ApiError(404, "file_gone")
+    # FileResponse opens the file itself, by its path. If the export is deleted in the moment
+    # before that, the answer is a 500. That is accepted: the next one is the right 404.
     day = finished_at.astimezone().date()  # in the time zone of TZ
     name = files.download_name(export.title, _KINDS[export.layout], day)
     return FileResponse(path, media_type="application/pdf", filename=name)
@@ -346,4 +348,8 @@ def delete_export(export_id: PathId, request: Request, db: DbSession, user: Writ
     if sha256 is not None and not any(
         found == sha256 for held_id, found in held if held_id != export_id
     ):
+        # Before the commit, which is at the end of the request, because the rows are held only
+        # until then: afterward the worker could take up an equal file just as it goes. If the
+        # commit fails, the export stays in the list without its file. The download then says
+        # file_gone, and it can be deleted again.
         files.remove(_data_dir(request), sha256)

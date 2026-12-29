@@ -18,6 +18,9 @@ from clcbook.exports.typesetting import Book, TypesettingError
 MOST_KEPT = 24
 # For the whole answer, with the wait for those before it.
 MOST_SECONDS = 20.0
+# Each holds one of the server's 40 threads, so there is an end to it. Whoever chooses a look asks
+# for two pages in three looks at once, and two people may do that at the same moment.
+MOST_ASKING = 12
 
 
 class Shown(NamedTuple):
@@ -38,7 +41,8 @@ class Pictures:
 
     def __init__(self) -> None:
         self._kept: OrderedDict[Shown, list[bytes]] = OrderedDict()
-        self._reading = threading.Lock()  # held for no time at all
+        self._asking = 0  # how many are in make(), with the one whose pictures are being made
+        self._reading = threading.Lock()  # for the two above, and held for no time at all
         self._making = threading.Lock()
 
     def find(self, shown: Shown) -> list[bytes] | None:
@@ -50,6 +54,17 @@ class Pictures:
 
     def make(self, shown: Shown, book: Book) -> list[bytes]:
         """One or two pictures. Hold no connection to the database while it runs."""
+        with self._reading:
+            if self._asking >= MOST_ASKING:
+                raise ApiError(503, "busy")
+            self._asking += 1
+        try:
+            return self._make_in_turn(shown, book)
+        finally:
+            with self._reading:
+                self._asking -= 1
+
+    def _make_in_turn(self, shown: Shown, book: Book) -> list[bytes]:
         ends_at = time.monotonic() + MOST_SECONDS
         if not self._making.acquire(timeout=MOST_SECONDS):
             raise ApiError(503, "busy")
