@@ -624,7 +624,7 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"where\": {\"11\": [\"body\", null, null]}}');
     DROP TABLE exports, jobs, book_layout, citation_settings, source_versions, sources;
     UPDATE alembic_version SET version_num = '0002'"
-# A day long past here and in 11: on the day of $good, this backup would take its place.
+# A day long past here and in 12: on the day of $good, this backup would take its place.
 clock "2001-02-03 12:00"
 must_back_up
 dc stop api >/dev/null 2>&1
@@ -659,14 +659,15 @@ must_restore "$good"
 up api web
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
-sql "DELETE FROM source_versions; DELETE FROM sources; DROP TABLE citation_settings, source_versions;
+sql "DELETE FROM source_versions; DELETE FROM sources;
+    DROP TABLE exports, jobs, book_layout, citation_settings, source_versions;
     UPDATE alembic_version SET version_num = '0003'"
 must_back_up
 dc stop api >/dev/null 2>&1
 must_restore db-2001-02-03.sql.gz
 up api web
-[ "$(sql 'SELECT version_num FROM alembic_version')" = "$newest" ] || fail "the version after 0003"
-ids_go_on sources source_versions
+[ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0003"
+ids_go_on sources source_versions jobs exports
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
