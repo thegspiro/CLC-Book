@@ -30,9 +30,11 @@ if [ -e /say/hold ]; then
 fi
 exec /usr/bin/mysqldump "$@"
 END
-# The same for the program that loads a backup.
+# The same for the program that loads a backup. MySQL's clock can be set too, but only for what
+# the restore asks: every connection that it opens then begins with that time.
 cat >"$tmp/bin/mysql" <<'END'
 #!/bin/sh
+[ ! -s /say/mysql-now ] || set -- "$@" --init-command="SET TIMESTAMP = $(cat /say/mysql-now)"
 case " $* " in
 *" --binary-mode "*)
     if [ -e /say/hold ]; then
@@ -914,6 +916,99 @@ started=$(date +%s)
 dc stop backup >/dev/null 2>&1
 [ $(($(date +%s) - started)) -lt 8 ] || fail "the service does not stop promptly"
 ok "it runs at its hour, once, whatever the clock does, and does not try over and over"
+
+# 19, a page from before a restore, when the server's clock is not to be trusted
+dc stop api >/dev/null 2>&1
+clock "2026-04-11 12:00 UTC"
+must_back_up
+good=db-2026-04-11.sql.gz
+contents >"$tmp/book"
+# MySQL's clock stands at so many seconds since 2025.
+stand_at() {
+    echo $((1735689600 + $1)) >"$tmp/say/mysql-now"
+}
+# Saves every text a few times and makes a new one. Sets $used, the highest number given out.
+go_on_writing() {
+    sql "UPDATE pieces SET revision = revision + 3;
+        INSERT INTO pieces (kind, place, position, title, note, updated_at)
+            VALUES ('chapter', 'loose', 9, 'New', '', NOW(6))"
+    used=$(sql "SELECT GREATEST(MAX(revision), MAX(id)) FROM pieces")
+}
+restored_anew() {
+    must_restore "$good"
+    no_page_goes_on "$used"
+    contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
+}
+used=$(next_id users)
+moment=$((used + 5000000))
+stand_at "$moment"
+restored_anew
+[ "$number" = "$moment" ] || fail "the number is $number, and not the time, $moment"
+go_on_writing
+restored_anew # at the same second
+go_on_writing
+stand_at $((moment - 3600))
+restored_anew
+stand_at "$moment"
+go_on_writing
+rm "$backups/highest-number" # as after a restore by an older version
+restored_anew
+go_on_writing
+sql "DELETE FROM pieces"
+restored_anew
+go_on_writing
+sql "DROP TABLE outline_steps, piece_versions, pieces"
+restored_anew
+ok "a second restore gives new numbers and ids, also if the clock stands still or goes back"
+
+# 20, the same when the tables that were written in can no longer be asked
+go_on_writing
+for time in first second; do
+    rm -f "$tmp/say/held"
+    touch "$tmp/say/hold"
+    begin_restore "$good" "press Enter"
+    echo restore >&7
+    wait_for 60 load_held || fail "the load was not held up: $(cat "$tmp/restore.out")"
+    docker kill "$project-typed" >/dev/null
+    end_restore
+    rm "$tmp/say/hold"
+    [ -z "$(sql "SHOW TABLES LIKE 'pieces'")" ] || fail "the $time was not cut off in time"
+done
+restored_anew
+go_on_writing
+new_machine # with the backup folder of the old one
+restored_anew
+# What the file holds goes into SQL, so it has to be a number.
+cp "$backups/highest-number" "$tmp/made"
+for wrong in "" "1; DROP TABLE users" "-5" "12
+34" 12345678901; do
+    printf '%s\n' "$wrong" >"$backups/highest-number"
+    refused "$good" "highest-number is damaged"
+    restore_says "The book has not been changed."
+done
+echo 9999999999 >"$backups/highest-number"
+refused "$good" "which is too high"
+as_root 'cat /t/made >/t/backup/highest-number'
+# A backup from before there were any texts, on a new server whose clock is at its beginning.
+# Nothing there tells of a high number, but the update has to see that this was a restore.
+sql "DROP TABLE outline_steps, piece_versions, pieces;
+    UPDATE alembic_version SET version_num = '0001'"
+clock "2026-04-12 12:00 UTC"
+must_back_up
+zcat "$backups/daily/db-2026-04-12.sql.gz" | sed 's/ AUTO_INCREMENT=[0-9]* / AUTO_INCREMENT=5 /' \
+    >"$tmp/dump.sql"
+gzip -c "$tmp/dump.sql" >"$tmp/made"
+as_root 'cat /t/made >/t/backup/daily/db-2026-04-12.sql.gz; rm /t/backup/highest-number'
+new_machine
+stand_at -1735689500
+must_restore db-2026-04-12.sql.gz
+number=$(next_id users)
+[ "$number" -ge 1000000 ] || fail "the next user: $number"
+dc run --rm -T migrate >"$tmp/migrate.out" 2>&1 || fail "migrate: $(cat "$tmp/migrate.out")"
+[ "$(next_id pieces)" -ge "$number" ] || fail "the next piece: $(next_id pieces)"
+rm "$tmp/say/mysql-now"
+real_clock
+ok "nor is a number given twice after a restore that was cut off, or on a new server"
 
 dc logs --no-color >"$tmp/logs"
 if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi
