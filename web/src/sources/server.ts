@@ -1,7 +1,7 @@
 /** What the Sources screens ask of the server, for the one person whose screens they are. */
 
 import { apiFor } from "../api";
-import type { Content, Edition, Source, Version } from "./types";
+import type { Content, Edition, PieceNotes, Source, Version } from "./types";
 
 export function sourcesServer(userKey: string) {
   const api = apiFor(userKey);
@@ -14,6 +14,8 @@ export function sourcesServer(userKey: string) {
     versions: (id: number) => api.get<Version[]>(`/sources/${id}/versions`),
     remove: (id: number) => api.post<Source>(`/sources/${id}/remove`),
     putBack: (id: number) => api.post<Source>(`/sources/${id}/put-back`),
+    /** Of every text. Only for those who may work in a chapter. */
+    notes: () => api.get<{ pieces: PieceNotes[] }>("/notes"),
     setEdition: (edition: Edition) =>
       api.put<{ edition: Edition }>("/sources/edition", { edition }),
   };

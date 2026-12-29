@@ -3,13 +3,15 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { useAction } from "../action";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
+import { citingOf } from "../sources/bookNotes";
+import { AskToRemove, CitedIn } from "../sources/CitedIn";
 import { draftsOf } from "../sources/drafts";
 import { useFormatter } from "../sources/formatter";
 import { fieldLabels, kinds, labelIn } from "../sources/kinds";
 import { Preview } from "../sources/Preview";
 import { NewSource, SourceEditor } from "../sources/SourceEditor";
 import { useSources } from "../sources/SourcesProvider";
-import type { FieldName, Source } from "../sources/types";
+import type { FieldName, PieceNotes, Source } from "../sources/types";
 import { Versions } from "../sources/Versions";
 import { titleOf, valueWords } from "../sources/words";
 import { Button } from "../ui/Button";
@@ -17,6 +19,8 @@ import { Icon } from "../ui/Icon";
 import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
+import { useOutline } from "../writing/outline";
+import { may } from "../writing/places";
 import { NotFound } from "./NotFound";
 
 const back = (
@@ -144,18 +148,11 @@ function Gone({ sourceId }: { sourceId: number }) {
 
 function One({ source, mayChange }: { source: Source; mayChange: boolean }) {
   const { user_key, role } = useMe();
-  const { remove, putBack, tell } = useSources();
-  const navigate = useNavigate();
+  const { putBack } = useSources();
   const { busy, error, run } = useAction();
   const { id, removed } = source;
   const isAdmin = role === "admin";
   const title = titleOf(source);
-  const takeOut = () =>
-    run(async () => {
-      await remove(id);
-      tell({ words: `“${title}” was removed.`, undo: id });
-      void navigate("/sources");
-    });
   const bringBack = () =>
     run(async () => {
       await putBack(id);
@@ -165,16 +162,13 @@ function One({ source, mayChange }: { source: Source; mayChange: boolean }) {
   const [hasWords, setHasWords] = useState(() =>
     draftsOf(user_key).some((one) => one.source === id),
   );
+  const citedIn = may(role, "work in a chapter") && <CitedIn source={source} />;
   const edits = mayChange && (!removed || hasWords);
   return (
     <div className="source">
       <div className="source-head">
         {back}
-        {isAdmin && !removed && (
-          <Button busy={busy} onClick={() => void takeOut()}>
-            Remove
-          </Button>
-        )}
+        {isAdmin && !removed && <Remove source={source} {...{ busy, run }} />}
       </div>
       <Title about={`${id}`}>{title}</Title>
       {removed && (
@@ -205,12 +199,59 @@ function One({ source, mayChange }: { source: Source; mayChange: boolean }) {
             onDraft(key);
           }}
         >
-          {(isChanged) => !removed && <Versions source={source} isChanged={isChanged} />}
+          {(isChanged) => (
+            <>
+              {citedIn}
+              {!removed && <Versions source={source} isChanged={isChanged} />}
+            </>
+          )}
         </SourceEditor>
       ) : (
-        <ReadSource source={source} />
+        <>
+          <ReadSource source={source} />
+          {citedIn}
+        </>
       )}
     </div>
+  );
+}
+
+/** Says first in which chapters it is cited, if it is. */
+function Remove(props: { source: Source } & Pick<ReturnType<typeof useAction>, "busy" | "run">) {
+  const { source, busy, run } = props;
+  const { remove, readNotes, tell } = useSources();
+  const { outline } = useOutline();
+  const navigate = useNavigate();
+  const [asks, setAsks] = useState<PieceNotes[] | null>(null);
+  const { id } = source;
+  const takeOut = async () => {
+    await remove(id);
+    tell({ words: `“${titleOf(source)}” was removed.`, undo: id });
+    void navigate("/sources");
+  };
+  const ask = async () => {
+    const notes = await readNotes(); // a chapter may have changed since the page was opened
+    if (citingOf(notes, outline, id).length > 0) setAsks(notes);
+    else await takeOut();
+  };
+  return (
+    <>
+      <Button busy={busy} onClick={() => void run(ask)}>
+        Remove
+      </Button>
+      {asks !== null && (
+        <AskToRemove
+          citing={citingOf(asks, outline, id)}
+          onRemove={() => {
+            setAsks(null);
+            void run(takeOut);
+          }}
+          onClose={() => {
+            setAsks(null);
+          }}
+        />
+      )}
+    </>
   );
 }
 

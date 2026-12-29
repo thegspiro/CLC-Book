@@ -1,16 +1,34 @@
 /**
- * The private marks of the whole book. The open text has its own, as they are now. The server is
- * asked for all others at once, and again when the outline tells of a text that is newer.
+ * The private marks of the whole book, and the claims that need a source. The open text has its
+ * own, as they are now. The server is asked for all others at once, and again when the outline
+ * tells of a text that is newer.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import type { PieceNotes } from "../sources/types";
 import { privateKinds, type PrivateKind } from "./kinds";
 import type { MarkPlace } from "./marking";
+import { claimAt } from "./notes/claim";
+import { allNotes } from "./notes/numbers";
+import { schema } from "./schema";
 import { everyPiece, findHeading, numbered, titled } from "./tree";
-import type { OutlineData, Piece } from "./types";
+import type { Doc, OutlineData, Piece } from "./types";
+import { useDesks } from "./useDesks";
 
-export interface BookPlace extends MarkPlace {
+/** A claim that needs a source is no private mark, but it is counted and listed with them. */
+export type BookKind = PrivateKind | "needed";
+const bookKinds: readonly BookKind[] = [...privateKinds, "needed"];
+
+interface Found {
+  id: string;
+  kind: BookKind;
+  note: string;
+  excerpt: string;
+  heading_id: string | null;
+}
+
+export interface BookPlace extends Found {
   piece_id: number;
   /** The section it is in, or the piece. */
   title: string;
@@ -18,35 +36,86 @@ export interface BookPlace extends MarkPlace {
   where: string | null;
 }
 
-interface Read {
+interface Read<T> {
   revision: number;
-  marks: MarkPlace[];
+  all: T[];
+}
+interface Known {
+  marks: Map<number, Read<MarkPlace>>;
+  claims: Map<number, Read<Found>>;
 }
 
+const nothing = (): Known => ({ marks: new Map(), claims: new Map() });
 /** Of one person at a time, or the next one here would find the notes of the one before. */
-let known: { userKey: string; pieces: Map<number, Read> } = { userKey: "", pieces: new Map() };
+let known = { userKey: "", pieces: nothing() };
 const knownOf = (userKey: string) => {
-  if (known.userKey !== userKey) known = { userKey, pieces: new Map() };
+  if (known.userKey !== userKey) known = { userKey, pieces: nothing() };
   return known.pieces;
 };
 
 /** What the server says of them. False if it did not answer. */
-async function readAll(into: Map<number, Read>): Promise<boolean> {
+async function readInto<T>(
+  into: Map<number, Read<T>>,
+  answer: Promise<(Read<T> & { id: number })[]>,
+): Promise<boolean> {
   try {
-    const { pieces } = await api.get<{ pieces: (Read & { id: number })[] }>("/outline/marks");
     // An older answer may come later.
-    for (const { id, revision, marks } of pieces)
-      if ((into.get(id)?.revision ?? 0) <= revision) into.set(id, { revision, marks });
+    for (const { id, revision, all } of await answer)
+      if ((into.get(id)?.revision ?? 0) <= revision) into.set(id, { revision, all });
     return true;
   } catch {
     return false;
   }
 }
 
+interface MarksOfPiece {
+  id: number;
+  revision: number;
+  marks: MarkPlace[];
+}
+const readMarks = async () => {
+  const { pieces } = await api.get<{ pieces: MarksOfPiece[] }>("/outline/marks");
+  return pieces.map(({ marks, ...piece }) => ({ ...piece, all: marks }));
+};
+const readClaims = async () => {
+  const { pieces } = await api.get<{ pieces: PieceNotes[] }>("/notes");
+  return pieces.map(({ id, revision, needed }) => ({
+    ...{ id, revision },
+    all: needed.map((one): Found => ({ ...one, kind: "needed" })),
+  }));
+};
+
+/** What there is of one is kept, also if the other could not be read. */
+async function readAll({ marks, claims }: Known, asks: { marks: boolean; claims: boolean }) {
+  const answers = await Promise.all([
+    !asks.marks || readInto(marks, readMarks()),
+    !asks.claims || readInto(claims, readClaims()),
+  ]);
+  return answers.every((isGood) => isGood);
+}
+
 /** Of a text that has changed since, not what the outline says is not in it any more. */
-function marksNow(read: Read | undefined, piece: Piece): MarkPlace[] | undefined {
-  if (read === undefined || read.revision >= piece.revision) return read?.marks;
-  return read.marks.filter(({ kind }) => kind !== "comeBack" || piece.come_back > 0);
+function marksNow(read: Read<MarkPlace> | undefined, piece: Piece): MarkPlace[] | undefined {
+  if (read === undefined || read.revision >= piece.revision) return read?.all;
+  return read.all.filter(({ kind }) => kind !== "comeBack" || piece.come_back > 0);
+}
+
+/** The same as the server reads out of a text that is saved. */
+function claimsIn(text: Doc): Found[] {
+  const doc = schema.nodeFromJSON(text);
+  let heading_id: string | null = null;
+  const headings: { pos: number; id: string }[] = [];
+  doc.forEach((block, pos) => {
+    if (block.type.name === "heading") headings.push({ pos, id: block.attrs.id as string });
+  });
+  return allNotes(doc)
+    .filter(({ node }) => node.type.name === "sourceNeeded")
+    .map(({ node, pos }) => {
+      while (headings[0] !== undefined && headings[0].pos < pos)
+        heading_id = headings.shift()?.id ?? null;
+      const { id, note } = node.attrs as { id: string; note: string };
+      return { ...{ id, note, heading_id, kind: "needed" }, excerpt: claimAt(doc, pos) };
+    });
 }
 
 interface Asked {
@@ -56,7 +125,7 @@ interface Asked {
   /** The piece that is open, and its marks. */
   id: number;
   live: MarkPlace[] | null;
-  /** Every kind, and not only what to come back to. */
+  /** Every kind and the claims, and not only what to come back to. */
   all: boolean;
   /** Whether anyone looks at them. */
   on: boolean;
@@ -78,18 +147,42 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
             .map(({ entry }) => entry),
     [outline, id],
   );
-  const missing = listed.filter(
-    (piece) =>
-      piece.id !== id &&
-      // Of the other kinds the outline tells nothing, and a mark can be on what is not a word.
-      (all || piece.come_back > 0) &&
-      (pieces.get(piece.id)?.revision ?? 0) < piece.revision,
-  );
-  const wanted = on ? missing.map(({ id, revision }) => `${id}:${revision}`).join(" ") : "";
+  const desks = useDesks();
+  // The desk has the text that is open here. `live` is another one whenever that has changed.
+  const own = useMemo(() => {
+    const desk = all && on ? desks.here(id) : undefined;
+    return desk === undefined ? null : claimsIn(desk.read());
+  }, [desks, id, live, all, on]);
+  const isNewer = (map: Map<number, Read<unknown>>, { id, revision }: Piece) =>
+    (map.get(id)?.revision ?? 0) < revision;
+  const missing = {
+    marks: listed.filter(
+      (piece) =>
+        piece.id !== id &&
+        // Of the other kinds the outline tells nothing, and a mark can be on what is not a word.
+        (all || piece.come_back > 0) &&
+        isNewer(pieces.marks, piece),
+    ),
+    claims: listed.filter(
+      (piece) =>
+        all &&
+        // A text that is only read here has no desk.
+        (piece.id !== id || (live !== null && own === null)) &&
+        isNewer(pieces.claims, piece),
+    ),
+  };
+  const asks = { marks: missing.marks.length > 0, claims: missing.claims.length > 0 };
+  const isMissing = asks.marks || asks.claims;
+  const named = (all: Piece[]) => all.map(({ id, revision }) => `${id}:${revision}`).join(" ");
+  const wanted = on && isMissing ? `${named(missing.marks)}/${named(missing.claims)}` : "";
+  const ask = useRef(() => readAll(pieces, asks));
+  useEffect(() => {
+    ask.current = () => readAll(pieces, asks);
+  });
   useEffect(() => {
     if (wanted === "") return;
     let isGone = false;
-    void readAll(knownOf(userKey)).then((isGood) => {
+    void ask.current().then((isGood) => {
       if (isGone) return;
       if (isGood) setAnswered(wanted);
       setFailed(!isGood);
@@ -101,28 +194,30 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
     // What failed is not asked for without end, but only by `again`.
   }, [wanted, userKey]);
 
-  const isAnswered = missing.length === 0 || (on && answered === wanted);
+  const isAnswered = !isMissing || (on && answered === wanted);
   const places: BookPlace[] = [];
   let toCome = 0;
   for (const piece of listed) {
     const isOpen = piece.id === id;
-    const marks = (isOpen ? live : null) ?? marksNow(pieces.get(piece.id), piece);
+    const marks = (isOpen ? live : null) ?? marksNow(pieces.marks.get(piece.id), piece);
     if (marks === undefined && !isAnswered) toCome += piece.come_back;
-    for (const mark of marks ?? []) {
+    const claims = (isOpen ? own : null) ?? pieces.claims.get(piece.id)?.all;
+    for (const mark of [...(marks ?? []), ...((all && claims) || [])]) {
       const heading =
         mark.heading_id === null || outline === null
           ? undefined
           : findHeading(outline, { piece_id: piece.id, heading_id: mark.heading_id });
       places.push({
-        ...{ ...mark, piece_id: piece.id },
+        ...{ id: mark.id, kind: mark.kind, note: mark.note, excerpt: mark.excerpt },
+        ...{ heading_id: mark.heading_id, piece_id: piece.id },
         title: heading === undefined ? numbered(piece) : titled(heading.title),
         where: heading === undefined || isOpen ? null : `In ${numbered(piece)}`,
       });
     }
   }
   const counts = Object.fromEntries(
-    privateKinds.map((kind) => [kind, places.filter((one) => one.kind === kind).length]),
-  ) as Record<PrivateKind, number>;
+    bookKinds.map((kind) => [kind, places.filter((one) => one.kind === kind).length]),
+  ) as Record<BookKind, number>;
   counts.comeBack += toCome;
   return {
     places,
@@ -131,7 +226,7 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
     state: isAnswered ? ("done" as const) : failed ? ("failed" as const) : ("reading" as const),
     again: () => {
       setFailed(false);
-      void readAll(pieces).then((isGood) => {
+      void readAll(pieces, asks).then((isGood) => {
         if (isGood) setAnswered(wanted);
         setFailed(!isGood);
         setRound((now) => now + 1);
