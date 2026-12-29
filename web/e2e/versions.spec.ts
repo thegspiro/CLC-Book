@@ -572,6 +572,30 @@ test("left while it is restored: what came of it is said on the page that is the
     window.addEventListener("resize", () => window.dispatchEvent(new Event("scroll")));
   });
   await turn("a scroll first");
+  // Somebody may go on to the next change just as it is turned, before the notice has its new height.
+  await page.evaluate(() => {
+    const keys = ["ArrowUp", "ArrowDown"];
+    window.addEventListener("resize", () => {
+      const key = keys.shift();
+      if (key === undefined) return;
+      keys.push(key);
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key, altKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+  });
+  for (const [width, height] of [
+    [1180, 820],
+    [390, 844],
+    [844, 390],
+    [390, 844],
+    [820, 1180],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(300);
+    expect(await gaps(), `gone on while turned to ${width}`).toBeGreaterThanOrEqual(0);
+  }
 });
 
 for (const [width, height] of [
