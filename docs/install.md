@@ -24,7 +24,7 @@ Words in capitals, such as `SERVER-IP`, stand for something of your own. Put you
 7. [Sign in for the first time](#7-sign-in-for-the-first-time)
 8. [Check the first backup, and keep a copy elsewhere](#8-check-the-first-backup-and-keep-a-copy-elsewhere)
 
-Afterwards: [updating](#updating), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
+Afterwards: [updating](#updating), [what to know when you write](#what-to-know-when-you-write), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
 
 **If this server takes the place of an old one that had the book on it,** do steps 1 and 2 here, then follow [Part 2 of the restore guide](restore.md#part-2-on-a-new-server) instead of the rest.
 
@@ -447,6 +447,14 @@ docker image prune -f && docker builder prune -f
 
 You should see: `Total reclaimed space`, or `Total`, and a number.
 
+**The first update that lets you write** changes how the database is built. Step 3 does that by itself, and there is no new setting. So do not skip the backup in step 1: with it you can go back, and without it you cannot. To see that it was done:
+
+```sh
+docker compose logs migrate
+```
+
+You should see: `Ran migration 0003: Hidden pieces`, and above it `Ran migration 0002: Writing` if your version was from before that one. Then read [what to know when you write](#what-to-know-when-you-write).
+
 If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
 
 If a new version has new settings, step 3 names the one that is missing. Look it up in `.env.example`, add it to `.env`, and do step 3 again.
@@ -566,6 +574,23 @@ else docker compose down && sudo mv "$D" "$D-set-aside-$(date +%Y%m%d-%H%M%S)" &
 ```
 
 You should see: the names of the two folders, some lines that end in `Removed`, and `ready to start`. Then go on with [step 5](#5-start-it). If it says `STOP`, do as it says. The old database folder is not deleted. It has the date at the end of its name. Once your book has run well for a while, you may delete it.
+
+## What to know when you write
+
+**The book saves by itself,** about two seconds after you stop typing. At the top of the page it then says `All changes saved`.
+
+**If it says `Not saved yet: no connection`, or `the server is not ready`,** go on writing. (A phone says `Offline, kept here` or `Not sent, kept here`.) Your words are kept on this device, and they are sent as soon as the server is there again. If you closed the page before that, open the book again and sign in, **on the same device and in the same browser**. No other device can see these words until then, and they are not in the backups.
+
+A browser does not keep them for ever:
+
+- Safari may delete them once you have not opened the book for seven days.
+- A private window loses them when you close it. So does any browser whose data you clear.
+- If the computer crashes, the last second of typing can be missing.
+- Only the text is kept this way. The title and the note of a whole chapter, and what you change in the outline, are not. For those, wait until the connection is back before you close the page.
+
+If the page says `Keep this window open`, this browser cannot keep your words at all. Then do not close it until it says `All changes saved`.
+
+**If it says `This is open on` and the name of a device,** the chapter is still open there. You can only write in it in one place at a time. Press **Continue here** to go on where you are. If you then type on the other device, it says so, and shows **Continue here** too. What you typed there too late is not lost: it is kept with the **Earlier versions** of that chapter, which you find under **Details** beside the text.
 
 ## Good to know
 

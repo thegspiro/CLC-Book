@@ -69,6 +69,8 @@ You should see: lines that end in `Healthy` or `Started`, and one for `migrate` 
 
 **7. Open the book in your browser and sign in.** Everyone was signed out, so you have to sign in again. Look at a few of your last pages.
 
+**If a chapter is still open on the device that you wrote on last,** do not close or reload that page yet. It may hold words that are newer than the backup. Before you write anywhere else, type a letter there, and sign in when it asks. The whole text of that page is then kept with the **Earlier versions** of the chapter. On every other device, reload the page before you write.
+
 Passkeys and the recovery code are now those from the day of the backup. If you made a new recovery code after that day, the printed code from before is the one that works. A passkey that you removed after that day, for a lost device perhaps, is back too: remove it again in **Settings**, **Passkeys**. If you cannot sign in at all, see [If you cannot sign in](#if-you-cannot-sign-in).
 
 ## Part 2: on a new server
@@ -190,6 +192,7 @@ You should see: `An admin already exists`, which is right, and then a web addres
 
 ## Good to know
 
+- A backup holds your texts, their earlier versions, and the trash. Words that a device has not sent yet are not in it: see [what to know when you write](install.md#what-to-know-when-you-write).
 - To make a backup right now, at any time: `docker compose run --rm backup backup-now`
 - A backup on the same server does not protect against fire or theft. Now and then, copy the whole backup folder and the file `.env` to a drive that you keep somewhere else. Keep that drive safe: those two are the whole book.
 - A restore brings back uploaded files that are missing, but never replaces one that is there. If one is not the same as its copy, it is named, and you can copy the right one yourself from the folder `files` in the backup folder.

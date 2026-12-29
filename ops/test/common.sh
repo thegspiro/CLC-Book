@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# What stack.sh and restore.sh share: a throwaway Compose project with its own folders and
+# What stack.sh, restore.sh and book.sh share: a throwaway Compose project with its own folders and
 # settings. The script sets $test_name first, and writes $tmp/test.yaml before it uses dc.
 # shellcheck disable=SC2154  # for $test_name
 
