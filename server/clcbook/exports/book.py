@@ -7,18 +7,19 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
 from clcbook.exports import typesetting
 from clcbook.exports.characters import missing
 from clcbook.exports.looks import DEFAULT_LOOK, DEFAULT_PAGE_SIZE
-from clcbook.exports.typesetting import Block, Book, Run, Text
-from clcbook.exports.worker import JobFailed
-from clcbook.models import BookLayout, Piece, PieceKind, Place
+from clcbook.exports.typesetting import Block, Book, Json, Run, Text
+from clcbook.models import BookLayout, Piece, PieceKind, Place, Source
+from clcbook.sources import store
+from clcbook.sources.fields import NAMES
 from clcbook.writing.document import (
     EXCERPT_LENGTH,
     Doc,
@@ -36,8 +37,10 @@ MOST_PLACES = 50
 SHOWN_FROM_WORDS = 50
 SHOWN_WORDS = 1_500
 
-# The parts of one footnote, as they are in the text.
-type NoteParts = list[dict[str, Any]]
+# A part of the book that can be made as a PDF of its own.
+type Only = Literal["bibliography"]
+# The edition and every source, as store.for_formatter() gives them.
+type Library = tuple[str, list[Json]]
 
 
 class PieceNotFound(Exception):
@@ -64,6 +67,16 @@ def read_pieces(db: Session, *, with_texts: bool) -> list[Piece]:
     among them."""
     every = select(Piece).where(Piece.place != Place.TRASH)
     return list(db.scalars(every if with_texts else every.options(defer(Piece.text))))
+
+
+def citations_state(db: Session) -> tuple[str, int, int]:
+    """Is another as soon as the edition or a source is, and costs no reading of the sources.
+
+    Nothing deletes a source, and its revision only grows. Removing one changes no footnote.
+    """
+    revisions = func.coalesce(func.sum(Source.revision), 0)
+    count, total = db.execute(select(func.count(), revisions).select_from(Source)).one()
+    return store.edition(db), count, int(total)
 
 
 # --- which pieces
@@ -103,23 +116,14 @@ def chosen(pieces: Iterable[Piece], piece_ids: Sequence[int] | None) -> list[Ent
 # --- from a text to blocks
 
 
-def footnote_runs(notes: list[list[NoteParts]]) -> list[list[list[Run]]]:
-    """What each footnote says. They are given, and given back, by text and in its order.
-
-    This is the one place where notes are put into words. The formatter of citations is to be
-    connected here: it needs all notes of a chapter at once, because the first one that names a
-    source gives it in full and the later ones are short.
-    """
-    return [[_note(parts) for parts in text] for text in notes]
-
-
-def _note(parts: NoteParts) -> list[Run]:
+def _note(parts: list[Json]) -> list[Run]:
+    """The words that were typed. What cites a source gets its runs from the formatter, in the
+    process that typesets: see typesetting.py."""
     runs: list[Run] = []
     for part in parts:
-        if part["type"] != "words":
-            raise JobFailed("needs_sources")
-        for node in part["content"]:
-            _add_text(runs, node)
+        if part["type"] == "words":
+            for node in part["content"]:
+                _add_text(runs, node)
     return runs
 
 
@@ -140,7 +144,7 @@ def _inline(node: Node) -> list[Node]:
     return content
 
 
-def _runs(nodes: list[Node], notes: Iterator[list[Run]]) -> list[Run]:
+def _runs(nodes: list[Node]) -> list[Run]:
     runs: list[Run] = []
     for node in nodes:
         match node["type"]:
@@ -149,7 +153,7 @@ def _runs(nodes: list[Node], notes: Iterator[list[Run]]) -> list[Run]:
             case "hardBreak":
                 runs.append({"t": "br"})
             case "footnote":
-                runs.append({"t": "note", "runs": next(notes)})
+                runs.append({"t": "note", "runs": _note(node["attrs"]["parts"])})
             case "sourceNeeded":
                 runs.append({"t": "needed"})
             case other:
@@ -157,20 +161,19 @@ def _runs(nodes: list[Node], notes: Iterator[list[Run]]) -> list[Run]:
     return runs
 
 
-def _blocks(nodes: list[Node], notes: Iterator[list[Run]]) -> list[Block]:
-    """In the order of the text, since each footnote takes the next of the notes."""
+def _blocks(nodes: list[Node]) -> list[Block]:
     blocks: list[Block] = []
     for node in nodes:
         match node["type"]:
             case "paragraph":
-                blocks.append({"t": "p", "runs": _runs(_inline(node), notes)})
+                blocks.append({"t": "p", "runs": _runs(_inline(node))})
             case "heading":
                 level = node["attrs"]["level"]
-                blocks.append({"t": "h", "level": level, "runs": _runs(_inline(node), notes)})
+                blocks.append({"t": "h", "level": level, "runs": _runs(_inline(node))})
             case "blockquote":
-                blocks.append({"t": "quote", "blocks": _blocks(node["content"], notes)})
+                blocks.append({"t": "quote", "blocks": _blocks(node["content"])})
             case "bulletList" | "orderedList":
-                items = [_blocks(item["content"], notes) for item in node["content"]]
+                items = [_blocks(item["content"]) for item in node["content"]]
                 ordered = node["type"] == "orderedList"
                 blocks.append({"t": "list", "ordered": ordered, "items": items})
             case "sceneBreak":
@@ -190,22 +193,22 @@ def _lines(text: Doc) -> Iterator[tuple[str | None, list[Node]]]:
             yield heading_id, _inline(textblock)
 
 
-def to_blocks(texts: Iterable[Doc]) -> list[list[Block]]:
-    public = [without_private(text) for text in texts]
-    notes = footnote_runs(
-        [
-            [n["attrs"]["parts"] for _, line in _lines(text) for n in line if _is_note(n)]
-            for text in public
-        ]
-    )
-    return [
-        _blocks(text["content"], iter(its_notes))
-        for text, its_notes in zip(public, notes, strict=True)
-    ]
+def to_blocks(text: Doc) -> list[Block]:
+    return _blocks(without_private(text)["content"])
+
+
+def _footnotes(text: Doc) -> list[Json]:
+    """What the formatter takes of each, in the order of the text."""
+    return [node["attrs"] for _, line in _lines(text) for node in line if _is_note(node)]
 
 
 def _is_note(node: Node) -> bool:
     return bool(node["type"] == "footnote")
+
+
+def _cited(notes: Iterable[Json]) -> Iterator[Json]:
+    """The parts of these footnotes that cite a source."""
+    return (part for note in notes for part in note["parts"] if part["type"] == "source")
 
 
 # --- the book
@@ -226,21 +229,66 @@ def _book(layout: BookLayout, day: date, pieces: list[typesetting.Piece], *, who
         "title_page": whole,
         "contents": whole,
         "pieces": pieces,
+        "bibliography": [],  # comes from the formatter too
+        "bibliography_only": False,
+        "first_page": 1,
     }
 
 
-def to_book(entries: list[Entry], layout: BookLayout, day: date, *, whole: bool) -> Book:
-    texts = to_blocks(_text(entry.piece) for entry in entries)
+def _add_citations(
+    book: Book, chapters: list[list[Json]], library: Library, *, whole: bool
+) -> None:
+    """What the formatter is to put into words. A book that cites nothing does without it."""
+    edition, sources = library
+    is_listed = whole and any(source["always_listed"] for source in sources)
+    if is_listed or any(True for notes in chapters for _ in _cited(notes)):
+        book["citations"] = {
+            "edition": edition,
+            "sources": sources,
+            "chapters": chapters,
+            "bibliography": whole,
+        }
+
+
+def to_book(
+    entries: list[Entry],
+    layout: BookLayout,
+    day: date,
+    library: Library,
+    *,
+    whole: bool,
+    only: Only | None = None,
+) -> Book:
     pieces: list[typesetting.Piece] = [
         {
             "kind": entry.piece.kind.value,
             "number": entry.number,
             "title": entry.piece.title,
-            "blocks": blocks,
+            "blocks": to_blocks(_text(entry.piece)),
         }
-        for entry, blocks in zip(entries, texts, strict=True)
+        for entry in entries
     ]
-    return _book(layout, day, pieces, whole=whole)
+    book = _book(layout, day, pieces, whole=whole)
+    _add_citations(
+        book, [_footnotes(_text(entry.piece)) for entry in entries], library, whole=whole
+    )
+    book["bibliography_only"] = only == "bibliography"
+    return book
+
+
+def listed(entries: list[Entry], sources: Iterable[Source]) -> list[Source]:
+    """What the bibliography of these pieces is made of.
+
+    The formatter leaves out of it what no reader could look up, such as a letter in no archive.
+    So there may be no bibliography although this finds something, but never the other way round.
+    """
+    notes = (note for entry in entries for note in _footnotes(_text(entry.piece)))
+    cited = {part["source_id"] for part in _cited(notes)}
+    return [
+        source
+        for source in sources
+        if source.id in cited or (source.always_listed and source.removed_at is None)
+    ]
 
 
 # --- the pages for choosing a look
@@ -256,10 +304,19 @@ def to_show(pieces: Iterable[Piece]) -> Entry | None:
     return next(enough, None)
 
 
-def shown_pages(entry: Entry, layout: BookLayout, day: date) -> Book:
-    book = to_book([entry], layout, day, whole=False)
-    for piece in book["pieces"]:
-        piece["blocks"] = first_words(piece["blocks"], SHOWN_WORDS)
+def shown_pages(entry: Entry, layout: BookLayout, day: date, library: Library) -> Book:
+    text = _text(entry.piece)
+    blocks = first_words(to_blocks(text), SHOWN_WORDS)
+    piece: typesetting.Piece = {
+        "kind": entry.piece.kind.value,
+        "number": entry.number,
+        "title": entry.piece.title,
+        "blocks": blocks,
+    }
+    book = _book(layout, day, [piece], whole=False)
+    # Only the first notes are left. No later one changes what they say.
+    notes = _footnotes(text)[: len(list(typesetting.notes_in(blocks)))]
+    _add_citations(book, [notes], library, whole=False)
     return book
 
 
@@ -324,6 +381,8 @@ Code = Literal[
     "come_back",
     "re_edit",
     "source_needed",
+    "source_removed",
+    "source_missing",
     "unsure_note",
     "nothing_written",
     "missing_characters",
@@ -332,11 +391,17 @@ Code = Literal[
 
 
 class CheckPlace(BaseModel):
-    """`title` is the piece's. `excerpt` is words at the place, or the characters that are
-    missing. Without a piece it is about the title page, and `title` is the book's."""
+    """`title` is the piece's. `excerpt` is words at the place, the name of a source that was
+    removed, or the characters that are missing.
+
+    `source_id` is there if it is about one source. Without a piece, `title` is that source's
+    name, as it stands in the bibliography only. With neither it is about the title page, and
+    `title` is the book's.
+    """
 
     piece_id: int | None
     heading_id: str | None
+    source_id: int | None = None
     title: str
     excerpt: str
 
@@ -349,90 +414,187 @@ class Check(BaseModel):
     places: list[CheckPlace]
 
 
-def checks(entries: list[Entry], layout: BookLayout, *, whole: bool) -> list[Check]:
-    """What to look at before a PDF is made, and only what there is."""
-    found: dict[Code, list[CheckPlace]] = {
-        "come_back": [],
-        "re_edit": [],
-        "source_needed": [],
-        "unsure_note": [],
-        "nothing_written": [],
-        "missing_characters": [],
-    }
-    if whole:
-        printed = [layout.title, layout.subtitle, layout.author]
-        _find_missing(found, layout.look, printed, None, None, layout.title)
+def checks(
+    entries: list[Entry],
+    layout: BookLayout,
+    sources: list[Source],
+    *,
+    whole: bool,
+    only: Only | None = None,
+) -> list[Check]:
+    """What to look at before a PDF is made, and only what there is.
+
+    For the bibliography alone the title page is not looked at, and characters are only in what
+    it is made of. All else is as for the whole book, whose pages it names.
+    """
+    looking = _Looking(layout.look, sources, is_printed=only is None)
+    if whole and only is None:
+        looking.for_missing([layout.title, layout.subtitle, layout.author], layout.title)
     for entry in entries:
-        _check_piece(found, entry.piece, layout.look)
+        looking.at_piece(entry.piece)
+    if whole:
+        for source in listed(entries, sources):
+            # In the whole book, what is cited was looked at where it is.
+            if only is not None or source.id not in looking.cited:
+                name = _name_of(source)
+                looking.for_missing(_strings(source.fields), name, source_id=source.id)
     result = [
         Check(code=code, count=len(places), places=places[:MOST_PLACES])
-        for code, places in found.items()
+        for code, places in looking.found.items()
         if places
     ]
-    if whole and not layout.title.strip():
+    if whole and only is None and not layout.title.strip():
         result.append(Check(code="no_title", count=1, places=[]))
     return result
 
 
-def _check_piece(found: dict[Code, list[CheckPlace]], piece: Piece, look: str) -> None:
-    def add(code: Code, heading_id: str | None, excerpt: str) -> None:
-        place = CheckPlace(
-            piece_id=piece.id, heading_id=heading_id, title=piece.title, excerpt=excerpt
-        )
-        found[code].append(place)
+class _Looking:
+    """Goes through the pieces and gathers the places."""
 
-    for mark in marks(_text(piece)):
-        if mark.kind == "comeBack":
-            add("come_back", mark.section_id, mark.excerpt)
-        elif mark.kind == "reEdit":
-            add("re_edit", mark.section_id, mark.excerpt)
-    if piece.kind != PieceKind.PART and piece.words == 0:
-        add("nothing_written", None, "")
+    def __init__(self, look: str, sources: list[Source], *, is_printed: bool) -> None:
+        self.found: dict[Code, list[CheckPlace]] = {
+            "come_back": [],
+            "re_edit": [],
+            "source_needed": [],
+            "source_removed": [],
+            "source_missing": [],
+            "unsure_note": [],
+            "nothing_written": [],
+            "missing_characters": [],
+        }
+        self.cited: set[int] = set()
+        self._look = look
+        self._is_printed = is_printed  # the pieces themselves, and not only what they cite
+        self._sources = {source.id: source for source in sources}
 
-    printed: dict[str | None, list[str]] = {None: [piece.title]}  # by the heading it is under
-    for heading_id, line in _lines(without_private(_text(piece))):
-        said = printed.setdefault(heading_id, [])
-        said.append(plain_text(line, " "))
-        for position, node in enumerate(line):
-            if node["type"] == "sourceNeeded":
-                add("source_needed", heading_id, _beside(line, position))
-            elif node["type"] == "footnote":
-                words = _words_of(node)
-                said.append(words)
-                if node["attrs"]["unsure"]:
-                    add("unsure_note", heading_id, words[:EXCERPT_LENGTH])
-    for heading_id, said in printed.items():
-        _find_missing(found, look, said, piece.id, heading_id, piece.title)
+    def at_piece(self, piece: Piece) -> None:
+        text = _text(piece)
 
+        def add(
+            code: Code, heading_id: str | None, excerpt: str, source_id: int | None = None
+        ) -> None:
+            place = CheckPlace(
+                piece_id=piece.id,
+                heading_id=heading_id,
+                source_id=source_id,
+                title=piece.title,
+                excerpt=excerpt,
+            )
+            self.found[code].append(place)
 
-def _find_missing(
-    found: dict[Code, list[CheckPlace]],
-    look: str,
-    printed: list[str],
-    piece_id: int | None,
-    heading_id: str | None,
-    title: str,
-) -> None:
-    characters = missing(look, printed)
-    if characters:
+        for mark in marks(text):
+            if mark.kind == "comeBack":
+                add("come_back", mark.section_id, mark.excerpt)
+            elif mark.kind == "reEdit":
+                add("re_edit", mark.section_id, mark.excerpt)
+        if piece.kind != PieceKind.PART and piece.words == 0 and not _footnotes(text):
+            add("nothing_written", None, "")
+
+        printed: dict[str | None, list[str]] = {None: [piece.title]}  # by the heading it is under
+        for heading_id, line in _lines(without_private(text)):
+            said = printed.setdefault(heading_id, [])
+            said.append(plain_text(line, " "))
+            for position, node in enumerate(line):
+                if node["type"] == "sourceNeeded":
+                    add("source_needed", heading_id, _beside(line, position))
+                elif _is_note(node):
+                    note = node["attrs"]
+                    words = _words_of(note)
+                    said.append(words)
+                    if note["unsure"]:
+                        excerpt = words[:EXCERPT_LENGTH] or _beside(line, position)
+                        add("unsure_note", heading_id, excerpt)
+                    # A source that is cited twice in one note is one place.
+                    for source_id in dict.fromkeys(part["source_id"] for part in _cited([note])):
+                        self.cited.add(source_id)
+                        source = self._sources.get(source_id)
+                        if source is None:
+                            add("source_missing", heading_id, _beside(line, position), source_id)
+                            continue
+                        said += _strings(source.fields)
+                        if source.removed_at is not None:
+                            name = _name_of(source)[:EXCERPT_LENGTH]
+                            add("source_removed", heading_id, name, source_id)
+                    for part in _cited([note]):
+                        said += _strings([part["prefix"], part["locator"], part["suffix"]])
+        if self._is_printed:
+            for heading_id, said in printed.items():
+                self.for_missing(said, piece.title, piece.id, heading_id)
+
+    def for_missing(
+        self,
+        printed: Iterable[str],
+        title: str,
+        piece_id: int | None = None,
+        heading_id: str | None = None,
+        source_id: int | None = None,
+    ) -> None:
+        characters = missing(self._look, printed)
+        if not characters:
+            return
         excerpt = " ".join(characters)
         if len(excerpt) > EXCERPT_LENGTH:
             # Each takes two places with its space, and the sign that there are more takes one.
             excerpt = " ".join([*characters[: (EXCERPT_LENGTH - 1) // 2], "…"])
-        place = CheckPlace(piece_id=piece_id, heading_id=heading_id, title=title, excerpt=excerpt)
-        found["missing_characters"].append(place)
+        place = CheckPlace(
+            piece_id=piece_id,
+            heading_id=heading_id,
+            source_id=source_id,
+            title=title,
+            excerpt=excerpt,
+        )
+        self.found["missing_characters"].append(place)
+
+
+def _strings(value: object) -> Iterator[str]:
+    """Every string in the fields of a source, or in a part of a footnote, however deep."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict | list):
+        for inner in value.values() if isinstance(value, dict) else value:
+            yield from _strings(inner)
+
+
+# In this order, as nameWords() in web/src/sources/words.ts has them: "Jo van Dyke Jr."
+_IN_A_NAME = (
+    "literal",
+    "given",
+    "dropping-particle",
+    "non-dropping-particle",
+    "family",
+    "suffix",
+)
+
+
+def _name_of(source: Source) -> str:
+    """What tells a person which source it is. Each has one of these: see sources/fields.py."""
+    fields = source.fields
+    for field in ("title", "container-title", *NAMES, "URL"):
+        value = fields.get(field)
+        if isinstance(value, str):
+            return value
+        if value:
+            first: Json = value[0]
+            return " ".join(first[part] for part in _IN_A_NAME if part in first)
+    return ""
 
 
 def _beside(line: list[Node], position: int) -> str:
     """The words before a place, or those after it if there are none, as marks() has them."""
-    before = plain_text(line[:position], " ")
-    return before[-EXCERPT_LENGTH:] if before.strip() else plain_text(line, " ")[:EXCERPT_LENGTH]
+
+    def said(nodes: list[Node]) -> str:
+        # Other notes on the way are not words, and leave no gap.
+        return plain_text([n for n in nodes if n["type"] in ("text", "hardBreak")], " ")
+
+    before = said(line[:position])
+    return before[-EXCERPT_LENGTH:] if before.strip() else said(line)[:EXCERPT_LENGTH]
 
 
-def _words_of(note: Node) -> str:
+def _words_of(note: Json) -> str:
+    """Those that were typed, without what a source says."""
     return "".join(
         node["text"]
-        for part in note["attrs"]["parts"]
+        for part in note["parts"]
         if part["type"] == "words"
         for node in part["content"]
     )

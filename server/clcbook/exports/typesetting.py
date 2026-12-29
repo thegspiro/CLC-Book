@@ -4,23 +4,31 @@ The process, `python -m clcbook.exports.typesetting FOLDER KIND`, reads FOLDER/b
 writes into FOLDER only: book.pdf, or 1.png and 2.png, and last of all done.json. A crash ends
 that process and not the server. The words of the book reach Typst as data, never as code.
 
+If the book cites sources, the process first has the formatter of citations put them into words.
+That is Node, in one more process, so whoever ends this one has to use end_group().
+
 No message of Typst's that stopped it is passed on, because it can quote the book. The log
 has only the place in the templates.
 """
 
 import json
 import logging
+import os
 import re
+import signal
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypedDict, cast
 
 import typst
 
 from clcbook.exports.looks import LOOKS, PAGE_SIZES, typeset_dir
+from clcbook.sources import formatter
 
 _log = logging.getLogger("clcbook")
 
@@ -29,6 +37,11 @@ Kind = Literal["draft", "pages"]
 PICTURES = 2  # the most pages that are made into pictures
 DOTS_PER_INCH = 110
 _WARNING_LENGTH = 200
+# Pictures have 20 seconds in all (pictures.py). If the formatter hangs, it has to be over before
+# that, or nothing would say what it was. A PDF has ten minutes, and the formatter its own limit.
+PICTURES_FORMATTER_SECONDS = 10.0
+
+type Json = dict[str, Any]
 
 
 class Text(TypedDict):
@@ -36,6 +49,10 @@ class Text(TypedDict):
     s: str
     b: bool
     i: bool
+    # Only what the formatter of citations writes has these.
+    sc: NotRequired[bool]  # small capitals
+    sup: NotRequired[bool]
+    sub: NotRequired[bool]
 
 
 class LineBreak(TypedDict):
@@ -92,6 +109,15 @@ class Piece(TypedDict):
     blocks: list[Block]
 
 
+class Citations(TypedDict):
+    """What format_book() takes, with a chapter for each of the pieces."""
+
+    edition: str
+    sources: list[Json]
+    chapters: list[list[Json]]
+    bibliography: bool  # whether it is printed
+
+
 class Book(TypedDict):
     look: str
     page_size: str
@@ -102,6 +128,13 @@ class Book(TypedDict):
     title_page: bool
     contents: bool
     pieces: list[Piece]
+    # The process takes these out, and puts what they become into the notes and the bibliography.
+    citations: NotRequired[Citations]
+    bibliography: list[list[Run]]  # its entries
+    # Without all that is before it, and from the page that it has in the whole book. The process
+    # finds out which that is.
+    bibliography_only: bool
+    first_page: int
 
 
 class TypesettingError(Exception):
@@ -126,11 +159,26 @@ def start(folder: Path, book: Book, kind: Kind) -> subprocess.Popen[bytes]:
         [sys.executable, "-m", __spec__.name, str(folder), kind],
         cwd=root,
         # Nothing of this process's own environment, which holds the database's password.
-        env={"PYTHONPATH": str(root), "PYTHONDONTWRITEBYTECODE": "1"},
+        # The formatter needs to find Node.
+        env={
+            "PYTHONPATH": str(root),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PATH": os.environ.get("PATH", os.defpath),
+        },
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,  # a crash can quote the book
+        start_new_session=True,  # and so a group of its own, for end_group()
     )
+
+
+def end_group(process: subprocess.Popen[bytes]) -> None:
+    """Ends it with all that it started, also if it has ended by itself and left something."""
+    # A process that was started in another way leads no group, and then there is none.
+    with suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+    process.kill()  # does nothing to one that has ended
+    process.wait()
 
 
 def result(folder: Path, code: int) -> Typeset:
@@ -141,7 +189,7 @@ def result(folder: Path, code: int) -> Typeset:
         done = {}
     if code != 0 or "pages" not in done:
         _log.error("typesetting ended with code %s: %s", code, done.get("error", "no reason given"))
-        raise TypesettingError
+        raise TypesettingError(done.get("code", "typesetting_failed"))
     warnings: list[str] = [warning[:_WARNING_LENGTH] for warning in done["warnings"]]
     for warning in warnings:
         _log.warning("typesetting: %s", warning)
@@ -153,12 +201,72 @@ def result(folder: Path, code: int) -> Typeset:
 # --- in the process
 
 
-def _compile(folder: Path, kind: Kind) -> dict[str, Any]:
-    words = (folder / "book.json").read_text(encoding="utf-8")
-    book: Book = json.loads(words)
+class _Failed(TypesettingError):
+    """Has a reason that may be logged."""
+
+    def __init__(self, code: str, reason: str) -> None:
+        super().__init__(code)
+        self.reason = reason
+
+
+def notes_in(blocks: list[Block]) -> Iterator[Note]:
+    """The footnotes, in the order of the text."""
+    for block in blocks:
+        match block["t"]:
+            case "p" | "h":
+                yield from (run for run in block["runs"] if run["t"] == "note")
+            case "quote":
+                yield from notes_in(block["blocks"])
+            case "list":
+                for item in block["items"]:
+                    yield from notes_in(item)
+
+
+def _runs(formatted: Json) -> list[Run]:
+    """The runs of a note or an entry, which has other names for the same things."""
+    runs: list[Run] = []
+    for given in formatted["runs"]:
+        run: Text = {
+            "t": "text",
+            "s": given["text"],
+            "b": given.get("bold", False),
+            "i": given.get("italic", False),
+        }
+        if given.get("small_caps"):
+            run["sc"] = True
+        if given.get("superscript"):
+            run["sup"] = True
+        if given.get("subscript"):
+            run["sub"] = True
+        runs.append(run)
+    return runs
+
+
+def put_into_words(book: Book) -> None:
+    """Fills in the footnotes and the bibliography, if the book cites anything.
+
+    Notes that are only words come back from the formatter as they were typed.
+    """
+    citations = book.pop("citations", None)
+    if citations is None:
+        return
+    try:
+        made = formatter.format_book(
+            citations["edition"], citations["sources"], citations["chapters"]
+        )
+    except formatter.FormatterError as error:
+        raise _Failed("citations_failed", str(error)) from None
+    for piece, formatted in zip(book["pieces"], made.chapters, strict=True):
+        for note, its in zip(notes_in(piece["blocks"]), formatted, strict=True):
+            note["runs"] = _runs(its)
+    if citations["bibliography"]:
+        book["bibliography"] = [_runs(entry) for entry in made.bibliography]
+
+
+def _compiler(book: Book, kind: Kind) -> typst.Compiler:
     width, height = PAGE_SIZES[book["page_size"]]
     templates = typeset_dir() / "book"
-    compiler = typst.Compiler(
+    return typst.Compiler(
         templates / f"{kind}.typ",
         root=templates,  # and so no file outside it can be read
         font_paths=typst.Fonts(
@@ -166,13 +274,30 @@ def _compile(folder: Path, kind: Kind) -> dict[str, Any]:
             include_embedded_fonts=False,
             font_paths=sorted({font.parent for font in LOOKS[book["look"]].fonts}),
         ),
-        sys_inputs={"book": words, "width": str(width), "height": str(height)},
+        sys_inputs={"book": json.dumps(book), "width": str(width), "height": str(height)},
     )
+
+
+def _asked(compiler: typst.Compiler, label: str) -> int:
+    """A number that the template tells."""
+    return int(json.loads(compiler.query(label, field="value", one=True)))
+
+
+def _compile(folder: Path, kind: Kind) -> Json:
+    book: Book = json.loads((folder / "book.json").read_text(encoding="utf-8"))
+    put_into_words(book)
+    if book["bibliography_only"]:
+        if not book["bibliography"]:
+            raise _Failed("no_bibliography", "nothing is in the bibliography")
+        whole = _compiler({**book, "bibliography_only": False}, kind)
+        book["first_page"] = _asked(whole, "<bibliography-page>")
+        del whole  # it holds the whole book
+    compiler = _compiler(book, kind)
     day = datetime.strptime(book["date"], "%B %d, %Y").replace(tzinfo=UTC)
     if kind == "draft":
         pdf, warnings = compiler.compile_with_warnings(format="pdf", timestamp=day)
         (folder / "book.pdf").write_bytes(cast(bytes, pdf))
-        pages = int(json.loads(compiler.query("<pages>", field="value", one=True)))
+        pages = _asked(compiler, "<pages>")
     else:
         made, warnings = compiler.compile_with_warnings(
             format="png", ppi=DOTS_PER_INCH, timestamp=day
@@ -192,8 +317,12 @@ def _place(error: Exception) -> str:
 
 
 def main(folder: Path, kind: Kind) -> int:
+    if kind == "pages":
+        formatter.TIME_LIMIT_SECONDS = PICTURES_FORMATTER_SECONDS
     try:
         done = _compile(folder, kind)
+    except _Failed as error:
+        done = {"error": error.reason, "code": error.code}
     except Exception as error:
         done = {"error": _place(error)}
     part = folder / "done.json.part"

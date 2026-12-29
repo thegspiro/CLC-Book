@@ -39,8 +39,10 @@ export function listed(names: readonly string[]): string {
   return new Intl.ListFormat("en-US").format(shown);
 }
 
-export const contentsOf = (pieces: Pdf["pieces"]) =>
-  pieces === null ? "The whole book" : listed(pieces.map(({ title }) => titled(title)));
+export function contentsOf({ pieces, only }: Pick<Pdf, "pieces" | "only">): string {
+  if (only === "bibliography") return "The bibliography";
+  return pieces === null ? "The whole book" : listed(pieces.map(({ title }) => titled(title)));
+}
 
 // --- the checks
 
@@ -59,6 +61,14 @@ const wordsFor: Record<string, (count: number) => string> = {
     n === 1
       ? "1 place where a source is needed. It prints as [source needed]."
       : `${count(n)} places where a source is needed. They print as [source needed].`,
+  source_removed: (n) =>
+    n === 1
+      ? "1 place cites a source that was removed from your list. It still prints."
+      : `${count(n)} places cite a source that was removed from your list. They still print.`,
+  source_missing: (n) =>
+    n === 1
+      ? "1 place cites a source that is not there. It prints as [source missing]."
+      : `${count(n)} places cite a source that is not there. They print as [source missing].`,
   unsure_note: (n) => `${counted(n, "footnote")} you are not sure of`,
   nothing_written: (n) =>
     n === 1
@@ -120,19 +130,22 @@ export function checkLines(checks: readonly Check[]): CheckLine[] {
 /** The server cuts words off at this many characters, also in the middle of one. */
 const EXCERPT_LENGTH = 80;
 
-/** With three dots where it was cut. Beside a source that is needed stand the words before it. */
+/** Their excerpt is the words before the place, so its beginning is cut off. */
+const wordsBefore = new Set(["source_needed", "source_missing"]);
+
+/** With three dots where it was cut. */
 export function excerptOf(excerpt: string, code: string): string {
   const words = excerpt.trim();
   if (Array.from(excerpt).length < EXCERPT_LENGTH) return words;
-  return code === "source_needed"
+  return wordsBefore.has(code)
     ? `…${words.replace(/^\S+\s+/, "")}`
     : `${words.replace(/\s+\S+$/, "")}…`;
 }
 
 /** "1. A rented hall, Finding a home" */
 export function placeName(outline: OutlineData | null, place: CheckPlace): string {
-  const { piece_id, heading_id, title } = place;
-  if (piece_id === null) return "The title page";
+  const { piece_id, heading_id, source_id, title } = place;
+  if (piece_id === null) return source_id === null ? "The title page" : titled(title);
   const entry = outline === null ? undefined : findPiece(outline, piece_id)?.entry;
   const name = entry === undefined || isPart(entry) ? titled(title) : numbered(entry);
   if (heading_id === null || outline === null) return name;

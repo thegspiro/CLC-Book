@@ -97,6 +97,10 @@
     if run.t == "text" {
       let next = all.at(index + 1, default: (t: none))
       let it = say(run.s, note: if next.t == "note" { footnote(runs(next.runs)) })
+      // Only what the formatter of citations writes has these.
+      if run.at("sc", default: false) { it = smallcaps(it) }
+      if run.at("sup", default: false) { it = super(it) }
+      if run.at("sub", default: false) { it = sub(it) }
       if run.b { it = strong(it) }
       if run.i { it = emph(it) }
       it

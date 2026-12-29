@@ -371,7 +371,7 @@ echo restore >&7
 end_restore
 [ "$code" = 0 ] || fail "restore: $(cat "$tmp/restore.out")"
 # What the worker had begun is dropped, and only then can nothing come late.
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016  # the shell in the container fills it in
 dropped() { dc exec -T worker sh -c '[ -z "$(find /tmp -maxdepth 1 -name "clcbook-*")" ]'; }
 wait_for 120 dropped || fail "the worker goes on with a PDF that is gone"
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"

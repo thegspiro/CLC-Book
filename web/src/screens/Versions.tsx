@@ -203,9 +203,10 @@ function useVersions(id: number, version: number | null, other: number | "now" |
 
 type Ask =
   | { is: "name"; version: Version | null }
-  | { is: "take" }
   | { is: "other" }
-  | { is: "restore"; moved: Displaced };
+  // Both are about the version of one page, and may never be answered for another.
+  | { is: "take"; on: string }
+  | { is: "restore"; on: string; moved: Displaced };
 /** So long it is asked what a restore moves, and then what was known before has to do. */
 const LOOK_MS = 5_000;
 /** What is said over the page. */
@@ -261,6 +262,7 @@ function PieceVersions({ id }: { id: number }) {
   if (saidOn !== page) {
     setSaidOn(page);
     setSaid(null);
+    if (ask?.is === "restore" || ask?.is === "take") setAsk(null);
     setHasMoved(true);
   }
 
@@ -350,7 +352,7 @@ function PieceVersions({ id }: { id: number }) {
     if (moved !== null && moved.twice.length + moved.gone.length > 0) {
       isRestoring.current = false;
       if (!isGone.current) setBusy(false);
-      if (!isLeft()) setAsk({ is: "restore", moved });
+      if (!isLeft()) setAsk({ is: "restore", on: page, moved });
       else {
         const error = `“${outcome.title}” was not restored, as there was something to ask you first. Choose the version again.`;
         restores.tell({ ...outcome, error });
@@ -384,8 +386,12 @@ function PieceVersions({ id }: { id: number }) {
         // The sign-in says it.
       } else if (code === "open_elsewhere" && !take) {
         const piece = await api.get<PieceText>(`/pieces/${id}`).catch(() => null);
-        setHolder(piece?.editing ?? null);
-        setAsk({ is: "take" });
+        if (isLeft())
+          restores.tell({ ...outcome, error: notRestored(`“${outcome.title}”`, cause) });
+        else {
+          setHolder(piece?.editing ?? null);
+          setAsk({ is: "take", on: page });
+        }
       } else {
         setSaid({ error: notRestored("This version", cause) });
       }
@@ -664,7 +670,7 @@ function PieceVersions({ id }: { id: number }) {
           </div>
         </Dialog>
       )}
-      {ask?.is === "restore" && (
+      {ask?.is === "restore" && ask.on === page && (
         <AboutMoved
           moved={ask.moved}
           onRestore={() => {
@@ -676,7 +682,7 @@ function PieceVersions({ id }: { id: number }) {
           }}
         />
       )}
-      {ask?.is === "take" && (
+      {ask?.is === "take" && ask.on === page && (
         <TakeOver
           holder={holder}
           onTake={() => {
