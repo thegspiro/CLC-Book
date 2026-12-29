@@ -20,7 +20,8 @@ export async function settled(desks: Desks, id: number): Promise<void> {
     new Promise((resolve) => (timer = setTimeout(resolve, SAVE_MS))),
   ]);
   clearTimeout(timer);
-  if (desks.here(id) === open) throw new ApiError(0, NOT_SAVED);
+  // It can still be there with nothing left to send, as closing it takes a while too.
+  if (desks.here(id) === open && !open.saver.isSent()) throw new ApiError(0, NOT_SAVED);
 }
 
 /** The server was asked, and nobody can tell whether it did it. */
