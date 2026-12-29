@@ -419,8 +419,11 @@ test("leaving for another piece lets go of the first once it is saved, however l
   await pass(1000);
   expect(tab.desks.news().waiting).toMatchObject([{ piece: 1 }]);
   expect(tab.desks.here(1)).toBe(first);
+  expect(tab.desks.isAllSaved()).toBe(false); // though this device keeps them
+  expect(tab.desks.isAtRisk()).toBe(false);
   browser.online = true;
   await pass(60_000);
+  expect(tab.desks.isAllSaved()).toBe(true);
   expect(textOf(1)).toEqual(["one", "a"]);
   expect(tab.desks.here(1)).toBeUndefined();
   expect(tab.desks.news().waiting).toEqual([]);

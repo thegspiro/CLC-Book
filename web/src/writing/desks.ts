@@ -122,6 +122,8 @@ export interface Desks {
   hidden: (closes: boolean) => void;
   /** Whether closing the window now would lose words. */
   isAtRisk: () => boolean;
+  /** Whether the server has every word that this window knows of, and nothing is being done. */
+  isAllSaved: () => boolean;
   /** Tries to put everything that is not saved in the storage. Whether nothing is at risk then. */
   keep: () => Promise<boolean>;
   news: () => News;
@@ -721,6 +723,10 @@ export function createDesks(env: Env): Desks {
   const isAtRisk = () =>
     [...desks.values()].some(({ desk }) => desk.saver.isAtRisk()) ||
     notOpen().some((draft) => drafts.isOnlyHere(draft.id) || !drafts.putNow(draft));
+  const isAllSaved = () =>
+    waiting.size + replacing.size + env.onlyHere.size === 0 &&
+    offers.every(({ version }) => version !== null) &&
+    [...desks.values()].every(({ desk }) => desk.saver.isSent());
   /** Loose pieces that were opened for words to go into. */
   const tried = new Set<number>();
 
@@ -749,6 +755,7 @@ export function createDesks(env: Env): Desks {
       }
     },
     isAtRisk,
+    isAllSaved,
     async keep() {
       await Promise.all([...desks.values()].map(({ desk }) => desk.saver.keep()));
       await drafts.keepAgain(ownIds());

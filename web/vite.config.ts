@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+import { buildId } from "./build-id.ts";
 import { contentSecurityPolicy } from "./csp.ts";
 
 // The policy the site is served with, so that what it would block fails here first.
@@ -12,7 +13,7 @@ const api = process.env.API_ORIGIN;
 const proxy = api === undefined ? {} : { "/api": { target: api } };
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), buildId()],
   build: { assetsInlineLimit: 0 }, // the policy allows no data: addresses
   server: { proxy },
   preview: { proxy, headers: { "Content-Security-Policy": policy } },

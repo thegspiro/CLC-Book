@@ -3533,6 +3533,7 @@ dialog::backdrop {
    * is left out that is not named here.
    */
   dialog,
+  .newer,
   .app:has(.write, .versions) > :not(main),
   main:has(.write, .versions) > :not(.write, .versions),
   .write > :not(.write-page),

@@ -7,6 +7,7 @@
 !server/migrations
 !server/pyproject.toml
 !server/uv.lock
+!web/build-id.ts
 !web/csp.ts
 !web/index.html
 !web/package-lock.json

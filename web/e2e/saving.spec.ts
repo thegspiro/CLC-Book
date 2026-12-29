@@ -4,6 +4,7 @@ import type { ApiError } from "../src/api";
 import { ModelServer } from "../src/writing/modelServer";
 import { longChapter, writeBook, writtenBook } from "./books";
 import { addReader, axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
+import type { PieceText } from "../src/writing/types";
 import { sql } from "./run";
 
 /** Every way in which a save can go wrong, against the real server. */
@@ -703,6 +704,44 @@ test("words that only this device has are discarded only after a question", asyn
   await expect(alert(page)).toHaveCount(0);
 });
 
+test("an updated site is told of in a pause, once all is saved, and loaded only when asked", async ({
+  page,
+}) => {
+  await openPiece(page);
+  // Of this build itself nothing is said, and nobody keeps the answer.
+  const own = await page.locator("meta[name=build]").getAttribute("content");
+  expect(await (await page.request.get("/build.json")).json()).toEqual({ build: own });
+  await page.clock.install();
+  await page.route("**/build.json", (route) => route.fulfill({ json: { build: "another" } }));
+  await page.clock.runFor(61_000);
+  const asked = page.waitForRequest("**/build.json");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await asked;
+  const notice = page.getByRole("region", { name: "Newer version" });
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(2_000);
+      return notice.count();
+    })
+    .toBe(1);
+  await expect(notice).toContainText("A newer version of the site is ready.");
+  expect(await axeViolations(page)).toEqual([]);
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  await page.route(TEXT, (route) => route.abort());
+  await type(page, " Not sent yet.");
+  await expect(notice).toHaveCount(0);
+  await page.clock.runFor(30_000);
+  await expect(notice).toHaveCount(0);
+  await page.unroute(TEXT);
+  await page.clock.runFor(60_000);
+  await expect.poll(() => stored(page)).toContain("Not sent yet.");
+  await page.clock.runFor(12_000);
+  const loaded = page.waitForEvent("load");
+  await notice.getByRole("button", { name: "Reload" }).click();
+  await loaded;
+  await expect(page.getByRole("textbox", { name: /^Text of/ })).toContainText("Not sent yet.");
+});
+
 test("the stand-in server of the unit tests answers as the real one", async ({ page, stack }) => {
   const doc = (words: string) => ({
     type: "doc",
@@ -774,6 +813,39 @@ test("the stand-in server of the unit tests answers as the real one", async ({ p
   await leave("b");
   expect(await save("a", 4, "four")).toBe(5); // nobody has it, so an old window may
   expect(await save("a", 5, "bad\0")).toBe("bad_text");
+  // An earlier version is brought back, by the window that has it, by another, and by anyone.
+  const four = (await real("POST", "/pieces/4/versions", { name: "four" })) as { id: number };
+  const restore = async (name: string, now: number | string) => {
+    const kept = async () =>
+      (await versions(other, 4)).filter(({ reason }) => reason === "restore").length;
+    const [theirKept, ourKept] = [await kept().catch(() => 0), model.versions.length];
+    const body = { version_id: four.id, token: token(name).real };
+    const theirs = await real("POST", "/pieces/4/restore", body);
+    const ours = asModel(() => {
+      model.restore(1, 4, token(name).model, doc("four"));
+      return model.read(1, 4);
+    });
+    if (typeof now === "string") {
+      expect([theirs, ours], `restore ${name}`).toEqual([now, now]);
+      return;
+    }
+    const plain = (answer: unknown) => {
+      const { revision, text, editing } = answer as PieceText;
+      return { revision, text, isOpen: editing !== null };
+    };
+    expect(plain(theirs), `restore ${name}`).toMatchObject({ revision: now, text: doc("four") });
+    expect(plain(ours), `restore ${name}`).toEqual(plain(theirs));
+    expect(model.versions.length - ourKept).toBe((await kept()) - theirKept);
+  };
+  expect(await save("a", 5, "more")).toBe(6);
+  await restore("a", 7);
+  await restore("a", 7); // it is the same already
+  expect(await save("a", 7, "on")).toBe(8); // who has it goes on with it
+  await restore("b", "open_elsewhere");
+  await leave("a");
+  await restore("b", 9);
+  await save("a", 8, "late");
+  await save("a", 9, "an old window");
   await leave("a");
   // The outline changes it.
   await sql(
@@ -790,6 +862,7 @@ test("the stand-in server of the unit tests answers as the real one", async ({ p
   if (row !== undefined) row.place = "trash";
   expect(await save("a", 6, "seven")).toBe("in_trash");
   await open("a", true);
+  await restore("a", "in_trash");
   await aside("seven");
   await real("POST", "/outline/put-back", { item: { piece_id: 4 } });
   if (row !== undefined) row.place = "body";
@@ -805,6 +878,7 @@ test("the stand-in server of the unit tests answers as the real one", async ({ p
   model.deleteForGood(3);
   expect(await save("a", 6, "seven")).toBe("not_found");
   await open("a", true);
+  await restore("a", "not_found");
   await aside("eight");
   await context.close();
 });
