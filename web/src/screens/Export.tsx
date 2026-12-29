@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 import { useAction } from "../action";
 import { apiFor } from "../api";
 import { BookLayout } from "../exports/BookLayout";
-import { dropLook, keepLook, lookOf } from "../exports/lookDrafts";
+import { dropLook, keepLook, lookOf, settleLook } from "../exports/lookDrafts";
 import { Checks } from "../exports/Checks";
 import { LookPages, usePages, useVisit } from "../exports/LookPages";
 import { Past } from "../exports/Past";
@@ -281,8 +281,7 @@ export function ExportLook() {
       } finally {
         setSent(null);
       }
-      const kept = lookOf(user_key);
-      if (kept !== null && areSame({ ...body, ...kept }, body)) dropLook(user_key);
+      settleLook(user_key, body);
       if (isGone.current) return;
       setSaved(body);
       const { chosen, go, leave } = latest.current;
@@ -376,7 +375,10 @@ export function ExportLook() {
         <NotSaved
           words={onlyInWindow}
           go="Sign out"
-          onGo={signOut}
+          onGo={() => {
+            isLeaving.current = true; // closing has just taken it back
+            signOut();
+          }}
           onClose={() => {
             isLeaving.current = false;
             setSignOut(null);

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { forgetLooks, keepLook } from "../exports/lookDrafts";
 import { SessionProvider, useSession } from "../session";
 import { NewerSite } from "./NewerSite";
 
@@ -33,6 +34,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  forgetLooks();
   document.querySelector("meta[name=build]")?.remove();
 });
 
@@ -105,6 +107,18 @@ test("not while another screen has changes that are saved with a button", async 
   isChanged = true;
   fireEvent.click(screen.getByRole("button", { name: "Reload" }));
   expect(reload).not.toHaveBeenCalled();
+});
+
+test("not while a look that someone has not saved waits for them", async () => {
+  keepLook("other", { title: "Mine alone" });
+  render(<NewerSite reload={reload} />, { wrapper: SessionProvider });
+  await settle(MINUTE);
+  shownAgain();
+  await settle(30_000);
+  expect(screen.queryByText(words)).toBeNull();
+  forgetLooks();
+  await settle(1_000);
+  expect(screen.getByText(words)).toBeDefined();
 });
 
 test("once closed it is not said again of the same version", async () => {
