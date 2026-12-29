@@ -288,6 +288,16 @@ def test_three_changes_and_what_was_there_before_each(admin: Person, helper: Per
     assert admin.versions(first) == [earlier(fourth, "Test admin"), *kept]
 
 
+def test_each_source_has_its_own_versions(admin: Person) -> None:
+    one, two, three = admin.add(), admin.add(OTHER_KEY), admin.add("c" * 12)
+    admin.save(one, note="one, later")
+    changed = admin.save(two, note="two, later")
+    admin.save(changed, note="two, last")
+    assert [version["note"] for version in admin.versions(one)] == [one["note"]]
+    assert [version["note"] for version in admin.versions(two)] == ["two, later", two["note"]]
+    assert admin.versions(three) == []
+
+
 def test_the_same_again_changes_nothing(admin: Person, helper: Person) -> None:
     made = admin.add()
     assert helper.save(made) == made
@@ -359,6 +369,7 @@ def test_one_that_is_not_there(admin: Person) -> None:
 def test_removing_and_putting_back(admin: Person, helper: Person) -> None:
     made = helper.add()
     path = f"/{made['id']}"
+    admin.http.headers["CF-Connecting-IP"] = "203.0.113.9"
     for _ in range(2):  # the second changes nothing
         assert admin.ask("POST", f"{path}/remove") == made | {"removed": True}
     assert admin.sources() == [made | {"removed": True}]
@@ -370,13 +381,28 @@ def test_removing_and_putting_back(admin: Person, helper: Person) -> None:
     assert helper.save(made, note="new")["revision"] == 2
     written = select(AuditEntry).where(AuditEntry.action.like("source%")).order_by(AuditEntry.id)
     entries = admin.db.scalars(written).all()
-    assert [(e.action, e.user_id, e.detail) for e in entries] == [
-        ("source_removed", admin.id, {"source_id": str(made["id"])}),
-        ("source_put_back", admin.id, {"source_id": str(made["id"])}),
+    assert [(e.action, e.user_id, e.ip, e.detail) for e in entries] == [
+        ("source_removed", admin.id, "203.0.113.9", {"source_id": str(made["id"])}),
+        ("source_put_back", admin.id, "203.0.113.9", {"source_id": str(made["id"])}),
     ]
 
 
 # --- the edition
+
+
+def test_who_chose_the_edition_last_and_when(app: FastAPI, admin: Person) -> None:
+    other = Person(app, admin.db, Role.ADMIN)
+
+    def chosen(by: Person, edition: str) -> datetime:
+        before = datetime.now(UTC)
+        by.ask("PUT", "/edition", {"edition": edition})
+        admin.db.rollback()
+        row = admin.db.scalars(select(CitationSettings)).one()
+        assert (row.edition, row.updated_by) == (edition, by.id)
+        assert before <= row.updated_at <= datetime.now(UTC)
+        return row.updated_at
+
+    assert chosen(admin, "17") < chosen(other, "18")
 
 
 def test_the_edition(admin: Person) -> None:

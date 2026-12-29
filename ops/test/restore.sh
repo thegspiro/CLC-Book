@@ -150,13 +150,13 @@ contents() {
         WHERE table_schema = DATABASE() ORDER BY 1"); do
         case $table in login_sessions | challenges | setup_links) continue ;; esac
         sum=$(sql "CHECKSUM TABLE $table")
-        if [ "$table" = pieces ]; then
+        if [ "$table" = pieces ] || [ "$table" = sources ]; then
             columns=$(sql "SET SESSION group_concat_max_len = 10000;
                 SELECT GROUP_CONCAT('QUOTE(\`', column_name, '\`)' ORDER BY ordinal_position)
                 FROM information_schema.columns WHERE table_schema = DATABASE()
-                AND table_name = 'pieces' AND column_name <> 'revision'
+                AND table_name = '$table' AND column_name <> 'revision'
                 AND column_name NOT LIKE 'editor%'")
-            sum=$(sql "SELECT BIT_XOR(CRC32(CONCAT_WS(',', $columns))) FROM pieces")
+            sum=$(sql "SELECT BIT_XOR(CRC32(CONCAT_WS(',', $columns))) FROM $table")
         fi
         echo "$table $(sql "SELECT COUNT(*) FROM $table") $sum"
     done
@@ -165,6 +165,7 @@ contents() {
 numbers() {
     sql "SELECT id, revision, HEX(editor_hash), editor_id, editor_device, editor_saved
         FROM pieces ORDER BY id"
+    sql "SELECT id, revision FROM sources ORDER BY id"
 }
 next_id() {
     sql "SHOW CREATE TABLE $1" | sed -n 's/.* AUTO_INCREMENT=\([0-9]*\) .*/\1/p'
@@ -175,8 +176,17 @@ no_page_goes_on() {
         OR editor_id IS NOT NULL OR editor_saved")" = 0 ] || fail "a piece is still open"
     number=$(sql "SELECT DISTINCT revision FROM pieces")
     [ "$number" -gt "$1" ] || fail "the numbers: $number, after $1"
-    for table in pieces piece_versions outline_steps users; do
-        [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
+    saves_with=$(sql "SELECT DISTINCT revision FROM sources")
+    # Both are the seconds since 2025, and the sources come after the texts.
+    [ "$saves_with" -ge "$number" ] || fail "the numbers of the sources: $saves_with, after $number"
+    for table in pieces piece_versions outline_steps sources source_versions users; do
+        [ "$(next_id "$table")" -ge "$saves_with" ] || fail "the next id in $table: $(next_id "$table")"
+    done
+}
+# In tables that the update made after a restore, nothing gets an id that a page may still know.
+ids_go_on() { # TABLE...
+    for table in "$@"; do
+        [ "$(next_id "$table")" -gt "$number" ] || fail "the next id in $table: $(next_id "$table")"
     done
 }
 # The bytes of every text in the book, as MySQL gives them out.
@@ -333,7 +343,7 @@ up
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 no_page_goes_on 10000000
 texts | cmp "$tmp/texts" - >&2 || fail "the texts are not the same, byte for byte"
-[ "$(sql "SELECT revision, fields->>'\$.issued.\"date-parts\"[0][0]' FROM sources")" = "2	1987" ] ||
+[ "$(sql "SELECT fields->>'\$.issued.\"date-parts\"[0][0]' FROM sources")" = 1987 ] ||
     fail "the source is not back"
 files "$data" | diff "$tmp/files" - >&2 || fail "the files are not the same"
 if person me 2>"$tmp/me"; then fail "a session came back to life"; fi
@@ -594,6 +604,7 @@ up api web
 dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration did not run"
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$newest" ] || fail "the version after"
 [ "$(sql 'SELECT COUNT(*) FROM sources')" = 0 ] || fail "the tables made since"
+ids_go_on sources source_versions
 [ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
     "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
 [ "$(sql "SELECT \`undo\`->'\$.went' FROM outline_steps WHERE id = 99")" = "[]" ] || fail "the step"
@@ -611,7 +622,7 @@ dc stop api >/dev/null 2>&1
 must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$newest" ] || fail "the version after 0001"
-[ "$(next_id pieces)" -gt "$number" ] || fail "the next piece: $(next_id pieces)"
+ids_go_on pieces piece_versions outline_steps sources source_versions
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
