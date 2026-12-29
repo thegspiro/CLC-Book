@@ -17,6 +17,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, text, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from clcbook import transfer
@@ -247,6 +248,26 @@ def test_a_server_that_stops_at_the_very_end_loses_nothing(
     assert (admin.current()["state"], job_count(db)) == ("reading", 1)
 
 
+def test_a_database_that_fails_at_the_very_end_loses_nothing(
+    admin: Sender, db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def gone(*_: Any) -> None:
+        raise OperationalError("", {}, Exception(1053, "shutting down"))
+
+    import_id = admin.begin(4)
+    admin.put(import_id, 0, b"ab")
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "add", gone)
+        assert admin.put(import_id, 2, b"cd", 503) == {"error": "unavailable"}
+    now = admin.current()
+    assert (now["state"], now["received"]) == ("sending", 4)
+    assert admin.put(import_id, 4, b"") == {"received": 4}
+    assert (admin.current()["state"], job_count(db)) == ("reading", 1)
+    kept = settings.data_dir / "imports" / f"{hashlib.sha256(b'abcd').hexdigest()}.docx"
+    assert stored(settings) == {str(kept.relative_to(settings.data_dir))}
+    assert kept.read_bytes() == b"abcd"
+
+
 def test_what_is_refused(admin: Sender, db: Session, settings: Settings) -> None:
     def ask(body: Any, status: int) -> Any:
         return admin.call("POST", "", status, json=body)
@@ -336,9 +357,12 @@ def test_a_file_from_before_a_restore_is_not_gone_on_with(
 ) -> None:
     first = admin.begin(4)
     admin.call("POST", f"/{first}/discard", 204)
-    files.append(settings.data_dir, first + 1, 0, b"XX")
+    # A restore gives higher numbers from then on, so the second would never be asked for again.
+    for number in (first + 1, first + 1000):
+        files.append(settings.data_dir, number, 0, b"XX")
     assert admin.begin(4) == first + 1
     assert admin.current()["received"] == 0
+    assert stored(settings) == set()
 
 
 @pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.REVIEWER, None])
@@ -587,6 +611,7 @@ def test_discarding_while_it_waits_and_while_it_is_read(
         patch.setattr(reader, "read", discarded_meanwhile)
         read_all()
     assert times == [1]  # the one that waited was not read at all
+    assert db.scalars(select(Import.found)).all() == [None, None]
     assert admin.call("GET", "/current") == {"import": None}
     assert db.scalars(select(Job.state)).all() == [JobState.DONE, JobState.DONE]
     admin.send(made_up())

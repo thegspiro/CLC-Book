@@ -102,8 +102,9 @@ def add_import(body: NewImport, request: Request, db: DbSession, user: Admin) ->
     if body.bytes == 0:
         raise ApiError(422, "not_word")
     made = store.add(db, body.file_name, body.bytes, user.id, datetime.now(UTC))
-    # After a restore, one that is gone from the database may have left a file with this number.
-    files.drop(_data_dir(request), made.id)
+    # No other is being sent now. But one that a restore took out of the database may have left
+    # its file.
+    files.clear_unfinished(_data_dir(request))
     return _view(db, _data_dir(request), made)
 
 
@@ -140,9 +141,11 @@ def put_file(
     with _room():
         received = files.append(data_dir, import_id, at, chunk)
         if received == found.bytes:
-            # If this is not stored, the file is sent once more and comes to the same name.
+            # If this is not stored, everything is still here, and the same piece does it again.
             found.sha256 = files.keep(data_dir, import_id)
             found.job_id = jobs.add(db, WORD_IMPORT, user.id, datetime.now(UTC)).id
+            db.commit()
+            files.drop(data_dir, import_id)
     return ReceivedOut(received=received)
 
 

@@ -43,12 +43,30 @@ def test_pieces_come_together_and_only_the_whole_file_gets_a_name(data: Path) ->
         assert names(data) == {f"imports/{PARTIAL}/7.docx"}
     sha256 = files.keep(data, 7)
     assert sha256 == hashlib.sha256(whole).digest()
+    # Until the database knows of it, it is there to go on with too, and can be kept again.
+    assert files.keep(data, 7) == sha256
+    assert files.received(data, 7) == 3000
+    assert names(data) == {f"imports/{sha256.hex()}.docx", f"imports/{PARTIAL}/7.docx"}
+    files.drop(data, 7)
     assert names(data) == {f"imports/{sha256.hex()}.docx"}
     assert files.path_of(data, sha256).read_bytes() == whole
     assert files.received(data, 7) == 0
     files.append(data, 8, 0, whole)
     assert files.keep(data, 8) == sha256  # an equal file is no trouble
+    files.drop(data, 8)
     assert names(data) == {f"imports/{sha256.hex()}.docx"}
+
+
+def test_a_drive_without_second_names(data: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_: Any) -> None:
+        raise PermissionError(errno.EPERM, "no links here")
+
+    monkeypatch.setattr(os, "link", refuse)
+    files.append(data, 7, 0, b"abcd")
+    sha256 = files.keep(data, 7)
+    assert names(data) == {f"imports/{sha256.hex()}.docx"}
+    assert files.path_of(data, sha256).read_bytes() == b"abcd"
+    files.drop(data, 7)
 
 
 def test_what_is_there_already_is_not_added_again(data: Path) -> None:
@@ -58,6 +76,7 @@ def test_what_is_there_already_is_not_added_again(data: Path) -> None:
     assert files.append(data, 7, 2, b"cdef") == 6  # as when only a part of it arrived
     assert files.append(data, 7, 6, b"") == 6
     files.keep(data, 7)
+    files.drop(data, 7)
     (kept,) = (data / "imports").glob("*.docx")
     assert kept.read_bytes() == b"abcdef"
 

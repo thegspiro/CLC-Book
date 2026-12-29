@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Import, Source
-from clcbook.transfer import files, saved
+from clcbook.transfer import files, saved, store
 from clcbook.word import reader
 from clcbook.word.model import WordError
 
@@ -27,6 +27,7 @@ def make(running: Running) -> None:
         files.clear_left_behind(running.data_dir)
         with running.reading() as db:
             sending = _of_job(db, running.job_id)
+            import_id = sending.id
             sha256, discarded = sending.sha256, sending.discarded_at is not None
             in_library = select(Source).where(Source.removed_at.is_(None)).order_by(Source.id)
             known = [
@@ -48,10 +49,12 @@ def make(running: Running) -> None:
         if len(found) > MOST_FOUND:
             raise JobFailed("too_big")
 
-        def store(db: Session) -> None:
-            _of_job(db, running.job_id).found = found
+        def write(db: Session) -> None:
+            held = store.hold(db, import_id)
+            if held.discarded_at is None:
+                held.found = found
 
-        running.finish(store)
+        running.finish(write)
 
 
 def _of_job(db: Session, job_id: int) -> Import:
