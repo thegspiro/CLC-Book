@@ -413,6 +413,14 @@ for table in login_sessions challenges setup_links; do
         ask "DELETE FROM $table" || give_up "$why"
     fi
 done
+# A PDF that was being made is begun again. If the backup has the very job that the worker is at now,
+# the worker would find its claim there, and store pages of the book as it was before. The try is
+# given back, as it was not the job that ended it.
+if has_line jobs "$work/now"; then
+    ask "UPDATE jobs SET state = 'waiting', claim = NULL, seen_at = NULL,
+        tries = GREATEST(tries, 1) - 1 WHERE state = 'running'" || give_up "$why"
+fi
+# Nor may a page that is still open take what comes now for what it knows.
 # The new number, which has to be above those in the backup too: on a new server nothing else tells
 # of them. A backup may be from before the sources, or before the texts, and the update that adds
 # their tables goes on from the ids given here (_ids_after_restore in server/clcbook/startup.py).
