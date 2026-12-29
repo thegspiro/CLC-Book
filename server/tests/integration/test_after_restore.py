@@ -8,7 +8,7 @@ import random
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -144,6 +144,26 @@ def test_another_piece_never_gets_the_number_of_one_that_is_gone(admin: Author) 
     restore(admin.db, backup)
     assert admin.chapter("New", p("b")) > gone
     admin.no_save("not_found", gone, token, 1, p("ab"))
+
+
+def test_what_was_in_the_trash_has_its_30_days_anew(admin: Author) -> None:
+    """Or it would be gone for good with the first look at the outline."""
+    ids = {days: admin.chapter(f"{days} days", p("a")) for days in (1, 29, 31, 400)}
+    kept = admin.chapter("Kept", p("a"))
+    now = datetime.now(UTC)
+    for piece_id in ids.values():
+        admin.call("POST", "/outline/trash", {"item": {"piece_id": piece_id}})
+    for days, piece_id in ids.items():
+        old = update(Piece).where(Piece.id == piece_id)
+        admin.db.execute(old.values(trashed_at=now - timedelta(days=days)))
+        admin.db.commit()
+    restore(admin.db, back_up(admin.db))
+    outline = admin.outline()
+    assert [entry["id"] for entry in outline["trash"]] == list(ids.values())  # in the same order
+    for entry in outline["trash"]:
+        ends = datetime.fromisoformat(entry["removed_at"]) - now
+        assert abs(ends - timedelta(days=30)) < timedelta(minutes=5)
+    assert stored(admin.db, kept).trashed_at is None
 
 
 def test_a_clock_that_is_behind(admin: Author) -> None:
