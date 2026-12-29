@@ -10,7 +10,7 @@ export function NotFound() {
         <p>The address may have a typing mistake, or the page may have moved.</p>
         <div className="actions">
           <ButtonLink kind="main" to="/">
-            Go to the home page
+            Go to the outline
           </ButtonLink>
         </div>
       </div>

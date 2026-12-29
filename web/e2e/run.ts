@@ -17,7 +17,7 @@ export async function sql(statements: string): Promise<void> {
   const { MYSQL_CONTAINER = "", MYSQL_SECRET = "" } = process.env;
   await run("docker", [
     ...["exec", "-e", `MYSQL_PWD=${MYSQL_SECRET}`, MYSQL_CONTAINER],
-    ...["mysql", "-h127.0.0.1", "-uroot", "-e", statements],
+    ...["mysql", "-h127.0.0.1", "-uroot", "--default-character-set=utf8mb4", "-e", statements],
   ]);
 }
 

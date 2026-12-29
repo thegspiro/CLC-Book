@@ -1,0 +1,109 @@
+import { sql } from "./run";
+
+/** Made-up books, straight into the tables, since writing one by hand takes too long. */
+
+interface Section {
+  title: string;
+  words: number;
+  topic?: boolean;
+  status?: string;
+  note?: string;
+  comeBack?: boolean;
+}
+
+export interface Piece {
+  id: number;
+  kind: "part" | "chapter" | "page";
+  title: string;
+  place?: string;
+  part?: number;
+  status?: string;
+  /** Before the first section. */
+  words?: number;
+  sections?: Section[];
+}
+
+const paragraph = (words: number, comeBack = false) => ({
+  type: "paragraph",
+  content: [
+    { type: "text", text: "word ".repeat(words).trim() },
+    ...(comeBack ? [{ type: "stop", attrs: { id: "stop00000000", note: "" } }] : []),
+  ],
+});
+
+function textOf(piece: Piece): object {
+  const { id, words = 0, sections = [] } = piece;
+  const content: object[] = words > 0 ? [paragraph(words)] : [];
+  sections.forEach(({ title, topic, status = "not_started", note = "", ...own }, index) => {
+    const heading = {
+      type: "heading",
+      attrs: {
+        ...{ level: topic ? 2 : 1, id: `p${id}s${index}`.padEnd(12, "0") },
+        ...{ status, note, marks: [] },
+      },
+      content: [{ type: "text", text: title }],
+    };
+    const more = own.words - title.split(" ").length;
+    content.push(heading, ...(more > 0 ? [paragraph(more, own.comeBack)] : []));
+  });
+  return { type: "doc", content: content.length > 0 ? content : [{ type: "paragraph" }] };
+}
+
+const quoted = (text: string) => `'${text.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
+
+/** In the order in which they stand. */
+export async function writeBook(database: string, pieces: Piece[]): Promise<void> {
+  // In several commands, as one can only be so long.
+  for (let from = 0; from < pieces.length; from += 5) {
+    const rows = pieces.slice(from, from + 5).map((piece, index) => {
+      const { id, kind, title, place = "body", part, status = "not_started", words = 0 } = piece;
+      const total = (piece.sections ?? []).reduce((sum, section) => sum + section.words, words);
+      const text = kind === "part" ? "NULL" : quoted(JSON.stringify(textOf(piece)));
+      const at = [quoted(place), part ?? "NULL", from + index];
+      const says = [quoted(title), quoted(status), "''", text, total];
+      return `(${[id, quoted(kind), ...at, ...says, 1, "UTC_TIMESTAMP()"].join(",")})`;
+    });
+    await sql(
+      `USE ${database}; INSERT INTO pieces (id, kind, place, part_id, position, title, status, note, text, words, revision, updated_at) VALUES ${rows.join(",")};`,
+    );
+  }
+}
+
+/** The book of the mockup, and a little more. */
+export const smallBook: Piece[] = [
+  { id: 1, kind: "page", place: "front", title: "Preface", words: 620, status: "done" },
+  { id: 2, kind: "part", title: "Part one: Beginnings" },
+  {
+    ...{ id: 3, kind: "chapter", part: 2, title: "A rented hall", status: "drafting" },
+    sections: [
+      { title: "The first gathering", words: 3, status: "drafting" },
+      { title: "The borrowed piano", words: 1100, topic: true, comeBack: true },
+      { title: "The first winter", words: 1500, topic: true },
+      { title: "Finding a home", words: 1600, status: "ready", note: "Ask about the lease" },
+    ],
+  },
+  { id: 4, kind: "chapter", part: 2, title: "Breaking ground" },
+  { id: 5, kind: "part", title: "Part two: Growth" },
+  {
+    ...{ id: 6, kind: "chapter", part: 5, title: "The new building", status: "drafting" },
+    words: 150,
+    sections: [
+      { title: "The roof", words: 1200, status: "drafting", comeBack: true },
+      {
+        title: "How the whole street came to help carry the bricks on the coldest day of the year",
+        ...{ words: 1800, status: "drafting" },
+      },
+    ],
+  },
+  { id: 7, kind: "page", place: "loose", title: "Missions", words: 900, status: "drafting" },
+  { id: 8, kind: "page", place: "aside", title: "The piano tuner’s story", words: 340 },
+];
+
+/** 25 chapters with four sections each. */
+export const longBook: Piece[] = Array.from({ length: 25 }, (_, chapter) => ({
+  ...{ id: chapter + 1, kind: "chapter", title: `Story ${chapter + 1}`, status: "drafting" },
+  sections: Array.from({ length: 4 }, (_, section) => ({
+    title: `Section ${section + 1} of story ${chapter + 1}`,
+    ...{ words: 300 + ((chapter * 37 + section * 53) % 90), status: "drafting" },
+  })),
+}));

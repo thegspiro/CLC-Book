@@ -90,10 +90,10 @@ test("removing a passkey asks first, and says what it does", async () => {
   expect(await screen.findByText("Phone was removed.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull();
   expect(screen.getByText(/only passkey/)).toBeTruthy();
-  // The home page now asks for a second one, without asking the server again.
+  // The outline now asks for a second one, without asking the server again.
   expect(server.count("GET /me")).toBe(1);
-  fireEvent.click(screen.getByRole("link", { name: "Home" }));
-  expect(screen.getByRole("link", { name: "Add a second passkey" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: "Write" }));
+  expect(await screen.findByRole("link", { name: "Add a second passkey" })).toBeTruthy();
 });
 
 test("a passkey already removed elsewhere just goes", async () => {

@@ -19,13 +19,25 @@ export const backups = {
   needs_attention: false,
 };
 
+/** A book with nothing in it yet. */
+export const emptyOutline = {
+  ...{ front: [], body: [], back: [], loose: [], aside: [], trash: [] },
+  can_undo: null,
+  totals: { words: 0, chapters: 0, come_back: 0 },
+  put_back_in: null,
+};
+
 /** An object is sent as JSON; null means nothing, and { error, status } a refusal. */
 type Answer = object | null;
 type Handler = object | null | ((body: unknown) => Answer | Promise<Answer>);
 
 /** Answers these routes, such as "GET /me", and lists the calls it got. */
 export function fakeServer(given: Record<string, Handler>) {
-  const routes: Record<string, Handler> = { "GET /backups/status": backups, ...given };
+  const routes: Record<string, Handler> = {
+    "GET /backups/status": backups,
+    "GET /outline": emptyOutline,
+    ...given,
+  };
   const calls: string[] = [];
   const bodies: Record<string, unknown> = {};
   const answerTo = async (url: string, init?: RequestInit) => {
@@ -61,6 +73,7 @@ export function findCode(code: string): Promise<void> {
 }
 
 let dark = false;
+let finger = false;
 const listeners = new Set<() => void>();
 
 /** Pretends the device is set to dark, and tells the page when that changes. */
@@ -69,19 +82,26 @@ export function setDeviceDark(on: boolean): void {
   for (const listener of listeners) listener();
 }
 
+/** Pretends that the device is used with a finger and not with a mouse. */
+export function setDeviceFinger(on: boolean): void {
+  finger = on;
+}
+
 beforeEach(() => {
   dark = false;
+  finger = false;
   localStorage.clear();
   history.replaceState(null, "", "/");
-  vi.stubGlobal("matchMedia", () => ({
+  vi.stubGlobal("matchMedia", (query: string) => ({
     get matches() {
-      return dark;
+      return query.includes("pointer") ? !finger : dark;
     },
     addEventListener: (_: string, listener: () => void) => listeners.add(listener),
     removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
   }));
   vi.stubGlobal("PublicKeyCredential", function () {}); // so that passkeys seem to work
-  // jsdom has <dialog> but not these.
+  // jsdom has <dialog> but not these, and nothing to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };

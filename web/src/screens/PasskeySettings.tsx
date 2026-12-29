@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useAction } from "../action";
 import { api, ApiError } from "../api";
 import { messageFor, messages } from "../messages";
@@ -12,6 +12,7 @@ import {
 } from "../passkeys";
 import { useMe, useSession } from "../session";
 import { Button } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
 import { Field } from "../ui/Field";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
@@ -260,23 +261,13 @@ function Add(props: {
 
 function AskToRemove(props: { passkey: Passkey; onClose: (sure: boolean) => void }) {
   const { passkey, onClose } = props;
-  const dialog = useRef<HTMLDialogElement>(null);
-  const id = useId();
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close(); // gives the focus back to the button that opened it
-  }, []);
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby={id}
-      onCancel={(event) => {
-        event.preventDefault();
+    <Dialog
+      title={`Remove “${passkey.label}”?`}
+      onClose={() => {
         onClose(false);
       }}
     >
-      <h2 id={id}>Remove “{passkey.label}”?</h2>
       <p>
         That passkey will stop working for good. This also signs you out in every other browser.
         Your recovery code keeps working.
@@ -298,6 +289,6 @@ function AskToRemove(props: { passkey: Passkey; onClose: (sure: boolean) => void
           Remove passkey
         </Button>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

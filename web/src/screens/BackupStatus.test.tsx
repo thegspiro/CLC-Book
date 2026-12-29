@@ -76,7 +76,7 @@ test("the notice is on every page, leads to the backups, and cannot be closed", 
   fakeServer({ "GET /me": me, "GET /backups/status": failed, "GET /passkeys": [] });
   open("/");
   await screen.findByRole("region", { name: "Backups need attention" });
-  for (const path of ["Settings", "Passkeys", "Home"]) {
+  for (const path of ["Settings", "Passkeys", "Write"]) {
     fireEvent.click(screen.getByRole("link", { name: path }));
     const shown = within(notice() ?? document.body);
     expect(shown.getByText(/The last backup failed/)).toBeTruthy();

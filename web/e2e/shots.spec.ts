@@ -1,4 +1,6 @@
+import { longBook, smallBook, writeBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
+import { sql } from "./run";
 
 /** Pictures of every screen, to look at: SHOTS_DIR=somewhere npx playwright test shots */
 const folder = process.env.SHOTS_DIR ?? "";
@@ -107,7 +109,7 @@ for (const scheme of ["light", "dark", "contrast"])
       await page.emulateMedia({ media: "screen" });
       await page.getByLabel("I have saved or printed this code").check();
       await page.getByRole("button", { name: "Continue" }).click();
-      await heading("Welcome");
+      await heading("Outline");
 
       // Signed in, each person's scheme being their own
       await page.goto("/settings");
@@ -117,8 +119,8 @@ for (const scheme of ["light", "dark", "contrast"])
         .check();
       await shot("settings-viewing");
       await page.goto("/");
-      await heading("Welcome");
-      await shot("home-one-passkey");
+      await heading("Outline");
+      await shot("outline-one-passkey");
       await page.goto("/settings/passkeys");
       await expect(page.getByText("only passkey")).toBeVisible();
       await shot("settings-passkeys-one");
@@ -137,8 +139,8 @@ for (const scheme of ["light", "dark", "contrast"])
       await heading("Recovery code");
       await shot("settings-recovery-code");
       await page.goto("/");
-      await heading("Welcome");
-      await shot("home");
+      await heading("Outline");
+      await shot("outline-empty");
       // How the backups are. The real server has none yet, which is calm on the first day.
       const good = "2026-12-28T09:00:09Z";
       const states: [string, string, object | null][] = [
@@ -176,10 +178,10 @@ for (const scheme of ["light", "dark", "contrast"])
       }
       await page.goto("/");
       await expect(page.getByRole("region", { name: "Backups need attention" })).toBeVisible();
-      await shot("home-backups-warning");
+      await shot("outline-backups-warning");
       await page.unroute("**/api/backups/status");
       await page.goto("/");
-      await heading("Welcome");
+      await heading("Outline");
       await page.route("**/api/auth/sign-out", (route) => route.abort());
       await page.getByRole("button", { name: "Sign out" }).click();
       await expect(page.getByRole("alert")).toBeVisible();
@@ -206,8 +208,8 @@ for (const scheme of ["light", "dark", "contrast"])
       await page.getByRole("button", { name: "Sign in" }).click();
       await page.getByLabel("I have saved or printed this code").check();
       await page.getByRole("button", { name: "Continue" }).click();
-      await heading("Welcome");
-      await shot("home-after-recovery");
+      await heading("Outline");
+      await shot("outline-after-recovery");
       await page.route("**/api/me", (route) =>
         route.fulfill({ status: 503, json: { error: "unavailable" } }),
       );
@@ -240,3 +242,106 @@ test("signed out in another window, and the wait", async ({ page, setupUrl }) =>
   await expect(page.getByText("Opening the book")).toBeVisible();
   await page.screenshot({ path: `${folder}/91-waiting-light-390.png` });
 });
+
+for (const scheme of ["light", "dark", "contrast"])
+  for (const [width, height] of sizes)
+    test(`the outline in ${scheme} at ${width}`, async ({ page, setupUrl, stack }) => {
+      test.setTimeout(90_000);
+      await setUp(page, setupUrl);
+      await page.setViewportSize({ width, height });
+      await page.goto("/settings");
+      const names = { light: "Light", dark: "Dark", contrast: "High contrast" };
+      await page
+        .getByRole("radio", { name: names[scheme as keyof typeof names], exact: true })
+        .check();
+      const shot = async (name: string, fullPage = true) => {
+        await page.evaluate(() => document.fonts.ready);
+        const path = `${folder}/outline-${name}-${scheme}-${width}.png`;
+        await page.screenshot({ path, fullPage });
+      };
+      const more = (title: string) => page.getByRole("button", { name: `More for ${title}` });
+      await page.goto("/");
+      await expect(page.getByText(/Your book begins here/)).toBeVisible();
+      await shot("empty");
+      await page.getByRole("button", { name: "Add chapter" }).click();
+      await shot("add", false);
+
+      await writeBook(stack.database, smallBook);
+      await page.goto("/");
+      await more("Preface").waitFor();
+      await more("The roof").click();
+      await page.getByRole("menuitem", { name: "Delete" }).click();
+      await page.getByRole("button", { name: /^Trash/ }).click();
+      await more("The first winter").click();
+      await page.getByRole("menuitem", { name: "Move up" }).click();
+      await expect(page.getByRole("button", { name: "Undo move" })).toBeVisible();
+      await page.waitForTimeout(400);
+      await shot("small");
+      await more("Finding a home").click();
+      await shot("menu", false);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Move to another place: Missions" }).click();
+      await shot("move", false);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Note for Finding a home" }).click();
+      await page.route("**/api/outline/move", (route) => route.abort());
+      await more("Finding a home").click();
+      await page.getByRole("menuitem", { name: "Move up" }).click();
+      await page.getByRole("alert").waitFor();
+      await shot("note-and-problem", false);
+      await page.route(/\/api\/outline$/, (route) => route.abort());
+      await more("Finding a home").click();
+      await page.getByRole("menuitem", { name: "Move up" }).click();
+      await page.getByRole("button", { name: "Look again" }).waitFor();
+      await shot("not-certain", false);
+      await page.unroute(/\/api\/outline$/);
+      await page.unroute("**/api/outline/move");
+      await page.getByRole("button", { name: "Look again" }).click();
+      await expect(page.getByRole("alert")).toContainText("was not moved");
+      const late = /\/api\/outline\/./;
+      await page.route(late, async (route) => {
+        await page.waitForTimeout(1500);
+        await route.continue();
+      });
+      await more("Finding a home").click();
+      await page.getByRole("menuitem", { name: "Make it a chapter" }).click();
+      await page.getByText("Changing…", { exact: true }).waitFor();
+      await shot("waiting", false);
+      await expect(page.getByText("Changing…", { exact: true })).toHaveCount(0);
+      await page.unroute(late);
+      if (width === 1280) {
+        await page.reload();
+        await more("Preface").waitFor();
+        await page.setViewportSize({ width, height: 1300 });
+        const [handle, onto] = [
+          await page.locator('[data-key="7"] .handle').boundingBox(),
+          await page.locator('[data-key="4"]').boundingBox(),
+        ];
+        if (handle === null || onto === null) throw new Error("not to be seen");
+        await page.mouse.move(handle.x + 8, handle.y + 20);
+        await page.mouse.down();
+        await page.mouse.move(handle.x + 30, handle.y, { steps: 4 });
+        await page.mouse.move(400, 300, { steps: 4 });
+        await page.waitForTimeout(100);
+        const target = await page.locator('[data-key="3"]').boundingBox();
+        if (target !== null) await page.mouse.move(400, target.y + 38, { steps: 4 });
+        await page.waitForTimeout(100);
+        await shot("drag", false);
+        await page.keyboard.press("Escape");
+        await page.mouse.up();
+        await page.setViewportSize({ width, height });
+      }
+
+      await sql(`USE ${stack.database}; DELETE FROM outline_steps; DELETE FROM pieces;`);
+      await writeBook(stack.database, longBook);
+      await page.goto("/");
+      await more("Story 25").waitFor();
+      await shot("long");
+      await more("Story 14").focus();
+      await shot("long-in-the-middle", false);
+      await page.getByRole("button", { name: "Move to another place: Story 14" }).click();
+      await shot("long-move", false);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Fold all" }).click();
+      await shot("long-folded");
+    });

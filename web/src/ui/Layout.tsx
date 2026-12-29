@@ -31,7 +31,7 @@ export function Layout(props: Props) {
         {menu && (
           <nav aria-label="Main" className="menu">
             <NavLink to="/" end>
-              Home
+              Write
             </NavLink>
             <NavLink to="/settings">Settings</NavLink>
           </nav>

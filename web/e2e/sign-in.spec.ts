@@ -140,8 +140,8 @@ test("a setup link for someone who has passkeys mentions the lost device", async
   // Said until the person has looked at their passkeys.
   await page.getByRole("link", { name: "Go to passkeys" }).click();
   await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(2);
-  await page.getByRole("link", { name: "Home" }).click();
-  await expect(page.getByRole("heading", { name: "Welcome" })).toBeVisible();
+  await page.getByRole("link", { name: "Write" }).click();
+  await expect(page.getByRole("heading", { name: "Outline" })).toBeVisible();
   await expect(page.getByText("If you lost a device")).toBeHidden();
 });
 
