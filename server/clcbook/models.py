@@ -399,3 +399,45 @@ class BookLayout(Base):
     author: Mapped[str] = mapped_column(String(300))
     updated_at: Mapped[datetime]
     updated_by: Mapped[int | None] = _user_or_null()
+
+
+class Import(Base):
+    """A Word file that was sent, and what the worker found in it. Nothing deletes one."""
+
+    __tablename__ = "imports"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Both of these come once the whole file is here.
+    job_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("jobs.id", ondelete="SET NULL")
+    )
+    sha256: Mapped[builtins.bytes | None] = mapped_column(mysql.BINARY(32))
+    file_name: Mapped[str] = mapped_column(String(255))  # only to be shown
+    bytes: Mapped[int] = mapped_column(BigInteger)  # as they were announced
+    # See clcbook/transfer/saved.py. It can be large, so it is read only where it is asked for.
+    found: Mapped[builtins.bytes | None] = mapped_column(mysql.LONGBLOB, deferred=True)
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+    brought_in_at: Mapped[datetime | None]
+    pieces: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))  # what it became
+    discarded_at: Mapped[datetime | None]
+
+
+class ImportAnswer(Base):
+    """What a person decided about one thing that was found."""
+
+    __tablename__ = "import_answers"
+    __table_args__ = _TABLE
+
+    import_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("imports.id", ondelete="CASCADE"),
+        primary_key=True,
+        autoincrement=False,
+    )
+    kind: Mapped[str] = mapped_column(String(20), primary_key=True)
+    item: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSON)
+    updated_at: Mapped[datetime]
+    updated_by: Mapped[int | None] = _user_or_null()

@@ -37,7 +37,10 @@ ACCOUNT_TABLES = {
 }
 SOURCE_TABLES = {"sources", "source_versions", "citation_settings"}
 EXPORT_TABLES = ("jobs", "exports", "book_layout")
-EXPECTED_TABLES = ACCOUNT_TABLES | set(WRITING_TABLES) | SOURCE_TABLES | set(EXPORT_TABLES)
+IMPORT_TABLES = ("imports", "import_answers")
+EXPECTED_TABLES = (
+    ACCOUNT_TABLES | set(WRITING_TABLES) | SOURCE_TABLES | set(EXPORT_TABLES) | set(IMPORT_TABLES)
+)
 
 
 def tables(engine: Engine) -> set[str]:
@@ -125,7 +128,7 @@ def test_every_time_keeps_microseconds(alembic: Alembic, engine: Engine) -> None
                 "WHERE table_schema = DATABASE() AND data_type = 'datetime'"
             )
         ).all()
-    assert precisions == [6] * 30
+    assert precisions == [6] * 34
 
 
 def test_downgrade_refuses_to_discard_accounts(
