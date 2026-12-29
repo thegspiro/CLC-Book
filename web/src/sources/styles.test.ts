@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
 const css = readFileSync("src/styles.css", "utf8");
-const own = css.slice(css.indexOf("/* The sources: the list */"));
+const own = css.slice(css.indexOf("/* The sources: the list */"), css.indexOf("/* Export */"));
 
 test("the styles of the sources change no other screen", () => {
   const selectors = own
