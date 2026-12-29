@@ -7,21 +7,29 @@ import { may } from "../writing/places";
 import { addressOf } from "../writing/tree";
 import type { OutlineData } from "../writing/types";
 import { count } from "../writing/words";
-import type { CheckPlace, Scope } from "./types";
+import type { CheckPlace, Only, Scope } from "./types";
 import { useChecks } from "./useChecks";
 import { checkLines, placeName, type CheckLine } from "./words";
 
 /** So many missing characters are shown. The places tell of the others. */
 const MOST_SHOWN = 12;
 
-const hrefOf = ({ piece_id, heading_id }: CheckPlace) =>
-  piece_id === null
-    ? "/export/layout"
-    : addressOf({ piece_id, ...(heading_id === null ? {} : { heading_id }) });
+/** Where the words of the title page are changed, which only an admin can do. */
+const TITLE_PAGE = "/export/layout";
 
-export function Checks(props: { scope: Scope; outline: OutlineData | null; now: string }) {
-  const { scope, outline, now } = props;
-  const { checks, error, isReading, again } = useChecks(scope, now);
+function hrefOf({ piece_id, heading_id }: CheckPlace, only: Only | null): string {
+  if (piece_id === null) return only === null ? TITLE_PAGE : "/sources";
+  return addressOf({ piece_id, ...(heading_id === null ? {} : { heading_id }) });
+}
+
+export function Checks(props: {
+  scope: Scope;
+  only: Only | null;
+  outline: OutlineData | null;
+  now: string;
+}) {
+  const { scope, only, outline, now } = props;
+  const { checks, of, error, isReading, again } = useChecks(scope, only, now);
   const id = useId();
   const isNothing = scope?.length === 0;
   const lines = checks === null ? null : checkLines(checks);
@@ -51,7 +59,7 @@ export function Checks(props: { scope: Scope; outline: OutlineData | null; now: 
       ) : (
         <ul className="checks" aria-busy={isReading}>
           {lines.map((line) => (
-            <Line key={line.key} {...{ line, outline }} />
+            <Line key={line.key} {...{ line, outline }} only={of} />
           ))}
           {lines.length === 0 && (
             <li className="check check-well">
@@ -65,7 +73,8 @@ export function Checks(props: { scope: Scope; outline: OutlineData | null; now: 
   );
 }
 
-function Line({ line, outline }: { line: CheckLine; outline: OutlineData | null }) {
+function Line(props: { line: CheckLine; outline: OutlineData | null; only: Only | null }) {
+  const { line, outline, only } = props;
   const { words, characters, places } = line;
   const isAdmin = may(useMe().role, "arrange the book");
   const [isOpen, setOpen] = useState(false);
@@ -74,8 +83,8 @@ function Line({ line, outline }: { line: CheckLine; outline: OutlineData | null 
   const more = characters.length - MOST_SHOWN;
   const about = <span className="sr-only">{` ${words}`}</span>;
   // What is said about the title page is changed where the title is.
-  const only = first === undefined ? "/export/layout" : hrefOf(first);
-  const canGo = isAdmin || only !== "/export/layout";
+  const href = first === undefined ? TITLE_PAGE : hrefOf(first, only);
+  const canGo = isAdmin || href !== TITLE_PAGE;
   return (
     <li>
       <div className="check">
@@ -106,7 +115,7 @@ function Line({ line, outline }: { line: CheckLine; outline: OutlineData | null 
           </button>
         ) : (
           canGo && (
-            <Link className="link link-tall" to={only}>
+            <Link className="link link-tall" to={href}>
               Review{about}
             </Link>
           )
@@ -116,7 +125,7 @@ function Line({ line, outline }: { line: CheckLine; outline: OutlineData | null 
         <ul id={id} className="check-places">
           {places.map((place, at) => (
             <li key={at}>
-              <Place {...{ place, outline, isAdmin }} about={place.about} />
+              <Place {...{ place, outline, only, isAdmin }} about={place.about} />
             </li>
           ))}
           {line.count > places.length && (
@@ -133,13 +142,15 @@ const AskAdmin = () => <p className="quiet">The person who runs the book can cha
 function Place(props: {
   place: CheckPlace;
   outline: OutlineData | null;
+  only: Only | null;
   isAdmin: boolean;
   about: string | null;
 }) {
-  const { place, outline, isAdmin, about } = props;
+  const { place, outline, only, isAdmin, about } = props;
+  const href = hrefOf(place, only);
   const inside = (
     <>
-      <span className="check-place-name">{placeName(outline, place)}</span>
+      <span className="check-place-name">{placeName(outline, place, only)}</span>
       {about !== null && <span className="quiet">{about}</span>}
       {place.excerpt !== "" && (
         <span className="check-excerpt" dir="auto">
@@ -148,7 +159,7 @@ function Place(props: {
       )}
     </>
   );
-  if (place.piece_id === null && !isAdmin)
+  if (href === TITLE_PAGE && !isAdmin)
     return (
       <div className="check-place">
         {inside}
@@ -156,7 +167,7 @@ function Place(props: {
       </div>
     );
   return (
-    <Link className="check-place" to={hrefOf(place)}>
+    <Link className="check-place" to={href}>
       {inside}
     </Link>
   );

@@ -1,7 +1,9 @@
 import type { Page } from "@playwright/test";
 import { markedBook, smallBook, writeBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
+import { line, words } from "../src/writing/sampleText";
 import { run, sql } from "./run";
+import { addSources } from "./sources";
 
 /** Making PDFs, against the real server, its database, and the process that makes them. */
 
@@ -90,6 +92,97 @@ test("only some, Review, and the way back", async ({ page, setupUrl, stack }) =>
     .click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText(/There are none yet/)).toBeVisible();
+});
+
+const book = (family: string, title: string, year: number, more: object = {}) => ({
+  kind: "book",
+  fields: {
+    author: [{ given: "Thomas", family }],
+    ...{ title, publisher: "Harbor Press", issued: { "date-parts": [[year]] } },
+  },
+  ...more,
+});
+/** A footnote on some pages of a source, as it is stored. */
+const cited = (source_id: number, pages: string) => ({
+  type: "footnote",
+  attrs: {
+    ...{ id: "a1b2c3d4e5f6", unsure: false },
+    parts: [
+      {
+        ...{ type: "source", source_id, prefix: "", suffix: "" },
+        locator: { type: "page", value: pages },
+      },
+    ],
+  },
+});
+
+// The page for writing cannot show a footnote yet, so nothing here opens the chapter.
+test("a cited source is in its footnote and in the bibliography, which can be made alone", async ({
+  page,
+  setupUrl,
+  stack,
+}) => {
+  test.setTimeout(90_000);
+  await setUp(page, setupUrl);
+  await writeBook(stack.database, [{ id: 1, kind: "chapter", title: "A rented hall", words: 8 }]);
+  await page.goto("/export");
+  await page.getByRole("radio", { name: "Only the bibliography" }).check();
+  await page.getByRole("button", { name: "Make PDF" }).click();
+  await expect(page.getByRole("alert")).toContainText("There is no bibliography yet");
+  await expect(page.getByText(/There are none yet/)).toBeVisible();
+
+  const [source = 0] = await addSources(page, [
+    book("Avery", "A Hall of Our Own", 1988),
+    book("Lunde", "Rented Rooms", 1961, { always_listed: true }),
+    book("Poe", "Never Named", 1977),
+  ]);
+  await sql(`USE ${stack.database}; DELETE FROM pieces;`);
+  await writeBook(stack.database, [
+    {
+      ...{ id: 1, kind: "chapter", title: "A rented hall", words: 8 },
+      text: {
+        type: "doc",
+        content: [
+          line(words("Eleven people carried chairs into the hall."), cited(source, "45-47")),
+        ],
+      },
+    },
+  ]);
+  const entry = "Avery, Thomas. A Hall of Our Own. Harbor Press, 1988.";
+  const note = "Thomas Avery, A Hall of Our Own (Harbor Press, 1988), 45–47.";
+  /** Without the ends of lines, which are where the page is full. */
+  const read = async () => {
+    const { name, text } = await download(page);
+    return { name, text: text.replace(/\s+/g, " ") };
+  };
+  await page.reload();
+  await page.getByRole("radio", { name: "The whole book" }).check();
+  await page.getByRole("button", { name: "Make PDF" }).click();
+  await expect(pdfs(page).getByText(/\d+ pages, /)).toBeVisible({ timeout: 30_000 });
+  const whole = await read();
+  expect(whole.text).toContain("Eleven people carried chairs");
+  expect(whole.text).toContain(note);
+  expect(whole.text).toContain(entry);
+  expect(whole.text).toContain("Lunde, Thomas. Rented Rooms.");
+  expect(whole.text).not.toContain("Never Named");
+
+  // Out of the list, it still prints, and that is said first.
+  const headers = { Origin: new URL(page.url()).origin };
+  const removed = await page.request.post(`/api/sources/${source}/remove`, { headers });
+  expect(removed.ok()).toBe(true);
+  await page.reload();
+  const review = page.getByRole("link", { name: /^Review 1 footnote cites a source that was/ });
+  await expect(review).toHaveAttribute("href", "/write/1");
+  await page.getByRole("radio", { name: "Only the bibliography" }).check();
+  await page.getByRole("button", { name: "Make PDF" }).click();
+  await expect(pdfs(page).getByText("The bibliography", { exact: true })).toBeVisible();
+  await expect(pdfs(page).getByText("Being made")).toHaveCount(0, { timeout: 30_000 });
+  const alone = await read();
+  expect(alone.name).toMatch(/bibliography, \d{4}-\d\d-\d\d\.pdf$/);
+  expect(alone.text).toContain(entry);
+  expect(alone.text).toContain("Lunde, Thomas. Rented Rooms.");
+  expect(alone.text).not.toContain("Eleven people");
+  expect(alone.text).not.toContain(note);
 });
 
 test("a new look, a new page size, and the next PDF has its letters", async ({

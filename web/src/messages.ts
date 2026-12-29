@@ -57,8 +57,10 @@ export const messages = {
     "Its pages could not be laid out. Make a PDF of one chapter at a time to find where it stops, and look there for something unusual.",
   no_room:
     "There is no room left on the server’s drive. Delete PDFs you no longer need, or make room on the drive, then make it again.",
-  needs_sources:
-    "A footnote names a source, and those cannot be printed yet. Leave out the chapters that have such footnotes for now.",
+  no_bibliography:
+    "There is no bibliography yet. It lists the sources that footnotes cite, and those marked to be listed always.",
+  citations_failed:
+    "The footnotes could not be put into words. Try again. If it happens again, look for a source with something unusual in it.",
   pieces_gone:
     "A chapter was deleted, or became part of another, before this was made. Look over your choice and make it again.",
   // Made by the web server in front of it.
@@ -94,7 +96,10 @@ export function exportMessage(code: string): string {
 }
 
 /** Why a PDF in the list was not made. It does not try again by itself. */
-export function failureMessage(code: string): string {
+export function failureMessage(code: string, only: "bibliography" | null = null): string {
+  // It cannot be made in parts.
+  if (code === "took_too_long" && only !== null)
+    return "It took too long. The whole book is laid out first, to find the page numbers. Make it again when the server has less to do.";
   const isKnown = Object.hasOwn(messages, code) && code !== "server_error";
   return isKnown
     ? messageFor(code)

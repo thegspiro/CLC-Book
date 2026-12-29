@@ -16,7 +16,7 @@ const layout: BookLayout = {
 };
 const pdf = (id: number, more: Partial<Pdf> = {}): Pdf => ({
   ...{ id, layout: "draft", state: "done", error: null, created_at: "2026-12-29T10:00:00Z" },
-  ...{ by: "Test Admin", title: "", pieces: null, pages: 212, bytes: 1_200_000 },
+  ...{ by: "Test Admin", title: "", pieces: null, only: null, pages: 212, bytes: 1_200_000 },
   ...{ notices: [], may_delete: true },
   ...more,
 });
@@ -164,6 +164,59 @@ test("they follow the choice, which is kept while the page is open", async () =>
   expect(again.checked).toBe(true);
 });
 
+test("a source that was removed or is missing leads to the chapter of its footnote", async () => {
+  serve({
+    checks: [
+      {
+        code: "source_removed",
+        count: 2,
+        places: [place(11, "the first winter", "findingahome"), place(12)],
+      },
+      { code: "source_missing", count: 1, places: [place(11, "a piano", "findingahome")] },
+    ],
+  });
+  await open();
+  const checks = region("Before you print");
+  const link = await checks.findByRole("link", { name: /^Review ?1 footnote cites/ });
+  expect(link.getAttribute("href")).toBe("/write/11#findingahome");
+  fireEvent.click(checks.getByRole("button", { name: /^Review ?2 footnotes cite/ }));
+  const first = checks.getByRole("link", { name: /Finding a home/ });
+  expect(first.getAttribute("href")).toBe("/write/11#findingahome");
+  expect(first.textContent).toContain("the first winter");
+});
+
+test("the bibliography alone has checks of its own, and stays chosen", async () => {
+  const server = serve({
+    routes: {
+      "POST /exports/checks": (body) => ({
+        checks: [
+          "only" in (body as object)
+            ? { code: "missing_characters", count: 1, places: [place(null, "漢")] }
+            : { code: "no_title", count: 1, places: [] },
+        ],
+      }),
+    },
+  });
+  await open();
+  const checks = region("Before you print");
+  await checks.findByRole("link", { name: /^Review ?The book has no title/ });
+  const group = within(screen.getByRole("group", { name: "What to include" }));
+  expect(group.getAllByRole("radio").map((one) => one.parentElement?.textContent)).toEqual([
+    ...["The whole book", "Only some chapters", "Only the bibliography"],
+  ]);
+  const radio = () =>
+    screen.getByRole<HTMLInputElement>("radio", { name: "Only the bibliography" });
+  fireEvent.click(radio());
+  const link = await checks.findByRole("link", { name: /^Review ?1 character/ });
+  expect(link.getAttribute("href")).toBe("/sources");
+  expect(server.bodies["POST /exports/checks"]).toEqual({ piece_ids: null, only: "bibliography" });
+  expect(screen.queryByRole("group", { name: "Which ones" })).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Export" }));
+  await screen.findByRole("heading", { level: 1, name: "Export" });
+  expect(radio().checked).toBe(true);
+});
+
 test("checks that fail say so, and can be tried again", async () => {
   const server = serve({
     routes: { "POST /exports/checks": { error: "unavailable", status: 503 } },
@@ -201,6 +254,36 @@ test("it is being made at once, and done without reloading", async () => {
   expect(screen.getByText(/Your PDF is ready/).getAttribute("role")).toBe("status");
   await seconds(20);
   expect(server.count("GET /exports")).toBe(asked + 2);
+});
+
+test("the bibliography alone is made, and is called that in the list", async () => {
+  const server = serve({
+    routes: {
+      "POST /exports": () => pdf(9, { state: "waiting", only: "bibliography", pages: null }),
+    },
+  });
+  await open();
+  await screen.findByText(/There are none yet/);
+  fireEvent.click(screen.getByRole("radio", { name: "Only the bibliography" }));
+  fireEvent.click(button("Make PDF"));
+  const list = region("Your PDFs");
+  expect(await list.findByText("The bibliography")).toBeTruthy();
+  expect(list.queryByText("The whole book")).toBeNull();
+  expect(server.bodies["POST /exports"]).toEqual({
+    ...{ layout: "draft", piece_ids: null, only: "bibliography" },
+  });
+});
+
+test("a book without a bibliography says what would be in it", async () => {
+  serve({ routes: { "POST /exports": { error: "no_bibliography", status: 409 } } });
+  await open();
+  fireEvent.click(screen.getByRole("radio", { name: "Only the bibliography" }));
+  fireEvent.click(button("Make PDF"));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "There is no bibliography yet. It lists the sources that footnotes cite, and those marked to be listed always.",
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "The whole book" }));
+  expect(screen.queryByText(/There is no bibliography yet/)).toBeNull();
 });
 
 test("nothing is asked for while the page is out of sight", async () => {
@@ -263,13 +346,38 @@ test("what is not saved is named first", async () => {
   expect(await screen.findByText("Being made")).toBeTruthy();
 });
 
+test("words that are not saved count for the bibliography too, as they may cite", async () => {
+  const server = serve({});
+  unsavedOf("a").titles.set("11", "A borrowed hall");
+  await open();
+  await screen.findByText("Nothing needs another look");
+  fireEvent.click(screen.getByRole("radio", { name: "Only the bibliography" }));
+  fireEvent.click(button("Make PDF"));
+  expect(within(screen.getByRole("dialog")).getByText(/“A rented hall”/)).toBeTruthy();
+  expect(server.count("POST /exports")).toBe(0);
+  fireEvent.click(button("Make it without them"));
+  await waitFor(() => {
+    expect(server.bodies["POST /exports"]).toHaveProperty("only", "bibliography");
+  });
+});
+
+test("a bibliography that took too long is not to be made in parts", async () => {
+  const failed = { state: "failed", error: "took_too_long", pages: null, bytes: null } as const;
+  serve({ pdfs: [pdf(1, { ...failed, only: "bibliography" })] });
+  await open();
+  const list = region("Your PDFs");
+  expect(await list.findByText(/The whole book is laid out first/)).toBeTruthy();
+  expect(list.queryByText(/two or more parts/)).toBeNull();
+});
+
 test.each([
   ["gave_up", /only some chapters/],
   ["took_too_long", /two or more parts/],
   ["typesetting_failed", /one chapter at a time/],
   ["server_error", /Make it again/],
   ["no_room", /Delete PDFs/],
-  ["needs_sources", /Leave out/],
+  ["no_bibliography", /those marked to be listed always/],
+  ["citations_failed", /look for a source with something unusual/],
   ["pieces_gone", /make it again/],
   ["something_new", /Make it again/],
 ])("a failure says what to do next: %s", async (error, words) => {
@@ -625,6 +733,14 @@ test("a page that cannot be shown says why, and can be tried again", async () =>
   expect(await screen.findByText("There is no second page")).toBeTruthy();
   fireEvent.click(button(/^Try again/));
   expect(await page("first page in Plain and open")).toBeTruthy();
+});
+
+test("a page whose footnotes failed says where to look", async () => {
+  const server = serve({});
+  server.routes["GET /exports/pages/open/6x9/1"] = { error: "citations_failed", status: 500 };
+  await open("/export/layout", "The look of your book");
+  fireEvent.error(await page("first page in Plain and open"));
+  expect(await screen.findByText(/The footnotes could not be put into words/)).toBeTruthy();
 });
 
 test("while the server is busy a page is asked for again by itself, a few times", async () => {
