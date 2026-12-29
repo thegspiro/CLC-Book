@@ -5,6 +5,7 @@ import { api } from "../api";
 import { useBackups } from "../backups";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
+import { useLeaving } from "../sources/useLeaving";
 import { CalledOff, type Writing } from "../writing/CalledOff";
 import { forgetTaken } from "../writing/taken";
 import { Button } from "./Button";
@@ -130,6 +131,7 @@ function Account({ ask }: { ask: Props["askBeforeSignOut"] }) {
   const { display_name } = useMe();
   const { busy, error, signOut } = useSignOut();
   const { isAtRisk } = useSession();
+  const { askAboutSources, question } = useLeaving();
   const [asks, setAsks] = useState(false);
   return (
     <>
@@ -138,15 +140,18 @@ function Account({ ask }: { ask: Props["askBeforeSignOut"] }) {
         <Button
           busy={busy}
           onClick={() => {
-            if (ask !== undefined) ask(signOut);
-            else if (isAtRisk()) setAsks(true);
-            else signOut();
+            askAboutSources(() => {
+              if (ask !== undefined) ask(signOut);
+              else if (isAtRisk()) setAsks(true);
+              else signOut();
+            });
           }}
         >
           Sign out
         </Button>
       </div>
       {error !== null && <SignOutFailed code={error} />}
+      {question}
       {asks && (
         <NotSaved
           words={onlyInWindow}

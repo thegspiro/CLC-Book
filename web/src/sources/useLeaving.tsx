@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMe } from "../session";
 import { NotSaved } from "../ui/NotSaved";
-import { draftSlots, isOnlyHere } from "./drafts";
+import { draftsOf, isOnlyHere } from "./drafts";
 
 const kept =
   "What you typed for a source is not saved, so nobody else can see it. This browser keeps it, and it is here again when you come back.";
@@ -11,19 +11,19 @@ const lost =
 /** Asks before someone signs out who has typed something for a source and not saved it. */
 export function useLeaving() {
   const { user_key } = useMe();
-  const [go, setGo] = useState<{ signOut: () => void } | null>(null);
+  const [then, setThen] = useState<{ go: () => void } | null>(null);
   return {
-    askBeforeSignOut: (signOut: () => void) => {
-      if (draftSlots(user_key).length === 0) signOut();
-      else setGo({ signOut });
+    askAboutSources: (go: () => void) => {
+      if (draftsOf(user_key).length === 0) go();
+      else setThen({ go });
     },
-    question: go !== null && (
+    question: then !== null && (
       <NotSaved
         words={isOnlyHere(user_key) ? lost : kept}
         go="Sign out"
-        onGo={go.signOut}
+        onGo={then.go}
         onClose={() => {
-          setGo(null);
+          setThen(null);
         }}
       />
     ),

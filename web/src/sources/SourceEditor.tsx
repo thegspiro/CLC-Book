@@ -16,72 +16,108 @@ import { codeOf, isEnded, useMe, useSession } from "../session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
-import { draftFor, isAsKept, isOnlyHere, keepDraft, newKey, type Draft, type Slot } from "./drafts";
+import { dropDraft, isOnlyHere, keepDraft, newKey, type Draft } from "./drafts";
 import { canBeFound, contentOf, emptyForm, formOf, problemsOf, type Form } from "./form";
-import { loadFormatting, useFormatting } from "./formatter";
+import { useFormatter } from "./formatter";
+import { isNameField, kinds, labelIn } from "./kinds";
 import { Preview } from "./Preview";
 import { SourceForm } from "./SourceForm";
 import { useSources } from "./SourcesProvider";
-import type { Content, Source } from "./types";
+import type { Content, FieldName, Kind, Source } from "./types";
+import { useDraft } from "./useDraft";
 import { differences, isSame } from "./words";
-
-/** How long a save waits for the formatter, which only has to read the dates. */
-const DATES_WAIT_MS = 4_000;
 
 interface Typed extends Draft {
   /** Whether it was no other than what is saved, so that a newer one may take its place. */
   same: boolean;
 }
 
-const draftOf = ({ form, revision, key }: Draft): Draft => ({ form, revision, key });
-const nothing: Content = { ...contentOf(emptyForm()) };
+const draftOf = ({ key, source, form, revision, at }: Draft): Draft => ({
+  ...{ key, source, form, revision, at },
+});
+const nothing = contentOf(emptyForm());
+/** What is saved, as the form would save it again. */
+const asSaved = (source: Source) => contentOf(formOf(source), source.fields);
 const isCode = (error: unknown, code: string) => error instanceof ApiError && error.code === code;
+
+const nothingNew = "There is nothing new to save.";
+const askSomeone =
+  "This source was removed, so it was not saved. What you typed is still here. Ask the person who runs the book to put it back.";
 
 interface Props {
   /** Null for a new one. */
   source: Source | null;
+  /** The key of the unsaved words to go on with, if there are any. */
+  draft?: string | null;
+  /** Told under which key what is typed is kept, and null when there is nothing unsaved. */
+  onDraft?: (key: string | null) => void;
   onMade?: (source: Source) => void;
   /** Below the form and its preview. `isChanged` is whether something typed is not saved. */
   children?: (isChanged: boolean) => ReactNode;
 }
 
 /** A form for another source, on a page or in a dialog. `onMade` is told once it is saved. */
-export function NewSource({ onMade }: { onMade: (source: Source) => void }) {
-  return <SourceEditor source={null} onMade={onMade} />;
+export function NewSource(props: Pick<Props, "draft" | "onDraft" | "onMade">) {
+  return <SourceEditor source={null} {...props} />;
 }
 
-export function SourceEditor({ source, onMade, children }: Props) {
+export function SourceEditor(props: Props) {
   const { user_key } = useMe();
+  const { found, own } = useDraft(user_key, props.source?.id ?? null, props.draft ?? null);
+  if (found === null)
+    return (
+      <p className="loading" role="status">
+        Opening the source
+      </p>
+    );
+  return (
+    <Editor
+      {...props}
+      begun={found.draft}
+      isElsewhere={found.elsewhere.length > 0}
+      own={(key) => {
+        own.current(key);
+      }}
+    />
+  );
+}
+
+interface EditorProps extends Props {
+  begun: Draft | null;
+  /** Whether another window has unsaved words for the same. */
+  isElsewhere: boolean;
+  own: (key: string) => void;
+}
+
+function Editor({ source, begun, isElsewhere, own, onDraft, onMade, children }: EditorProps) {
+  const { user_key, role } = useMe();
   const { state, hold } = useSession();
   const { edition, make, save, reload } = useSources();
-  const { formatting, tryAgain } = useFormatting(edition);
-  const parseDate =
-    formatting === null || formatting === "failed" ? undefined : formatting.parseDate;
+  const { formatter, tryAgain } = useFormatter(edition);
   const { busy, error, run, clear } = useAction();
   const id = useId();
   const box = useRef<HTMLFormElement>(null);
-  const slot: Slot = source?.id ?? "new";
+  const bar = useSaveBar();
 
-  const [kept, setTyped] = useState<Typed | null>(() => {
-    const draft = draftFor(user_key, slot);
-    return draft && { ...draft, same: false };
-  });
+  const [kept, setTyped] = useState<Typed | null>(() => begun && { ...begun, same: false });
   const [isKept, setIsKept] = useState(true);
   const [thrown, setThrown] = useState<{ typed: Typed; words: string } | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
+  const [wrong, setWrong] = useState<{ field: string } | null>(null);
   const [asks, setAsks] = useState(false);
 
-  const saved = useMemo(() => {
-    const form = source === null ? emptyForm() : formOf(source);
-    return { form, content: source === null ? nothing : contentOf(form, source.fields) };
-  }, [source]);
+  const saved = useMemo(
+    () =>
+      source === null
+        ? { form: emptyForm(), content: nothing }
+        : { form: formOf(source), content: asSaved(source) },
+    [source],
+  );
   // Nothing of it is typed, so what was saved in another place meanwhile is shown at once.
   const typed = kept?.same && kept.revision !== (source?.revision ?? null) ? null : kept;
   const form = typed?.form ?? saved.form;
-  const content = useMemo(
-    () => contentOf(form, source?.fields, parseDate),
-    [form, source, parseDate],
-  );
+  const content = useMemo(() => contentOf(form, source?.fields), [form, source]);
   const isChanged = typed !== null && !isSame(content, saved.content);
   const isBehind = isChanged && source !== null && typed.revision !== source.revision;
   const problems = useMemo(
@@ -93,91 +129,115 @@ export function SourceEditor({ source, onMade, children }: Props) {
   useLayoutEffect(() => {
     latest.current = { typed, isChanged };
   });
-  // With words that are not saved the page stays when the session ends, and leaving it is asked about.
-  useEffect(() => hold(() => latest.current.isChanged), [hold]);
+  // With words that are not saved the page stays when the session ends.
+  useEffect(() => hold(() => latest.current.isChanged, true), [hold]);
+
+  // The key that the page knows of. At first it may know one that is gone, or none.
+  const told = useRef<string | null | undefined>(undefined);
+  const tell = (key: string | null) => {
+    if (told.current === key) return;
+    told.current = key;
+    onDraft?.(key);
+  };
+  const tellFirst = useRef(() => {
+    tell(begun?.key ?? null);
+  });
   useEffect(() => {
-    const askToStay = (event: BeforeUnloadEvent) => {
-      const { typed, isChanged } = latest.current;
-      if (isChanged && typed !== null && !isAsKept(user_key, slot, draftOf(typed)))
-        event.preventDefault();
-    };
-    window.addEventListener("beforeunload", askToStay);
-    return () => {
-      window.removeEventListener("beforeunload", askToStay);
-    };
-  }, [user_key, slot]);
+    tellFirst.current();
+  }, []);
 
   const put = (next: Typed | null) => {
+    const before = latest.current.typed;
     latest.current.typed = next;
     setTyped(next);
-    setIsKept(keepDraft(user_key, slot, next === null || next.same ? null : draftOf(next)));
+    if (before !== null && before.key !== next?.key) dropDraft(user_key, before.key);
+    if (next === null || next.same) {
+      if (next !== null) dropDraft(user_key, next.key);
+      setIsKept(true);
+      tell(null);
+    } else {
+      own(next.key);
+      setIsKept(keepDraft(user_key, draftOf(next)));
+      tell(next.key);
+    }
   };
   const change = (form: Form) => {
     clear();
     setThrown(null);
-    // Gone from here, it was saved in another window. What is typed now is another source.
-    const isTaken = source === null && typed?.same === false && draftFor(user_key, slot) === null;
+    setSaid(null);
     put({
       form,
+      key: typed?.key ?? newKey(),
+      source: source?.id ?? null,
       revision: typed?.revision ?? source?.revision ?? null,
-      key: typed === null || isTaken ? newKey() : typed.key,
-      same: isSame(contentOf(form, source?.fields, parseDate), saved.content),
+      at: Date.now(),
+      same: isSame(contentOf(form, source?.fields), saved.content),
     });
   };
   const throwAway = (words: string) => {
     if (typed !== null) setThrown({ typed, words });
     clear();
+    setSaid(null);
     setTried(false);
     put(null);
   };
 
-  /** With the dates read, if that is possible. */
-  const toSend = async (): Promise<Content> => {
-    if (parseDate !== undefined) return content;
-    const read = await Promise.race([
-      loadFormatting(edition).then(
-        (loaded) => loaded.parseDate,
-        () => undefined,
-      ),
-      new Promise<undefined>((resolve) => setTimeout(resolve, DATES_WAIT_MS, undefined)),
-    ]);
-    return contentOf(form, source?.fields, read);
-  };
+  // What was typed is what is saved by now, as after a save of which the answer was lost.
+  const isDone =
+    !busy && source !== null && typed !== null && !typed.same && isSame(content, saved.content);
+  const settle = useRef<() => void>(undefined);
+  useEffect(() => {
+    settle.current = () => {
+      if (typed === null || source === null) return;
+      put({ ...typed, revision: source.revision, same: true });
+      clear();
+    };
+  });
+  useEffect(() => {
+    if (isDone) settle.current?.();
+  }, [isDone]);
 
   const makeIt = async (sent: Typed): Promise<void> => {
-    const content = await toSend();
     let made = await make(sent.key, content);
-    let draft: Draft | null = null;
+    let left: { form: Form; revision: number } | null = null;
     // An answer was lost before, and it was made then, as it was typed at that time.
-    if (!isSame(contentOf(formOf(made), made.fields), content)) {
+    if (!isSame(asSaved(made), content)) {
       try {
         made = await save(made.id, 1, content);
       } catch (cause) {
         if (!isCode(cause, "source_changed") && !isCode(cause, "source_removed")) throw cause;
-        draft = { ...draftOf(sent), revision: 1 };
+        left = { form: sent.form, revision: 1 };
       }
     }
     // Typed while it was on its way.
     const { typed } = latest.current;
     if (typed !== null && typed.form !== sent.form)
-      draft = { ...draftOf(typed), revision: draft?.revision ?? made.revision };
-    if (draft !== null) keepDraft(user_key, made.id, draft);
+      left = { form: typed.form, revision: left?.revision ?? made.revision };
+    if (left !== null)
+      keepDraft(user_key, { ...left, key: newKey(), source: made.id, at: Date.now() });
     put(null);
     onMade?.(made);
   };
 
   const saveIt = async ({ id, revision }: Source, sent: Typed): Promise<void> => {
+    let answer: Source;
     try {
-      const answer = await save(id, revision, await toSend());
-      const now = latest.current.typed ?? sent;
-      put({ ...now, revision: answer.revision, same: now.form === sent.form });
-      setTried(false);
+      answer = await save(id, revision, content);
     } catch (cause) {
       const isOther = isCode(cause, "source_changed");
-      if (isOther || isCode(cause, "source_removed")) await reload();
-      setAsks(isOther);
-      throw cause;
+      if (!isOther && !isCode(cause, "source_removed")) throw cause;
+      const now = (await reload())?.find((one) => one.id === id);
+      // Saved the last time already, when only the answer was lost.
+      const isThere = now !== undefined && !now.removed && isSame(asSaved(now), content);
+      if (!isThere) {
+        setAsks(isOther);
+        throw cause;
+      }
+      answer = now;
     }
+    const now = latest.current.typed ?? sent;
+    put({ ...now, revision: answer.revision, same: now.form === sent.form });
+    setTried(false);
   };
 
   // Asked for, and not done because the session had ended.
@@ -186,6 +246,7 @@ export function SourceEditor({ source, onMade, children }: Props) {
     run(async () => {
       waits.current = false;
       setThrown(null);
+      setSaid(null);
       try {
         await (source === null ? makeIt(sent) : saveIt(source, sent));
       } catch (cause) {
@@ -194,22 +255,36 @@ export function SourceEditor({ source, onMade, children }: Props) {
       }
     });
 
+  useEffect(() => {
+    if (wrong === null) return;
+    const place = box.current?.querySelector<HTMLElement>(`[data-field="${wrong.field}"]`);
+    const isField = place?.matches("input, textarea, button");
+    (isField ? place : place?.querySelector<HTMLElement>("input"))?.focus();
+  }, [wrong]);
+
   const submit = () => {
     if (busy) return;
     setTried(true);
-    const [wrong] = problemsOf(content).keys();
-    if (wrong !== undefined) {
-      box.current?.querySelector<HTMLElement>(`[data-field="${wrong}"]`)?.focus();
+    const [first] = inOrder(form.kind, problemsOf(content));
+    if (first !== undefined || !canBeFound(content)) {
+      setThrown(null);
+      setSaid(null);
+      setWrong({ field: first ?? firstToFind(form.kind) });
       return;
     }
-    if (!canBeFound(content)) {
-      const first = box.current?.querySelector<HTMLElement>('[data-field="title"]');
-      first?.focus();
+    // What is saved may still be better in another form, such as a date that was kept as words.
+    if (!isChanged && (source === null || isSame(content, source))) {
+      setSaid(nothingNew);
       return;
     }
-    if (typed === null || !isChanged) return;
     if (isBehind) setAsks(true);
-    else void send(typed);
+    else
+      void send(
+        typed ?? {
+          ...{ form, key: newKey(), source: source?.id ?? null },
+          ...{ revision: source?.revision ?? null, at: Date.now(), same: true },
+        },
+      );
   };
 
   const goOn = useRef<() => void>(undefined);
@@ -223,7 +298,18 @@ export function SourceEditor({ source, onMade, children }: Props) {
     if (isHere) goOn.current?.();
   }, [isHere]);
 
+  const [toMend] = inOrder(form.kind, problems);
   const isLost = tried && !canBeFound(content);
+  let alarm: string | null = null;
+  if (error === "source_removed" && role !== "admin") alarm = askSomeone;
+  else if (error !== null) alarm = messageFor(error);
+  else if (toMend !== undefined) {
+    const label = toMend === "note" ? "Notes to yourself" : labelIn(form.kind, toMend);
+    alarm = `“${label}” needs a look before this can be saved.`;
+  } else if (isLost) alarm = messages.bad_source;
+  // The wrong field says aloud itself what is wrong with it.
+  const isCalm = alarm === null || (error === null && toMend !== undefined);
+  const quiet = alarm === null ? (thrown?.words ?? said) : null;
   const only = !isKept || isOnlyHere(user_key);
   return (
     <div
@@ -250,25 +336,24 @@ export function SourceEditor({ source, onMade, children }: Props) {
               event.preventDefault();
           }}
         >
-          <SourceForm {...{ form, content, parseDate, problems }} onChange={change} />
+          <SourceForm {...{ form, content, problems, wrong }} onChange={change} />
         </form>
-        <Preview editable {...{ content, formatting, tryAgain }} />
+        <Preview editable {...{ content, formatter, tryAgain }} />
       </div>
       {children?.(isChanged)}
-      <div className="save-bar">
-        {(error !== null || isLost || thrown !== null) && (
-          <p className="save-bar-words" role={thrown === null ? "alert" : "status"}>
-            {thrown === null && <Icon name="attention" />}
-            <span>
-              {error !== null ? messageFor(error) : isLost ? messages.bad_source : thrown?.words}
-            </span>
-            {thrown !== null && (
+      <div ref={bar} className="source-save-bar">
+        {(alarm ?? quiet) !== null && (
+          <p className="source-save-bar-words" role={isCalm ? "status" : "alert"}>
+            {alarm !== null && <Icon name="attention" />}
+            <span>{alarm ?? quiet}</span>
+            {alarm === null && thrown !== null && (
               <button
                 type="button"
                 className="link-button"
                 onClick={() => {
                   put(thrown.typed);
                   setThrown(null);
+                  box.current?.querySelector("select")?.focus(); // this button goes away
                 }}
               >
                 Bring mine back
@@ -276,7 +361,7 @@ export function SourceEditor({ source, onMade, children }: Props) {
             )}
           </p>
         )}
-        <div className="save-bar-line">
+        <div className="source-save-bar-line">
           <Button kind="main" type="submit" form={`${id}-form`} busy={busy}>
             Save
           </Button>
@@ -290,7 +375,11 @@ export function SourceEditor({ source, onMade, children }: Props) {
               Discard changes
             </Button>
           )}
-          <SaveWords {...{ busy, isChanged, isBehind }} isNew={source === null} isKept={!only} />
+          <SaveWords
+            {...{ busy, isChanged, isBehind, isElsewhere }}
+            isNew={source === null}
+            isKept={!only}
+          />
         </div>
       </div>
       {asks && isBehind && (
@@ -304,6 +393,7 @@ export function SourceEditor({ source, onMade, children }: Props) {
           onTake={() => {
             setAsks(false);
             throwAway("This is what was saved in the other place.");
+            box.current?.querySelector("select")?.focus();
           }}
           onClose={() => {
             setAsks(false);
@@ -314,14 +404,53 @@ export function SourceEditor({ source, onMade, children }: Props) {
   );
 }
 
+/** The wrong fields, from the top of the form to its end. */
+function inOrder(kind: Kind, problems: ReadonlyMap<string, string>): (FieldName | "note")[] {
+  const { fields, more } = kinds[kind];
+  const order: string[] = [...fields, ...more].map(({ field }) => field);
+  const place = (field: string) =>
+    field === "note" ? Infinity : order.includes(field) ? order.indexOf(field) : order.length;
+  return ([...problems.keys()] as (FieldName | "note")[]).sort((a, b) =>
+    place(a) === place(b) ? 0 : place(a) - place(b),
+  );
+}
+
+/** Where to begin when there is nothing yet to find the source by. */
+function firstToFind(kind: Kind): FieldName {
+  const fields = kinds[kind].fields.map(({ field }) => field);
+  return fields.find((field) => field === "title") ?? fields.find(isNameField) ?? "title";
+}
+
+/** Tells the page how high the bar is, so that nothing goes under it when it gets the focus. */
+function useSaveBar() {
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = bar.current;
+    if (element === null) return;
+    const { style } = document.documentElement;
+    const measure = () => {
+      style.setProperty("--save-bar", `${element.offsetHeight}px`);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => {
+      observer.disconnect();
+      style.removeProperty("--save-bar");
+    };
+  }, []);
+  return bar;
+}
+
 function SaveWords(props: {
   busy: boolean;
   isNew: boolean;
   isChanged: boolean;
   isBehind: boolean;
   isKept: boolean;
+  isElsewhere: boolean;
 }) {
-  const { busy, isNew, isChanged, isBehind, isKept } = props;
+  const { busy, isNew, isChanged, isBehind, isKept, isElsewhere } = props;
   const more = isBehind
     ? "It was changed in another place since"
     : isKept
@@ -337,12 +466,19 @@ function SaveWords(props: {
           <span className="save-state-more">{more}</span>
         </span>
       ) : (
-        !isNew && (
-          <>
-            <Icon name="check" />
-            All changes saved
-          </>
-        )
+        <>
+          {!isNew && <Icon name="check" />}
+          <span className="save-state-words">
+            {!isNew && <span>All changes saved</span>}
+            {isElsewhere && (
+              <span className="save-state-more">
+                {isNew
+                  ? "What you began is open in another window"
+                  : "Another window has changes that are not saved yet"}
+              </span>
+            )}
+          </span>
+        </>
       )}
     </span>
   );
@@ -364,7 +500,7 @@ function Choose(props: {
       <p>
         While you were typing, it was saved in another window or by someone else. Which is right?
       </p>
-      <dl className="facts choose">
+      <dl className="source-facts source-choose">
         {differences(mine, other).map(({ label, one, other }) => (
           <div key={label}>
             <dt>{label}</dt>

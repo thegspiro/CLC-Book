@@ -21,7 +21,8 @@ interface Shared {
   error: string | null;
   /** Whether they are being read. */
   busy: boolean;
-  reload: () => Promise<void>;
+  /** Answers with them as they are now, or with null if they cannot be read. */
+  reload: () => Promise<Source[] | null>;
   // Each of these throws an ApiError if it is not done.
   make: (key: string, content: Content) => Promise<Source>;
   save: (id: number, revision: number, content: Content) => Promise<Source>;
@@ -62,16 +63,16 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [narrowed, narrow] = useState<Shared["narrowed"]>({ words: "", kind: "" });
   const [news, tell] = useState<News | null>(null);
-  const reading = useRef<Promise<void> | null>(null);
+  const reading = useRef<Promise<Source[] | null> | null>(null);
   // How many changes were sent or answered. An answer to reading from before one is too old.
   const changes = useRef(0);
 
-  useEffect(() => hold(() => isOnlyHere(user_key)), [hold, user_key]);
+  useEffect(() => hold(() => isOnlyHere(user_key), true), [hold, user_key]);
   useEffect(() => {
     window.addEventListener("beforeunload", askToStay); // and it stays there
   }, []);
 
-  const read = async () => {
+  const read = async (): Promise<Source[] | null> => {
     setBusy(true);
     try {
       let asked: number;
@@ -84,10 +85,12 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
       setSources((before) => renewed(before, now));
       showEdition(answer.edition);
       setError(null);
+      return now;
     } catch (cause) {
       const code = codeOf(cause);
       if (isEnded(code)) ended(code);
       else setError(code);
+      return null;
     } finally {
       setBusy(false);
       reading.current = null;

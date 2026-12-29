@@ -1,4 +1,7 @@
-/** What someone has typed for a source and not saved, kept in this browser for them. */
+/**
+ * What someone has typed for a source and not saved, kept in this browser for them. Each form that
+ * is typed in keeps its own, also if another window has the same source open.
+ */
 
 import { recall, remember } from "../stored";
 import { newId } from "../writing/ids";
@@ -6,32 +9,38 @@ import type { Form } from "./form";
 import { kinds } from "./kinds";
 
 export interface Draft {
+  /**
+   * What it is kept under. For a new source it is also sent along: the same again means the same
+   * source, so that it is made only once.
+   */
+  key: string;
+  /** The id of the source, or null for a new one. */
+  source: number | null;
   form: Form;
   /** The revision that was on the screen when it was typed. Null for a new source. */
   revision: number | null;
-  /** For a new source: the same again for the same source, so that it is made only once. */
-  key: string;
+  /** When it was last typed in. */
+  at: number;
 }
 
-/** A source by its id, or the one that is being added. */
-export type Slot = number | "new";
+const nameOf = (key: string) => `source-draft.${key}`;
 
-const STORE = "source-drafts";
-type Kept = Record<string, Draft>;
-
-/** What the browser would not keep, by person and slot, for as long as the page is open. */
+/** What the browser would not keep, by person and key, for as long as the page is open. */
 const onlyHere = new Map<string, Draft>();
-const nameOf = (user: string, slot: Slot) => `${user} ${slot}`;
+const placeOf = (user: string, key: string) => `${user} ${key}`;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+const isNumberOrNull = (value: unknown) => value === null || typeof value === "number";
 
 /** Whether it is what this file wrote, and not of an older version of it, or cut off. */
 function isDraft(value: unknown): value is Draft {
   if (!isObject(value) || !isObject(value.form) || typeof value.key !== "string") return false;
   const { kind, text, names, dates, note, always_listed } = value.form;
   return (
-    (value.revision === null || typeof value.revision === "number") &&
+    isNumberOrNull(value.revision) &&
+    isNumberOrNull(value.source) &&
+    typeof value.at === "number" &&
     typeof kind === "string" &&
     Object.hasOwn(kinds, kind) &&
     [text, dates].every(
@@ -52,47 +61,53 @@ function isDraft(value: unknown): value is Draft {
   );
 }
 
-function read(user: string): Kept {
-  const stored = recall(STORE, user);
-  if (!isObject(stored)) return {};
-  return Object.fromEntries(
-    Object.entries(stored).filter((entry): entry is [string, Draft] => isDraft(entry[1])),
-  );
+export function draftBy(user: string, key: string): Draft | null {
+  const stored = recall(nameOf(key), user);
+  return onlyHere.get(placeOf(user, key)) ?? (isDraft(stored) ? stored : null);
 }
 
-export function draftFor(user: string, slot: Slot): Draft | null {
-  return onlyHere.get(nameOf(user, slot)) ?? read(user)[slot] ?? null;
-}
-
-/** Keeps it, or with null forgets it. Returns whether the browser has kept it. */
-export function keepDraft(user: string, slot: Slot, draft: Draft | null): boolean {
-  const others = Object.entries(read(user)).filter(([name]) => name !== `${slot}`);
-  const all = draft === null ? others : [...others, [slot, draft]];
-  remember(STORE, user, all.length === 0 ? null : Object.fromEntries(all));
+/** Keeps it in place of the one before. Returns whether the browser has kept it. */
+export function keepDraft(user: string, draft: Draft): boolean {
+  const { key } = draft;
+  remember(nameOf(key), user, draft);
   // Asked for again, as remember() says nothing about a browser that keeps nothing.
-  const isKept = isAsKept(user, slot, draft);
-  if (draft === null || isKept) onlyHere.delete(nameOf(user, slot));
-  else onlyHere.set(nameOf(user, slot), draft);
+  const isKept = JSON.stringify(recall(nameOf(key), user)) === JSON.stringify(draft);
+  if (isKept) onlyHere.delete(placeOf(user, key));
+  else onlyHere.set(placeOf(user, key), draft);
   return isKept;
 }
 
-/** Whether the browser has just this. Another window may have put something else in its place. */
-export const isAsKept = (user: string, slot: Slot, draft: Draft | null): boolean =>
-  JSON.stringify(read(user)[slot] ?? null) === JSON.stringify(draft);
+export function dropDraft(user: string, key: string): void {
+  remember(nameOf(key), user, null);
+  onlyHere.delete(placeOf(user, key));
+}
 
-/** Everything that this person has typed and not saved. */
-export function draftSlots(user: string): Slot[] {
+function storedNames(): string[] {
+  try {
+    return Object.keys(localStorage);
+  } catch {
+    return []; // blocked
+  }
+}
+
+/** Everything that this person has typed and not saved, in any window, the last one first. */
+export function draftsOf(user: string): Draft[] {
+  const [start, end] = [`clc.${nameOf("")}`, `.${user}`];
+  const keys = storedNames()
+    .filter((name) => name.startsWith(start) && name.endsWith(end))
+    .map((name) => name.slice(start.length, -end.length));
   const here = [...onlyHere.keys()]
-    .filter((name) => name.startsWith(`${user} `))
-    .map((name) => name.slice(user.length + 1));
-  return [...new Set([...Object.keys(read(user)), ...here])].map((slot) =>
-    slot === "new" ? slot : Number(slot),
-  );
+    .filter((place) => place.startsWith(placeOf(user, "")))
+    .map((place) => place.slice(user.length + 1));
+  return [...new Set([...keys, ...here])]
+    .map((key) => draftBy(user, key))
+    .filter((draft) => draft !== null)
+    .sort((a, b) => b.at - a.at);
 }
 
 /** Whether some of it would be lost with this window. */
 export const isOnlyHere = (user?: string): boolean =>
-  [...onlyHere.keys()].some((name) => user === undefined || name.startsWith(`${user} `));
+  [...onlyHere.keys()].some((place) => user === undefined || place.startsWith(placeOf(user, "")));
 
 export const forgetHere = (): void => {
   onlyHere.clear();

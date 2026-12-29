@@ -1,16 +1,15 @@
-import { useMemo } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { useMemo, useState } from "react";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { useAction } from "../action";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
-import { draftFor } from "../sources/drafts";
-import { useFormatting } from "../sources/formatter";
+import { draftsOf } from "../sources/drafts";
+import { useFormatter } from "../sources/formatter";
 import { fieldLabels, kinds, labelIn } from "../sources/kinds";
 import { Preview } from "../sources/Preview";
 import { NewSource, SourceEditor } from "../sources/SourceEditor";
 import { useSources } from "../sources/SourcesProvider";
 import type { FieldName, Source } from "../sources/types";
-import { useLeaving } from "../sources/useLeaving";
 import { Versions } from "../sources/Versions";
 import { titleOf, valueWords } from "../sources/words";
 import { Button } from "../ui/Button";
@@ -21,32 +20,47 @@ import { Title } from "../ui/Title";
 import { NotFound } from "./NotFound";
 
 const back = (
-  <Link to="/sources" className="link link-tall back">
+  <Link to="/sources" className="link link-tall source-back">
     <Icon name="right" />
     All sources
   </Link>
 );
 
+/**
+ * Which unsaved words the form has, in the address of the page, so that it has the same after a
+ * reload, also when another window has other words for the same source.
+ */
+function useDraftInAddress() {
+  const [search, setSearch] = useSearchParams();
+  const draft = search.get("draft");
+  return {
+    draft,
+    onDraft: (key: string | null) => {
+      if (key !== draft) setSearch(key === null ? {} : { draft: key }, { replace: true });
+    },
+  };
+}
+
 /** /sources/new */
 export function AddSource() {
   const { role } = useMe();
   const { tell } = useSources();
-  const { askBeforeSignOut, question } = useLeaving();
   const navigate = useNavigate();
+  const inAddress = useDraftInAddress();
   if (role === "reviewer") return <Navigate to="/sources" replace />;
   return (
-    <Layout menu account askBeforeSignOut={askBeforeSignOut}>
+    <Layout menu account>
       <div className="source">
         {back}
         <Title>Add a source</Title>
         <NewSource
+          {...inAddress}
           onMade={(source) => {
             tell(null);
             void navigate(`/sources/${source.id}`, { replace: true });
           }}
         />
       </div>
-      {question}
     </Layout>
   );
 }
@@ -56,7 +70,6 @@ export function SourcePage() {
   const { sourceId = "" } = useParams();
   const { role } = useMe();
   const { sources, error, busy, reload } = useSources();
-  const { askBeforeSignOut, question } = useLeaving();
   const source = sources?.find(({ id }) => `${id}` === sourceId);
   if (source === undefined) {
     if (error === null && sources !== null && !busy) return <NotFound />;
@@ -84,10 +97,9 @@ export function SourcePage() {
     );
   }
   return (
-    <Layout menu account askBeforeSignOut={askBeforeSignOut}>
+    <Layout menu account>
       {/* Another source has another form. */}
       <One key={source.id} source={source} mayChange={role !== "reviewer"} />
-      {question}
     </Layout>
   );
 }
@@ -110,8 +122,12 @@ function One({ source, mayChange }: { source: Source; mayChange: boolean }) {
     run(async () => {
       await putBack(id);
     });
+  const { draft, onDraft } = useDraftInAddress();
   // What was typed for a source that someone else has removed meanwhile is still shown.
-  const edits = mayChange && (!removed || draftFor(user_key, id) !== null);
+  const [hasWords, setHasWords] = useState(() =>
+    draftsOf(user_key).some((one) => one.source === id),
+  );
+  const edits = mayChange && (!removed || hasWords);
   return (
     <div className="source">
       <div className="source-head">
@@ -128,6 +144,7 @@ function One({ source, mayChange }: { source: Source; mayChange: boolean }) {
           <p>
             This source was removed, so it is no longer in the list. Footnotes that use it are as
             they were.
+            {mayChange && !isAdmin && " Ask the person who runs the book to put it back."}
           </p>
           {isAdmin && (
             <Button busy={busy} onClick={() => void bringBack()}>
@@ -142,7 +159,14 @@ function One({ source, mayChange }: { source: Source; mayChange: boolean }) {
         </Notice>
       )}
       {edits ? (
-        <SourceEditor source={source}>
+        <SourceEditor
+          source={source}
+          draft={draft}
+          onDraft={(key) => {
+            if (key !== null) setHasWords(true);
+            onDraft(key);
+          }}
+        >
           {(isChanged) => !removed && <Versions source={source} isChanged={isChanged} />}
         </SourceEditor>
       ) : (
@@ -155,7 +179,7 @@ function One({ source, mayChange }: { source: Source; mayChange: boolean }) {
 /** For those who may look at a source and not change it. */
 function ReadSource({ source }: { source: Source }) {
   const { edition } = useSources();
-  const { formatting, tryAgain } = useFormatting(edition);
+  const { formatter, tryAgain } = useFormatter(edition);
   const { kind, fields } = source;
   const filled = useMemo(() => {
     const order = new Set([
@@ -166,7 +190,7 @@ function ReadSource({ source }: { source: Source }) {
   }, [kind, fields]);
   return (
     <div className="source-columns">
-      <dl className="facts">
+      <dl className="source-facts">
         <div>
           <dt>Kind of source</dt>
           <dd>{kinds[kind].label}</dd>
@@ -178,7 +202,7 @@ function ReadSource({ source }: { source: Source }) {
           </div>
         ))}
       </dl>
-      <Preview content={source} {...{ formatting, tryAgain }} editable={false} />
+      <Preview content={source} {...{ formatter, tryAgain }} editable={false} />
     </div>
   );
 }

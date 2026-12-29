@@ -1,11 +1,20 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Field } from "../ui/Field";
 import { Icon } from "../ui/Icon";
-import { address, tidy, without, type Form, type ParseDate } from "./form";
-import { alsoKept, fieldLabels, isDateField, isNameField, kinds, type FieldLook } from "./kinds";
+import { address, tidy, without, type Form } from "./form";
+import { dateWords, parseDate } from "./formatter";
+import {
+  alsoKept,
+  fieldLabels,
+  isDateField,
+  isNameField,
+  kinds,
+  rarer,
+  type FieldLook,
+} from "./kinds";
 import { NamesField } from "./NamesField";
-import type { Content, Kind } from "./types";
-import { dateWords, valueWords } from "./words";
+import type { Content, FieldName, Kind } from "./types";
+import { valueWords } from "./words";
 
 export const alwaysListed = "List it even if it is not cited";
 
@@ -14,18 +23,21 @@ interface Props {
   onChange: (form: Form) => void;
   /** What the form makes, for what is filled in and not shown. */
   content: Content;
-  /** Undefined until the formatter is there, or without it. */
-  parseDate: ParseDate | undefined;
   /** What is wrong, by field, once someone has tried to save it. */
   problems: ReadonlyMap<string, string>;
+  /** Where to go, as something is wrong there. A new one each time. */
+  wrong: { field: string } | null;
 }
 
 /** What to write about a source: first its kind, and then what that kind needs. */
-export function SourceForm({ form, onChange, content, parseDate, problems }: Props) {
+export function SourceForm({ form, onChange, content, problems, wrong }: Props) {
   const id = useId();
   const kindField = useRef<HTMLSelectElement>(null);
   const { kind } = form;
-  const { hint, fields, more } = kinds[kind];
+  const { hint, fields } = kinds[kind];
+  const isThere = (field: FieldName) =>
+    field in form.text || field in form.names || field in form.dates;
+  const more = [...kinds[kind].more, ...rarer(kind, isThere)];
   const isFilled = (looks: FieldLook[], { fields }: Content) =>
     looks.some(({ field }) => fields[field] !== undefined);
   // It opens by itself for what is filled in, and then stays, also while that is taken out.
@@ -33,13 +45,18 @@ export function SourceForm({ form, onChange, content, parseDate, problems }: Pro
     ...{ kind, is: isFilled(more, content) },
   });
   if (open.kind !== kind) setOpen({ kind, is: open.is || isFilled(more, content) });
+  const [went, setWent] = useState(wrong);
+  if (went !== wrong) {
+    setWent(wrong);
+    if (more.some(({ field }) => field === wrong?.field)) setOpen({ kind, is: true });
+  }
   const rest = alsoKept(kind, content.fields);
-  const shared = { form, onChange, parseDate, problems };
+  const shared = { form, onChange, problems };
   return (
     <>
       <div className="field">
         <label htmlFor={`${id}-kind`}>Kind of source</label>
-        <span className="select">
+        <span className="source-select">
           <select
             ref={kindField}
             id={`${id}-kind`}
@@ -66,7 +83,7 @@ export function SourceForm({ form, onChange, content, parseDate, problems }: Pro
           <OneField key={look.field} look={look} {...shared} />
         ))}
       </div>
-      <div className="more-fields">
+      <div className="source-more-fields">
         <button
           type="button"
           className="below-open"
@@ -87,21 +104,28 @@ export function SourceForm({ form, onChange, content, parseDate, problems }: Pro
         )}
       </div>
       {rest.length > 0 && (
-        <section className="also-kept" aria-labelledby={`${id}-kept`}>
+        <section className="source-also-kept" aria-labelledby={`${id}-kept`}>
           <h2 id={`${id}-kept`}>Also kept</h2>
           <p className="quiet">
-            You filled these in for another kind of source. They are kept in case you change it
-            back, and some are still printed. Take out what you do not want.
+            This kind of source does not use these, so they are not printed. They are kept in case
+            you change the kind back.
           </p>
-          <dl className="facts">
+          <dl className="source-facts">
             {rest.map((field) => (
               <div key={field}>
                 <dt>{fieldLabels[field]}</dt>
                 <dd dir="auto">{valueWords(field, content.fields)}</dd>
+                {problems.has(field) && (
+                  <dd id={`${id}-${field}`} className="field-error">
+                    {problems.get(field)}
+                  </dd>
+                )}
                 <dd>
                   <button
                     type="button"
                     className="link-button"
+                    data-field={field}
+                    aria-describedby={problems.has(field) ? `${id}-${field}` : undefined}
                     onClick={() => {
                       onChange(without(form, field));
                       kindField.current?.focus(); // this button goes away
@@ -127,7 +151,7 @@ export function SourceForm({ form, onChange, content, parseDate, problems }: Pro
           />
           {alwaysListed}
         </label>
-        <p id={`${id}-listed`} className="quiet tick-about">
+        <p id={`${id}-listed`} className="quiet source-tick-about">
           The bibliography has the sources that your footnotes use. This one is then always in it.
         </p>
       </div>
@@ -153,16 +177,17 @@ export function SourceForm({ form, onChange, content, parseDate, problems }: Pro
   );
 }
 
-function OneField(props: Omit<Props, "content"> & { look: FieldLook }) {
-  const { look, form, onChange, parseDate, problems } = props;
+function OneField(props: Omit<Props, "content" | "wrong"> & { look: FieldLook }) {
+  const { look, form, onChange, problems } = props;
   const { field, label, hint, short } = look;
-  const className = short ? "half" : "whole";
+  const className = short ? "source-half" : "source-whole";
   if (isNameField(field))
     return (
       <div className={className}>
         <NamesField
           {...{ field, label }}
           names={form.names[field] ?? []}
+          error={problems.get(field) ?? null}
           onChange={(names) => {
             onChange({ ...form, names: { ...form.names, [field]: names } });
           }}
@@ -171,11 +196,13 @@ function OneField(props: Omit<Props, "content"> & { look: FieldLook }) {
     );
   if (isDateField(field)) {
     const typed = form.dates[field] ?? "";
+    const read = understood(typed);
     return (
       <div className={className}>
         <Field
           label={label}
-          hint={understood(typed, parseDate) ?? hint}
+          hint={read ?? hint}
+          error={problems.get(field) ?? null}
           value={typed}
           autoComplete="off"
           data-field={field}
@@ -183,6 +210,7 @@ function OneField(props: Omit<Props, "content"> & { look: FieldLook }) {
             onChange({ ...form, dates: { ...form.dates, [field]: words } });
           }}
         />
+        <Said words={read ?? ""} />
       </div>
     );
   }
@@ -211,10 +239,34 @@ function OneField(props: Omit<Props, "content"> & { look: FieldLook }) {
 }
 
 /** How a date was read, so that a wrong month is seen at once. */
-function understood(typed: string, parse: ParseDate | undefined): string | undefined {
-  const date = parse?.(tidy(typed)) ?? null;
+function understood(typed: string): string | undefined {
+  const date = parseDate(tidy(typed));
   if (date === null) return undefined;
   return "literal" in date
     ? "This is not a date that can be read, so it is printed as you typed it."
     : `Read as ${dateWords(date)}`;
+}
+
+/** A pause in typing, so that not every letter is spoken over. */
+const PAUSE_MS = 800;
+
+/** Says it aloud when it has changed, and not what was there from the beginning. */
+function Said({ words }: { words: string }) {
+  const [said, setSaid] = useState("");
+  const last = useRef(words);
+  useEffect(() => {
+    if (last.current === words) return;
+    const pause = setTimeout(() => {
+      last.current = words;
+      setSaid(words);
+    }, PAUSE_MS);
+    return () => {
+      clearTimeout(pause);
+    };
+  }, [words]);
+  return (
+    <p className="sr-only" aria-live="polite">
+      {said}
+    </p>
+  );
 }

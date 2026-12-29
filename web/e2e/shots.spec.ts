@@ -492,7 +492,7 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await shot("not-found", false);
       const open = async (index: number) => {
         await page.goto(`/sources/${ids[index]}`);
-        await expect(page.locator(".printed")).toBeVisible();
+        await expect(page.locator(".source-printed")).toBeVisible();
       };
       await open(1);
       await shot("book");
@@ -500,8 +500,12 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await button("More").click();
       await page.getByLabel("Edition").fill("2nd");
       await page.getByLabel("Year").fill("around 1999");
-      await page.getByLabel("Kind of source").selectOption("letter");
+      await page.getByLabel("Kind of source").selectOption("journal");
       await shot("changed");
+      await page.getByLabel("Web address").fill("ask Ann");
+      await button("Save").click();
+      await shot("wrong", false);
+      await page.getByLabel("Web address").fill("");
       await page.getByLabel("Kind of source").selectOption("book");
       await button("Save").click();
       await expect(page.getByText("All changes saved")).toBeVisible();

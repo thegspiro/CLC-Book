@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Field } from "../ui/Field";
 import { asGroup, emptyName, type TypedName } from "./form";
 import type { NameField } from "./types";
@@ -7,6 +7,8 @@ interface Props {
   field: NameField;
   label: string;
   names: TypedName[];
+  /** What is wrong with them, if anything. */
+  error: string | null;
   onChange: (names: TypedName[]) => void;
 }
 
@@ -14,7 +16,8 @@ const named = (name: TypedName) =>
   (name.group ? name.whole : `${name.first} ${name.last}`).trim() || "this name";
 
 /** The people of one role, in the order in which they are printed. */
-export function NamesField({ field, label, names, onChange }: Props) {
+export function NamesField({ field, label, names, error, onChange }: Props) {
+  const id = useId();
   // There is always one to type in, which counts only when something is in it.
   const [blank, setBlank] = useState(emptyName);
   const shown = names.length > 0 ? names : [blank];
@@ -50,12 +53,22 @@ export function NamesField({ field, label, names, onChange }: Props) {
   };
 
   return (
-    <fieldset ref={box} className="names" data-field={field}>
+    <fieldset
+      ref={box}
+      className="source-names"
+      data-field={field}
+      aria-describedby={error === null ? undefined : `${id}-error`}
+    >
       <legend>{label}</legend>
+      {error !== null && (
+        <p id={`${id}-error`} className="field-error" role="alert">
+          {error}
+        </p>
+      )}
       {shown.map((name, index) => (
         <div
           key={name.id}
-          className="name"
+          className="source-name"
           data-name={name.id}
           {...(shown.length > 1 && {
             role: "group",
@@ -73,7 +86,7 @@ export function NamesField({ field, label, names, onChange }: Props) {
               }}
             />
           ) : (
-            <div className="name-parts">
+            <div className="source-name-parts">
               <Field
                 label="First name"
                 value={name.first}
@@ -94,7 +107,7 @@ export function NamesField({ field, label, names, onChange }: Props) {
               />
             </div>
           )}
-          <div className="name-tools">
+          <div className="source-name-tools">
             <label className="tick">
               <input
                 type="checkbox"

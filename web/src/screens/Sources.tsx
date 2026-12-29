@@ -3,12 +3,12 @@ import { Link } from "react-router";
 import { useAction } from "../action";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
-import { draftSlots } from "../sources/drafts";
+import { draftsOf, isOnlyHere, type Draft } from "../sources/drafts";
+import { contentOf } from "../sources/form";
 import { kinds } from "../sources/kinds";
 import { searchSources } from "../sources/search";
 import { useSources } from "../sources/SourcesProvider";
 import type { Edition, Kind, Source } from "../sources/types";
-import { useLeaving } from "../sources/useLeaving";
 import { lineFor, titleOf } from "../sources/words";
 import { Button, ButtonLink } from "../ui/Button";
 import { Float } from "../ui/Float";
@@ -24,10 +24,13 @@ export function Sources() {
   const { user_key, role } = useMe();
   const shared = useSources();
   const { sources, error, reload, narrowed, narrow, news, tell, putBack } = shared;
-  const { askBeforeSignOut, question } = useLeaving();
   const undoing = useAction();
   const id = useId();
-  const [unsaved] = useState(() => new Set(draftSlots(user_key)));
+  const drafts = useDrafts(user_key);
+  const unsaved = useMemo(
+    () => new Set(role === "reviewer" ? [] : drafts.map(({ source }) => source)),
+    [drafts, role],
+  );
   // Which row to go to, once it is there.
   const wanted = useRef<number | null>(null);
   useEffect(() => {
@@ -102,7 +105,7 @@ export function Sources() {
   const isNarrowed = found.length < all.length;
   const undo = news?.undo;
   return (
-    <Layout menu account askBeforeSignOut={askBeforeSignOut}>
+    <Layout menu account>
       <div className="sources">
         <div className="sources-head">
           <Title>Sources</Title>
@@ -117,13 +120,8 @@ export function Sources() {
             <p>This list may be out of date. {messageFor(error)}</p>
           </Notice>
         )}
-        {mayChange && unsaved.has("new") && (
-          <p className="begun">
-            You began a source and did not save it.{" "}
-            <Link to="/sources/new" className="link link-tall">
-              Go on with it
-            </Link>
-          </p>
+        {mayChange && drafts.length > 0 && (
+          <Unsaved {...{ drafts, sources }} isLost={isOnlyHere(user_key)} />
         )}
         {all.length === 0 ? (
           <div className="first-chapter">
@@ -140,7 +138,7 @@ export function Sources() {
           </div>
         ) : (
           <>
-            <div className="narrow" role="search">
+            <div className="source-narrow" role="search">
               <div className="field">
                 <label htmlFor={`${id}-words`}>Find a source</label>
                 <input
@@ -161,7 +159,7 @@ export function Sources() {
               </div>
               <div className="field">
                 <label htmlFor={`${id}-kind`}>Kind</label>
-                <span className="select">
+                <span className="source-select">
                   <select
                     id={`${id}-kind`}
                     value={narrowed.kind}
@@ -186,7 +184,7 @@ export function Sources() {
                 : counted(all.length, "source")}
             </p>
             {found.length === 0 ? (
-              <div className="none-found">
+              <div className="source-none-found">
                 <p>
                   No source {narrowed.kind !== "" && "of this kind "}
                   {words.trim() !== "" && "has all of these words"}
@@ -202,12 +200,15 @@ export function Sources() {
                 </Button>
               </div>
             ) : (
-              <SourceTable sources={found} unsaved={mayChange ? unsaved : new Set()} />
+              <SourceTable sources={found} unsaved={unsaved} />
             )}
           </>
         )}
         {isAdmin && removed.length > 0 && (
-          <Removed sources={removed} busy={undoing.busy} putBack={(one) => void bringBack(one)} />
+          <Removed
+            {...{ sources: removed, unsaved, busy: undoing.busy }}
+            putBack={(one) => void bringBack(one)}
+          />
         )}
         {isAdmin && <ChooseEdition />}
       </div>
@@ -231,13 +232,67 @@ export function Sources() {
           </Button>
         </div>
       </Float>
-      {question}
     </Layout>
   );
 }
 
+/** What is typed and not saved, also in the other windows of this browser. */
+function useDrafts(user: string): Draft[] {
+  const [drafts, setDrafts] = useState(() => draftsOf(user));
+  useEffect(() => {
+    const look = () => {
+      setDrafts(draftsOf(user));
+    };
+    window.addEventListener("storage", look);
+    return () => {
+      window.removeEventListener("storage", look);
+    };
+  }, [user]);
+  return drafts;
+}
+
+function Unsaved(props: { drafts: Draft[]; sources: Source[]; isLost: boolean }) {
+  const { drafts, sources, isLost } = props;
+  return (
+    <section className="source-begun" aria-labelledby="unsaved-title">
+      <h2 id="unsaved-title">Not saved yet</h2>
+      <p className="quiet">
+        {isLost
+          ? "This browser cannot keep it, so it is lost when this window closes. Open it to save it."
+          : "What you typed is kept in this browser. Open it to go on."}
+      </p>
+      <ul>
+        {drafts.map(({ key, source: id, form }) => {
+          const source = sources.find((one) => one.id === id);
+          const content = contentOf(form, source?.fields);
+          const what =
+            source === undefined
+              ? "A new source"
+              : source.removed
+                ? "Changes to a source that was removed"
+                : "Changes to a source in the list";
+          return (
+            <li key={key}>
+              <Link
+                className="link link-tall"
+                to={`/sources/${id ?? "new"}?draft=${key}`}
+                dir="auto"
+              >
+                {titleOf(content)}
+              </Link>
+              <span className="quiet">
+                {what} · {kinds[form.kind].label}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /** The roles are said again, as the look of the rows takes them away. */
-function SourceTable(props: { sources: Source[]; unsaved: ReadonlySet<number | "new"> }) {
+function SourceTable(props: { sources: Source[]; unsaved: ReadonlySet<number | null> }) {
   const { sources, unsaved } = props;
   return (
     <table role="table" className="source-table" aria-label="Sources">
@@ -262,7 +317,9 @@ function SourceTable(props: { sources: Source[]; unsaved: ReadonlySet<number | "
                 <Link id={`source-${source.id}`} to={`/sources/${source.id}`} dir="auto">
                   {what}
                 </Link>
-                {unsaved.has(source.id) && <span className="unsaved">Changes not saved yet</span>}
+                {unsaved.has(source.id) && (
+                  <span className="source-unsaved">Changes not saved yet</span>
+                )}
               </td>
               <td role="cell" className="source-kind">
                 {kinds[source.kind].label}
@@ -278,8 +335,13 @@ function SourceTable(props: { sources: Source[]; unsaved: ReadonlySet<number | "
   );
 }
 
-function Removed(props: { sources: Source[]; busy: boolean; putBack: (id: number) => void }) {
-  const { sources, busy, putBack } = props;
+function Removed(props: {
+  sources: Source[];
+  unsaved: ReadonlySet<number | null>;
+  busy: boolean;
+  putBack: (id: number) => void;
+}) {
+  const { sources, unsaved, busy, putBack } = props;
   const [open, setOpen] = useState(false);
   const inOrder = useMemo(() => searchSources(sources, ""), [sources]);
   return (
@@ -304,7 +366,7 @@ function Removed(props: { sources: Source[]; busy: boolean; putBack: (id: number
         </span>
       </div>
       {open && (
-        <ul className="trash-list removed-list">
+        <ul className="trash-list source-removed-list">
           {inOrder.map((source) => {
             const { who, what, when } = lineFor(source);
             return (
@@ -316,6 +378,9 @@ function Removed(props: { sources: Source[]; busy: boolean; putBack: (id: number
                   <span className="quiet">
                     {[who, kinds[source.kind].label, when].filter(Boolean).join(" · ")}
                   </span>
+                  {unsaved.has(source.id) && (
+                    <span className="source-unsaved">Changes not saved yet</span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -353,12 +418,12 @@ function ChooseEdition() {
     });
   };
   return (
-    <fieldset className="edition" aria-busy={busy}>
+    <fieldset className="source-edition" aria-busy={busy}>
       <legend>Edition of the Chicago Manual</legend>
       <p id="edition-about" className="quiet">
         The 17th names the city of a book’s publisher, and the 18th no longer does.
       </p>
-      <div className="edition-choices">
+      <div className="source-edition-choices">
         {editions.map((one) => (
           <label key={one.edition} className="tick">
             <input

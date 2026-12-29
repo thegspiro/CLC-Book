@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { App } from "../App";
 import { cafe, gone, news, rivers, some, sourcesModel } from "../sources/sample";
 import type { Source } from "../sources/types";
+import { forgetHere } from "../sources/drafts";
 import { fakeServer, me } from "../testing";
 
 const site = { public_origin: "https://book.example.org" };
@@ -124,4 +125,50 @@ test("without a connection it says so, and tries again", async () => {
   await waitFor(() => {
     expect(titles()).toHaveLength(3);
   });
+});
+
+test("each unsaved source is offered, also two new ones, and those that were removed", async () => {
+  history.replaceState(null, "", "/sources/new");
+  const model = sourcesModel(some);
+  fakeServer({ "GET /me": me, ...model.routes });
+  const visit = async (path: string, label: string, words: string) => {
+    history.replaceState(null, "", path);
+    const view = render(<App origin={site.public_origin} site={site} />);
+    fireEvent.change(await screen.findByLabelText(label), { target: { value: words } });
+    view.unmount();
+  };
+  await visit("/sources/new", "Title of the book", "Mud");
+  await visit("/sources/new", "Title of the book", "Clay");
+  await visit(`/sources/${rivers.id}`, "Title of the book", "Streams");
+  (model.routes[`POST /sources/${rivers.id}/remove`] as (body: unknown) => object)(null);
+  history.replaceState(null, "", "/sources");
+  render(<App origin={site.public_origin} site={site} />);
+  const begun = within(await screen.findByRole("region", { name: "Not saved yet" }));
+  expect(begun.getAllByRole("link").map((link) => link.textContent)).toEqual(
+    expect.arrayContaining(["Mud", "Clay", "Streams"]),
+  );
+  click("Removed");
+  expect(screen.getByText("Changes not saved yet").closest("li")?.textContent).toContain(
+    "A History of Rivers",
+  );
+  fireEvent.click(begun.getByRole("link", { name: "Mud" }));
+  await waitFor(() => {
+    expect(screen.getByLabelText("Title of the book")).toHaveProperty("value", "Mud");
+  });
+});
+
+test("the list does not say that words are kept which the browser cannot keep", async () => {
+  history.replaceState(null, "", "/sources/new");
+  fakeServer({ "GET /me": me, ...sourcesModel(some).routes });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  render(<App origin={site.public_origin} site={site} />);
+  const field = await screen.findByLabelText("Title of the book");
+  fireEvent.change(field, { target: { value: "Mud" } });
+  fireEvent.click(screen.getByRole("link", { name: "All sources" }));
+  const begun = await screen.findByRole("region", { name: "Not saved yet" });
+  expect(begun.textContent).toContain("This browser cannot keep it");
+  vi.restoreAllMocks();
+  forgetHere();
 });

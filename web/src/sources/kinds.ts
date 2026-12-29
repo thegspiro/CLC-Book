@@ -1,5 +1,6 @@
 /** The kinds of sources, and which fields each has, in the order of a citation. */
 
+import { FIELDS_OF } from "./formatter";
 import {
   dateFields,
   nameFields,
@@ -293,10 +294,23 @@ export const kinds: Record<Kind, KindLook> = {
   },
 };
 
-/** What is filled in and has no place in a source of this kind. */
+const inForm = ({ fields, more }: KindLook) =>
+  new Set([...fields, ...more].map(({ field }) => field));
+
+/**
+ * What a source of this kind prints and the form does not ask for, as few have it. It has to be
+ * in the form when it is there, or nobody could see where it comes from.
+ */
+export function rarer(kind: Kind, isThere: (field: FieldName) => boolean): FieldLook[] {
+  const asked = inForm(kinds[kind]);
+  return FIELDS_OF[kind]
+    .filter((field) => !asked.has(field) && isThere(field))
+    .map((field) => look(field));
+}
+
+/** What is filled in and is not printed for a source of this kind. */
 export function alsoKept(kind: Kind, fields: Fields): FieldName[] {
-  const { fields: main, more } = kinds[kind];
-  const used = new Set([...main, ...more].map(({ field }) => field));
+  const used = new Set(FIELDS_OF[kind]);
   return (Object.keys(fieldLabels) as FieldName[]).filter(
     (field) => fields[field] !== undefined && !used.has(field),
   );

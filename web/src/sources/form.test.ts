@@ -1,5 +1,4 @@
 import { expect, test } from "vitest";
-import { dateWords as theirWords, parseDate } from "../../../citations/src/index.ts";
 import {
   address,
   asGroup,
@@ -10,29 +9,18 @@ import {
   formOf,
   problemsOf,
 } from "./form";
-import { fieldLabels, kinds } from "./kinds";
+import { FIELDS_OF } from "./formatter";
+import { alsoKept, fieldLabels, kinds, rarer } from "./kinds";
 import { some, source } from "./sample";
-import type { Name } from "./types";
-import { dateWords, differences, isSame } from "./words";
-
-const typed = [
-  ...["1987", "June 1987", "June 14, 1987", "6/14/1987", "1987-06-14", "14 June 1987"],
-  ...["about 1987", "c. June 14, 1987", "Spring 1987", "1998–2001", "May–June 1998"],
-  ...["June 3–5, 1998", "June 30 – July 2, 1998", "December 1998 – January 1999"],
-  ...["June 14, 1987 – May 3, 1988", "sometime in the war", "February 30, 1987", "Fall 1987"],
-];
-test.each(typed)("“%s” is shown in the same words as the formatter has for it", (words) => {
-  const date = parseDate(words);
-  if (date === null) throw new Error("no date");
-  expect(dateWords(date)).toBe(theirWords(date));
-});
+import type { Kind, Name } from "./types";
+import { differences, isSame } from "./words";
 
 test("a source that is only looked at comes out of the form as it went in", () => {
   const parts: Name = { family: "Dyke", "non-dropping-particle": "van", given: "Jo" };
   const names = { author: [parts, { family: "King", suffix: "Jr." }, { literal: "The Hall" }] };
   const odd = source("book", { ...names, issued: { "date-parts": [[1987]], season: 3 } });
   for (const one of [...some, odd])
-    expect(isSame(contentOf(formOf(one), one.fields, parseDate), one)).toBe(true);
+    expect(isSame(contentOf(formOf(one), one.fields), one)).toBe(true);
 });
 
 const named = (last: string, first = "Jo") => {
@@ -68,12 +56,31 @@ test("an address gets its beginning, and a DOI loses it", () => {
   expect([...problemsOf(content).keys()]).toEqual(["URL"]);
 });
 
-test("without the formatter a new date is kept as typed, and an old one as it was", () => {
-  const before = { issued: { "date-parts": [[1987, 6]] } };
-  const form = { ...emptyForm(), dates: { issued: "June 1987", accessed: "May 2, 2020" } };
+test("a date that nobody touched stays as it was, unless it was kept as words and can be read", () => {
+  const before = { issued: { "date-parts": [[1987, 6]], season: 2 } };
+  const form = { ...emptyForm(), dates: { issued: "Summer 1987", accessed: "May 2, 2020" } };
   expect(contentOf(form, before).fields).toEqual({
-    ...before,
-    accessed: { literal: "May 2, 2020" },
+    issued: before.issued,
+    accessed: { "date-parts": [[2020, 5, 2]] },
+  });
+  const words = (literal: string) =>
+    contentOf({ ...form, dates: { issued: literal } }, { issued: { literal } }).fields.issued;
+  expect(words("6/7/1987")).toEqual({ "date-parts": [[1987, 6, 7]] });
+  expect(words("in the war")).toEqual({ literal: "in the war" });
+});
+
+test("what the server would refuse is found first", () => {
+  const long = "a".repeat(2001);
+  const names = Array.from({ length: 60 }, () => ({ ...emptyName(), last: "Doe" }));
+  const found = (changes: object) => [
+    ...problemsOf(contentOf({ ...emptyForm(), ...changes })).keys(),
+  ];
+  expect(found({ names: { author: names, editor: names } })).toEqual(["editor"]);
+  expect(found({ names: { author: [{ ...emptyName(), first: long }] } })).toEqual(["author"]);
+  expect(found({ dates: { issued: long }, note: "a".repeat(20_001) })).toEqual(["issued", "note"]);
+  const half = { text: { title: "Mud\ud83d" }, note: "Lent\0 out\ud83d" };
+  expect(contentOf({ ...emptyForm(), ...half })).toMatchObject({
+    ...{ fields: { title: "Mud" }, note: "Lent out" },
   });
 });
 
@@ -93,6 +100,18 @@ test("each field stands in a kind once, and each has a kind to stand in", () => 
     names.forEach((name) => used.add(name));
   }
   expect([...used].sort()).toEqual(Object.keys(fieldLabels).sort());
+});
+
+test("the form asks for what a kind prints, and shows the rest when it is there", () => {
+  for (const [name, { fields, more }] of Object.entries(kinds)) {
+    const kind = name as Kind;
+    const asked = [...fields, ...more].map(({ field }) => field);
+    expect(FIELDS_OF[kind]).toEqual(expect.arrayContaining(asked));
+    const others = rarer(kind, () => true).map(({ field }) => field);
+    expect([...asked, ...others].sort()).toEqual([...FIELDS_OF[kind]].sort());
+    for (const { label } of rarer(kind, () => true)) expect(label).not.toBe("");
+  }
+  expect(alsoKept("letter", { title: "A", ISBN: "1", publisher: "B" })).toEqual(["ISBN"]);
 });
 
 test("differences are told by the names of the fields", () => {

@@ -73,7 +73,7 @@ for (const [width, height] of sizes)
 
     // Another kind and back.
     const kind = page.getByLabel("Kind of source");
-    await kind.selectOption("letter");
+    await kind.selectOption("journal");
     const kept = page.getByRole("region", { name: "Also kept" });
     await expect(kept).toContainText("Example Press");
     await isFine();
@@ -143,3 +143,80 @@ test("two windows on one source, and signing out with something that is not save
   await page.goto(`/sources/${id}`);
   await expect(page.getByLabel(name)).toHaveValue("The Lamp");
 });
+
+test("two windows that type at once lose nothing, whichever saves or discards", async ({
+  page,
+  setupUrl,
+}) => {
+  await setUp(page, setupUrl);
+  const [id] = await addSources(page);
+  const other = await page.context().newPage();
+  const title = "Title of the book";
+  await page.goto("/sources/new");
+  await other.goto("/sources/new");
+  await page.getByLabel(title).fill("Mud");
+  await other.getByLabel(title).fill("Clay");
+  await other.reload();
+  await expect(other.getByLabel(title)).toHaveValue("Clay");
+  await page.reload();
+  await expect(page.getByLabel(title)).toHaveValue("Mud");
+  await other.goto("/sources");
+  const begun = other.getByRole("region", { name: "Not saved yet" });
+  await expect(begun.getByRole("link")).toHaveCount(2);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("All changes saved")).toBeVisible();
+  await begun.getByRole("link", { name: "Clay" }).click();
+  await expect(other.getByLabel(title)).toHaveValue("Clay");
+  await other.getByRole("button", { name: "Save" }).click();
+  await expect(other.getByText("All changes saved")).toBeVisible();
+
+  await page.goto(`/sources/${id}`);
+  await other.goto(`/sources/${id}`);
+  await page.getByLabel(title).fill("Mine");
+  await other.getByLabel("Publisher").fill("Other Press");
+  await other.getByRole("button", { name: "Discard changes" }).click();
+  await page.reload();
+  await expect(page.getByLabel(title)).toHaveValue("Mine");
+  await other.getByRole("link", { name: "All sources" }).click();
+  for (const name of ["Mud", "Clay", "A Hall of Our Own"])
+    await expect(other.getByRole("table").getByRole("link", { name })).toHaveCount(1);
+});
+
+for (const [width, height] of [
+  [390, 844],
+  [1280, 800],
+] as const)
+  test(`nothing has the focus under the Save bar, at ${width}`, async ({ page, setupUrl }) => {
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    const [, id] = await addSources(page);
+    await page.goto(`/sources/${id}`);
+    await page.getByLabel("Year").fill("1999");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("All changes saved")).toBeVisible();
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("button", { name: "Earlier versions" }).click();
+    await expect(page.getByRole("button", { name: /^Put back/ })).toBeVisible();
+    await page.getByLabel("Year").fill("2000"); // the bar is at its highest
+    /** How far what has the focus goes out of what is free of the bars. */
+    const hidden = () =>
+      page.evaluate(() => {
+        const now = document.activeElement;
+        const bar = document.querySelector(".source-save-bar");
+        if (now === null || bar === null || now === document.body) return null;
+        if (bar.contains(now)) return 0;
+        const { top, bottom } = now.getBoundingClientRect();
+        return Math.round(Math.max(bottom - bar.getBoundingClientRect().top, -top));
+      });
+    for (const key of ["Tab", "Shift+Tab"]) {
+      if (key === "Tab") await page.getByRole("heading", { level: 1 }).focus();
+      else await page.getByRole("button", { name: "Save" }).focus();
+      for (let count = 0; count < 60; count += 1) {
+        await page.keyboard.press(key);
+        const by = await hidden();
+        if (by === null) break;
+        const what = await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 90));
+        expect(by, `${key} ${what}`).toBeLessThanOrEqual(0);
+      }
+    }
+  });

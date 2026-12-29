@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useAction } from "../action";
+import { ApiError } from "../api";
 import { messageFor } from "../messages";
 import { Icon } from "../ui/Icon";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { useSources } from "./SourcesProvider";
 import type { Source, Version } from "./types";
-import { differences } from "./words";
+import { differences, isSame } from "./words";
 
 const moment = (time: string) =>
   new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "short" }).format(
@@ -15,7 +16,7 @@ const moment = (time: string) =>
 
 /** How a source was before each change, folded until it is asked for. */
 export function Versions({ source, isChanged }: { source: Source; isChanged: boolean }) {
-  const { versions, save } = useSources();
+  const { versions, save, reload } = useSources();
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<Version[] | null>(null);
   const [said, setSaid] = useState<string | null>(null);
@@ -41,13 +42,30 @@ export function Versions({ source, isChanged }: { source: Source; isChanged: boo
   const putBack = (version: Version) =>
     putting.run(async () => {
       const { kind, fields, note, always_listed } = version;
-      await save(source.id, source.revision, { kind, fields, note: note ?? "", always_listed });
+      const wanted = { kind, fields, note: note ?? "", always_listed };
+      setSaid(null);
+      try {
+        await save(id, revision, wanted);
+      } catch (cause) {
+        if (!(cause instanceof ApiError) || !/^source_(changed|removed)$/.test(cause.code))
+          throw cause;
+        const now = (await reload())?.find((one) => one.id === id);
+        if (now === undefined) throw cause;
+        if (now.removed) return; // the page says so by now
+        // It is so already if only the answer to the last try was lost.
+        if (!isSame(now, wanted)) {
+          setSaid(
+            "It was changed in another place meanwhile, and is shown as it is now. Press Put back again if you still want this one.",
+          );
+          return;
+        }
+      }
       setSaid(`The source is as it was on ${moment(version.created_at)}.`);
       heading.current?.focus(); // the button may be gone
     });
   const problem = reading.error ?? putting.error;
   return (
-    <section className="versions" aria-labelledby="versions-title">
+    <section className="source-versions" aria-labelledby="versions-title">
       <h2 id="versions-title">
         <button
           ref={heading}
@@ -66,7 +84,16 @@ export function Versions({ source, isChanged }: { source: Source; isChanged: boo
       {open && problem !== null && (
         <Notice tone="error">
           <p>{messageFor(problem)}</p>
-          {reading.error !== null && <Button onClick={() => void read()}>Try again</Button>}
+          {reading.error !== null && (
+            <Button
+              onClick={() => {
+                heading.current?.focus(); // this button goes away
+                void read();
+              }}
+            >
+              Try again
+            </Button>
+          )}
         </Notice>
       )}
       <p role="status" className={said === null ? "sr-only" : undefined}>
@@ -83,7 +110,7 @@ export function Versions({ source, isChanged }: { source: Source; isChanged: boo
               .filter((version) => version.revision < revision)
               .map((version) => (
                 <li key={version.revision}>
-                  <div className="version-head">
+                  <div className="source-version-head">
                     <p>
                       <b>{moment(version.created_at)}</b>
                       {version.by !== null && <span className="quiet">{version.by}</span>}
@@ -115,7 +142,7 @@ function Then({ version, now }: { version: Version; now: Source }) {
   const found = differences(version, now);
   if (found.length === 0) return <p className="quiet">The same as now</p>;
   return (
-    <dl className="facts">
+    <dl className="source-facts">
       {found.map(({ label, one }) => (
         <div key={label}>
           <dt>{label}</dt>

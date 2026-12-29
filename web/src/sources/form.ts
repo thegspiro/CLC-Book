@@ -1,7 +1,8 @@
 /** What is typed in the form of a source, and what of a source that makes. */
 
 import { newId } from "../writing/ids";
-import { isDateField, isNameField } from "./kinds";
+import { dateWords, parseDate } from "./formatter";
+import { isNameField } from "./kinds";
 import type {
   Content,
   DateField,
@@ -10,11 +11,10 @@ import type {
   Kind,
   Name,
   NameField,
-  SourceDate,
   TextField,
 } from "./types";
 import { nameFields, textFields } from "./types";
-import { dateWords, lastName } from "./words";
+import { lastName, valueWords } from "./words";
 
 /** One name as it is typed. */
 export interface TypedName {
@@ -94,8 +94,8 @@ export function without(form: Form, field: FieldName): Form {
   return { ...form, text: rest(form.text), names: rest(form.names), dates: rest(form.dates) };
 }
 
-/** In one line, without what is not a letter or a sign, as a paste can bring along. */
-export const tidy = (words: string) => words.replace(/[\p{Cc}\s]+/gu, " ").trim();
+/** In one line, without half letters and what is not a letter or a sign, as a paste can bring along. */
+export const tidy = (words: string) => words.replace(/[\p{Cc}\p{Cs}\s]+/gu, " ").trim();
 
 const SUFFIX = /^(.+?),?\s+([JS]r\.?|II|III|IV)$/;
 
@@ -128,16 +128,11 @@ function textOf(field: TextField, typed: string): string {
   return field === "DOI" ? words.replace(/^(https?:\/\/(dx\.)?doi\.org\/|doi:\s*)/i, "") : words;
 }
 
-export type ParseDate = (words: string) => SourceDate | null;
-
-/** A date that nobody could read yet is kept, and printed, as it was typed. */
-const asTyped: ParseDate = (words) => (words === "" ? null : { literal: words });
-
 /**
  * What would be saved. `before` is what is there now: a date in it that nobody has touched stays
- * exactly as it is.
+ * exactly as it is, unless it was saved as plain words and can be read as a date.
  */
-export function contentOf(form: Form, before?: Fields, parse: ParseDate = asTyped): Content {
+export function contentOf(form: Form, before?: Fields): Content {
   const fields: Fields = {};
   for (const field of textFields) {
     const text = textOf(field, form.text[field] ?? "");
@@ -150,10 +145,16 @@ export function contentOf(form: Form, before?: Fields, parse: ParseDate = asType
   for (const field of ["issued", "accessed"] as const) {
     const words = tidy(form.dates[field] ?? "");
     const old = before?.[field];
-    const date = old !== undefined && dateWords(old) === words ? old : parse(words);
+    const isAsBefore = old !== undefined && !("literal" in old) && dateWords(old) === words;
+    const date = isAsBefore ? old : parseDate(words);
     if (date !== null) fields[field] = date;
   }
-  return { kind: form.kind, fields, note: form.note.trim(), always_listed: form.always_listed };
+  return {
+    kind: form.kind,
+    fields,
+    note: form.note.replace(/[\0\p{Cs}]/gu, "").trim(),
+    always_listed: form.always_listed,
+  };
 }
 
 /** Whether there is anything to find it by, without which the server takes no source. */
@@ -164,12 +165,23 @@ export const canBeFound = ({ fields }: Content): boolean =>
 const TEXT_LENGTH = 2_000;
 export const NOTE_LENGTH = 20_000;
 
+const MOST_NAMES = 100;
+
 /** What the server would refuse, by the field in which it is. */
 export function problemsOf({ fields, note }: Content): Map<string, string> {
   const problems = new Map<string, string>();
-  for (const [field, value] of Object.entries(fields) as [keyof Fields, unknown][])
-    if (!isNameField(field) && !isDateField(field) && (value as string).length > TEXT_LENGTH)
+  const isLong = (words: string) => words.length > TEXT_LENGTH;
+  let names = 0;
+  for (const field of Object.keys(fields) as FieldName[]) {
+    const all = isNameField(field) ? (fields[field] ?? []) : [];
+    names += all.length;
+    if (names > MOST_NAMES && all.length > 0)
+      problems.set(field, `There is room for ${MOST_NAMES} names in all. Take some of them out.`);
+    else if (all.some((name) => Object.values(name).some(isLong)))
+      problems.set(field, "One of these names is too long.");
+    if (!isNameField(field) && isLong(valueWords(field, fields)))
       problems.set(field, "This is too long. Put the longer part in your notes.");
+  }
   if (fields.URL !== undefined && !/^https?:\/\/[^\s/]/.test(fields.URL))
     problems.set("URL", "A web address begins with https:// and has no spaces.");
   if ((note ?? "").length > NOTE_LENGTH)

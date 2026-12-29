@@ -1,7 +1,7 @@
-import { useDeferredValue, useId, useMemo } from "react";
+import { useDeferredValue, useId, useMemo, useRef } from "react";
 import { Button } from "../ui/Button";
 import { canBeFound } from "./form";
-import type { Formatting, Preview as Lines, Run } from "./formatter";
+import type { Formatter, Preview as Lines, Run } from "./formatter";
 import { kinds, labelIn } from "./kinds";
 import { Runs } from "./Runs";
 import { alwaysListed } from "./SourceForm";
@@ -10,7 +10,7 @@ import type { Content, FieldName } from "./types";
 interface Props {
   content: Content;
   /** Null while it loads. */
-  formatting: Formatting | "failed" | null;
+  formatter: Formatter | "failed" | null;
   tryAgain: () => void;
   /** Whether whoever sees it can fill something in. */
   editable: boolean;
@@ -24,7 +24,7 @@ interface Shown {
   missing: string[];
 }
 
-function show(content: Content, { formatter }: Formatting): Shown {
+function show(content: Content, formatter: Formatter): Shown {
   const { kind, fields, always_listed } = content;
   const lines = formatter.preview({ id, kind, fields, always_listed });
   if (!lines.left_out) return { lines, missing: [] };
@@ -46,29 +46,37 @@ const helps = new Set<FieldName>(["archive", "publisher", "container-title", "nu
 const either = new Intl.ListFormat("en-US", { type: "disjunction" });
 
 /** How a source is printed, in the typeface of the book. */
-export function Preview({ content, formatting, tryAgain, editable }: Props) {
+export function Preview({ content, formatter, tryAgain, editable }: Props) {
   const title = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
   // The letters that are typed come before it.
   const now = useDeferredValue(content);
   const shown = useMemo(() => {
-    if (formatting === null || formatting === "failed" || !canBeFound(now)) return null;
+    if (formatter === null || formatter === "failed" || !canBeFound(now)) return null;
     try {
-      return show(now, formatting);
+      return show(now, formatter);
     } catch (error) {
       console.error(error);
       return "failed";
     }
-  }, [now, formatting]);
+  }, [now, formatter]);
 
   let body;
-  if (formatting === "failed")
+  if (formatter === "failed")
     body = (
       <>
         <p>
           The preview could not be loaded.{" "}
           {editable && "You can still fill in the form and save it."}
         </p>
-        <Button onClick={tryAgain}>Try again</Button>
+        <Button
+          onClick={() => {
+            heading.current?.focus(); // this button goes away meanwhile
+            tryAgain();
+          }}
+        >
+          Try again
+        </Button>
       </>
     );
   else if (shown === "failed") body = <p>This cannot be shown just now.</p>;
@@ -83,13 +91,13 @@ export function Preview({ content, formatting, tryAgain, editable }: Props) {
   else {
     const { lines, missing } = shown;
     body = (
-      <dl className="printed">
+      <dl className="source-printed">
         <Line name="First footnote" runs={lines.full} />
         <Line name="Later footnotes" runs={lines.later} />
         {lines.left_out ? (
           <div>
             <dt>Bibliography</dt>
-            <dd className="left-out">
+            <dd className="source-left-out">
               <p>
                 Not listed. Chicago leaves out what readers have no way to look up themselves, and
                 has it only in the footnotes.
@@ -110,8 +118,10 @@ export function Preview({ content, formatting, tryAgain, editable }: Props) {
     );
   }
   return (
-    <section className="preview" aria-labelledby={title}>
-      <h2 id={title}>How it is printed</h2>
+    <section className="source-preview" aria-labelledby={title}>
+      <h2 ref={heading} id={title} tabIndex={-1}>
+        How it is printed
+      </h2>
       {body}
     </section>
   );
@@ -121,7 +131,7 @@ function Line({ name, runs, hangs = false }: { name: string; runs: Run[]; hangs?
   return (
     <div>
       <dt>{name}</dt>
-      <dd dir="auto" className={hangs ? "print hangs" : "print"}>
+      <dd dir="auto" className={hangs ? "source-print source-hangs" : "source-print"}>
         <Runs runs={runs} />
       </dd>
     </div>

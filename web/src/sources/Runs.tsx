@@ -5,7 +5,7 @@ import type { Run } from "./formatter";
 export function Runs({ runs }: { runs: Run[] }) {
   return runs.map((run, index) => {
     let words: ReactNode = run.text;
-    if (run.small_caps) words = <span className="small-caps">{words}</span>;
+    if (run.small_caps) words = <span className="source-small-caps">{words}</span>;
     if (run.superscript) words = <sup>{words}</sup>;
     if (run.subscript) words = <sub>{words}</sub>;
     if (run.bold) words = <b>{words}</b>;

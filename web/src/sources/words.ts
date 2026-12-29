@@ -1,7 +1,8 @@
 /** Names, dates, and whole sources in words, for lists and comparisons. */
 
+import { dateWords } from "./formatter";
 import { fieldLabels, isDateField, isNameField, kinds, labelIn } from "./kinds";
-import type { Content, FieldName, Fields, Kind, Name, Source, SourceDate } from "./types";
+import type { Content, FieldName, Fields, Kind, Name, SourceDate } from "./types";
 
 const joined = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" ");
 
@@ -23,38 +24,6 @@ function listedAll([first, second, ...rest]: Name[]): string {
   return rest.length > 0
     ? `${listed(first)}, and ${rest.length + 1} others`
     : `${listed(first)}, and ${nameWords(second)}`;
-}
-
-const months = [
-  ...["January", "February", "March", "April", "May", "June", "July"],
-  ...["August", "September", "October", "November", "December"],
-];
-const seasons = ["Spring", "Summer", "Autumn", "Winter"];
-
-function oneDate([year, month, day]: number[], withYear = true): string {
-  if (month === undefined) return `${year}`;
-  const name = `${months[month - 1]}${day === undefined ? "" : ` ${day}`}`;
-  if (!withYear) return name;
-  return `${name}${day === undefined ? "" : ","} ${year}`;
-}
-
-/**
- * A date as the formatter writes it, but from the first moment, before the formatter is loaded.
- * A test compares the two.
- */
-export function dateWords(date: SourceDate): string {
-  if ("literal" in date) return date.literal;
-  const [first = [], last] = date["date-parts"];
-  const about = date.circa ? "about " : "";
-  if (last === undefined) {
-    const season = date.season === undefined ? undefined : seasons[date.season - 1];
-    return about + (season === undefined ? oneDate(first) : `${season} ${first[0]}`);
-  }
-  const sameYear = first[0] === last[0] && first.length > 1;
-  if (sameYear && first[1] === last[1] && first.length > 2 && last.length > 2)
-    return `${about}${oneDate(first, false)}–${last[2]}, ${last[0]}`;
-  const dash = first.length > 2 ? " – " : "–";
-  return `${about}${oneDate(first, !sameYear)}${dash}${oneDate(last)}`;
 }
 
 /** Only the year, or years, of a date. Empty if it has none. */
@@ -107,12 +76,12 @@ function maker(fields: Fields): string {
 }
 
 /** A source in a list. Only `what` always says something. */
-export function lineFor(source: Source): { who: string; what: string; when: string } {
+export function lineFor(source: Content): { who: string; what: string; when: string } {
   const { kind, fields } = source;
   return { who: maker(fields), what: called(kind, fields), when: yearWords(fields.issued) };
 }
 
-export const titleOf = (source: Source) => lineFor(source).what;
+export const titleOf = (source: Content) => lineFor(source).what;
 
 /** What a field holds, in words. Empty if it holds nothing. */
 export function valueWords(field: FieldName, fields: Fields): string {
