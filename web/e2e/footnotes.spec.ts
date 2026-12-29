@@ -84,7 +84,10 @@ for (const width of [390, 820, 1280])
         const dom = document.querySelector(".text") as Dom;
         const { selection } = dom.editor.state;
         const { left, bottom } = dom.editor.view.coordsAtPos(selection.head);
-        return { left, bottom, isIn: range !== undefined && dom.contains(range.startContainer) };
+        // In the paragraph, so that a page that scrolls between two looks is no difference.
+        const down = bottom - (dom.querySelectorAll("p")[0]?.getBoundingClientRect().top ?? 0);
+        const isIn = range !== undefined && dom.contains(range.startContainer);
+        return { left, down, isIn };
       });
     await text(page).getByText("eleven people").click();
     await page.keyboard.press("ControlOrMeta+ArrowDown");
@@ -103,7 +106,7 @@ for (const width of [390, 820, 1280])
     const before = await caret();
     expect(before.left).toBeLessThanOrEqual(box.x + 2);
     // On the line of the number, and not on one of its own.
-    expect(Math.abs(before.bottom - after.bottom)).toBeLessThan(15); // half a line
+    expect(Math.abs(before.down - after.down)).toBeLessThan(15); // half a line
     await page.keyboard.type("x");
     expect((await reads(page))[1]).toBe(`${long}x[*]`);
     await page.keyboard.press("ArrowRight");
