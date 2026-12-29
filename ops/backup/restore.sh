@@ -341,6 +341,13 @@ for table in login_sessions challenges setup_links; do
         ask "DELETE FROM $table" || give_up "$why"
     fi
 done
+# A PDF that was being made is begun again. If the backup has the very job that the worker is at now,
+# the worker would find its claim there, and store pages of the book as it was before. The try is
+# given back, as it was not the job that ended it.
+if has_line jobs "$work/now"; then
+    ask "UPDATE jobs SET state = 'waiting', claim = NULL, seen_at = NULL,
+        tries = GREATEST(tries, 1) - 1 WHERE state = 'running'" || give_up "$why"
+fi
 # Nor may a page that is still open take what comes now for what it knows. So the texts and
 # the sources get new numbers, and whatever is made from here on gets an id that nothing had
 # before. The seconds since 2025 serve for both. An older backup may have no sources, or no texts

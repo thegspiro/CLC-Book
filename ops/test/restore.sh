@@ -675,6 +675,29 @@ contents | diff "$tmp/book" - >&2 || fail "the database is not the same after 00
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 ok "backups from before migrations 0002 to 0004, or from amid one, are restored and updated"
 
+# A backup made while a PDF is being made. The worker may still be at it when that is restored, so
+# it must not find its claim again.
+person sign-in >/dev/null || fail "the passkey does not sign in"
+dc stop worker >/dev/null 2>&1
+person ask 2 || fail "a PDF cannot be asked for"
+last_job() { sql "SELECT state, claim IS NULL, seen_at IS NULL, tries FROM jobs ORDER BY id DESC LIMIT 1"; }
+sql "UPDATE jobs SET state = 'running', claim = RANDOM_BYTES(16), seen_at = NOW(6), tries = 1
+    WHERE state = 'waiting'"
+[ "$(last_job)" = "running	0	0	1" ] || fail "the PDF is not begun: $(last_job)"
+must_back_up
+dc stop api >/dev/null 2>&1
+must_restore db-2001-02-03.sql.gz
+[ "$(last_job)" = "waiting	1	1	0" ] || fail "the PDF is not begun again: $(last_job)"
+up api web worker
+last_job_is_done() { [ "$(sql 'SELECT state FROM jobs ORDER BY id DESC LIMIT 1')" = "done" ]; }
+wait_for 60 last_job_is_done || fail "the PDF is not made after the restore: $(last_job)"
+dc stop api >/dev/null 2>&1
+must_restore "$good"
+up api web
+contents | diff "$tmp/book" - >&2 || fail "the database is not the same after that"
+as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
+ok "a PDF that was being made when the backup was taken is begun again after a restore"
+
 # 12, an older backup under a newer version, which here is this one with one more migration
 cat >"$tmp/next/test_only.py" <<END
 """Test only: one more."""
