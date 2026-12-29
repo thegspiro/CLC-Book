@@ -10,6 +10,11 @@ _OWN_PAGE = re.compile(
     r"(?:pages?|pgs?|pp?|chapters?|chap|footnotes?|notes?)\b\.?\s?(?:[\d#_]|[ivxl]+\b)",
     re.IGNORECASE,
 )
+# "See page (Topic)", whose number is still to come.
+_NO_NUMBER = re.compile(
+    r"^\W*(?:please\s)?see\s(?:pages?|chapters?)\b\W*(?:[(\[][^()\[\]]{0,200}[)\]])?\W*$",
+    re.IGNORECASE,
+)
 _ABOUT = re.compile(r"\b(?:about|of|on|for)\s")
 
 
@@ -29,6 +34,8 @@ _PAGE = re.compile(r",\s?(?!(?:1[5-9]|20)\d\d\b)\d{1,4}(?:\W*$|\s?[:;.(]\s)")
 
 def sends_to_this_book(words: str) -> bool:
     """Whether it only says "see page 45", with no name of another work before the page."""
+    if _NO_NUMBER.match(words):
+        return True
     if found := _OWN_PAGE.match(words):
         between = found[1]
         return between.islower() or not between.strip(" ,") or _ABOUT.search(between) is not None
@@ -36,6 +43,18 @@ def sends_to_this_book(words: str) -> bool:
         return False
     rest = f"{words[: told.start()]}. {words[told.end() :]}"
     return not re.search(r"[_\"\u201c\u201d]", rest) and not has_page(rest)
+
+
+# What a writer still has to do: "(Find)", or "(Verify the year)".
+TO_DO = re.compile(
+    r"[(\[]\s?(?:find|verify|check|cite|confirm|look up|add)\b[^()\[\]]{0,80}[)\]]", re.IGNORECASE
+)
+_ONLY_TO_DO = re.compile(r"\W*(?:find|verify|check|cite|confirm|look up)\b[^,\d/]{0,80}", re.I)
+
+
+def is_to_do(words: str) -> bool:
+    """Whether it says only that something is still to be found."""
+    return _ONLY_TO_DO.fullmatch(words) is not None
 
 
 def has_page(words: str) -> bool:
