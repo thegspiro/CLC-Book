@@ -43,6 +43,8 @@ for (const width of [390, 820, 1280])
     await check();
     await page.getByLabel("I have saved or printed this code").check();
     await page.getByRole("button", { name: "Continue" }).click();
+    // The screen before it has a "Sign out" too, which only asks.
+    await page.getByRole("heading", { name: "Outline", exact: true }).waitFor();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
     await check();
