@@ -156,6 +156,9 @@ test("a name is tagged with the record that fits it, and it stays after the page
   expect(await axeViolations(page)).toEqual([]);
   expect(await overflow(page)).toBe(0);
   await tag.getByRole("button", { name: /Tom tuned it/ }).click();
+  // Over the page the details make way for the place.
+  await expect(dialog(page)).toHaveCount(0);
+  await showDetails(page);
   await expect(tag.getByText("Tagged here: “Tom”")).toBeVisible();
 });
 
@@ -246,6 +249,7 @@ test("two tags on the same words, and one over three paragraphs: one off leaves 
   };
   await go(page, "Hill Street Hall");
   await pressTag(page);
+  await expect(dialog(page).getByRole("option")).toHaveCount(1);
   await page.keyboard.press("Enter");
   await expect(dialog(page)).toHaveCount(0);
   await go(page, "Hill Street");
@@ -298,6 +302,7 @@ test("the details: a passing mention, a subheading, one used before, and another
   );
   await tag.getByRole("button", { name: "Another person or place" }).click();
   await find(page).fill("ruth");
+  await expect(dialog(page).getByRole("option")).toHaveCount(1);
   await page.keyboard.press("Enter");
   await expect(region(page, "Tag: Avery, Ruth")).toBeVisible();
   await expect(find(page)).toHaveCount(0);
@@ -357,6 +362,7 @@ test("words of a footnote are tagged in its details, and keep their tags", async
     .getByRole("button", { name: "Tag" })
     .click();
   await expect(find(page)).toHaveValue("Tom");
+  await expect(dialog(page).getByRole("option", { name: /Thomas/ })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(find(page)).toHaveCount(0);
   await expect(region(page, "Tag: Avery, Thomas")).toBeVisible();

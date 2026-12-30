@@ -5455,6 +5455,9 @@ dialog .tag-new {
 
 .tag-places .place-marked {
   width: 100%;
+  background: none;
+  border: 0;
+  font-family: inherit;
   text-align: start;
 }
 
