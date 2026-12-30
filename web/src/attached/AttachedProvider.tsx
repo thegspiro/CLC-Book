@@ -1,8 +1,8 @@
 /** The texts and recordings of all sources, and those that are on their way to the server. */
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError } from "../api";
 import { codeOf, isEnded, useMe, useSession } from "../session";
+import { passes, pause } from "../uploads/again";
 import { uploadsFor, type Queue } from "../uploads/queue";
 import { useOnce } from "../useOnce";
 import { newId } from "../writing/ids";
@@ -68,8 +68,6 @@ const purposes: Record<FileKind, { name: string; most: number }> = {
 
 /** So often it is looked how far the reading is. */
 const LOOK_MS = 3_000;
-/** With each try of the last step that fails, it waits longer. */
-const WAITS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
 /** Whether the same file can only fail again. */
 const FINAL = new Set([
@@ -77,27 +75,6 @@ const FINAL = new Set([
   ...["has_transcript", "file_changed", "too_long", "recording_removed"],
 ]);
 export const isFinal = (code: string) => FINAL.has(code);
-
-/** What passes by itself. A fault of the server may be there for this file only. */
-const passes = (cause: unknown, tries: number) =>
-  cause instanceof ApiError &&
-  (cause.status === 0 ||
-    cause.status === 429 ||
-    cause.status > 500 ||
-    (cause.status === 500 && tries < WAITS_MS.length)) &&
-  cause.code !== "no_room";
-
-/** So long, or until the connection is back. */
-const pause = (ms: number) =>
-  new Promise<void>((resolve) => {
-    const wake = () => {
-      clearTimeout(timer);
-      window.removeEventListener("online", wake);
-      resolve();
-    };
-    const timer = setTimeout(wake, ms);
-    window.addEventListener("online", wake);
-  });
 
 function callOff(one: Sending, queue: Queue) {
   one.stop.abort();
@@ -178,7 +155,7 @@ export function AttachedProvider({ children }: { children: ReactNode }) {
         if (passes(cause, tries)) {
           one.held = code;
           show();
-          await pause(WAITS_MS[Math.min(tries, WAITS_MS.length - 1)] ?? 0);
+          await pause(tries);
           if (isOff()) return;
           one.held = null;
           show();

@@ -20,9 +20,11 @@ export function ChooseFile(props: {
   kind?: "main" | "plain";
   busy?: boolean;
   children: ReactNode;
-  onFile: (file: File) => void;
+  onFile?: (file: File) => void;
+  /** In place of the other, where several can be chosen at once. */
+  onFiles?: (files: File[]) => void;
 }) {
-  const { accept = ACCEPT, kind = "main", busy = false, children, onFile } = props;
+  const { accept = ACCEPT, kind = "main", busy = false, children, onFile, onFiles } = props;
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -33,11 +35,15 @@ export function ChooseFile(props: {
         ref={input}
         type="file"
         accept={accept}
+        multiple={onFiles !== undefined}
         hidden
         onChange={(event) => {
-          const file = event.target.files?.[0];
+          const files = [...(event.target.files ?? [])];
           event.target.value = ""; // so that the same one can be chosen again
-          if (file !== undefined) onFile(file);
+          const [file] = files;
+          if (file === undefined) return;
+          onFile?.(file);
+          onFiles?.(files);
         }}
       />
     </>
