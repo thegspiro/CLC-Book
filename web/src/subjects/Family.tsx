@@ -1,6 +1,6 @@
 /** Who is related to the person of this page. Each link is kept once, and read from both sides. */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useAction } from "../action";
 import { useSingleEnter } from "../held";
@@ -110,8 +110,9 @@ export function Family({ subject, all }: Props) {
   /** What was taken off last. */
   const [taken, setTaken] = useState<Taken | null>(null);
   const undo = useRef<HTMLDivElement>(null);
-  // The button that was pressed is gone by then.
-  useEffect(() => {
+  // The button that was pressed is gone by then. Before the screen is painted, so that no key that
+  // is pressed at once goes nowhere.
+  useLayoutEffect(() => {
     if (taken !== null) undo.current?.querySelector("button")?.focus();
   }, [taken]);
   const add = useRef<HTMLDivElement>(null);
