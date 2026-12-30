@@ -143,9 +143,9 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
 function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () => void }) {
   const { display_name } = useMe();
   const { why, look, link } = useDownload(`/exports/${pdf.id}/file`);
-  const { layout, state, error, only, created_at, by, pages, bytes, notices } = pdf;
+  const { layout, names, state, error, only, created_at, by, pages, bytes, notices } = pdf;
   const what = contentsOf(pdf);
-  const when = `${formatName(layout)}, ${local(created_at)}`;
+  const when = `${formatName(layout, names)}, ${local(created_at)}`;
   const which = <span className="sr-only">{` ${what}, ${when}`}</span>;
   return (
     <li data-pdf={pdf.id}>

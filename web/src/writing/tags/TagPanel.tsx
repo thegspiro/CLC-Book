@@ -52,6 +52,11 @@ export function TagPanel(props: Props) {
           {`Tagged here: “${tag.excerpt.trim()}”`}
           {tag.blocks > 1 && `, over ${counted(tag.blocks, "paragraph")}`}
         </p>
+        {(subject?.published ?? "") !== "" && (
+          <p className="quiet">
+            Published name: <bdi>{subject?.published}</bdi>
+          </p>
+        )}
       </div>
       {subject === null && (
         <p className={isKnown ? "note-problem" : "quiet"} role={isKnown ? undefined : "status"}>

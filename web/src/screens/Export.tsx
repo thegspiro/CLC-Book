@@ -14,7 +14,14 @@ import { useBookLayout } from "../exports/useBookLayout";
 import { useChecks } from "../exports/useChecks";
 import { useExports } from "../exports/useExports";
 import { useStay } from "../exports/useStay";
-import { onlyOf, useChoice, useScope, WhatToInclude, WhatToMake } from "../exports/WhatToInclude";
+import {
+  NamesInFile,
+  onlyOf,
+  useChoice,
+  useScope,
+  WhatToInclude,
+  WhatToMake,
+} from "../exports/WhatToInclude";
 import { kindName, lookAbout, lookName, sizeName, unsavedIn } from "../exports/words";
 import { exportMessage, isUnanswered, notBegunMessage } from "../messages";
 import { codeOf, useMe, useSession } from "../session";
@@ -74,12 +81,12 @@ export function Export() {
 
   // What was on its way may be saved now, and is in the book then.
   const now = `${news.waiting.map(({ piece }) => piece).join()} ${saves}`;
-  const looked = useChecks(scope, only, now);
-  const { hasIndex } = looked;
+  const looked = useChecks(scope, only, choice.names, now);
+  const { hasIndex, hasNames } = looked;
 
   const make = () =>
     void making.run(async () => {
-      const body = { layout: choice.kind, ...askedFor(scope, only) };
+      const body = { layout: choice.kind, ...askedFor(scope, only, choice.names) };
       try {
         list.add(await apiFor(user_key).post<Pdf>("/exports", body));
       } catch (cause) {
@@ -132,6 +139,7 @@ export function Export() {
               </Notice>
             )}
             <WhatToMake {...{ choice, hasIndex }} onChoose={choose} />
+            <NamesInFile {...{ choice, hasNames }} onChoose={choose} />
             <Button kind="main" busy={making.busy} onClick={start}>
               Make {name}
             </Button>
@@ -176,7 +184,7 @@ export function Export() {
 
 // --- changing the look
 
-const fields = ["title", "subtitle", "author"] as const;
+const fields = ["title", "subtitle", "author", "names_note"] as const;
 
 /** The server shows the first chapter with so many words, or a story of its own. */
 const SHOWN_FROM_WORDS = 50;
@@ -185,8 +193,16 @@ const isShown = (outline: OutlineData) =>
     ({ entry, shelf }) => shelf === "body" && entry.words >= SHOWN_FROM_WORDS,
   );
 
-const chosenOf = ({ look, page_size, title, subtitle, author }: BookLook): BookLook => ({
+const chosenOf = ({
+  look,
+  page_size,
+  title,
+  subtitle,
+  author,
+  names_note,
+}: BookLook): BookLook => ({
   ...{ look, page_size, title: tidy(title), subtitle: tidy(subtitle), author: tidy(author) },
+  names_note: tidy(names_note),
 });
 
 const areSame = (one: BookLook, other: BookLook) =>
@@ -443,6 +459,11 @@ function LookForm(props: {
         {field("title", "Title", "It stands on the title page.")}
         {field("subtitle", "Subtitle", "Leave it empty if there is none.")}
         {field("author", "Author", "As it should be printed.")}
+        {field(
+          "names_note",
+          "Note about changed names",
+          "It has a page of its own at the front of the whole book, if people in it have their published names. Leave it empty for no note.",
+        )}
       </div>
       <fieldset className="plain">
         <legend>Page size of the printed book</legend>

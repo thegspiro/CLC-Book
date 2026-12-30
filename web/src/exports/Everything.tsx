@@ -25,7 +25,7 @@ export function Everything(props: {
 
   const make = () =>
     void making.run(async () => {
-      const body = { layout: "everything", ...askedFor(null, null) };
+      const body = { layout: "everything", ...askedFor(null, null, "published") };
       try {
         list.add(await apiFor(user_key).post<Pdf>("/exports", body));
       } catch (cause) {

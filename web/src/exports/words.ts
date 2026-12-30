@@ -13,7 +13,7 @@ import {
 import type { OutlineData } from "../writing/types";
 import type { Unsaved } from "../writing/unsaved";
 import { count, counted } from "../writing/words";
-import type { Check, CheckPlace, Kind, Pdf, Scope } from "./types";
+import type { Check, CheckPlace, Kind, Names, Pdf, Scope } from "./types";
 
 const looks: Record<string, { name: string; about: string }> = {
   open: { name: "Plain and open", about: "Wide spaces, and chapter titles in the middle" },
@@ -46,8 +46,8 @@ const kinds: Record<Pdf["layout"], string> = {
 };
 export const kindName = (kind: Pdf["layout"]) => kinds[kind];
 /** Beside what is in it, which says "Everything" already. */
-export const formatName = (kind: Pdf["layout"]) =>
-  kind === "everything" ? "Zip file" : kinds[kind];
+export const formatName = (kind: Pdf["layout"], names: Names | null = null) =>
+  `${kind === "everything" ? "Zip file" : kinds[kind]}${names === null ? "" : ` with ${names} names`}`;
 
 export function contentsOf({
   layout,
@@ -115,6 +115,30 @@ const wordsFor: Record<string, (count: number) => string> = {
     n === 1
       ? "1 chapter or page with nothing written in it"
       : `${count(n)} chapters or pages with nothing written in them`,
+  name_untagged: (n) =>
+    n === 1
+      ? "1 real name has no tag, so it prints as it is. Tag it in Find mentions, or say there that it is somebody else."
+      : `${count(n)} real names have no tag, so they print as they are. Tag them in Find mentions, or say there that they are somebody else.`,
+  name_out_of_reach: (n) =>
+    n === 1
+      ? "1 real name is where no tag can be: in a title, a subheading, or beside a source. It prints as it is, so change it yourself."
+      : `${count(n)} real names are where no tag can be: in a title, a subheading, or beside a source. They print as they are, so change them yourself.`,
+  stand_in_missing: (n) =>
+    n === 1
+      ? "1 place has another name of someone, and nothing stands in for it. It prints as it is."
+      : `${count(n)} places have another name of someone, and nothing stands in for it. They print as they are.`,
+  source_names_person: (n) =>
+    n === 1
+      ? "1 source names someone who has a published name. It prints as it is, so that readers can find it."
+      : `${count(n)} sources name someone who has a published name. They print as they are, so that readers can find them.`,
+  relative_unchanged: (n) =>
+    n === 1
+      ? "1 relative of someone with a published name still has the same last name. Readers could tell who is meant."
+      : `${count(n)} relatives of people with a published name still have the same last name. Readers could tell who is meant.`,
+  stand_in_taken: (n) =>
+    n === 1
+      ? "1 published name is also what someone else in your list is called"
+      : `${count(n)} published names are also what someone else in your list is called`,
   no_title: () => "The book has no title yet",
 };
 

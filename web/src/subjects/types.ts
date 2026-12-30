@@ -14,6 +14,8 @@ export interface OtherName {
   name: string;
   /** Whether the index prints it, with "see" and the name of the record. */
   points: boolean;
+  /** Of a person: what a book with published names prints instead of it. */
+  published?: string;
 }
 
 export type FactKind =
@@ -45,6 +47,8 @@ export interface Content {
   thing: Thing | null;
   /** In one line, as the index prints it: "Avery, Thomas". */
   name: string;
+  /** What a book with published names calls this person. Left out like the facts: see below. */
+  published?: string;
   others: OtherName[];
   /** Never printed. */
   note: string;

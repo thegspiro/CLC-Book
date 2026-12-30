@@ -21,7 +21,7 @@ const isFact = (value: unknown) =>
 /** Whether it is what this file wrote, and not of an older version of it, or cut off. */
 function isDraft(value: unknown): value is Draft {
   if (!isObject(value) || !isObject(value.form) || typeof value.key !== "string") return false;
-  const { kind, thing, name, others, note, facts, story } = value.form;
+  const { kind, thing, name, published, others, note, facts, story } = value.form;
   return (
     isNumberOrNull(value.revision) &&
     isNumberOrNull(value.subject) &&
@@ -34,12 +34,14 @@ function isDraft(value: unknown): value is Draft {
       (other) =>
         isObject(other) &&
         [other.id, other.name].every((one) => typeof one === "string") &&
-        typeof other.points === "boolean",
+        typeof other.points === "boolean" &&
+        (other.published === undefined || typeof other.published === "string"),
     ) &&
     typeof note === "string" &&
     // From before there were any: see completed() in form.ts.
     (facts === undefined || (Array.isArray(facts) && facts.every(isFact))) &&
-    (story === undefined || typeof story === "string")
+    (story === undefined || typeof story === "string") &&
+    (published === undefined || typeof published === "string")
   );
 }
 

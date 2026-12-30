@@ -6,40 +6,63 @@ import { factOf, storyLabels, typedFact, type TypedFact } from "./facts";
 import type { Content, Facts, Kind, OtherName } from "./types";
 
 /** One other name as it is typed. */
-export interface TypedOther extends OtherName {
+export interface TypedOther extends Required<OtherName> {
   /** To know it by when one before it goes. */
   id: string;
 }
 
-export interface Form extends Omit<Content, "others" | "facts"> {
+export interface Form extends Omit<Content, "published" | "others" | "facts"> {
+  published: string;
   others: TypedOther[];
   facts: TypedFact[];
   story: string;
 }
 
-export const emptyOther = (): TypedOther => ({ id: newId(), name: "", points: false });
+export const emptyOther = (): TypedOther => ({
+  ...{ id: newId(), name: "", points: false, published: "" },
+});
 
 export const emptyForm = (): Form => ({
-  ...{ kind: "person", thing: null, name: "", others: [], facts: [], story: "", note: "" },
+  ...{
+    kind: "person",
+    thing: null,
+    name: "",
+    published: "",
+    others: [],
+    facts: [],
+    story: "",
+    note: "",
+  },
 });
 
-export const formOf = ({ kind, thing, name, others, note, facts }: Content): Form => ({
-  ...{ kind, thing, name, note },
-  others: others.map(({ name, points }) => ({ id: newId(), name, points })),
-  facts: (facts?.rows ?? []).map(typedFact),
-  story: facts?.story ?? "",
+export const formOf = (content: Content): Form => ({
+  ...{ kind: content.kind, thing: content.thing, name: content.name, note: content.note },
+  published: content.published ?? "",
+  others: content.others.map(({ name, points, published = "" }) => ({
+    ...{ id: newId(), name, points, published },
+  })),
+  facts: (content.facts?.rows ?? []).map(typedFact),
+  story: content.facts?.story ?? "",
 });
 
-type Begun = Omit<Form, "facts" | "story"> & Partial<Pick<Form, "facts" | "story">>;
+type Later = "facts" | "story" | "published";
+type Begun = Omit<Form, Later | "others"> &
+  Partial<Pick<Form, Later>> & {
+    others: (Omit<TypedOther, "published"> & { published?: string })[];
+  };
 
 /**
- * Unsaved words with all that the form has. Those from before there were any facts say nothing
- * of them, and must not take away what is saved.
+ * Unsaved words with all that the form has. Those from before there were any facts, or any
+ * published names, say nothing of them, and must not take away what is saved.
  */
 export function completed(form: Begun, saved: Content | null): Form {
   const now = saved === null ? emptyForm() : formOf(saved);
-  const { facts = now.facts, story = now.story } = form;
-  return { ...form, facts, story };
+  const { facts = now.facts, story = now.story, published = now.published } = form;
+  const others = form.others.map((other) => {
+    const its = now.others.find(({ name }) => alike(name) === alike(tidy(other.name)));
+    return { ...other, published: other.published ?? its?.published ?? "" };
+  });
+  return { ...form, facts, story, published, others };
 }
 
 /** Without half letters, and what is around it. */
@@ -50,11 +73,22 @@ function factsOf({ facts, story: typed }: Form): Facts {
   return rows.length === 0 && story === "" ? {} : { story, rows };
 }
 
+/**
+ * Whether the other names have room for what stands in for them. It is also there when only they
+ * have one, as nothing may be saved that is not on the screen.
+ */
+export const hasStandIns = ({ kind, published, others }: Form): boolean =>
+  kind === "person" && [published, ...others.map((other) => other.published)].some(tidy);
+
 /** What would be saved. */
 export const contentOf = (form: Form): Content => ({
   ...{ kind: form.kind, thing: form.thing, name: tidy(form.name) },
+  published: form.kind === "person" ? tidy(form.published) : "",
   others: form.others
-    .map(({ name, points }) => ({ name: tidy(name), points }))
+    .map(({ name, points, published }) => ({
+      ...{ name: tidy(name), points },
+      ...(form.kind === "person" && tidy(published) !== "" && { published: tidy(published) }),
+    }))
     .filter(({ name }) => name !== ""),
   note: longText(form.note),
   facts: factsOf(form),
@@ -87,18 +121,20 @@ const tooLong = "This is too long. Put the longer part in your notes.";
 /** What the server would refuse, by the field in which it is, from the top of the form. */
 export function problemsOf(form: Form): Map<string, string> {
   const problems = new Map<string, string>();
-  const { name, others, note } = contentOf(form);
+  const { name, published = "", others, note } = contentOf(form);
   if (name === "") problems.set("name", "Fill in the name first.");
   else if (isLong(name)) problems.set("name", tooLong);
+  if (isLong(published)) problems.set("published", tooLong);
   if (others.length > MOST_OTHERS)
     problems.set("others", `There is room for ${MOST_OTHERS} other names. Take some of them out.`);
   const before = new Set<string>();
-  for (const { id, name } of form.others) {
+  for (const { id, name, published } of form.others) {
     const words = tidy(name);
     if (words === "") continue;
     if (isLong(words)) problems.set(`other-${id}`, tooLong);
     else if (before.has(alike(words))) problems.set(`other-${id}`, "This name is here twice.");
     before.add(alike(words));
+    if (form.kind === "person" && isLong(tidy(published))) problems.set(`stand-in-${id}`, tooLong);
   }
   const facts = form.facts.filter((fact) => factOf(fact).length > 0);
   if (facts.length > MOST_FACTS)
@@ -124,7 +160,12 @@ export function problemsOf(form: Form): Map<string, string> {
 /** What a field is called on the screen. */
 export function labelOf(field: string, kind: Kind): string {
   if (field.startsWith("other-")) return "Other name";
+  if (field.startsWith("stand-in-")) return "Stand-in";
   if (field.startsWith("fact")) return "Facts";
   if (field === "story") return storyLabels[kind];
-  return { name: "Name", others: "Other names", note: "Private notes" }[field] ?? field;
+  const labels: Record<string, string> = {
+    ...{ name: "Name", published: "Published name" },
+    ...{ others: "Other names", note: "Private notes" },
+  };
+  return labels[field] ?? field;
 }
