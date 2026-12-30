@@ -7236,6 +7236,10 @@ dialog:has(> .subject-sides) {
   cursor: pointer;
 }
 
+.attached-no-number {
+  padding: 0.5rem 0.875rem;
+}
+
 .attached-places button:is(:hover, [aria-current]) {
   background: var(--sel);
 }

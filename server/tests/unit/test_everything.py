@@ -408,13 +408,14 @@ def test_the_texts_and_recordings_are_in_folders_of_their_sources(
     files_of = [
         attached(data, talk, "talk.mp3", b"ID3 sound"),
         attached(data, talk, "talk.srt", b"lines", words=lambda: b"WEBVTT", words_ending=", c.vtt"),
+        attached(data, talk, "talk.vtt", b"other", words=lambda: b"More", words_ending=", c.vtt"),
         attached(data, talk, "TALK.mp3", b"ID3 other"),
         attached(data, talk, "again.mp3", b"ID3 third", source_id=99),
         attached(data, "", "CON.pdf", b"%PDF-"),
     ]
     contents = Contents("", book, None, b"[]", [], attached=files_of)
-    files_of[3].path.write_bytes(b"ID3 not the same")
-    files_of[4].path.unlink()
+    files_of[4].path.write_bytes(b"ID3 not the same")
+    files_of[5].path.unlink()
     with (tmp_path / "with.zip").open("wb") as file:
         faults = pack(file, data, contents, lambda: None)
     base = "Texts and recordings"
@@ -424,6 +425,8 @@ def test_the_texts_and_recordings_are_in_folders_of_their_sources(
             f"{base}/Lee, Ann A Talk/talk.mp3",
             f"{base}/Lee, Ann A Talk/talk.srt",
             f"{base}/Lee, Ann A Talk/talk, c.vtt",
+            f"{base}/Lee, Ann A Talk/talk (2).vtt",
+            f"{base}/Lee, Ann A Talk/talk (2), c.vtt",
             f"{base}/Lee, Ann A Talk/TALK (2).mp3",
             f"{base}/Lee, Ann A Talk (2)/again.mp3",
             ALWAYS[2],
@@ -432,7 +435,7 @@ def test_the_texts_and_recordings_are_in_folders_of_their_sources(
         said = words(archive)
     assert faults == Faults([f"{base}/Source/_CON.pdf"], [f"{base}/Lee, Ann A Talk (2)/again.mp3"])
     assert f"\n{base}\n" in said and "somebody corrected" in said
-    needed = sum(one.path.stat().st_size for one in files_of[:4]) + everything._LEFT_FREE
+    needed = sum(one.path.stat().st_size for one in files_of[:5]) + everything._LEFT_FREE
     usage = shutil.disk_usage(data)
     monkeypatch.setattr(shutil, "disk_usage", lambda _: usage._replace(free=needed - 1))
     with pytest.raises(JobFailed):

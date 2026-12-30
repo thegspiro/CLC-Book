@@ -1,6 +1,6 @@
 /** A text, one page at a time: a picture of the page, and its words beside it. */
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useAction } from "../action";
 import { attachedMessage } from "../messages";
@@ -11,7 +11,7 @@ import { Notice } from "../ui/Notice";
 import { count, counted } from "../writing/words";
 import { useAttached } from "./AttachedProvider";
 import { CiteButton, Taken, useCite } from "./Cite";
-import { Correct } from "./Correct";
+import { Correct, MOST_LETTERS } from "./Correct";
 import { Around, FindHere } from "./FindHere";
 import { Highlighted } from "./Highlighted";
 import { begunIn } from "./kept";
@@ -106,6 +106,11 @@ export function Reader({ file, title }: { file: SourceFile; title: string }) {
     [finding.found, n],
   );
   const name = placeName(file, n);
+  /** For an answer that comes when another page is open already. */
+  const shown = useRef(n);
+  useEffect(() => {
+    shown.current = n;
+  }, [n]);
   const isPdf = file.extension === "pdf";
   const turnTo = (to: number) => {
     setCorrects(begunIn(user_key, file.id).includes(to));
@@ -140,12 +145,11 @@ export function Reader({ file, title }: { file: SourceFile; title: string }) {
                 label={`Words of ${name}`}
                 onSaved={(one) => {
                   put(one);
-                  setCorrects(false);
                   void shared.reload();
                   finding.again();
                 }}
                 onClose={() => {
-                  setCorrects(false);
+                  if (shown.current === n) setCorrects(false);
                 }}
               />
             ) : (
@@ -157,15 +161,19 @@ export function Reader({ file, title }: { file: SourceFile; title: string }) {
                     <Highlighted words={part.words} matches={here} />
                   </div>
                 )}
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => {
-                    setCorrects(true);
-                  }}
-                >
-                  {part.words === "" ? "Type the words yourself" : "Correct the words"}
-                </button>
+                {part.words.length > MOST_LETTERS ? (
+                  <p className="quiet">There are too many words here to correct them.</p>
+                ) : (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => {
+                      setCorrects(true);
+                    }}
+                  >
+                    {part.words === "" ? "Type the words yourself" : "Correct the words"}
+                  </button>
+                )}
               </>
             ))}
         </section>
@@ -356,6 +364,16 @@ function PageNumbers({ file, n }: { file: SourceFile; n: number }) {
 function Picture({ file, n, name }: { file: SourceFile; n: number; name: string }) {
   const [state, setState] = useState<"coming" | "here" | "failed">("coming");
   const [turn, setTurn] = useState(0);
+  // Whoever turns many pages at once wants the last of them, and each takes the server a second.
+  const [isDue, setIsDue] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setIsDue(true);
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
   return (
     <div className="attached-picture">
       {state === "failed" ? (
@@ -374,7 +392,7 @@ function Picture({ file, n, name }: { file: SourceFile; n: number; name: string 
         <img
           key={turn}
           className={state === "coming" ? "attached-coming" : undefined}
-          src={pictureOf(file.id, n)}
+          src={isDue ? pictureOf(file.id, n) : undefined}
           alt={`${name}, as it was sent`}
           onLoad={() => {
             setState("here");

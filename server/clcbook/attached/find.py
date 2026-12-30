@@ -22,6 +22,8 @@ MOST_OF_ONE = 10  # of one file, unless only that one is asked for
 AROUND = 90  # characters on each side
 # A line of a transcript is a few words, so what is around is in the ones beside it.
 _BESIDE = 3
+# So much of what is around is looked at: a part can have millions of characters.
+_NEAR = 1_000
 
 
 @dataclass(frozen=True)
@@ -105,7 +107,13 @@ def _in_file(db: Session, file_id: int, wanted: str, most: int) -> list[Match]:
             select(SourcePart).where(SourcePart.file_id == file_id, SourcePart.n.in_(needed))
         )
     }
-    return [_match(parts, begins, at, len(wanted), first, last) for at, first, last in spans]
+    # Once for each part, which can have many of them.
+    places_in = {
+        n: seek(parts[n].words)[1] for n in {n for _, first, last in spans for n in (first, last)}
+    }
+    return [
+        _match(parts, places_in, begins, at, len(wanted), first, last) for at, first, last in spans
+    ]
 
 
 def _part_at(begins: Sequence[int], at: int) -> int:
@@ -114,30 +122,36 @@ def _part_at(begins: Sequence[int], at: int) -> int:
 
 
 def _match(
-    parts: dict[int, SourcePart], begins: Sequence[int], at: int, length: int, first: int, last: int
+    parts: dict[int, SourcePart],
+    places_in: dict[int, list[int]],
+    begins: Sequence[int],
+    at: int,
+    length: int,
+    first: int,
+    last: int,
 ) -> Match:
     part = parts[first]
-    _, places = seek(part.words)
+    places = places_in[first]
     start = _place(places, at - begins[first], part.words)
     if last == first:
         end = _end(places, at - begins[first] + length - 1, part.words)
-        said, rest = part.words[start:end], part.words[end:]
+        said, rest = part.words[start:end], part.words[end : end + _NEAR]
     else:
         end = len(part.words)
-        _, places = seek(parts[last].words)
+        places = places_in[last]
         ends = _end(places, at - begins[last] + length - 1, parts[last].words)
         between = [parts[n].words for n in range(first + 1, last)]
         said = " ".join([part.words[start:], *between, parts[last].words[:ends]])
-        rest = parts[last].words[ends:]
-    earlier = [parts[n].words for n in range(first - _BESIDE, first) if n in parts]
-    later = [parts[n].words for n in range(last + 1, last + _BESIDE + 1) if n in parts]
+        rest = parts[last].words[ends : ends + _NEAR]
+    earlier = [parts[n].words[-_NEAR:] for n in range(first - _BESIDE, first) if n in parts]
+    later = [parts[n].words[:_NEAR] for n in range(last + 1, last + _BESIDE + 1) if n in parts]
     return Match(
         n=first,
         last=last,
         start=browser_length(part.words[:start]),
         end=browser_length(part.words[:end]),
         starts_ms=part.starts_ms,
-        before=_before(_line([*earlier, part.words[:start]])),
+        before=_before(_line([*earlier, part.words[max(start - _NEAR, 0) : start]])),
         words=" ".join(said.split()),
         after=_after(_line([rest, *later])),
     )

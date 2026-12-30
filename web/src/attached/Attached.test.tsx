@@ -19,7 +19,14 @@ const site = { public_origin: "https://book.example.org" };
 export const text: SourceFile = {
   ...{ id: 5, source_id: cafe.id, kind: "text", recording_id: null, file_name: "News.pdf" },
   ...{ extension: "pdf", bytes: 1_200_000, first_page: 1, has_pages: true, is_ready: true },
-  ...{ error: null, parts: 3, waiting: 0, created_at: "2026-03-01T09:00:00Z", removed: false },
+  ...{
+    error: null,
+    parts: 3,
+    waiting: 0,
+    failed: 0,
+    created_at: "2026-03-01T09:00:00Z",
+    removed: false,
+  },
 };
 const recording: SourceFile = {
   ...{ ...text, id: 6, kind: "recording", file_name: "Talk.mp3", extension: "mp3" },

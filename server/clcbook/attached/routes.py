@@ -62,8 +62,8 @@ class Sought(_Request):
 
 
 class FileOut(BaseModel):
-    """`parts` is how many pages or lines it has, and `waiting` how many scanned pages are still
-    to be read."""
+    """`parts` is how many pages or lines it has, `waiting` how many scanned pages are still to be
+    read, and `failed` how many could not be."""
 
     id: int
     source_id: int
@@ -78,6 +78,7 @@ class FileOut(BaseModel):
     error: str | None
     parts: int
     waiting: int
+    failed: int
     created_at: datetime
     removed: bool
 
@@ -126,17 +127,25 @@ class Drawing:
 
     MOST = 2
     SECONDS = 20
+    # Each holds one of the server's 40 threads while it waits, so there is an end to it.
+    MOST_ASKING = 12
 
     def __init__(self) -> None:
         self._turn = threading.BoundedSemaphore(self.MOST)
+        self._asking = threading.BoundedSemaphore(self.MOST_ASKING)
 
     def draw(self, path: FilePath, n: int, width: int) -> bytes:
-        if not self._turn.acquire(timeout=self.SECONDS):
+        if not self._asking.acquire(blocking=False):
             raise ApiError(503, "busy")
         try:
-            return outside.draw(path, n, width)
+            if not self._turn.acquire(timeout=self.SECONDS):
+                raise ApiError(503, "busy")
+            try:
+                return outside.draw(path, n, width)
+            finally:
+                self._turn.release()
         finally:
-            self._turn.release()
+            self._asking.release()
 
 
 def _data_dir(request: Request) -> FilePath:
@@ -240,6 +249,8 @@ def get_file(
         media_type=kinds.MEDIA_TYPES[file.extension],
         filename=file.file_name,
         content_disposition_type="inline" if is_shown else "attachment",
+        # A player takes it slowly. nginx would put what waits into its /tmp, which is memory.
+        headers={"X-Accel-Buffering": "no"},
     )
 
 

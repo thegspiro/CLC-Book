@@ -1,6 +1,6 @@
 /** Better words for a page or a line. What was read stays beside them. */
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useAction } from "../action";
 import { ApiError } from "../api";
 import { isInWord } from "../held";
@@ -20,10 +20,13 @@ interface Props {
   label: string;
   /** For a line of a transcript, where Enter saves. */
   oneLine?: boolean;
-  /** With the part as it is now. */
+  /** With the part as it is now. onClose follows, unless somebody typed on meanwhile. */
   onSaved: (part: Part) => void;
   onClose: () => void;
 }
+
+/** The server takes no more in one page or line. */
+export const MOST_LETTERS = 60_000;
 
 export function Correct(props: Props) {
   const { server, file, part, label, oneLine = false, onSaved, onClose } = props;
@@ -36,7 +39,18 @@ export function Correct(props: Props) {
   /** What somebody else has made of it meanwhile. */
   const [other, setOther] = useState<Part | null>(null);
 
+  /** What is in the field, also for an answer that comes later. */
+  const latest = useRef(words);
+  const isHere = useRef(true);
+  useEffect(() => {
+    isHere.current = true;
+    return () => {
+      isHere.current = false;
+    };
+  }, []);
+
   const type = (now: string) => {
+    latest.current = now;
     setWords(now);
     keep(user_key, file, part.n, now === before ? null : { before, words: now });
   };
@@ -44,16 +58,23 @@ export function Correct(props: Props) {
     run(async () => {
       try {
         const saved = await server.correct(file, part.n, before, words);
-        keep(user_key, file, part.n, null);
+        const isAll = latest.current === words;
+        const rest = { before: saved.words, words: latest.current };
+        keep(user_key, file, part.n, isAll ? null : rest);
+        setBefore(saved.words);
+        setOther(null);
         onSaved(saved);
+        if (isAll) onClose();
       } catch (cause) {
         if (!(cause instanceof ApiError && cause.code === "words_changed")) throw cause;
         const [now] = await server.parts(file, part.n, 1);
         if (now === undefined) throw cause;
+        // Whoever has left has not seen them. Then it is asked again once they are back.
+        if (!isHere.current) return;
         // Whoever saves again has seen them.
         setOther(now);
         setBefore(now.words);
-        keep(user_key, file, part.n, { before: now.words, words });
+        keep(user_key, file, part.n, { before: now.words, words: latest.current });
       }
     });
   return (
@@ -79,7 +100,7 @@ export function Correct(props: Props) {
           dir="auto"
           autoFocus
           rows={oneLine ? 2 : 18}
-          maxLength={60_000}
+          maxLength={MOST_LETTERS}
           value={words}
           onChange={(event) => {
             type(event.target.value);

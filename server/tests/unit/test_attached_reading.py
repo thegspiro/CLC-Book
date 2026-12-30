@@ -50,6 +50,11 @@ def test_a_pdf_page_by_page(tmp_path: Path) -> None:
     )
 
 
+def test_a_hyphen_at_the_end_of_a_line_is_kept(tmp_path: Path) -> None:
+    (page,) = read(put(tmp_path, pdf(("words", "The Stone-\nRiver Hall"))), "pdf").pages
+    assert page.words == "The Stone-\nRiver Hall"
+
+
 def test_a_scan_is_read_by_the_machine(tmp_path: Path) -> None:
     path = put(tmp_path, pdf(("scan", "The river festival began in September."), ("empty", "")))
     assert scanned(path, 0) == "The river festival began in September."

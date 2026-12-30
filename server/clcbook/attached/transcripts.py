@@ -9,9 +9,11 @@ from clcbook.attached.words import ReadingError, clean, decoded
 
 MOST_LINES = 50_000
 MOST_LETTERS = 10_000  # in one line
+LAST_MS = 2**31 - 1  # the largest number that the column holds, nearly 600 hours
 _TIME = r"(?:(\d{1,4})\s*:\s*)?(\d{1,2})\s*:\s*(\d{1,2})\s*[.,]\s*(\d{1,3})"
 _TIMES = re.compile(rf"\s*{_TIME}\s*-->\s*{_TIME}(?:\s.*)?")
-_SPEAKER = re.compile(r"<v(?:\.[^\s>]*)?\s+([^>]*)>")
+# None of these may look twice at the same signs: a file can have millions of them in a row.
+_SPEAKER = re.compile(r"<v(?:\.[^\s<>]*)?\s([^<>]*)>")
 _TAG = re.compile(r"</?[a-zA-Z][^<>]*>|<\d[\d:.]*>|\{\\[^{}]*\}")
 
 
@@ -30,6 +32,8 @@ def _milliseconds(hours: str | None, minutes: str, seconds: str, rest: str) -> i
 def read(data: bytes) -> list[Line]:
     """In the order of their times. Those with no words are left out."""
     lines = decoded(data).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    # After an empty line, WebVTT can have notes and styles. In SRT it can only be more words.
+    ends_when_empty = lines[0].startswith("WEBVTT")
     found: list[Line] = []
     at = 0
     while at < len(lines):
@@ -38,13 +42,17 @@ def read(data: bytes) -> list[Line]:
         if times is None:
             continue
         starts, ends = _milliseconds(*times.groups()[:4]), _milliseconds(*times.groups()[4:])
+        if ends > LAST_MS or starts > LAST_MS:
+            raise ReadingError("not_transcript")
         said: list[str] = []
-        # Up to an empty line. Some programs leave that out, and then the next times end it.
-        while at < len(lines) and lines[at].strip() and not _TIMES.fullmatch(lines[at]):
+        # Some programs leave the empty line out, and then the next times end it.
+        while at < len(lines) and not _TIMES.fullmatch(lines[at]):
+            if ends_when_empty and not lines[at].strip():
+                break
             said.append(lines[at])
             at += 1
-        if said and at < len(lines) and lines[at].strip() and said[-1].strip().isdecimal():
-            said.pop()  # the number of the next one
+        if said and at < len(lines) and said[-1].strip().isdecimal():
+            said.pop()  # the number of the next one, which stands right before its times
         if words := _plain(said):
             found.append(Line(starts, max(starts, ends), words[:MOST_LETTERS]))
     if not found:

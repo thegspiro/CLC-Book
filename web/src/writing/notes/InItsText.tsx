@@ -11,12 +11,13 @@ import { counted } from "../words";
 
 interface Props {
   source: number;
-  onPlace: (place: Locator | null) => void;
+  onPlace: (place: Locator) => void;
 }
 
 export function InItsText({ source, onPlace }: Props) {
   const files = filesOf(useAttached()?.files, source).filter(
-    ({ kind, is_ready }) => kind !== "recording" && is_ready,
+    // One without pages has nothing to cite but the whole.
+    ({ kind, is_ready, has_pages }) => is_ready && (kind === "transcript" || has_pages),
   );
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -57,15 +58,21 @@ function Finding(props: Props & { files: ReturnType<typeof filesOf> }) {
   useEffect(() => {
     field.current?.focus();
   }, []);
+  const its = (found?.files ?? []).flatMap(({ file_id, count, matches }) => {
+    const file = files.find(({ id }) => id === file_id);
+    return file === undefined ? [] : [{ file, count, matches }];
+  });
+  const total = its.reduce((sum, { count }) => sum + count, 0);
+  const listed = its.reduce((sum, { matches }) => sum + matches.length, 0);
   let say = "";
   if (words.trim() !== "" && words.trim().length < LEAST) say = "Type one more letter to begin.";
   else if (isLong && error === null)
     say =
       found === null
         ? "Looking for it"
-        : found.total === 0
+        : total === 0
           ? "These words are not in it."
-          : counted(found.total, "place");
+          : `${counted(total, "place")}${total > listed ? `. Only ${listed} are listed. More words find fewer.` : ""}`;
   return (
     <div className="note-finding">
       <input
@@ -88,31 +95,39 @@ function Finding(props: Props & { files: ReturnType<typeof filesOf> }) {
       <p role={error === null ? "status" : "alert"} className="quiet">
         {error === null ? say : attachedMessage(error)}
       </p>
-      {found !== null && found.total > 0 && (
+      {total > 0 && (
         <ul className="attached-places">
-          {found.files.flatMap(({ file_id, matches }) => {
-            const file = files.find(({ id }) => id === file_id);
-            if (file === undefined) return [];
-            return matches.map((match) => {
+          {its.flatMap(({ file, matches }) =>
+            matches.map((match) => {
               const { n, last, start, starts_ms } = match;
               const place = locatorAt(file, { n, last, ms: starts_ms });
+              const where = (
+                <span className="quiet">
+                  {starts_ms === null ? placeName(file, n) : timeWords(starts_ms)}
+                </span>
+              );
+              if (place === null)
+                return (
+                  <li key={`${file.id}-${n}-${start}`} className="attached-no-number">
+                    {where} <span className="quiet">has no page number.</span>{" "}
+                    <Around match={match} />
+                  </li>
+                );
               return (
-                <li key={`${file_id}-${n}-${start}`}>
+                <li key={`${file.id}-${n}-${start}`}>
                   <button
                     type="button"
                     onClick={() => {
                       onPlace(place);
                     }}
                   >
-                    <span className="quiet">
-                      {starts_ms === null ? placeName(file, n) : timeWords(starts_ms)}
-                    </span>
+                    {where}
                     <Around match={match} />
                   </button>
                 </li>
               );
-            });
-          })}
+            }),
+          )}
         </ul>
       )}
     </div>

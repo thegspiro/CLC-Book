@@ -21,6 +21,8 @@ export interface SourceFile {
   parts: number;
   /** How many of its pages are pictures of words that are still to be read. */
   waiting: number;
+  /** How many of those could not be read. */
+  failed: number;
   created_at: string;
   removed: boolean;
 }

@@ -120,18 +120,23 @@ function Row({ file, transcript }: { file: SourceFile; transcript: SourceFile | 
 
 /** How far the reading of it is, if it is not done. */
 export function Reading({ file }: { file: SourceFile }) {
-  const { id, is_ready, waiting, parts, error } = file;
+  const { id, is_ready, waiting, failed: unread, parts, error } = file;
   const shared = useAttached();
   const { busy, error: failed, run } = useAction();
-  if (shared === null || (is_ready && waiting === 0)) return null;
-  if (error !== null)
+  if (shared === null || (is_ready && waiting + unread === 0)) return null;
+  // None is waiting any more, but some came to nothing.
+  const isOver = is_ready && waiting === 0;
+  const problem = failed ?? error;
+  if (error !== null || isOver)
     return (
       <Notice tone="attention">
         <p>
           {!is_ready
             ? "It could not be read."
-            : `${counted(waiting, "page")} of ${count(parts)} could not be read yet.`}{" "}
-          {attachedMessage(failed ?? error)}
+            : isOver
+              ? `${counted(unread, "page")} of ${count(parts)} could not be read. You can also type the words yourself.`
+              : `${counted(waiting, "page")} of ${count(parts)} could not be read yet.`}{" "}
+          {problem !== null && attachedMessage(problem)}
         </p>
         <Button busy={busy} onClick={() => void run(() => shared.readAgain(id))}>
           Read it again

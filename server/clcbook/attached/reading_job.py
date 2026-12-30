@@ -61,6 +61,10 @@ def read_scans(running: Running) -> None:
                 if error.code == "scan_failed":  # so would all the others
                     raise
                 found[n] = None
+            except JobFailed as failed:
+                if failed.code != "took_too_long":
+                    raise
+                found[n] = None  # or none of those after it would ever be read
 
         def write(db: Session) -> None:
             file = store.hold(db, file_id)

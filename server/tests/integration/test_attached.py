@@ -3,28 +3,33 @@
 import io
 import math
 import struct
+import threading
+import time
 import wave
 import zipfile
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from PIL import Image
-from sqlalchemy import select, text, update
+from sqlalchemy import Engine, select, text, update
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
 from clcbook.attached import READ_SCANS, READ_TEXT, find, outside, reading_job, transcripts
 from clcbook.attached.folding import sought
 from clcbook.attached.purposes import PURPOSES
+from clcbook.attached.routes import Drawing
 from clcbook.attached.words import ReadingError
 from clcbook.config import Settings
-from clcbook.exports.worker import HANDLERS
+from clcbook.errors import ApiError
+from clcbook.exports.worker import HANDLERS, JobFailed
 from clcbook.models import AuditEntry, Job, JobState, Role, SourceFile, SourcePart, User
 from tests.integration.attached import Attacher
-from tests.integration.conftest import race
+from tests.integration.conftest import race, wait_for_lock_waits
 from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_worker import Begin, begin
 from tests.pdf_files import pdf
@@ -177,23 +182,40 @@ def test_what_somebody_typed_for_a_scan_is_kept(
     check_sought(db)
 
 
+@pytest.mark.parametrize("error", [ReadingError("reading_failed"), JobFailed("took_too_long")])
 def test_one_scan_that_cannot_be_read_does_not_stop_the_others(
-    ann: Attacher, read_all: Callable[[], None], monkeypatch: pytest.MonkeyPatch
+    ann: Attacher,
+    read_all: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    db: Session,
 ) -> None:
     file = ann.attach("text", pdf(("scan", "Blue river"), ("scan", "Two hills")), "Scans.pdf")
     real = outside.scanned
 
     def fails(path: Path, n: int, wait: Any) -> str:
         if n == 0:
-            raise ReadingError("reading_failed")
+            raise error
         return real(path, n, wait)
 
-    monkeypatch.setattr(outside, "scanned", fails)
-    read_all()
+    with monkeypatch.context() as patch:
+        patch.setattr(outside, "scanned", fails)
+        read_all()
     assert [(p["words"], p["scan"]) for p in ann.parts(file)] == [
         ("", "failed"),
         ("Two hills", "read"),
     ]
+    (now,) = ann.files()
+    assert (now["error"], now["waiting"], now["failed"]) == (None, 0, 1)
+    again = ann.ask("POST", f"/{file['id']}/read-again")
+    assert (again["waiting"], again["failed"]) == (1, 0)
+    ann.ask("POST", f"/{file['id']}/read-again")  # pressed twice
+    read_all()
+    assert words(ann.parts(file)) == ["Blue river", "Two hills"]
+    ann.ask("POST", f"/{file['id']}/read-again")  # nothing is left to read
+    db.rollback()
+    assert db.scalar(text("SELECT COUNT(*) FROM jobs")) == 3
+    check_sought(db)
 
 
 def test_a_text_that_cannot_be_read_says_why_and_can_be_tried_again(
@@ -310,6 +332,31 @@ def test_a_transcript_finds_its_recording_whichever_comes_first(ann: Attacher) -
     }
 
 
+def test_a_recording_and_its_transcript_that_come_at_the_same_moment(
+    ann: Attacher, bo: Attacher, engine: Engine, root_engine: Engine
+) -> None:
+    source = ann.source()
+    sound, talk = (
+        {"key": key * 12, "kind": kind, "upload_id": ann.send(kind, data, name)}
+        for key, kind, data, name in (
+            ("r", "recording", recording(), "Talk.wav"),
+            ("t", "transcript", SRT.encode(), "Talk.srt"),
+        )
+    )
+    with ThreadPoolExecutor(2) as pool:
+        with engine.connect() as holder:
+            holder.execute(text(f"SELECT id FROM sources WHERE id = {source} FOR UPDATE"))
+            both = [
+                pool.submit(who.ask, "POST", "", body | {"source_id": source})
+                for who, body in ((ann, sound), (bo, talk))
+            ]
+            wait_for_lock_waits(root_engine, 2)
+            holder.rollback()
+        sound, talk = (one.result(timeout=30) for one in both)
+    now = {file["id"]: file for file in ann.files()}
+    assert now[talk["id"]]["recording_id"] == sound["id"]
+
+
 def test_a_transcript_goes_where_it_is_told_to(ann: Attacher) -> None:
     one = ann.attach("recording", recording(), "one.wav")["id"]
     two = ann.attach("recording", recording(), "two.wav")["id"]
@@ -347,6 +394,7 @@ def test_a_recording_is_played_in_parts(ann: Attacher) -> None:
     assert whole.content == data
     assert whole.headers["content-type"] == "audio/wav"
     assert whole.headers["accept-ranges"] == "bytes"
+    assert whole.headers["x-accel-buffering"] == "no"
     assert whole.headers["content-disposition"].startswith("inline; filename*=utf-8''Ann")
     part = ann.http.get(path, headers={"Range": "bytes=100-199"})
     assert (part.status_code, part.content) == (206, data[100:200])
@@ -385,6 +433,26 @@ def test_a_page_is_shown_as_a_picture(
     assert ann.ask("GET", f"/{file['id']}/file", status=404) == {"error": "file_gone"}
 
 
+def test_only_so_many_wait_for_a_picture(monkeypatch: pytest.MonkeyPatch) -> None:
+    may_go_on = threading.Event()
+
+    def slow(*_: Any) -> bytes:
+        assert may_go_on.wait(30)
+        return b"drawn"
+
+    monkeypatch.setattr(outside, "draw", slow)
+    drawing = Drawing()
+    most = Drawing.MOST_ASKING
+    with ThreadPoolExecutor(most) as pool:
+        waiting = [pool.submit(drawing.draw, Path("a.pdf"), 0, 400) for _ in range(most)]
+        wait_until(lambda: not drawing._asking._value)
+        with pytest.raises(ApiError, match="busy"):
+            drawing.draw(Path("a.pdf"), 0, 400)
+        may_go_on.set()
+        assert [one.result(timeout=30) for one in waiting] == [b"drawn"] * most
+    assert drawing.draw(Path("a.pdf"), 0, 400) == b"drawn"
+
+
 # --- correcting
 
 
@@ -414,7 +482,6 @@ def test_two_who_correct_the_same_line(
     ann: Attacher, db: Session, engine: Any, root_engine: Any
 ) -> None:
     from clcbook.attached import store
-    from clcbook.errors import ApiError
     from tests.integration.conftest import NOW
 
     file = ann.attach("transcript", SRT.encode(), "Talk.srt")
@@ -491,6 +558,22 @@ def test_words_are_found_in_pages(ann: Attacher, read_all: Callable[[], None]) -
     match = found["files"][0]["matches"][0]
     assert said.encode("utf-16-le")[2 * match["start"] : 2 * match["end"]].decode("utf-16-le") == (
         "hall"
+    )
+
+
+def test_a_page_with_very_many_words_is_searched_soon(
+    ann: Attacher, read_all: Callable[[], None]
+) -> None:
+    page = "The river runs past the old mill. " * 30_000
+    file = ann.attach("text", f"First\f{page}\fLast".encode(), "Long.txt")
+    read_all()
+    started = time.monotonic()
+    found = ann.find("river", file_id=file["id"])
+    assert time.monotonic() - started < 5
+    assert (found["total"], len(found["files"][0]["matches"])) == (30_000, find.MOST)
+    second = found["files"][0]["matches"][1]
+    assert (second["before"][-4:], second["words"], second["after"][:5]) == (
+        *("The ", "river", " runs"),
     )
 
 

@@ -1,5 +1,7 @@
 """What a file is, transcripts, and how words are compared."""
 
+import time
+
 import pytest
 
 from clcbook.attached import kinds
@@ -28,6 +30,7 @@ Zoë brought the chairs.
         ("\ufeffWords".encode("utf-16-le"), "txt"),
         ("Café".encode("cp1252"), "txt"),
         (b"\xff\xd8\xff\xe0\x00\x10JFIF", None),
+        (rb"{\rtf1\ansi Words}", None),
         (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", None),
         (b"", None),
     ],
@@ -131,7 +134,34 @@ def test_lines_come_in_the_order_of_their_times_and_never_end_before_they_begin(
     assert read(data) == [Line(1000, 2000, "Sooner"), Line(5000, 5000, "Later")]
 
 
-@pytest.mark.parametrize("data", [b"", b"Only words", b"00:01.000 --> 00:02.000\n<i></i>\n"])
+def test_srt_keeps_words_after_an_empty_line() -> None:
+    data = SRT.replace("hall\n", "hall\n \n\n").encode()
+    assert read(data) == LINES
+    # One without numbers, where what looks like one is what somebody said.
+    unnumbered = b"00:01.000 --> 00:02.000\n1987\n\n00:03.000 --> 00:04.000\nYes\n"
+    assert [line.words for line in read(unnumbered)] == ["1987", "Yes"]
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["<v" + " " * 300_000, "<v " * 100_000, "<v." * 100_000, "<i" * 150_000, "{\\" * 150_000],
+)
+def test_no_signs_in_a_row_take_long(words: str) -> None:
+    """A transcript is read while somebody waits, and the whole site with them."""
+    started = time.monotonic()
+    read(f"00:01.000 --> 00:02.000\n{words}\nEnd".encode())
+    assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"",
+        b"Only words",
+        b"00:01.000 --> 00:02.000\n<i></i>\n",
+        b"999:00:00,000 --> 999:00:01,000\nLater than the database can say\n",
+    ],
+)
 def test_what_is_no_transcript_is_refused(data: bytes) -> None:
     with pytest.raises(ReadingError) as refused:
         read(data)

@@ -712,7 +712,8 @@ must_restore "$good"
 up api web
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
-sql "DELETE FROM source_versions; DELETE FROM sources;
+sql "UPDATE source_files SET recording_id = NULL; DELETE FROM source_files;
+    DELETE FROM source_versions; DELETE FROM sources;
     DROP TABLE source_parts, source_files, mention_refusals, subject_links, subject_versions, subjects,
         import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions;

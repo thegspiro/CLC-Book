@@ -89,7 +89,8 @@ def _pdf_pages(path: Path) -> Iterator[Page]:
                 yield Page("")  # the others may be whole, and keep their numbers
                 continue
             text = page.get_textpage()
-            words = clean(text.get_text_range(errors="replace"))
+            # This is how it gives a hyphen at the end of a line, together with the end.
+            words = clean(text.get_text_range(errors="replace").replace("\ufffe", "-\n"))
             text.close()
             letters = sum(map(str.isalnum, words))
             yield Page(words, letters < _FEW_LETTERS and _is_mostly_picture(page))

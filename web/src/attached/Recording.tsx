@@ -131,6 +131,10 @@ export function Recording(props: {
   const [open, setOpen] = useState<number | null>(() =>
     transcript === null ? null : (begunIn(user_key, transcript.id)[0] ?? null),
   );
+  /** Only this one: another can be open by the time that it is saved. */
+  const close = useCallback((n: number) => {
+    setOpen((now) => (now === n ? null : now));
+  }, []);
   const selected = useSelected(list);
   const now = second === null || lines === null ? -1 : lineAt(lines, second * 1000);
   const byLine = useMemo(() => {
@@ -306,7 +310,7 @@ export function Recording(props: {
                   isNow={line.n === now}
                   isOpen={line.n === open}
                   matches={byLine.get(line.n) ?? none}
-                  {...{ setOpen, put }}
+                  {...{ setOpen, close, put }}
                 />
               ))}
             </ol>
@@ -332,13 +336,14 @@ interface LineProps {
   isNow: boolean;
   isOpen: boolean;
   matches: readonly Match[];
-  setOpen: (n: number | null) => void;
+  setOpen: (n: number) => void;
+  close: (n: number) => void;
   put: (line: Part) => void;
 }
 
 /** There can be thousands, and with each second only two are not as they were. */
 const Line = memo(function Line(props: LineProps) {
-  const { line, file, server, play, corrects, isNow, isOpen, matches, setOpen, put } = props;
+  const { line, file, server, play, corrects, isNow, isOpen, matches, setOpen, close, put } = props;
   const { n, words, starts_ms } = line;
   const ms = starts_ms ?? 0;
   const time = timeWords(ms);
@@ -365,10 +370,9 @@ const Line = memo(function Line(props: LineProps) {
           oneLine
           onSaved={(saved) => {
             put(saved);
-            setOpen(null);
           }}
           onClose={() => {
-            setOpen(null);
+            close(n);
           }}
         />
       ) : corrects ? (

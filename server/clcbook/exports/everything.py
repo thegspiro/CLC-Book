@@ -188,16 +188,16 @@ class _Names:
     def __init__(self, taken: Iterable[str] = ()) -> None:
         self._taken = {name.casefold() for name in taken}
 
-    def give(self, wanted: str, unnamed: str, ending: str = ".docx") -> str:
-        """Without the ending, which the name will have: two may differ by it alone."""
+    def give(self, wanted: str, unnamed: str, *endings: str) -> str:
+        """Without the endings, which there will be with this name: two may differ by those."""
         plain = files.plain_name(unicodedata.normalize("NFC", wanted), _NAME_BYTES) or unnamed
         if plain.partition(".")[0].rstrip().upper() in _DEVICES:
             plain = f"_{plain}"
         name, number = plain, 1
-        while f"{name}{ending}".casefold() in self._taken:
+        while any(f"{name}{ending}".casefold() in self._taken for ending in endings):
             number += 1
             name = f"{plain} ({number})"
-        self._taken.add(f"{name}{ending}".casefold())
+        self._taken.update(f"{name}{ending}".casefold() for ending in endings)
         return name
 
 
@@ -212,9 +212,9 @@ def _in_folders(attached: list[Attached]) -> Iterable[tuple[str, Attached]]:
         if each.source_id not in names:
             names[each.source_id] = (folders.give(each.source, "Source", ""), _Names())
         folder, inside = names[each.source_id]
-        ending = f".{each.extension}"
-        stem = PurePath(each.file_name).stem
-        yield f"{ATTACHED}/{folder}/{inside.give(stem, 'File', ending)}", each
+        endings = [f".{each.extension}", *([each.words_ending] if each.words else [])]
+        name = inside.give(PurePath(each.file_name).stem, "File", *endings)
+        yield f"{ATTACHED}/{folder}/{name}", each
 
 
 # --- packing
@@ -238,7 +238,7 @@ def _size(path: Path) -> int:
 def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> Faults:
     """Writes the zip. Whatever go_on() raises ends it."""
     faults = Faults([], [])
-    title = _Names([LOOSE]).give(contents.title, files.UNTITLED)
+    title = _Names([LOOSE]).give(contents.title, files.UNTITLED, ".docx")
     with zipfile.ZipFile(file, "w") as archive:
         into = _Zip(file, archive, go_on)
         into.copy(f"{title}.docx", contents.book)
@@ -253,7 +253,7 @@ def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> Fau
                 into.write(f"{name}{one.words_ending}", one.words())
         names = _Names()
         for each in contents.brought:
-            name = f"{BROUGHT_IN}/{names.give(_without_ending(each.file_name), _UNNAMED)}"
+            name = f"{BROUGHT_IN}/{names.give(_without_ending(each.file_name), _UNNAMED, '.docx')}"
             into.copy_sent(f"{name}.docx", sent.path_of(data_dir, each.sha256), each.sha256, faults)
             digits = max(2, len(str(len(each.pictures))))
             for number, picture in enumerate(each.pictures, 1):

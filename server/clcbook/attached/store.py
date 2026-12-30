@@ -40,12 +40,14 @@ class Part:
 
 @dataclass(frozen=True)
 class State:
-    """How far it is with a file. `waiting` is how many scanned pages are still to be read."""
+    """How far it is with a file. `waiting` is how many scanned pages are still to be read, and
+    `failed` how many could not be."""
 
     is_ready: bool
     error: str | None
     parts: int
     waiting: int
+    failed: int
 
 
 def _not_found() -> NoReturn:
@@ -74,12 +76,13 @@ def states(db: Session, files: Iterable[SourceFile]) -> dict[int, State]:
     files = list(files)
     ids = [file.id for file in files]
     counts = {
-        file_id: (parts, int(waiting))
-        for file_id, parts, waiting in db.execute(
+        file_id: (parts, int(waiting), int(failed))
+        for file_id, parts, waiting, failed in db.execute(
             select(
                 SourcePart.file_id,
                 func.count(),
                 func.coalesce(func.sum(SourcePart.scan == "waiting"), 0),
+                func.coalesce(func.sum(SourcePart.scan == "failed"), 0),
             )
             .where(SourcePart.file_id.in_(ids))
             .group_by(SourcePart.file_id)
@@ -95,14 +98,14 @@ def states(db: Session, files: Iterable[SourceFile]) -> dict[int, State]:
     }
     result = {}
     for file in files:
-        parts, waiting = counts.get(file.id, (0, 0))
+        parts, waiting, failed = counts.get(file.id, (0, 0, 0))
         is_ready = file.read_at is not None or file.kind == "recording"
         error = None
         if not is_ready or waiting:
             # A job that is not there any more, as after a restore, does nothing either.
             gone = file.job_id is None or file.job_id not in ended
             error = "server_error" if gone else ended[file.job_id or 0]
-        result[file.id] = State(is_ready, error, parts, waiting)
+        result[file.id] = State(is_ready, error, parts, waiting, failed)
     return result
 
 
@@ -151,6 +154,8 @@ def attach(db: Session, data_dir: Path, new: New, user: User, now: datetime) -> 
             select(SourceFile)
             .where(SourceFile.source_id == source.id, SourceFile.removed_at.is_(None))
             .order_by(SourceFile.id)
+            # Or it would be as it was when the request began, before the other one was attached.
+            .with_for_update()
         )
     )
     if new.kind == "transcript":
@@ -358,11 +363,18 @@ def set_removed(
 
 
 def read_again(db: Session, file_id: int, user_id: int, now: datetime) -> SourceFile:
-    """Only after it has failed."""
+    """Only after it has failed, or some of its pages have."""
     file = hold(db, file_id)
     if file.removed_at is not None:
         raise ApiError(409, "file_removed")
-    if states(db, [file])[file.id].error is not None:
+    state = states(db, [file])[file.id]
+    if state.error is not None or (state.failed and not state.waiting):
+        db.execute(
+            update(SourcePart)
+            .where(SourcePart.file_id == file.id, SourcePart.scan == "failed")
+            .values(scan="waiting")
+            .execution_options(synchronize_session=False)
+        )
         kind = READ_TEXT if file.read_at is None else READ_SCANS
         file.job_id = jobs.add(db, kind, user_id, now).id
         db.flush()

@@ -32,6 +32,8 @@ def of_text(first: bytes) -> str | None:
         return "pdf"
     if first.startswith(b"PK\x03\x04"):
         return "docx"
+    if first.startswith(b"{\\rtf"):  # its words stand between signs that nobody wants to read
+        return None
     return "txt" if _is_words(first) else None
 
 
