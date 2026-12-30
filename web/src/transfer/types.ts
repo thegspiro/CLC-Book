@@ -27,7 +27,13 @@ export interface Piece {
   number: number | null;
   title: string;
   words: number;
-  counts: { footnotes: number; sources_needed: number; signs: number; pictures: number };
+  counts: {
+    footnotes: number;
+    sources_needed: number;
+    signs: number;
+    pictures: number;
+    suggestions: number;
+  };
   first_words: string;
 }
 

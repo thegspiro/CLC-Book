@@ -31,7 +31,7 @@ export const note = (
 });
 const page = (value: string) => ({ type: "page" as const, value });
 
-const counts = { footnotes: 3, sources_needed: 1, signs: 1, pictures: 1 };
+const counts = { footnotes: 3, sources_needed: 1, signs: 1, pictures: 1, suggestions: 0 };
 export const found = (more: Partial<Found> = {}): Found => ({
   pieces: [
     {
@@ -40,7 +40,7 @@ export const found = (more: Partial<Found> = {}): Found => ({
     },
     {
       ...{ index: 1, place: "body", number: 2, title: "", words: 300 },
-      counts: { footnotes: 3, sources_needed: 0, signs: 1, pictures: 1 },
+      counts: { ...counts, sources_needed: 0 },
       first_words: "Nobody had asked.",
     },
   ],

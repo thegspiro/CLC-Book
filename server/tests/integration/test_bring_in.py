@@ -27,12 +27,13 @@ from clcbook.models import (
 from clcbook.sources import store as sources
 from clcbook.transfer import answers, bring_in, files, matching, saved, store
 from clcbook.word import reader
-from clcbook.writing.document import EMPTY, check, count_words, footnotes
+from clcbook.word.model import Doubt
+from clcbook.writing.document import EMPTY, check, count_words, footnotes, suggestions
 from tests.integration.conftest import NOW, wait_for_lock_waits
 from tests.integration.test_imports import Sender
 from tests.integration.test_outline import Json, everything, item, live_steps, order, timeless
 from tests.unit.test_document import p
-from tests.word_files import note_ref, par, picture, run, word_file
+from tests.word_files import gone, ins, note_ref, par, picture, run, word_file
 
 
 @pytest.fixture
@@ -314,6 +315,67 @@ def test_without_answers_every_word_comes_in_as_it_was(
     assert admin.answer(ready, status=409) == {"error": "brought_in"}
     assert admin.call("POST", f"/{ready}/discard", 409) == {"error": "brought_in"}
     assert len(admin.found(ready)["notes"]) == 4
+
+
+def tracked_file() -> io.BytesIO:
+    """The first chapter of book_file(), with changes tracked in the text and in a footnote."""
+    body = par("One", "Heading1") + par(
+        run("The first barn")
+        + note_ref(1)
+        + run(" and the ")
+        + gone("second")
+        + ins("other")
+        + note_ref(2)
+    )
+    changed = {2: par(run("Smith, ") + run("Barns", "<w:i/>") + run(", 47.") + ins(" And more."))}
+    return word_file(body, NOTES | changed)
+
+
+def test_tracked_changes_come_in_as_suggestions(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    import_id = admin.read(settings, tracked_file())
+    found = admin.found(import_id)
+    assert [each["counts"]["suggestions"] for each in found["pieces"]] == [2]
+    assert [each["kind"] for each in found["doubts"]] == ["note_unused"] * 2
+    # What is asked about is the footnote as it was.
+    assert found["notes"][1]["before"] == "The first barn and the second"
+    assert "".join(node["text"] for node in found["notes"][1]["content"]) == "Smith, Barns, 47."
+    assert all(
+        mark["type"] == "italic"
+        for each in found["notes"]
+        for node in each["content"]
+        for mark in node.get("marks", [])
+    )
+    [made] = admin.bring(import_id)["pieces"]
+    text_now = everything(db)[made["id"]].text
+    assert text_now is not None and check(text_now) == text_now
+    assert suggestions(text_now) == 2
+
+
+def test_answers_go_on_to_the_same_file_with_tracked_changes(
+    admin: Importer, settings: Settings, ready: int
+) -> None:
+    admin.confirm(ready, 0)
+    admin.confirm(ready, 1)
+    again = admin.read(settings, tracked_file())
+    notes = [each["id"] for each in admin.found(again)["notes"]]
+    given = {each["item"] for each in admin.found(again)["answers"] if each["kind"] == "note"}
+    assert given == set(notes)
+
+
+def test_an_import_of_an_earlier_release_still_opens(
+    admin: Importer, db: Session, ready: int
+) -> None:
+    was = as_found(db, ready)
+    was.book.doubts.append(Doubt("deleted", "made-up words", 0))
+    held = db.scalars(select(Import).where(Import.id == ready)).one()
+    held.found = saved.dump(was.book, was.works, was.proposals, was.pictures)
+    db.commit()
+    found = admin.found(ready)
+    assert {"kind": "deleted", "words": "made-up words", "piece": 0} in found["doubts"]
+    assert [each["counts"]["suggestions"] for each in found["pieces"]] == [0, 0, 0]
+    assert len(admin.bring(ready)["pieces"]) == 3
 
 
 def test_with_answers(admin: Importer, db: Session, ready: int) -> None:

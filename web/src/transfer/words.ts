@@ -43,6 +43,14 @@ export function piecesIn(found: Found): string {
   return said.length === 0 ? "no chapters" : said.join(" and ");
 }
 
+/** Tells of the changes that were tracked in Word. Null if there are none. */
+export function suggestionsIn({ pieces }: Found): string | null {
+  const many = pieces.reduce((all, { counts }) => all + counts.suggestions, 0);
+  if (many === 0) return null;
+  const [comes, each] = many === 1 ? ["comes", "it"] : ["come", "each one"];
+  return `${counted(many, "suggested change")} ${comes} along. You accept or reject ${each} in the Editing view.`;
+}
+
 /** One sentence for each kind of doubt in server/clcbook/word/reader.py, and in transfer/view.py. */
 const doubts: Record<string, string> = {
   no_headings:
@@ -74,6 +82,14 @@ const doubts: Record<string, string> = {
   lowered: "These words were set lower than the others. That was not kept.",
   deleted:
     "You had deleted these words, with changes tracked in Word. They were not brought along.",
+  added:
+    "These were added with changes tracked in Word, and are in the text already: whole paragraphs or lines, footnotes, pictures, or marks for the index. Take out what you do not want.",
+  change_beside:
+    "Here something was changed, with changes tracked in Word, where no suggestion can stand, such as in a title or a caption. Your words from before are kept. These are the words after the change.",
+  deleted_kept:
+    "These were deleted with changes tracked in Word, but are still there. If you agree, take them out yourself.",
+  paragraphs:
+    "Here a paragraph or a line was joined to another or divided, with changes tracked in Word. It is still as it is in the file.",
   hidden: "These words were hidden in Word. They were not brought along.",
   comment: "Comments from Word are not in the text. These are their words.",
   note_missing: "A footnote has no words in the file.",

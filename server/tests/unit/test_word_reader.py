@@ -550,7 +550,9 @@ def test_no_word_is_lost_whatever_the_file_is_made_of() -> None:
         lambda: f"<w:tbl><w:tr>{DELETED}<w:tc>{par(word())}</w:tc></w:tr></w:tbl>",
         lambda: par(field(" TOC ", word()) + run(word())),
         lambda: par("Bibliography", TITLE) + par(word(), "BibliographyText") + par(word()),
-        lambda: par(run(word()) + f"<w:del>{run(word())}</w:del>" + run(word(), "<w:vanish/>")),
+        lambda: par(
+            run(f"{word()} ") + f"<w:del>{run(word())}</w:del>" + run(word(), "<w:vanish/>")
+        ),
         lambda: f"<w:tbl><w:tr><w:tc>{par(word())}</w:tc></w:tr></w:tbl>",
         lambda: gone(word()),
         lambda: par(field(" TOC ", word())),
@@ -571,7 +573,8 @@ def test_no_word_is_lost_whatever_the_file_is_made_of() -> None:
 
 
 def gone(words: str) -> str:
-    return par(f"<w:del>{run(words)}</w:del>")
+    """A paragraph with only words that were added and deleted again."""
+    return par(f"<w:ins><w:del>{run(words)}</w:del></w:ins>")
 
 
 def test_what_stood_on_an_empty_line_is_reported_wherever_that_line_is() -> None:

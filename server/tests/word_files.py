@@ -6,7 +6,8 @@ import struct
 import zipfile
 import zlib
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
+from xml.etree import ElementTree
 
 from clcbook.sources.formatter import CITATIONS_DIR
 from clcbook.word.model import Book
@@ -127,6 +128,55 @@ def bookmark(name: str) -> str:
 
 def note_ref(number: int, kind: str = "footnote") -> str:
     return f'<w:r><w:{kind}Reference w:id="{number}"/></w:r>'
+
+
+def ins(content: str, by: str = "Editor") -> str:
+    """Added with changes tracked. Content that does not begin with a tag is words."""
+    inside = content if content.startswith("<") else run(content)
+    return f'<w:ins w:id="1" w:author="{by}">{inside}</w:ins>'
+
+
+def gone(content: str, by: str = "Editor") -> str:
+    """Deleted with changes tracked."""
+    inside = content if content.startswith("<") else run(content)
+    for end in ("<w:t>", "<w:t ", "</w:t>"):
+        inside = inside.replace(end, end.replace("w:t", "w:delText"))
+    inside = inside.replace("w:instrText", "w:delInstrText")
+    return f'<w:del w:id="1" w:author="{by}">{inside}</w:del>'
+
+
+ADDED_MARK = '<w:rPr><w:ins w:id="1" w:author="Editor"/></w:rPr>'
+DELETED_MARK = '<w:rPr><w:del w:id="1" w:author="Editor"/></w:rPr>'
+
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_ADDED, _GONE = (_W + "ins", _W + "moveTo"), (_W + "del", _W + "moveFrom")
+
+
+def decided(xml: str, how: Literal["accepted", "rejected"]) -> str:
+    """The same content after all its tracked changes were accepted or rejected, as Word does it.
+
+    Only a paragraph that is gone with its mark goes. No two are joined.
+    """
+    kept, dropped = (_ADDED, _GONE) if how == "accepted" else (_GONE, _ADDED)
+    root = ElementTree.fromstring(part("body", xml))
+
+    def settle(element: ElementTree.Element) -> None:
+        inside: list[ElementTree.Element] = []
+        for each in element:
+            if each.tag in dropped:
+                continue
+            marks = [mark.tag for mark in each.findall(f"{_W}pPr/{_W}rPr/*")]
+            settle(each)
+            is_empty = all(child.tag == _W + "pPr" for child in each)
+            if each.tag == _W + "p" and is_empty and any(mark in dropped for mark in marks):
+                continue
+            inside += each if each.tag in kept else [each]
+        element[:] = inside
+
+    settle(root)
+    for element in root.iter():
+        element.tag = element.tag.replace("delText", "t").replace("delInstrText", "instrText")
+    return "".join(ElementTree.tostring(each, "unicode") for each in root)
 
 
 def png(width: int = 2, height: int = 1) -> bytes:

@@ -18,13 +18,16 @@ from clcbook.word.pieces import words_in
 from clcbook.writing.document import (
     EXCERPT_LENGTH,
     FOOTNOTE_LENGTH,
+    PRIVATE_KINDS,
     Node,
     count_words,
     last_sentence,
     notes,
     plain_text,
+    suggestions,
     textblocks,
     typed_in,
+    without_suggestions,
 )
 
 SHARP = 300  # dots for each inch, which a printer asks for
@@ -37,6 +40,7 @@ class CountsOut(BaseModel):
     sources_needed: int  # notes that said only "Verify" or the like
     signs: int
     pictures: int
+    suggestions: int  # changes that were tracked in Word, also those in footnotes
 
 
 class PieceOut(BaseModel):
@@ -54,7 +58,8 @@ class PieceOut(BaseModel):
 class NoteOut(BaseModel):
     """`number` counts the footnotes of its piece from 1. `before` is the end of the sentence
     before it, or if there is none, the words after it. `content` is what was typed, as text
-    nodes. `proposal` is {"group", "work", "locator", "left_over"}: see matching.py."""
+    nodes without what is suggested. `proposal` is {"group", "work", "locator", "left_over"}: see
+    matching.py."""
 
     id: str
     piece: int
@@ -182,6 +187,7 @@ def _piece(index: int, piece: Piece) -> PieceOut:
             sources_needed=kinds["sourceNeeded"],
             signs=len(piece.signs),
             pictures=len(piece.pictures),
+            suggestions=suggestions(piece.text),
         ),
         first_words=next(filter(None, said), "")[:EXCERPT_LENGTH],
     )
@@ -239,7 +245,7 @@ def _places(node: Node) -> Iterator[str]:
     if node["type"] in ("footnote", "stop"):
         yield node["attrs"]["id"]
     for mark in node.get("marks", []):
-        if "attrs" in mark:
+        if mark["type"] in PRIVATE_KINDS:
             yield mark["attrs"]["id"]
 
 
@@ -255,7 +261,11 @@ def _notes(found: Saved, before: list[dict[str, str]]) -> Iterator[NoteOut]:
                 piece=index,
                 number=number,
                 before=before[index].get(note_id, ""),
-                content=[node for part in note["attrs"]["parts"] for node in part["content"]],
+                content=[
+                    node
+                    for part in note["attrs"]["parts"]
+                    for node in without_suggestions(part["content"])
+                ],
                 proposal=proposal
                 and {name: proposal[name] for name in ("group", "work", "locator", "left_over")},
             )

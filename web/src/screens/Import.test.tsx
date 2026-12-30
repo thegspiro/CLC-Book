@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import { fakeServer, me, setWidth } from "../testing";
@@ -593,6 +593,19 @@ test("on a phone every step has the way back and Bring it in below it", async ()
   screen.getByRole("link", { name: "What was found" });
   button("Bring it in");
   screen.getByRole("link", { name: "Next: Pictures" });
+});
+
+test("the first page tells of suggested changes, if there are any", async () => {
+  serve(sent());
+  await open();
+  expect(screen.queryByText(/suggested change/)).toBeNull();
+  cleanup();
+  const [one, ...others] = found().pieces;
+  if (one === undefined) throw new Error("no pieces");
+  const counts = { ...one.counts, suggestions: 12 };
+  serve(sent(), found({ pieces: [{ ...one, counts }, ...others] }));
+  await open();
+  expect(screen.getByText(/^12 suggested changes come along\./)).toBeTruthy();
 });
 
 test("Settings and Export lead there", async () => {

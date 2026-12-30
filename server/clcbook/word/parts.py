@@ -8,6 +8,7 @@ from typing import Literal
 from clcbook.word.atoms import (
     Atom,
     Bookmark,
+    Coming,
     Counted,
     Line,
     LinkEnd,
@@ -42,6 +43,7 @@ _LABEL = re.compile(
     r"(?![^\W_]|[.\u2011-]\d)",  # not the start of 42nd
     re.IGNORECASE,
 )
+_IN_NUMBER = "0123456789.-\u2011"
 _AFTER_LABEL = " \t\n:.-\u2010\u2011\u2013\u2014"
 _COUNTED_LABEL = re.compile(r"\s*[^\W\d_]*\.?\s*[\d.\u2010-\u2014-]*")
 
@@ -226,9 +228,24 @@ def without_label(atoms: list[Atom]) -> list[Atom]:
         end = places[label.end() - 1] + 1 if label else 0
     if not end:
         return atoms
+    # Of a number that was changed with changes tracked, the new one stands after the old one.
+    while end < len(atoms) and _is_new_number(atoms[end]):
+        end += 1
+    number = {id(atom) for atom in atoms[:end] if _is_new_number(atom)}
     while end < len(atoms) and (
         atoms[end].what in ("between", "break")
         or (atoms[end].what == "char" and str(atoms[end].value) in _AFTER_LABEL)
     ):
         end += 1
-    return [atom for atom in atoms[:end] if atom.what in ("between", "node")] + atoms[end:]
+    kept = [atom for atom in atoms[:end] if atom.what in ("between", "node")]
+    return [atom for atom in kept if id(atom) not in number] + atoms[end:]
+
+
+def _is_new_number(atom: Atom) -> bool:
+    """Whether it was added, and is a part of the number of a picture or table."""
+    if not isinstance(atom.value, Coming):
+        return False
+    added = atom.value.atom
+    if added.what == "char":
+        return str(added.value) in _IN_NUMBER
+    return added.what == "between"
