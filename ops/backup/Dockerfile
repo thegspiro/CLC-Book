@@ -10,7 +10,8 @@ COPY --chmod=755 ops/backup/backup.sh /usr/local/bin/backup-now
 COPY --chmod=755 ops/backup/restore.sh /usr/local/bin/restore
 COPY --chmod=755 ops/backup/run-nightly.sh /usr/local/bin/run-nightly
 COPY --chmod=644 ops/backup/after-restore.sql ops/backup/after-restore-sources.sql \
-    ops/backup/after-restore-subjects.sql /usr/local/share/clcbook/
+    ops/backup/after-restore-subjects.sql ops/backup/after-restore-photos.sql \
+    /usr/local/share/clcbook/
 # Only their revisions are read: a backup made by a version that is not among them is refused.
 COPY --chmod=644 server/migrations/versions/*.py /usr/local/share/clcbook/migrations/
 # Compose runs it as APP_UID:APP_GID instead.
