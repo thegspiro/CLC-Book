@@ -79,6 +79,13 @@ export function relativesOf(links: FamilyLink[], all: Subject[], id: number): Re
 const inWords = ({ before, subject, after }: Relative) =>
   [before, subject.name, after].filter(Boolean).join(" ");
 
+interface Taken {
+  links: StoredLink[];
+  /** The newest link that was there then. */
+  newest: number;
+  words: string;
+}
+
 interface Props {
   subject: Subject;
   all: Subject[];
@@ -101,7 +108,7 @@ export function Family({ subject, all }: Props) {
   const { busy, error, run } = useAction();
   const [adding, setAdding] = useState<Relation | null>(null);
   /** What was taken off last. */
-  const [taken, setTaken] = useState<{ links: StoredLink[]; words: string } | null>(null);
+  const [taken, setTaken] = useState<Taken | null>(null);
   const undo = useRef<HTMLDivElement>(null);
   // The button that was pressed is gone by then.
   useEffect(() => {
@@ -166,9 +173,9 @@ export function Family({ subject, all }: Props) {
                   aria-disabled={busy || undefined}
                   onClick={() =>
                     void run(async () => {
-                      const { links, taken } = await orAgain(server.unlink(one.link.id));
+                      const { links, taken, newest } = await orAgain(server.unlink(one.link.id));
                       put(links);
-                      setTaken({ links: taken, words: inWords(one) });
+                      setTaken({ links: taken, newest, words: inWords(one) });
                       if (taken.length === 0) toStart();
                     })
                   }
@@ -192,7 +199,7 @@ export function Family({ subject, all }: Props) {
                 aria-disabled={busy || undefined}
                 onClick={() =>
                   void run(async () => {
-                    put((await orAgain(server.putLinksBack(taken.links))).links);
+                    put((await orAgain(server.putLinksBack(taken.links, taken.newest))).links);
                     setTaken(null);
                     toStart();
                   })

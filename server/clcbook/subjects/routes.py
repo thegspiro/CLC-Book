@@ -67,6 +67,7 @@ class NewLink(_Request):
 class LinksBack(_Request):
     # As many as can read the same after merges, and far more.
     links: Annotated[list[NewLink], Field(max_length=1000)]
+    newest: Annotated[int, Field(ge=0, lt=2**63)]
 
 
 class LinksOut(BaseModel):
@@ -76,7 +77,9 @@ class LinksOut(BaseModel):
 
 
 class TakenOut(LinksOut):
-    taken: list[links.Stored]  # to be sent again if it is undone
+    # Both are sent again if it is undone.
+    taken: list[links.Stored]
+    newest: int  # the number of the newest link that was there
 
 
 class SubjectOut(BaseModel):
@@ -155,8 +158,8 @@ def add_link(body: NewLink, db: DbSession, user: Writer) -> LinksOut:
 
 @router.delete("/links/{link_id}")
 def remove_link(link_id: PathId, db: DbSession, user: Writer) -> TakenOut:
-    taken = links.remove(db, link_id)
-    return TakenOut(links=links.every(db), taken=taken)
+    taken, newest = links.remove(db, link_id)
+    return TakenOut(links=links.every(db), taken=taken, newest=newest)
 
 
 @router.post("/links/put-back")
@@ -164,7 +167,7 @@ def put_links_back(body: LinksBack, db: DbSession, user: Writer) -> LinksOut:
     taken = [
         links.Stored(one.from_id, one.to_id, one.kind, _clean_words(one)) for one in body.links
     ]
-    links.put_back(db, taken)
+    links.put_back(db, taken, body.newest)
     return LinksOut(links=links.every(db))
 
 

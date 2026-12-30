@@ -66,6 +66,13 @@ export function PersonPage() {
   const { subjectId = "" } = useParams();
   const { user_key } = useMe();
   const { subjects, error, busy, reload } = useSubjects();
+  // The page stays when a link leads from one to another. The first one is read by useSubjects.
+  const read = useRef(subjectId);
+  useEffect(() => {
+    if (read.current === subjectId) return;
+    read.current = subjectId;
+    void reload();
+  });
   const [done, setDone] = useState<Done | null>(null);
   // Which one was found to be gone with unsaved words. Its form then stays, also while the list
   // is read again, and when the words are discarded, as that can be undone.
@@ -239,17 +246,10 @@ function One(props: {
     <div className="source">
       <div className="source-head">
         {back}
-        {!removed && !isMerged && (
-          <div className="people-ways">
-            <Link className="link link-tall" to={`/people/mentions?of=${id}`}>
-              Find mentions
-            </Link>
-            {isAdmin && (
-              <Button busy={busy} onClick={() => void takeOut()}>
-                Remove
-              </Button>
-            )}
-          </div>
+        {isAdmin && !removed && !isMerged && (
+          <Button busy={busy} onClick={() => void takeOut()}>
+            Remove
+          </Button>
         )}
       </div>
       <Title about={`${id}`}>{name}</Title>

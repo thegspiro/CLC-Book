@@ -222,7 +222,7 @@ for (const [width, height] of sizes)
     const places = page.getByRole("region", { name: "Where the book names them" });
     const isFine = looking(page, width, "family-");
     await page.goto(`/people/${zoe}`);
-    await expect(places.getByText("No text names them yet.")).toBeVisible();
+    await expect(places.getByText("No place is tagged with them yet.")).toBeVisible();
     await isFine("empty");
 
     await page.goto(`/people/${thomas}`);

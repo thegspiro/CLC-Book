@@ -366,9 +366,19 @@ test("the pages are those of the source, so they go when it is another one", asy
 
 test("the list is read once for a page that is opened directly", async () => {
   const { server } = await open(thomas.id);
-  await screen.findByText("No text names them yet.");
+  await screen.findByText("No place is tagged with them yet.");
   await settle();
   expect(server.count("GET /subjects")).toBe(1);
+});
+
+test("the list is read again for the next person, who is reached by a link", async () => {
+  const { server } = await open(thomas.id, some, me, [link(thomas, zoe, "spouse")]);
+  fireEvent.click(await screen.findByRole("link", { name: "Šimek, Zoë" }));
+  await waitFor(() => {
+    expect(heading()).toBe("Šimek, Zoë");
+  });
+  await settle();
+  expect(server.count("GET /subjects")).toBe(2);
 });
 
 const familyStays = /^Family links show on the one that stays\./;

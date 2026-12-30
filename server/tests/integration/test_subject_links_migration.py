@@ -41,7 +41,7 @@ def book(alembic: Alembic, engine: Engine) -> Iterator[Session]:
 def everything(db: Session) -> Any:
     found = {}
     for table in sorted(EARLIER_TABLES):
-        order = ", ".join(column.name for column in Base.metadata.tables[table].primary_key)
+        order = ", ".join(f"`{column.name}`" for column in Base.metadata.tables[table].primary_key)
         rows = db.execute(text(f"SELECT * FROM {table} ORDER BY {order}"))
         made = db.execute(text(f"SHOW CREATE TABLE {table}")).one()[1]
         found[table] = ([tuple(row) for row in rows], made)

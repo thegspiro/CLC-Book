@@ -80,10 +80,12 @@ export function subjectsModel(start: Subject[] = some, links: FamilyLink[] = [])
   };
   for (const { id } of links)
     routes[`DELETE /subjects/links/${id}`] = () => {
+      const newest = Math.max(...now.links.map((one) => one.id));
       const taken = now.links.filter((one) => one.id === id);
       now.links = now.links.filter((one) => one.id !== id);
       return {
         links: now.links,
+        newest,
         taken: taken.map(({ from_id, to_id, kind, words }) => ({ from_id, to_id, kind, words })),
       };
     };

@@ -67,7 +67,7 @@ def every(db: Session) -> list[Link]:
     found: dict[tuple[int, int, str, str], Link] = {}
     for row in db.scalars(select(SubjectLink).order_by(SubjectLink.id)):
         link = _read(row, ends)
-        if link.from_id != link.to_id:
+        if not _is_hidden(link):
             found.setdefault((*link.pair(), link.words), link)
     return list(found.values())
 
@@ -104,54 +104,79 @@ def add(db: Session, from_id: int, to_id: int, kind: str, words: str) -> None:
     db.flush()
 
 
-def remove(db: Session, link_id: int) -> list[Stored]:
+def remove(db: Session, link_id: int) -> tuple[list[Stored], int]:
     """With those that read the same since a merge, or it would still be there. Answers with all
-    that it took off, for put_back."""
+    that it took off, and with the newest link that was there, for put_back."""
     merged = store.hold_all(db)
     ends = _ends(merged)
     links = _held(db, ends)
     gone = next((link for link in links if link.id == link_id), None)
+    newest = max((link.id for link in links), default=0)
     if gone is None:
-        return []
+        return [], newest
     same = [link.id for link in links if (link.pair(), link.words) == (gone.pair(), gone.words)]
     these = SubjectLink.id.in_(same)
     rows = db.scalars(select(SubjectLink).where(these).order_by(SubjectLink.id).with_for_update())
     taken = [Stored(row.from_id, row.to_id, row.kind, row.words) for row in rows]
     db.execute(delete(SubjectLink).where(these))
-    return taken
+    return taken, newest
 
 
-def put_back(db: Session, taken: Iterable[Stored]) -> None:
+def put_back(db: Session, taken: Iterable[Stored], newest: int) -> None:
     """Exactly as they were stored: one of the two may be merged into another now, or be apart from
-    it again, and may no longer be a person. Those that are there already stay as they are."""
+    it again. Those that are there already stay as they are.
+
+    So it can also link two that are no people any more: such links stay when somebody changes what
+    a record is, and whoever takes one off by mistake gets it back. `add` makes no new ones."""
     merged = store.hold_all(db)
     ends = _ends(merged)
     links = _held(db, ends)
     rows = select(SubjectLink).order_by(SubjectLink.id).with_for_update()
+    # Those that are put back together read the same when they were taken off, so none of them can
+    # be against another.
+    hidden = {link.from_id for link in links if link.kind == "parent" and _is_hidden(link)}
     there = {(row.from_id, row.to_id, row.kind): row.words for row in db.scalars(rows)}
     for one in taken:
         if not {one.from_id, one.to_id} <= merged.keys():
             raise ApiError(404, "not_found")
         if one.from_id == one.to_id:
             raise ApiError(409, "cannot_link")
-        key = (one.from_id, one.to_id, one.kind)
+        pair = (one.from_id, one.to_id)
+        if one.kind in _MUTUAL:
+            pair = min(pair), max(pair)
+        key = (*pair, one.kind)
         if key in there:
             if there[key] != one.words:
                 raise ApiError(409, "link_exists")
             continue
         there[key] = one.words
-        row = SubjectLink(from_id=one.from_id, to_id=one.to_id, kind=one.kind, words=one.words)
+        row = SubjectLink(from_id=pair[0], to_id=pair[1], kind=one.kind, words=one.words)
         new = _read(row, ends)
+        # Two that a merge had put beside each other may stand there again.
+        if not _is_hidden(new) and any(
+            link.pair() == new.pair() and link.words != new.words and link.id > newest
+            for link in links
+        ):
+            raise ApiError(409, "link_exists")
+        # Both are one person now, so which of the two is above the other cannot be seen. Once they
+        # are apart it might be against another link inside the same person.
+        if new.kind == "parent" and _is_hidden(new) and new.from_id in hidden:
+            raise ApiError(409, "parent_circle")
         _refuse_circle(new, links)
         links.append(new)
         db.add(row)
     db.flush()
 
 
+def _is_hidden(link: Link) -> bool:
+    """Both were merged into one, so it is not shown."""
+    return link.from_id == link.to_id
+
+
 def _refuse_circle(new: Link, links: list[Link]) -> None:
     if (
         new.kind == "parent"
-        and new.from_id != new.to_id  # two of one person, which is not shown
+        and not _is_hidden(new)
         and new.from_id in _descendants(new.to_id, links)
     ):
         raise ApiError(409, "parent_circle")
@@ -171,7 +196,7 @@ def check_merge(db: Session, subject_id: int) -> None:
 def _descendants(subject_id: int, links: Iterable[Link]) -> set[int]:
     children: dict[int, set[int]] = {}
     for link in links:
-        if link.kind == "parent" and link.from_id != link.to_id:
+        if link.kind == "parent" and not _is_hidden(link):
             children.setdefault(link.from_id, set()).add(link.to_id)
     found: set[int] = set()
     left = [subject_id]

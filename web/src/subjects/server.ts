@@ -27,8 +27,10 @@ export function subjectsServer(userKey: string) {
     /** The same again adds nothing. */
     link: (link: StoredLink) => api.post<Links>("/subjects/links", link),
     /** Says also what it took off, for putLinksBack. */
-    unlink: (id: number) => api.delete<Links & { taken: StoredLink[] }>(`/subjects/links/${id}`),
-    putLinksBack: (links: StoredLink[]) => api.post<Links>("/subjects/links/put-back", { links }),
+    unlink: (id: number) =>
+      api.delete<Links & { taken: StoredLink[]; newest: number }>(`/subjects/links/${id}`),
+    putLinksBack: (links: StoredLink[], newest: number) =>
+      api.post<Links>("/subjects/links/put-back", { links, newest }),
     /** Every tag in the book, and in what is beside it. */
     tags: () => api.get<{ pieces: TaggedPiece[] }>("/tags"),
   };

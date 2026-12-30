@@ -58,6 +58,7 @@ test("every place is there by chapter with its words, and leads into the text", 
     ["Tommy", "/write/3#three"],
     ["Left Out", "/write/5"],
     ["Tom", "/write/5#five"],
+    ["Find mentions", `/people/mentions?of=${thomas.id}`],
   ]);
   const said = box.getAllByRole("listitem").map((line) => line.textContent);
   expect(said[1]).toBe("Thomas Averyin “Early Years”");
@@ -76,14 +77,21 @@ test("many places in a chapter are shown when they are asked for", async () => {
   expect(document.activeElement?.textContent).toBe("Cy 10");
 });
 
+test("the way to those that are not tagged yet is there too, and only there", async () => {
+  await open(thomas.id, []);
+  const link = within(await region()).getByRole("link", { name: "Find mentions" });
+  expect(link.getAttribute("href")).toBe(`/people/mentions?of=${thomas.id}`);
+  expect(screen.getAllByRole("link", { name: "Find mentions" })).toEqual([link]);
+});
+
 test("one that no text names says so", async () => {
   await open(thomas.id, []);
-  expect(await within(await region()).findByText("No text names them yet.")).toBeTruthy();
+  expect(await within(await region()).findByText("No place is tagged with them yet.")).toBeTruthy();
 });
 
 test("places that cannot be read are asked for again, also when someone is back at the page", async () => {
   const server = await open(thomas.id, []);
-  await within(await region()).findByText("No text names them yet.");
+  await within(await region()).findByText("No place is tagged with them yet.");
   server.routes["GET /tags"] = { status: 500, error: "server_error" };
   act(() => {
     document.dispatchEvent(new Event("visibilitychange"));

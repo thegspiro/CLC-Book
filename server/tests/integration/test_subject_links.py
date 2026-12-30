@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
@@ -39,15 +40,21 @@ def unlink(who: Person, link_id: int) -> list[Json]:
     return found
 
 
-def take_off(who: Person, link_id: int) -> list[Json]:
-    """Answers with the rows as they were stored, which Undo sends."""
-    found: list[Json] = who.ask("DELETE", f"/links/{link_id}")["taken"]
+def take_off(who: Person, link_id: int) -> Json:
+    """Answers with what Undo sends: the rows as they were stored, and the newest that was there."""
+    answer = who.ask("DELETE", f"/links/{link_id}")
+    return {"links": answer["taken"], "newest": answer["newest"]}
+
+
+def put_back(who: Person, taken: Json) -> list[Json]:
+    found: list[Json] = who.ask("POST", "/links/put-back", taken)["links"]
     return found
 
 
-def put_back(who: Person, taken: list[Json]) -> list[Json]:
-    found: list[Json] = who.ask("POST", "/links/put-back", {"links": taken})["links"]
-    return found
+def not_put_back(who: Person, code: str, taken: Json) -> None:
+    before = links(who)
+    who.refused(code, "POST", "/links/put-back", taken)
+    assert links(who) == before
 
 
 def rows(who: Person) -> int:
@@ -62,7 +69,7 @@ def test_who_may(app: FastAPI, db: Session, admin: Person, helper: Person) -> No
         ("GET", "/links", None),
         ("POST", "/links", body(one, two)),
         ("DELETE", "/links/1", None),
-        ("POST", "/links/put-back", {"links": []}),
+        ("POST", "/links/put-back", {"links": [], "newest": 0}),
     ):
         assert client(app).request(method, f"/api/subjects{path}", json=sent).status_code == 401
         reviewer.refused("not_allowed", method, path, sent)
@@ -161,8 +168,8 @@ def test_undo_puts_back_what_was_stored(admin: Person) -> None:
     link(admin, avery, child)
     admin.merge(tom, avery)
     taken = take_off(admin, links(admin)[0]["id"])
-    assert said(taken) == [(one["id"], child["id"], "parent", "") for one in (tom, avery)]
-    assert take_off(admin, 1) == []  # it is gone already
+    assert said(taken["links"]) == [(one["id"], child["id"], "parent", "") for one in (tom, avery)]
+    assert take_off(admin, 1)["links"] == []  # it is gone already
     for _ in range(2):  # as after a lost answer
         assert said(put_back(admin, taken)) == [(avery["id"], child["id"], "parent", "")]
         assert rows(admin) == 2
@@ -185,11 +192,11 @@ def test_undo_asks_for_no_people_but_makes_no_circle(admin: Person) -> None:
     link(admin, two, three)
     link(admin, three, one)
     before = links(admin)
-    admin.refused("parent_circle", "POST", "/links/put-back", {"links": taken})
+    admin.refused("parent_circle", "POST", "/links/put-back", taken)
     # Nor do those that are put back together, and then none is.
     four, five = admin.named("Four", "Five")
     circle = [body(four, five), body(five, four)]
-    admin.refused("parent_circle", "POST", "/links/put-back", {"links": circle})
+    admin.refused("parent_circle", "POST", "/links/put-back", {"links": circle, "newest": 0})
     assert links(admin) == before
 
 
@@ -199,16 +206,80 @@ def test_what_cannot_be_put_back(admin: Person) -> None:
     taken = take_off(admin, made["id"])
     before = link(admin, one, two, "other", "godmother of")
     for code, wrong in (
-        ("link_exists", taken[0]),
+        ("link_exists", taken["links"][0]),
         ("cannot_link", body(one, one)),
         ("not_found", body(one, two) | {"to_id": two["id"] + 1}),
         ("bad_subject", body(one, two, "cousin")),
         ("invalid_request", {"id": 1}),
     ):
-        admin.refused(code, "POST", "/links/put-back", {"links": [wrong]})
+        admin.refused(code, "POST", "/links/put-back", {"links": [wrong], "newest": 0})
     many = [body(one, two)] * 1001
-    admin.refused("invalid_request", "POST", "/links/put-back", {"links": many})
+    admin.refused("invalid_request", "POST", "/links/put-back", {"links": many, "newest": 0})
     assert links(admin) == before
+
+
+def test_undo_makes_no_circle_that_a_merge_hides(admin: Person) -> None:
+    avery, tom, joan, child = admin.named("Avery", "Tom", "Joan", "Child")
+    (made,) = link(admin, avery, tom)
+    taken = take_off(admin, made["id"])
+    link(admin, tom, avery)
+    admin.merge(tom, avery)
+    # Taken apart, each would be the other's parent.
+    not_put_back(admin, "parent_circle", taken)
+    admin.do("unmerge", tom)
+    assert said(links(admin)) == [(tom["id"], avery["id"], "parent", "")]
+
+    # The same over a chain, in which no two of the stored rows name the same two.
+    unlink(admin, links(admin)[0]["id"])
+    (made,) = link(admin, avery, tom)
+    taken = take_off(admin, made["id"])
+    link(admin, tom, joan)
+    admin.merge(joan, avery)
+    admin.merge(tom, avery)
+    not_put_back(admin, "parent_circle", taken)
+
+    # Without another one in there it is only not shown.
+    admin.do("unmerge", joan)
+    unlink(admin, links(admin)[0]["id"])
+    assert put_back(admin, taken) == []
+    admin.do("unmerge", tom)
+    assert said(links(admin)) == [(avery["id"], tom["id"], "parent", "")]
+
+    # Those that are put back together were one link, and do not stand in each other's way.
+    for one in (tom, joan):
+        link(admin, child, one)
+    admin.merge(joan, tom)
+    (made,) = [one for one in links(admin) if one["from_id"] == child["id"]]
+    taken = take_off(admin, made["id"])
+    assert len(taken["links"]) == 2
+    admin.merge(tom, child)
+    put_back(admin, taken)
+
+
+def test_undo_beside_other_words(admin: Person) -> None:
+    avery, tom, child = admin.named("Avery", "Tom", "Child")
+    link(admin, tom, child, "other", "aunt of")
+    link(admin, avery, child, "other", "godmother of")
+    admin.merge(tom, avery)
+    both = links(admin)
+    assert len(both) == 2
+    # They stood beside each other before, so they may again.
+    taken = take_off(admin, both[0]["id"])
+    assert len(put_back(admin, taken)) == 2
+    # But not beside words that were added since, although these are stored for another record.
+    for one in links(admin):
+        taken = take_off(admin, one["id"])
+    taken["links"] = [body(tom, child, "other", "aunt of")]
+    link(admin, avery, child, "other", "teacher of")
+    not_put_back(admin, "link_exists", taken)
+
+
+@pytest.mark.parametrize("kind", ["spouse", "sibling"])
+def test_undo_knows_a_link_without_a_direction_either_way(admin: Person, kind: str) -> None:
+    one, two = admin.named("One", "Two")
+    there = link(admin, one, two, kind)
+    assert put_back(admin, {"links": [body(two, one, kind)], "newest": 0}) == there
+    assert rows(admin) == 1
 
 
 def linking(who: Person, *given: Any) -> Callable[[], Any]:

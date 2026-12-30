@@ -68,7 +68,7 @@ export function Places({ subject, all }: { subject: Subject; all: Subject[] }) {
       {data === null && !hasFailed && <p className="quiet">Looking in the texts</p>}
       {data !== null && places.length === 0 && (
         <p className="quiet">
-          No text names {isPerson ? "them" : "it"}
+          No place is tagged with {isPerson ? "them" : "it"}
           {!subject.removed && " yet"}.
         </p>
       )}
@@ -85,6 +85,14 @@ export function Places({ subject, all }: { subject: Subject; all: Subject[] }) {
             <InPiece key={piece.piece_id} {...{ piece, outline }} />
           ))}
         </ul>
+      )}
+      {!subject.removed && (
+        <p>
+          <Link className="link link-tall" to={`/people/mentions?of=${subject.id}`}>
+            Find mentions
+          </Link>
+          <span className="quiet">that are not tagged yet</span>
+        </p>
       )}
     </section>
   );

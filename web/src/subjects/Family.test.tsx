@@ -143,6 +143,7 @@ test("a link that is taken off can be brought back", async () => {
   // As it was stored, which may name one who was merged since.
   expect(server.bodies["POST /subjects/links/put-back"]).toEqual({
     links: [{ from_id: ruth.id, to_id: thomas.id, kind: "parent", words: "" }],
+    newest: links[2]?.id,
   });
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });
