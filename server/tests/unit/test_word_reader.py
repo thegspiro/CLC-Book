@@ -7,7 +7,9 @@ from typing import Any
 
 import pytest
 
+from clcbook.word.inline import marks_in
 from clcbook.word.model import Book, Doubt, Entry, IndexMark, Link, Picture, Piece, Spot
+from clcbook.word.package import Package
 from clcbook.word.reader import read
 from tests.word_files import (
     NUMBERING,
@@ -312,6 +314,29 @@ def test_index_marks_and_their_places() -> None:
 def test_what_an_index_mark_says_besides_its_entry(code: str, read: IndexMark) -> None:
     piece = chapter(par(run("a") + field(f" {code} ")))
     assert piece.index_marks == [read]
+
+
+def test_the_index_marks_alone() -> None:
+    simple = '<w:fldSimple w:instr=" XE &quot;Mill&quot; \\r mill "/>'
+    deleted = f'<w:del w:id="1">{index("Gone")}</w:del>'
+    cut_off = '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+    box = f"<w:r><w:pict><w:txbxContent>{par(index('Box'))}</w:txbxContent></w:pict></w:r>"
+    within = field(" TOC ", index("Within"))
+    body = par(cut_off + run("a") + index("Barns:old") + simple + deleted + note_ref(1) + within)
+    body += par(box + field(' XE "Tom" \\t "See also Avery" '))
+    file = word_file(body, {1: par(index("Roe"))})
+    found = [
+        (one.mark.entry, one.mark.sub, one.mark.see, one.mark.also, one.mark.is_passage, one.where)
+        for one in marks_in(Package(file))
+    ]
+    assert found == [
+        ("Barns", "old", "", False, False, "text"),
+        ("Mill", "", "", False, True, "text"),
+        ("Within", "", "", False, False, "text"),
+        ("Box", "", "", False, False, "box"),
+        ("Tom", "", "Avery", True, False, "text"),
+        ("Roe", "", "", False, False, "note"),
+    ]
 
 
 def test_links_know_where_they_lead() -> None:

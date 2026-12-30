@@ -60,6 +60,8 @@ export interface WordFile {
 }
 export interface IndexMarks extends WordFile {
   names: MarkedName[];
+  /** Whether it is known which marks are for a passage. */
+  tells_passages: boolean;
   /** The chapters with places that are open for writing. */
   open: OpenPiece[];
 }

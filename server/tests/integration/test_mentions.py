@@ -208,6 +208,33 @@ def test_a_yes_is_one_step_that_can_be_undone(admin: Writer, helper: Writer, db:
     assert len(said(find(helper))) == 4
 
 
+def test_a_tag_for_a_removed_record_hides_nothing_and_makes_way(admin: Writer, db: Session) -> None:
+    gone, other = record(db, "Avery", merged_into=None), record(db, "Avery Hall")
+    one = admin.chapter("One", p("At ", text("Avery", {"type": "bold"}), " Hall we sang."))
+    ask(admin, "tag", yes(find(admin)))
+    two = admin.chapter("Two", p("Then Avery came."))
+    ask(admin, "tag", yes(find(admin)))
+    assert tagged(db, two) == [(gone, "Avery")]
+    before = texts(db)
+    db.get_one(Subject, gone).removed_at = NOW
+    db.get_one(Subject, other).removed_at = NOW
+    db.commit()
+    thomas = record(db, "Avery, Thomas", "Avery")
+    # Also the one inside the longer name of a removed one.
+    assert said(find(admin)) == [(one, "Avery", thomas), (two, "Avery", thomas)]
+    ask(admin, "tag", yes(find(admin)))
+    # On just the same words the old one goes. On more of them it stays.
+    assert tagged(db, two) == [(thomas, "Avery")]
+    assert sorted(tagged(db, one)) == [(other, "Avery Hall"), (thomas, "Avery")]
+    assert find(admin)["total"] == 0
+    admin.undo()
+    assert texts(db) == before
+    # Who comes back has the tag as before.
+    db.get_one(Subject, gone).removed_at = None
+    db.commit()
+    assert (two, "Avery", gone) not in said(find(admin))
+
+
 def test_undoing_takes_only_the_tags_and_only_as_they_were(admin: Writer, db: Session) -> None:
     one = admin.chapter("One", p("Avery came."))
     record(db, "Avery")

@@ -300,7 +300,9 @@ def _is_in(found: Import) -> bool:
 
 
 @router.get("/{import_id}/index-marks")
-def get_index_marks(import_id: PathId, db: DbSession, user: Admin) -> view.IndexMarksOut:
+def get_index_marks(
+    import_id: PathId, request: Request, db: DbSession, user: Admin
+) -> view.IndexMarksOut:
     """Every name that was marked for the index, with where its places are today."""
     found = db.get(Import, import_id)
     if found is None:
@@ -308,7 +310,7 @@ def get_index_marks(import_id: PathId, db: DbSession, user: Admin) -> view.Index
     pieces = {piece.id: piece for piece in db.scalars(select(Piece))}
     return view.index_marks_view(
         found,
-        index_marks.read(db, found, pieces),
+        index_marks.read(db, found, pieces, _data_dir(request)),
         pieces,
         Person(user.id, user.role == Role.ADMIN),
         datetime.now(UTC),
@@ -373,7 +375,7 @@ def take_index_marks_over(
     now = datetime.now(UTC)
     outline = Outline(db, user, now, client_ip(request))
     try:
-        done = index_marks.take_over(db, outline, import_id, chosen, now)
+        done = index_marks.take_over(db, outline, import_id, chosen, now, _data_dir(request))
     except DocumentError:
         raise ApiError(409, "not_possible") from None
     shown = outline_view(db, outline.pieces.values(), outline.user_id, outline.is_admin, None)

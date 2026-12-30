@@ -1,6 +1,9 @@
 """The marks for the index in a Word file, which become records and tags, through HTTP."""
 
+import gzip
+import hashlib
 import io
+import json
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -13,7 +16,8 @@ from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
 from clcbook.config import Settings
-from clcbook.models import PieceVersion, Role, Subject
+from clcbook.models import Import, PieceVersion, Role, Subject
+from clcbook.transfer import files
 from clcbook.writing.document import Doc, plain_text, tags, textblocks, without_private
 from tests.integration.test_bring_in import Importer
 from tests.integration.test_mentions import opened, record, refined
@@ -411,6 +415,42 @@ def test_a_pointer_that_does_not_fit_is_told(
     db.commit()
     done = take(admin, ready, {"name": "Avery, Thomas", "subject_id": thomas})
     assert (done["pointers"], done["unpointed"], done["tags"]) == (0, 1, 2)
+
+
+def aged(db: Session, import_id: int) -> bytes:
+    """As if it was read before passages were told apart."""
+    held = db.get_one(Import, import_id)
+    whole = json.loads(gzip.decompress(held.found or b""))
+    for piece in whole["book"]["pieces"]:
+        for mark in piece["index_marks"]:
+            del mark["also"], mark["is_passage"]
+    held.found = gzip.compress(json.dumps(whole).encode())
+    db.commit()
+    return held.found
+
+
+def test_an_import_from_before_is_read_again_for_its_passages(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    more = par(run("The water") + field(' XE "flood" \\r "_a" ') + run(" rose for nine days."))
+    ready, _ = brought(admin, settings, more)
+    stored = aged(db, ready)
+    found = admin.call("GET", f"/{ready}/index-marks")
+    assert found["tells_passages"] is False
+    assert marks(admin, ready)["flood"]["places"][0]["why"] is None
+    file = book_file(more)
+    held = db.get_one(Import, ready)
+    held.sha256 = hashlib.sha256(file.getvalue()).digest()
+    path = files.path_of(settings.data_dir, held.sha256)
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(file.getvalue())
+    db.commit()
+    assert admin.call("GET", f"/{ready}/index-marks")["tells_passages"] is True
+    assert marks(admin, ready)["flood"]["places"][0]["why"] == "passage"
+    assert take(admin, ready, new("flood", kind="thing", thing="event"))["tags"] == 0
+    # What is stored stays as it was.
+    db.rollback()
+    assert db.scalar(select(Import.found).where(Import.id == ready)) == stored
 
 
 # --- the outline has changed since

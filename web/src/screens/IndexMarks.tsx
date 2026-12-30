@@ -346,6 +346,15 @@ function Names(props: {
         into your list of people, places, and things, and its places in the book get a tag for it.
         No word of the book changes.
       </p>
+      {!marks.tells_passages && (
+        <Notice tone="attention">
+          <p>
+            This file was read before marks for a passage were told from marks for one place, and it
+            cannot be read again. Where Word has a passage, only one word is offered here. So look
+            at the places before you add a name, and tag passages by hand.
+          </p>
+        </Notice>
+      )}
       <OpenPieces open={marks.open} onLook={onLook} />
       <section className="import-part">
         <h2 ref={line} tabIndex={-1} className="import-count">
