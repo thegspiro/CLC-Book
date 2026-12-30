@@ -46,7 +46,7 @@ Approved by Gabriel on 2026-12-30 as written, guest comments included. Public pa
 **Decided while planning, not by Gabriel**
 
 - A chapter with a section in it that is for guests only: before the chapter goes public, that has to be ticked too.
-- A part whose chapter is in the trash is closed for as long as it is there.
+- A part whose chapter is in the trash is closed for as long as it is there. A section whose heading is gone from the book is closed too, and can be taken off the list.
 - After a backup is restored, all parts are private and all guest passwords are canceled. An older backup could otherwise open again what was taken down since.
 - Whoever is signed in reads the guests' parts without a password.
 - Contributor and reviewer accounts, and photos in shared parts, are not in this.
