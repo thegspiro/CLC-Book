@@ -207,7 +207,9 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
               ];
               // A transcript names its recording, which is in the same table.
               const apart = "UPDATE source_files SET recording_id = NULL;";
-              await sql(`USE ${database}; ${apart} ${tables.map((t) => `DELETE FROM ${t};`).join(" ")}`);
+              await sql(
+                `USE ${database}; ${apart} ${tables.map((t) => `DELETE FROM ${t};`).join(" ")}`,
+              );
               return setupLink();
             },
           });

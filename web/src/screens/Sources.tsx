@@ -10,6 +10,7 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { useAction } from "../action";
+import { useAttached } from "../attached/AttachedProvider";
 import { useForThisVisit } from "../forms/useForThisVisit";
 import { useDrafts } from "../forms/useDrafts";
 import { messageFor } from "../messages";
@@ -207,6 +208,7 @@ function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }
                 </span>
               </div>
             </div>
+            <FindInTexts />
             <p className="sources-count" role="status">
               {isNarrowed
                 ? `${counted(found.length, "source")} of ${all.length}`
@@ -263,6 +265,20 @@ function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }
         </div>
       </Float>
     </Layout>
+  );
+}
+
+/** Once there is a text or a recording to look in. */
+function FindInTexts() {
+  const files = useAttached()?.files?.filter(
+    ({ removed, kind }) => !removed && kind !== "recording",
+  );
+  if (files === undefined || files.length === 0) return null;
+  return (
+    <Link className="link link-tall find-link" to="/sources/find">
+      <Icon name="find" />
+      Find in the texts and recordings
+    </Link>
   );
 }
 

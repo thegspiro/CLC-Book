@@ -15,6 +15,7 @@ import { lineFor, titleOf } from "../../sources/words";
 import { recall, remember } from "../../stored";
 import { Button } from "../../ui/Button";
 import { count } from "../words";
+import { InItsText } from "./InItsText";
 import { PlaceField } from "./PlaceField";
 
 export interface Picked {
@@ -275,6 +276,7 @@ export function SourcePicker(props: Props) {
               return true;
             }}
           />
+          <InItsText key={chosen.id} source={chosen.id} onPlace={setPlace} />
           {problem !== null && (
             <p role="alert" className="field-error">
               {problem}

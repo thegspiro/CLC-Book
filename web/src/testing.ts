@@ -43,6 +43,7 @@ export function fakeServer(given: Record<string, Handler>) {
   const routes: Record<string, Handler> = {
     "GET /backups/status": backups,
     "GET /outline": emptyOutline,
+    "GET /source-files": { files: [] },
     ...given,
   };
   const calls: string[] = [];

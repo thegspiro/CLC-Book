@@ -115,6 +115,22 @@ export const messages = {
   too_late:
     "The book was brought in, or another file was sent, from another window. What you decided last in this window was not kept.",
   cannot_be_shown: "A browser cannot show this kind of picture. It is kept all the same.",
+  // Texts and recordings that belong to a source. More of these are in attachedMessage.
+  locked_pdf:
+    "This PDF opens only with a password. Open it on your computer, save or print it as a new PDF without one, and send that.",
+  damaged_pdf:
+    "Something in this PDF is broken, so it cannot be read. Open it on your computer, save or print it as a new PDF, and send that.",
+  no_words: "There are no words in this file.",
+  too_long: "There are too many words in this file. Divide it into two or more, and send each.",
+  not_transcript:
+    "This is not a transcript with times. In the program that made it, save it as an SRT or VTT file, and send that.",
+  reading_failed: "The server could not read it.",
+  scan_failed:
+    "The program on the server that reads scans does not work. The person who runs the server can see why in its log.",
+  words_changed: "Somebody corrected this meanwhile. Reload the page to see what it says now.",
+  has_transcript: "This recording has a transcript already. Remove that one first.",
+  file_removed: "This file was removed meanwhile, so nothing in it can be changed.",
+  cannot_be_drawn: "This page cannot be shown.",
   // Made here, of a file that was to be one from Zotero.
   not_zotero:
     "Sources cannot be read from this kind of file. In Zotero, open the File menu, choose Export Library, and under Format choose CSL JSON. Then choose the new file here.",
@@ -198,6 +214,47 @@ export function importMessage(code: string): string {
     return "This was changed in another window. Reload the page to see it as it is now.";
   return messageFor(code);
 }
+
+/** The same for the texts and recordings that belong to a source. */
+export function attachedMessage(
+  code: string,
+  kind: "text" | "recording" | "transcript" | null = null,
+): string {
+  switch (code) {
+    case "file_gone":
+      return "The file is no longer on the server. It may still be in the backups.";
+    case "no_room":
+      return "There is no room left on the server’s drive. Make room there, or ask the person who runs the server, then try again.";
+    case "gave_up":
+    case "took_too_long":
+      return "The server took too long with it. Divide it into two or more files, and send each.";
+    case "nothing_in_file":
+      return "There is nothing in this file.";
+    case "too_large":
+      return "That is too much for one page. Make it shorter.";
+    case "wrong_kind":
+    case "too_big":
+      return kind === null ? messageFor(code) : isNoSuch[code][kind];
+    default:
+      return messageFor(code);
+  }
+}
+
+const isNoSuch = {
+  wrong_kind: {
+    text: "A text can be a PDF, a Word file (.docx), or plain text (.txt). Save it as one of these, and send that.",
+    recording:
+      "A recording can be an MP3, M4A, WAV, FLAC, or OGG file. Save it as one of these, and send that.",
+    transcript:
+      "This is not a transcript with times. In the program that made it, save it as an SRT or VTT file, and send that.",
+  },
+  too_big: {
+    text: "This file is too big. A text can have up to 200 MB. Divide it into two or more, and send each.",
+    recording:
+      "This file is too big. A recording can have up to 2 GB. Save it as an MP3 or M4A file, which is much smaller, and send that.",
+    transcript: "This file is too big for a transcript. One can have up to 5 MB.",
+  },
+};
 
 /** The same for the screen that brings in sources from Zotero. */
 export function zoteroMessage(code: string): string {

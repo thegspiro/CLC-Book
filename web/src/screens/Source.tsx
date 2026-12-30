@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { useAction } from "../action";
+import { Attached } from "../attached/Attached";
 import { useDraftInAddress } from "../forms/useDrafts";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
@@ -148,7 +149,12 @@ function One({ source, mayChange }: { source: Source; mayChange: boolean }) {
   const [hasWords, setHasWords] = useState(() =>
     draftsOf(user_key).some((one) => one.source === id),
   );
-  const citedIn = may(role, "work in a chapter") && <CitedIn source={source} />;
+  const citedIn = may(role, "work in a chapter") && (
+    <>
+      <Attached source={source} />
+      <CitedIn source={source} />
+    </>
+  );
   const edits = mayChange && (!removed || hasWords);
   return (
     <div className="source">
