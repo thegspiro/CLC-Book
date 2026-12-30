@@ -1,5 +1,6 @@
 /** Names said and listed, and whole records in words, for lists and comparisons. */
 
+import type { Difference } from "../forms/useEditor";
 import type { Content, Kind, OtherName, Thing } from "./types";
 
 export const kindLabels: Record<Kind, string> = {
@@ -48,12 +49,6 @@ const otherWords = (others: OtherName[]) =>
   others
     .map(({ name, points }) => (points ? `${name} (with a pointer in the index)` : name))
     .join("; ");
-
-export interface Difference {
-  label: string;
-  one: string;
-  other: string;
-}
 
 /** What two states of a record do not have in common, in the order of the form. */
 export const differences = (one: Content, other: Content): Difference[] =>

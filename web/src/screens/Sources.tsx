@@ -10,9 +10,11 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { useAction } from "../action";
+import { useForThisVisit } from "../forms/useForThisVisit";
+import { useDrafts } from "../forms/useDrafts";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
-import { draftsOf, isOnlyHere, type Draft } from "../sources/drafts";
+import { isOnlyHere, sourceDrafts, type Draft } from "../sources/drafts";
 import { useBookNotes } from "../sources/bookNotes";
 import { contentOf } from "../sources/form";
 import { kinds } from "../sources/kinds";
@@ -63,7 +65,7 @@ function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }
   const { sources, error, reload, narrowed, narrow, news, tell, putBack } = shared;
   const undoing = useAction();
   const id = useId();
-  const drafts = useDrafts(user_key);
+  const drafts = useDrafts(sourceDrafts, user_key);
   const unsaved = useMemo(
     () => new Set(role === "reviewer" ? [] : drafts.map(({ source }) => source)),
     [drafts, role],
@@ -77,22 +79,7 @@ function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }
     wanted.current = null;
     row.focus();
   });
-  // What it says is about this visit.
-  const forget = useRef(tell);
-  useEffect(() => {
-    forget.current = tell;
-  });
-  const isGone = useRef(false);
-  useEffect(() => {
-    isGone.current = false;
-    return () => {
-      isGone.current = true;
-      // StrictMode takes it away and back at once.
-      queueMicrotask(() => {
-        if (isGone.current) forget.current(null);
-      });
-    };
-  }, []);
+  useForThisVisit(tell);
 
   const words = useDeferredValue(narrowed.words);
   const all = useMemo(() => sources?.filter(({ removed }) => !removed) ?? none, [sources]);
@@ -277,21 +264,6 @@ function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }
       </Float>
     </Layout>
   );
-}
-
-/** What is typed and not saved, also in the other windows of this browser. */
-function useDrafts(user: string): Draft[] {
-  const [drafts, setDrafts] = useState(() => draftsOf(user));
-  useEffect(() => {
-    const look = () => {
-      setDrafts(draftsOf(user));
-    };
-    window.addEventListener("storage", look);
-    return () => {
-      window.removeEventListener("storage", look);
-    };
-  }, [user]);
-  return drafts;
 }
 
 function Unsaved(props: { drafts: Draft[]; sources: Source[]; isLost: boolean }) {

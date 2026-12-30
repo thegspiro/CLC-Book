@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { useAction } from "../action";
+import { useDraftInAddress } from "../forms/useDrafts";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
 import { citingOf } from "../sources/bookNotes";
@@ -29,21 +30,6 @@ const back = (
     All sources
   </Link>
 );
-
-/**
- * Which unsaved words the form has, in the address of the page, so that it has the same after a
- * reload, also when another window has other words for the same source.
- */
-function useDraftInAddress() {
-  const [search, setSearch] = useSearchParams();
-  const draft = search.get("draft");
-  return {
-    draft,
-    onDraft: (key: string | null) => {
-      if (key !== draft) setSearch(key === null ? {} : { draft: key }, { replace: true });
-    },
-  };
-}
 
 /** /sources/new */
 export function AddSource() {
