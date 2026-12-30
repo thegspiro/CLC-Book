@@ -1042,10 +1042,15 @@ test("a part called Chapters is a part like any other", () => {
 
 test("without the outline nobody is told to choose from it", async () => {
   let answer: (value: object) => void = () => undefined;
-  serve({
+  const server = serve({
     routes: { "GET /outline": () => new Promise<object>((resolve) => (answer = resolve)) },
   });
   await open();
+  // Or it would be answered before it is asked for, and then never. All later tests of this file
+  // that sign out would wait for it too, as signing out does for whatever is on its way.
+  await waitFor(() => {
+    expect(server.count("GET /outline")).toBe(1);
+  });
   fireEvent.click(screen.getByRole("radio", { name: "Only some chapters" }));
   fireEvent.click(button("Make PDF"));
   expect(screen.getByRole("alert").textContent).toContain("still being opened");

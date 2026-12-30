@@ -111,6 +111,29 @@ async function type(words: string) {
   });
 }
 
+test("the lists stay as they are while something in them is pressed, or the press would go astray", async () => {
+  open();
+  await goTo("Before anything");
+  const { view } = await editor();
+  let at = 0;
+  view.state.doc.descendants((node, pos) => {
+    if (node.attrs.id === "piano0000000") at = pos;
+  });
+  act(() => {
+    view.dispatch(view.state.tr.delete(at, at + (view.state.doc.nodeAt(at)?.nodeSize ?? 0)));
+  });
+  const piano = () => chapters().queryByRole("link", { name: "The borrowed piano" });
+  const link = chapters().getByRole("link", { name: /Breaking ground/ });
+  fireEvent.pointerDown(link);
+  await settle(1_000);
+  expect(piano()).not.toBeNull(); // so the link is still where it was
+  fireEvent.pointerUp(link);
+  await settle(50); // the click comes a moment after it on a screen that is touched
+  expect(piano()).not.toBeNull();
+  await settle(150);
+  expect(piano()).toBeNull();
+});
+
 test("the page has the title, the text, the chapters, and what the cursor is in", async () => {
   open();
   expect((await text()).textContent).toContain("They met on a wet Sunday.");
