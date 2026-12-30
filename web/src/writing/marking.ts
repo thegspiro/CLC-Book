@@ -10,6 +10,7 @@ import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/st
 import { newId } from "./ids";
 import { isKind, type PrivateKind } from "./kinds";
 import { MARK_NOTE_LENGTH, noteOf } from "./notes";
+import { allNotes, isNote } from "./notes/numbers";
 import { positionOf } from "./reading";
 import { inVisit } from "./visits";
 
@@ -43,9 +44,9 @@ export const kindOf = (mark: Mark): PrivateKind | null =>
 const of = (node: Node | null | undefined, kind: PrivateKind) =>
   node?.marks.find((mark) => mark.type.name === kind);
 
-/** Whether there is anything but stops in it, and all of that has this mark. */
+/** Whether there is anything but stops and footnotes in it, and all of that has this mark. */
 export function isWhole(line: Node, kind: PrivateKind): boolean {
-  const words = line.children.filter((node) => !isStop(node));
+  const words = line.children.filter((node) => !isStop(node) && !isNote(node));
   return words.length > 0 && words.every((node) => of(node, kind) !== undefined);
 }
 
@@ -162,10 +163,13 @@ function spotsOf(doc: Node, id: string): Spot[] {
   return found;
 }
 
-/** Where the cursor goes to be at a mark, or null if it is not there. */
+/** Where the cursor goes to be at a mark, or after a note, or null if it is not there. */
 export function placeOf(doc: Node, id: string): number | null {
   const [first] = spotsOf(doc, id);
-  if (first === undefined) return null;
+  if (first === undefined) {
+    const note = allNotes(doc).find(({ node }) => node.attrs.id === id);
+    return note === undefined ? null : note.pos + 1;
+  }
   return first.on === "words" ? first.pos : first.pos + 1;
 }
 

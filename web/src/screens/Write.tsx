@@ -28,7 +28,7 @@ import * as changes from "../writing/changes";
 import { copyWords } from "../writing/copyWords";
 import { ChapterList } from "../writing/ChapterList";
 import { setHeading, typeIn } from "../writing/commands";
-import { showCursor } from "../writing/cursor";
+import { elementAt, showCursor, toMark } from "../writing/cursor";
 import { Editor } from "../writing/Editor";
 import { forgetPlace, keepPlace, placeIn } from "../writing/lastPlace";
 import { markSection, marksOf, placeOf, removeMark, setNote, stopHere } from "../writing/marking";
@@ -42,6 +42,15 @@ import {
   titleOf,
 } from "../writing/Marks";
 import { HeldWords } from "../writing/HeldWords";
+import { CiteDialog } from "../writing/notes/CiteDialog";
+import type { Cited } from "../writing/notes/CiteMenu";
+import { insertSourceNeeded } from "../writing/notes/commands";
+import { NoteList } from "../writing/notes/NoteList";
+import { noteIn, NotePanel } from "../writing/notes/NotePanel";
+import { noteAt } from "../writing/notes/numbers";
+import { useNewNote } from "../writing/notes/useNewNote";
+import { useNotes } from "../writing/notes/useNotes";
+import { wordsOf } from "../writing/notes/words";
 import { useOutline } from "../writing/outline";
 import { PageTitle } from "../writing/PageTitle";
 import { usePanels, type Side } from "../writing/panels";
@@ -55,7 +64,6 @@ import { takeFor } from "../writing/taken";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
 import { addressOf, isField, isIn, typedAhead } from "../writing/typedAhead";
 import type { Heading, OutlineData, PieceText, Shelf } from "../writing/types";
-import { useKeyboard } from "../writing/useKeyboard";
 import {
   NotCopied,
   OfferButtons,
@@ -80,6 +88,9 @@ export function Write() {
 
 /** This long after a key, the lists beside the text follow it. */
 const FOLLOW_MS = 150;
+
+const LINK_GONE = "What this link led to is not in the text any more.";
+const NOTES_MISSING = "The private notes stayed in the browser where you cut or copied this.";
 
 /** So long a link waits for the last save, so that the next page already knows of it. */
 const LEAVE_MS = 1_500;
@@ -133,18 +144,18 @@ function WritePiece({ id }: { id: number }) {
   const [editor, setEditor] = useState<TextEditor | null>(null);
   const [text, setText] = useState<Node | null>(null);
   const [place, setPlace] = useState<Place>({
-    ...{ heading_id: null, marks: [], in_title: false },
+    ...{ heading_id: null, marks: [], in_title: false, note: null },
   });
   const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set([id]));
   const [stuck, setStuck] = useState<Stuck | null>(null);
-  const [notesMissing, setNotesMissing] = useState(false);
+  /** What the person should know once, though nothing went wrong with the text. */
+  const [notice, setNotice] = useState<string | null>(null);
   const isWide = useMedia("(width >= 48rem)");
   const fits: Record<Side, boolean> = { chapters: isWide, details: useMedia("(width >= 68rem)") };
   const hasFinger = useMedia("(any-pointer: coarse)");
   const page = useRef<HTMLDivElement>(null);
   const started = useRef<Element | null>(null);
   const pressed = useRef<Side | null>(null);
-  useKeyboard();
 
   const piece =
     opened.is === "open" ? opened.desk.piece : opened.is === "elsewhere" ? opened.piece : null;
@@ -262,7 +273,8 @@ function WritePiece({ id }: { id: number }) {
     },
   };
 
-  const jump = (heading: string | null, focus = !hasFinger) => {
+  /** `isLink`: it came from somewhere that may not know what is in the text now. */
+  const jump = (heading: string | null, focus = !hasFinger, isLink = false) => {
     if (editor === null) return;
     const { doc, tr } = editor.state;
     const at = heading === null ? 0 : positionOf(doc, heading);
@@ -271,7 +283,7 @@ function WritePiece({ id }: { id: number }) {
       if (mark !== null) {
         toMark(editor, mark);
         if (focus) editor.view.focus();
-      }
+      } else if (isLink) setNotice(LINK_GONE);
       // At the mark, or where the cursor is if what was asked for is gone by now.
       if (editor.isEditable) takeWords(editor, mark === null || !focus);
       return;
@@ -289,6 +301,7 @@ function WritePiece({ id }: { id: number }) {
     const { doc, tr } = made.state;
     const asked = hash === "" ? null : positionOf(doc, hash.slice(1));
     const mark = hash === "" || asked !== null ? null : placeOf(doc, hash.slice(1));
+    if (hash !== "" && asked === null && mark === null) setNotice(LINK_GONE);
     const { size } = doc.content;
     const last = placeIn(user_key, { piece: id, revision: here.revision(), size });
     const at = asked === null ? (mark ?? last ?? 0) : asked + 1;
@@ -313,9 +326,7 @@ function WritePiece({ id }: { id: number }) {
     });
     window.scrollTo(0, 0);
     if (at <= 1) return;
-    const { node } = made.view.domAtPos(made.state.selection.head);
-    const target = node instanceof Element ? node : node.parentElement;
-    target?.scrollIntoView({ block: asked === null ? "center" : "start" });
+    elementAt(made)?.scrollIntoView({ block: asked === null ? "center" : "start" });
   };
   const arrived = useRef(arrive);
   useLayoutEffect(() => {
@@ -393,7 +404,7 @@ function WritePiece({ id }: { id: number }) {
         const focus = !hasFinger && !typedAhead.isAway();
         // "Write" leads to where the cursor is.
         if (link.pathname !== pathname) focusText();
-        else jump(section === "" ? null : section.slice(1), focus);
+        else jump(section === "" ? null : section.slice(1), focus, true);
       });
       return;
     }
@@ -498,7 +509,9 @@ function WritePiece({ id }: { id: number }) {
   const [noteOf, setNoteOf] = useState<string | null>(null);
   const stripped = [...atCursor, ...ofSection].find((mark) => mark.id === noteOf);
   const toText = () => {
-    editor?.view.focus();
+    // A text that is only read takes the keys too, to go through it.
+    if (editor?.isEditable === false) editor.view.dom.focus({ preventScroll: true });
+    else editor?.view.focus();
   };
   /** Shows the note of a mark that the cursor is at, to write in at once. */
   const openNote = (mark: string, focus = true) => {
@@ -522,6 +535,7 @@ function WritePiece({ id }: { id: number }) {
   };
   /** One of these was pressed: the next after the one the cursor is at. */
   const onMarks = (ids: string[]) => {
+    newNote.end();
     const known = ids.filter((one) => visible.some((mark) => mark.id === one));
     const last = known.findLastIndex(
       (one) => place.marks.includes(one) || one === noteOf || ofSection.some((m) => m.id === one),
@@ -534,13 +548,56 @@ function WritePiece({ id }: { id: number }) {
     editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
     openNote(next, !hasFinger);
   };
+  /** Open while a source is chosen for a new footnote. */
+  const [cites, setCites] = useState(false);
+  const newNote = useNewNote({
+    ...{ editor, editable, text },
+    isShown: sheet === "details" || (isShown("details") && !isFocus),
+    onLeave: () => {
+      backToText();
+    },
+  });
+  const cite = (what: Cited) => {
+    if (editor === null || !editable) return;
+    stay();
+    newNote.end();
+    if (what === "needed") {
+      insertSourceNeeded(editor);
+      toText();
+    } else if (what === "source") setCites(true);
+    else {
+      newNote.begin();
+      if (!isShown("details") || isFocus) setSheet("details");
+    }
+  };
+  /** Closes what is over the page first, as that gives the focus back to where it was. */
+  const backToText = () => {
+    flushSync(() => {
+      setCites(false);
+      newNote.end();
+      if (newNote.panel !== null) setSheet(null);
+    });
+    toText();
+    if (editor !== null) showCursor(editor.view);
+  };
+  const leaveNote = () => {
+    flushSync(() => {
+      if (sheet === "details") setSheet(null);
+    });
+    toText();
+  };
+  const notes = useNotes(editor);
+  const noteHere = noteIn(text, place.note);
   const [only] = atCursor;
   const detailsTitle =
-    only === undefined ? headingTitle : atCursor.length === 1 ? titleOf(only) : "Your marks here";
+    (newNote.panel === null ? noteHere?.title : newNote.title) ??
+    (only === undefined ? headingTitle : atCursor.length === 1 ? titleOf(only) : "Your marks here");
   const markActions = {
     editable,
     onNote: (mark: string, words: string, visit: number) => {
-      if (editor !== null) setNote(editor, mark, words, visit);
+      if (editor === null) return false;
+      setNote(editor, mark, words, visit);
+      return true;
     },
     onRemove: (mark: string) => {
       if (editor !== null) removeMark(editor, mark);
@@ -553,7 +610,17 @@ function WritePiece({ id }: { id: number }) {
     },
   };
   takeFor(user_key);
-  useMarkKeys({ editor, editable, view, setView, leaveFocus, stop });
+  useMarkKeys({
+    editor,
+    editable,
+    view,
+    setView,
+    leaveFocus,
+    stop,
+    cite: () => {
+      cite("source");
+    },
+  });
   // Focus takes the button away that was pressed with a key, and so does leaving it.
   const wasFocus = useRef(isFocus);
   useEffect(() => {
@@ -564,7 +631,11 @@ function WritePiece({ id }: { id: number }) {
   const heard = place.in_title ? [...ofSection, ...atCursor] : atCursor;
   const heardOf = heard.map(({ id }) => id).join(" ");
   // Said when the cursor comes to them, and not at each letter of a note.
-  const said = useMemo(() => spoken(heard), [heardOf]);
+  const said = useMemo(() => {
+    const line = notes.lines.find(({ id }) => id === place.note);
+    const its = line === undefined ? "" : `Footnote ${line.number}. ${wordsOf(line.runs)}`;
+    return `${its} ${spoken(heard)}`.trim();
+  }, [heardOf, place.note]);
 
   // --- the screen
 
@@ -576,12 +647,34 @@ function WritePiece({ id }: { id: number }) {
   const list = (
     <>
       <ChapterList rows={rows} current={current} piece={id} onFold={onFold} />
-      <MarkList book={book} editing={isEditing} now={{ piece: id, marks: new Set(place.marks) }} />
+      <MarkList
+        book={book}
+        editing={isEditing}
+        now={{ piece: id, marks: new Set([...place.marks, place.note ?? ""]) }}
+      />
     </>
   );
   const panel =
-    atCursor.length > 0 ? (
-      <MarkPanel marks={atCursor} title={about.title} {...markActions} />
+    newNote.panel !== null ? (
+      newNote.panel
+    ) : noteHere !== null || atCursor.length > 0 ? (
+      <>
+        {noteHere !== null && editor !== null && text !== null && place.note !== null && (
+          <NotePanel
+            // Read again, the text may say something else than its fields know.
+            key={`${opened.is === "open" ? opened.desk.token : "reading"} ${place.note}`}
+            {...{ editor, editable, text, notes, id: place.note, onLeave: leaveNote }}
+            onChanged={() => {
+              settle.current();
+            }}
+            onRemoved={() => {
+              setSheet(null);
+              if (!hasFinger) toText();
+            }}
+          />
+        )}
+        {atCursor.length > 0 && <MarkPanel marks={atCursor} title={about.title} {...markActions} />}
+      </>
     ) : (
       piece !== null && (
         <SidePanel
@@ -596,7 +689,11 @@ function WritePiece({ id }: { id: number }) {
               drafts.notes.set(`${id}`, words);
               drafts.sending.add(`${id}`);
               note.later(words);
-            } else if (editor !== null) setHeading(editor, heading.id, { note: words }, visit);
+              return "later";
+            }
+            if (editor === null) return false;
+            setHeading(editor, heading.id, { note: words }, visit);
+            return true;
           }}
         >
           {heading !== null && (
@@ -654,7 +751,7 @@ function WritePiece({ id }: { id: number }) {
         {isWide && !isFocus && (
           <div className="tools">
             {bringBack("chapters")}
-            <Toolbar {...{ editor, editable, view }} onStop={stop} />
+            <Toolbar {...{ editor, editable, view, onStop: stop, onCite: cite }} />
             {hasFinger && <UndoButtons editor={editor} editable={editable} />}
             {fits.details && <TextSize />}
             <ViewSwitch view={view} onView={setView} />
@@ -711,17 +808,33 @@ function WritePiece({ id }: { id: number }) {
                   soon();
                 }}
                 onMarks={onMarks}
+                onNote={(note) => {
+                  newNote.end();
+                  // The press has selected it already, but not in every browser.
+                  const at = editor === null ? null : placeOf(editor.state.doc, note);
+                  if (editor !== null && at !== null && noteAt(editor.state)?.attrs.id !== note)
+                    editor.commands.setTextSelection(at);
+                  if (!isShown("details") || isFocus) setSheet("details");
+                }}
                 onNotesMissing={() => {
-                  setNotesMissing(true);
+                  setNotice(NOTES_MISSING);
                 }}
                 onReady={ready}
+              />
+              <NoteList
+                {...{ printed: notes, current: place.note, tryAgain: notes.tryAgain }}
+                onNumber={(note) => {
+                  stay();
+                  newNote.end();
+                  jump(note);
+                }}
               />
             </>
           )}
         </div>
         {!isWide && !isFocus && (
           <div className="tools-below">
-            <Toolbar {...{ editor, editable, view }} onStop={stop} />
+            <Toolbar {...{ editor, editable, view, onStop: stop, onCite: cite }} />
             <ViewSwitch view={view} onView={setView} />
           </div>
         )}
@@ -794,12 +907,13 @@ function WritePiece({ id }: { id: number }) {
             </nav>
           </Dialog>
         )}
-        {sheet === "details" && !fits.details && piece !== null && (
+        {sheet === "details" && (!isShown("details") || isFocus) && piece !== null && (
           <Dialog
             sheet
             title={detailsTitle}
             onClose={() => {
-              setSheet(null);
+              if (newNote.panel === null) setSheet(null);
+              else backToText();
             }}
           >
             <div className="contents" {...staying}>
@@ -812,6 +926,11 @@ function WritePiece({ id }: { id: number }) {
             </div>
           </Dialog>
         )}
+        {cites && editor !== null && (
+          <div className="contents" {...staying}>
+            <CiteDialog {...{ editor, editable, onClose: backToText }} />
+          </div>
+        )}
         {stripped !== undefined && (isFocus || !isShown("details")) && sheet === null && (
           <div className="contents" {...staying}>
             <MarkStrip key={stripped.id} mark={stripped} {...markActions} />
@@ -823,14 +942,9 @@ function WritePiece({ id }: { id: number }) {
         <SaidAloud state={saving} />
         <Trouble
           {...{ id, here: { ...here, openAgain } }}
-          error={
-            error ??
-            (notesMissing
-              ? "The private notes stayed in the browser where you cut or copied this."
-              : null)
-          }
+          error={error ?? notice}
           clearError={() => {
-            if (error === null) setNotesMissing(false);
+            if (error === null) setNotice(null);
             else clearError();
           }}
         />
@@ -848,15 +962,6 @@ function WritePiece({ id }: { id: number }) {
       </Layout>
     </div>
   );
-}
-
-/** The cursor at a mark, in the middle of the window. */
-function toMark(editor: TextEditor, at: number) {
-  const { doc, tr } = editor.state;
-  editor.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
-  const { node } = editor.view.domAtPos(editor.state.selection.head);
-  const target = node instanceof Element ? node : node.parentElement;
-  target?.scrollIntoView({ block: "center" });
 }
 
 interface Stuck {

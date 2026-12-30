@@ -13,6 +13,7 @@ import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { Notice } from "./Notice";
 import { NotSaved, onlyInWindow } from "./NotSaved";
+import { useKeyboard } from "./useKeyboard";
 
 interface Props {
   /** The links to the parts of the app, once signed in and set up. */
@@ -36,6 +37,7 @@ interface Props {
 export function Layout(props: Props) {
   const { menu = false, account = false, sheet = false, askBeforeSignOut, children } = props;
   const { state, bar, writing } = props;
+  useKeyboard();
   return (
     <div className="app">
       <header className="bar">

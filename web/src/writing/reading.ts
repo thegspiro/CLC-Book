@@ -2,6 +2,7 @@
 
 import type { Node } from "@tiptap/pm/model";
 import type { Selection } from "@tiptap/pm/state";
+import { noteAt } from "./notes/numbers";
 import { nested } from "./tree";
 import type { Heading, Status } from "./types";
 import { wordsIn } from "./words";
@@ -77,6 +78,8 @@ export interface Place {
   marks: string[];
   /** Whether it is in the title of that section. */
   in_title: boolean;
+  /** The footnote, or the source that is needed, that it is right after. */
+  note: string | null;
 }
 
 export function placeAt(doc: Node, selection: Selection): Place {
@@ -96,7 +99,8 @@ export function placeAt(doc: Node, selection: Selection): Place {
     return [...stop, ...own.map((mark) => mark.attrs.id as string)];
   });
   const in_title = $head.parent.type.name === "heading";
-  return { heading_id, marks: [...new Set(marks)], in_title };
+  const note = noteAt({ doc, selection })?.attrs.id ?? null;
+  return { heading_id, marks: [...new Set(marks)], in_title, note };
 }
 
 /** Where a section or topic begins, or null if it is not there. */

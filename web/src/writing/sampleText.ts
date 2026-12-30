@@ -13,6 +13,22 @@ export const heading = (level: 1 | 2, title: string, id: string, more: object = 
   content: [words(title)],
 });
 
+/** A note of its own, and one that cites a source. */
+export const footnote = (id: string, ...parts: object[]) => ({
+  type: "footnote",
+  attrs: { id: id.padEnd(12, "0"), unsure: false, parts },
+});
+export const said = (...content: object[]) => ({ type: "words", content });
+export const cited = (source_id: number, page: string | null = null, more: object = {}) => ({
+  ...{ type: "source", source_id, prefix: "", suffix: "" },
+  locator: page === null ? null : { type: "page", value: page },
+  ...more,
+});
+export const needed = (id: string, note = "") => ({
+  type: "sourceNeeded",
+  attrs: { id: id.padEnd(12, "0"), note },
+});
+
 /** Every kind of text there is. */
 export const everyKind = block(
   "doc",
@@ -29,7 +45,16 @@ export const everyKind = block(
     words("since 1977–1980", "bold"),
     words(".”"),
   ),
-  line(words("Nobody expected it to last the winter. By spring there was a list of families.")),
+  line(
+    words("Nobody expected it to last the winter."),
+    needed("winter", "Ask who said so"),
+    words(" By spring there was a list of families."),
+    footnote(
+      "families",
+      said(words("One person could be a "), words("family", "italic"), words(". See")),
+      cited(1, "12", { suffix: "and the list itself." }),
+    ),
+  ),
   block(
     "blockquote",
     line(words("We brought our own chairs, and we took them home again.")),

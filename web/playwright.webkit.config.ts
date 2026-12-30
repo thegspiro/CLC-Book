@@ -10,7 +10,9 @@ const executablePath = process.env.CHROMIUM_PATH;
 
 export default defineConfig<object, { passkeys: boolean }>({
   testDir: "e2e",
-  testMatch: ["write", "saving", "marks", "versions", "narrow"].map((name) => `${name}.spec.ts`),
+  testMatch: [
+    ...["write", "saving", "marks", "versions", "narrow", "footnotes", "notes", "cite", "claims"],
+  ].map((name) => `${name}.spec.ts`),
   globalSetup: "./e2e/mysql.ts",
   fullyParallel: true,
   workers: 2,

@@ -22,8 +22,10 @@ from clcbook.writing.outline import Item, Outline
 from clcbook.writing.view import (
     MadeOut,
     MarksOut,
+    NotesOut,
     OutlineOut,
     marks_view,
+    notes_view,
     outline_view,
     read,
 )
@@ -240,6 +242,13 @@ def delete_for_good(piece_id: PathId, request: Request, db: DbSession, user: Wri
 
 # --- texts. All of these are plain functions, which run in a thread: checking and counting the
 # longest text takes up to a second, and must not hold up anyone else.
+
+
+@texts_router.get("/notes")
+def get_notes(db: DbSession, user: Writer) -> NotesOut:
+    """What the texts cite, and where they still need a source, for those who may see the marks."""
+    return notes_view(db)
+
 
 VERSION_NAME_LENGTH = 120
 Token = Annotated[str, Field(max_length=200)]

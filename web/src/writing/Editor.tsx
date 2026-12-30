@@ -15,6 +15,8 @@ interface Props {
   onPlace: (place: Place) => void;
   /** Private marks were pressed: on their label, or on the box of a place to come back to. */
   onMarks: (ids: string[]) => void;
+  /** A footnote, or a source that is needed, was pressed. */
+  onNote: (id: string) => void;
   /** Something was pasted that had private notes, and they are not known here. */
   onNotesMissing: () => void;
   /** The editor itself, for the toolbar, and null when it goes. */
@@ -62,6 +64,8 @@ export function Editor(props: Props) {
     const onClick = ({ target }: MouseEvent) => {
       const at = target instanceof Element ? target.closest<HTMLElement>("[data-marks]") : null;
       if (at !== null) latest.current.onMarks((at.dataset.marks ?? "").split(" "));
+      const note = target instanceof Element ? target.closest<HTMLElement>("[data-note-id]") : null;
+      if (note !== null) latest.current.onNote(note.dataset.noteId ?? "");
     };
     const onMissing = () => {
       latest.current.onNotesMissing();
@@ -86,7 +90,10 @@ export function Editor(props: Props) {
     if (editor.options.editable !== editable) editor.setEditable(editable, false);
     editor.view.dom.setAttribute("aria-label", label);
     if (editable) editor.view.dom.removeAttribute("aria-readonly");
-    else editor.view.dom.setAttribute("aria-readonly", "true");
+    else {
+      editor.view.dom.setAttribute("aria-readonly", "true");
+      editor.view.dom.tabIndex = -1; // to read on in it, after what was over it
+    }
   }, [editable, label]);
   return <div ref={host} className="text-host" />;
 }

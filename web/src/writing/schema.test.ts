@@ -4,8 +4,10 @@ import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
 import { afterEach, expect, test } from "vitest";
 import { addSceneBreak, setHeading, toggleHeading, toggleList, toggleQuote } from "./commands";
+import { canShow } from "./canShow";
 import { makeEditor } from "./makeEditor";
 import { noteOf } from "./notes";
+import { allNotes } from "./notes/numbers";
 import { countWords, headingsOf } from "./reading";
 import { schema } from "./schema";
 import * as sample from "./sampleText";
@@ -17,7 +19,15 @@ interface Case {
   words: number;
   sections: { title: string; level: number; words: number }[];
 }
-const cases = JSON.parse(readFileSync("../shared/writing/cases.json", "utf8")) as Case[];
+interface Refused {
+  name: string;
+  text: object;
+  /** "ids" where only two notes have one id, which the editor puts right by itself. */
+  refused: "shape" | "ids";
+}
+const all = JSON.parse(readFileSync("../shared/writing/cases.json", "utf8")) as (Case | Refused)[];
+const cases = all.filter((one): one is Case => !("refused" in one));
+const refused = all.filter((one): one is Refused => "refused" in one);
 
 let editor: Editor;
 afterEach(() => {
@@ -73,6 +83,29 @@ test.each(cases)("goes through the editor as it was: $name", ({ text, words, sec
     all.flatMap(({ title, level, words, topics }) => [{ title, level, words }, ...found(topics)]);
   expect(found(headingsOf(editor.state.doc))).toEqual(sections);
 });
+
+test("there are cases of each kind", () => {
+  expect(cases.length).toBeGreaterThan(30);
+  expect(new Set(refused.map((one) => one.refused))).toEqual(new Set(["shape", "ids"]));
+});
+
+test.each(refused.filter((one) => one.refused === "shape"))("is not shown: $name", ({ text }) => {
+  expect(canShow(text)).toBe(false);
+  open(p());
+  expect(() => makeEditor({ element: document.body, text })).toThrow();
+});
+
+test.each(refused.filter((one) => one.refused === "ids"))(
+  "gets two ids with the first change: $name",
+  ({ text }) => {
+    editor = makeEditor({ element: document.body, text });
+    editor.view.dispatch(editor.state.tr.insertText("a", 1));
+    const ids = allNotes(editor.state.doc).map(({ node }) => node.attrs.id as string);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids[1]).toMatch(/^[a-z0-9]{12}$/);
+  },
+);
 
 test("every kind of private mark goes through as it was", () => {
   const mark = (type: string) => ({
@@ -313,7 +346,9 @@ test("a text that cannot be read is refused, not cleaned", () => {
 });
 
 test("a note never ends in half a character, and has none in it", () => {
-  expect(noteOf("ab\ud83d\ude00", 3)).toBe("ab");
+  // The server counts characters, of which this one is two here.
+  expect(noteOf("ab\ud83d\ude00", 3)).toBe("ab\ud83d\ude00");
+  expect(noteOf("ab\ud83d\ude00", 2)).toBe("ab");
   expect(noteOf("a\ud83db\0c\ud83d\ude00", 9)).toBe("abc\ud83d\ude00");
 });
 

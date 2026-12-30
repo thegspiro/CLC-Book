@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.models import Piece, PieceKind, PieceStatus, Place
-from clcbook.writing.document import EMPTY, MarkPlace, On, Section, marks, sections
+from clcbook.writing.document import EMPTY, MarkPlace, On, Section, cited, marks, needed, sections
 from clcbook.writing.hidden import is_hidden
 from clcbook.writing.outline import (
     TRASH_LIFE,
@@ -155,6 +155,38 @@ class MarksOut(BaseModel):
     pieces: list[PieceMarksOut]
 
 
+class CitedOut(BaseModel):
+    """`count` is of the footnotes that cite it under this heading, or before the first one."""
+
+    source_id: int
+    count: int
+    heading_id: str | None
+
+
+class NeededOut(BaseModel):
+    """A place that needs a source. `excerpt` is the end of the sentence before it."""
+
+    id: str
+    note: str
+    excerpt: str
+    heading_id: str | None
+
+
+class PieceNotesOut(BaseModel):
+    """Both in the order of the text of this revision."""
+
+    id: int
+    revision: int
+    cited: list[CitedOut]
+    needed: list[NeededOut]
+
+
+class NotesOut(BaseModel):
+    """Every chapter and page outside the trash, in the order of the outline."""
+
+    pieces: list[PieceNotesOut]
+
+
 def _come_back(found: list[MarkPlace]) -> int:
     return sum(mark.kind == "comeBack" for mark in found)
 
@@ -263,12 +295,17 @@ def outline_view(
     )
 
 
-def marks_view(db: Session) -> MarksOut:
-    """The private marks of all texts, so that the browser need not read the texts for them."""
+def _in_order(db: Session) -> list[Piece]:
+    """Every chapter and page outside the trash, in the order of the outline."""
     pieces = list(db.scalars(select(Piece).where(Piece.place != Place.TRASH)))
     body = chapters(pieces)
     before, after = members(pieces, Place.FRONT), members(pieces, Place.BACK)
     loose, aside = members(pieces, Place.LOOSE), members(pieces, Place.ASIDE)
+    return [*before, *body, *after, *loose, *aside]
+
+
+def marks_view(db: Session) -> MarksOut:
+    """The private marks of all texts, so that the browser need not read the texts for them."""
     return MarksOut(
         pieces=[
             PieceMarksOut(
@@ -286,9 +323,34 @@ def marks_view(db: Session) -> MarksOut:
                     for mark in marks(piece.text or EMPTY)
                 ],
             )
-            for piece in [*before, *body, *after, *loose, *aside]
+            for piece in _in_order(db)
         ]
     )
+
+
+def notes_view(db: Session) -> NotesOut:
+    """Which sources the texts cite, and where one is still needed. It is read from the texts, so
+    that nothing can disagree with them."""
+    found = []
+    for piece in _in_order(db):
+        text = piece.text or EMPTY
+        found.append(
+            PieceNotesOut(
+                id=piece.id,
+                revision=piece.revision,
+                cited=[
+                    CitedOut(source_id=one.source_id, count=one.count, heading_id=one.section_id)
+                    for one in cited(text)
+                ],
+                needed=[
+                    NeededOut(
+                        id=one.id, note=one.note, excerpt=one.excerpt, heading_id=one.section_id
+                    )
+                    for one in needed(text)
+                ],
+            )
+        )
+    return NotesOut(pieces=found)
 
 
 def read(db: Session, now: datetime) -> list[Piece] | None:

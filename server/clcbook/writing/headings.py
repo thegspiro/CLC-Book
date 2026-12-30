@@ -6,6 +6,8 @@ A title is plain and short, and a heading need not be either. So that nothing is
   paragraph. On the way back that paragraph is the heading again.
 * A private mark on a heading goes to the first paragraph that has words without a mark of its
   kind. If there is none, it becomes a stop with the same note, at the start.
+* A footnote or a source needed in a heading goes to the start of the first paragraph under that
+  heading, or into a new one, so that it never comes to stand under another heading.
 * Only bold, italic, and the id of the heading go. Undo brings those back.
 
 As in document.py, no function changes its arguments.
@@ -13,7 +15,10 @@ As in document.py, no function changes its arguments.
 
 import copy
 import unicodedata
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import takewhile
 
 from clcbook.writing.document import (
     EMPTY,
@@ -23,6 +28,7 @@ from clcbook.writing.document import (
     Doc,
     DocumentError,
     Node,
+    notes,
     plain_text,
     private_marks,
     textblocks,
@@ -48,6 +54,7 @@ class _Mark:
     id: str
     note: str
     is_stop: bool
+    only_on_notes: bool  # on footnotes and sources needed, which keep their marks
 
 
 def heading(level: int, heading_id: str, title: str, status: str, note: str) -> Block:
@@ -95,22 +102,41 @@ def _marks(block: Block) -> list[_Mark]:
     """The private marks on a heading and in it, each once."""
     stops = {n["attrs"]["id"] for n in block.get("content", []) if n["type"] == "stop"}
     found: dict[str, _Mark] = {}
+    elsewhere = _count_marks([block]) - _count_marks(list(notes([block])))
     for kind, attrs in private_marks([block]):
         mark_id = attrs["id"]
-        found.setdefault(mark_id, _Mark(kind, mark_id, attrs["note"], mark_id in stops))
+        mark = _Mark(kind, mark_id, attrs["note"], mark_id in stops, mark_id not in elsewhere)
+        found.setdefault(mark_id, mark)
     return list(found.values())
 
 
-def _settle(blocks: list[Block], marks: list[_Mark], onto: str) -> None:
+def _count_marks(nodes: list[Node]) -> Counter[str]:
+    """In how many places each private mark is, by its id."""
+    return Counter(attrs["id"] for _, attrs in private_marks(nodes))
+
+
+def _own_paragraphs(blocks: list[Block]) -> list[Block]:
+    """The paragraphs before the first heading, also those in lists and quotations."""
+    own = takewhile(lambda block: block["type"] != "heading", blocks)
+    return [found for block in own for found in textblocks(block)]
+
+
+def _settle(blocks: list[Block], marks: list[_Mark], onto: str, moved: Sequence[Node] = ()) -> None:
     """Puts each mark that is not in the blocks on words in them, or else in as a stop.
 
-    `onto` is the type of block that may take them. This one does change the blocks.
+    `onto` is the type of block that may take them. `moved` are the notes that came from the
+    heading into the blocks: a mark on one of them that was on words too goes on words again, if
+    there are any under the same heading. This one does change the blocks.
     """
-    there = {attrs["id"] for _, attrs in private_marks(blocks)}
-    places = [found for block in blocks for found in textblocks(block) if found["type"] == onto]
+    on_moved = _count_marks(list(moved))
+    there = _count_marks(blocks) - on_moved
+    everywhere = [found for block in blocks for found in textblocks(block) if found["type"] == onto]
     for mark in marks:
-        if mark.id in there:
+        if mark.id in there or mark.only_on_notes:
             continue
+        places = everywhere
+        if mark.id in on_moved and onto == "paragraph":
+            places = _own_paragraphs(blocks)
         attrs = {"id": mark.id, "note": mark.note}
         if not mark.is_stop:
             free: list[Node] = []
@@ -131,10 +157,25 @@ def _settle(blocks: list[Block], marks: list[_Mark], onto: str) -> None:
                         {"type": mark.kind, "attrs": dict(attrs)},
                     ]
                 continue
+            if mark.id in on_moved:
+                continue
         if not places:
             places.append({"type": onto})
             blocks.insert(0, places[0])
         places[0]["content"] = [{"type": "stop", "attrs": attrs}, *places[0].get("content", [])]
+
+
+def _take_notes(blocks: list[Block], given: list[Node]) -> None:
+    """Puts these at the start of the first paragraph before any heading, or into a new one. This
+    one does change the blocks."""
+    if not given:
+        return
+    own = _own_paragraphs(blocks)
+    if not own:
+        own = [{"type": "paragraph"}]
+        blocks.insert(0, own[0])
+    first = own[0]
+    first["content"] = [*given, *first.get("content", [])]
 
 
 def from_heading(blocks: list[Block]) -> Whole:
@@ -152,7 +193,9 @@ def from_heading(blocks: list[Block]) -> Whole:
     if not fits:
         rest.insert(0, {"type": "paragraph", "content": first["content"]})
     rest = rest or copy.deepcopy(EMPTY["content"])
-    _settle(rest, _marks(first), "paragraph")
+    moved = list(notes([first])) if fits else []
+    _take_notes(rest, moved)
+    _settle(rest, _marks(first), "paragraph", moved)
     attrs = first["attrs"]
     return Whole(title, attrs["status"], attrs["note"], {"type": "doc", "content": rest})
 
@@ -174,12 +217,16 @@ def to_heading(
 
 
 def rename(doc: Doc, heading_id: str, title: str) -> Doc:
-    """The text with new words in that heading, which keeps its marks and stops."""
+    """The text with new words in that heading, which keeps its marks and stops.
+
+    Its footnotes and sources needed come after the new words.
+    """
     result = copy.deepcopy(doc)
     block = find(result, heading_id)
     marks = _marks(block)
-    block["content"] = [{"type": "text", "text": title}]
-    _settle([block], marks, "heading")
+    kept = list(notes([block]))
+    block["content"] = [{"type": "text", "text": title}, *kept]
+    _settle([block], marks, "heading", kept)
     return result
 
 

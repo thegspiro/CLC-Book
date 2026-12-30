@@ -8,7 +8,8 @@ arguments, and what one returns shares nothing with them.
 How words are counted. The browser's counter (web/src/writing/words.ts) must do the same:
 
 * The text of one paragraph or heading is its text nodes joined as they are, so that bold,
-  italic, and marks do not divide a word. A hardBreak is a new line. A stop is nothing.
+  italic, and marks do not divide a word. A hardBreak is a new line. A stop is nothing,
+  and so are a source needed and a footnote with all its words.
   Paragraphs and headings are counted one by one, so a block edge always divides words.
 * It is split at every \p{White_Space} character, at every em dash (U+2014), and at every
   en dash (U+2013) that does not stand between two digits (\p{Nd}), so that a range of years
@@ -40,6 +41,12 @@ MAX_NODES = 500_000  # more than a request of 8 MB can carry
 HEADING_NOTE_LENGTH = 5_000
 MARK_NOTE_LENGTH = 2_000
 EXCERPT_LENGTH = 80
+MAX_PARTS = 20  # of a footnote
+FOOTNOTE_LENGTH = 10_000  # all its words together
+BESIDE_LENGTH = 500  # what stands before or after a source in a footnote
+LOCATOR_LENGTH = 100
+LOCATORS = ("page", "time", "chapter", "section", "number", "volume")
+MAX_SOURCE_ID = 2**53 - 1  # the largest whole number that the browser is sure of
 
 _ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 _ID_LENGTH = 12
@@ -48,6 +55,7 @@ _ID = re.compile(rf"[a-z0-9]{{{_ID_LENGTH}}}")
 # Exactly \p{White_Space}. Python's \s and str.split() take a few characters more.
 _SPACE = "\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
 # In a str pattern \d is \p{Nd}.
+_ONLY_SPACE = re.compile(rf"[{_SPACE}]*")
 _BETWEEN_WORDS = re.compile(rf"[{_SPACE}\u2014]+|(?<!\d)\u2013|\u2013(?!\d)")
 
 _LISTS = frozenset({"bulletList", "orderedList"})
@@ -55,7 +63,12 @@ _TOP = _LISTS | {"paragraph", "heading", "blockquote", "sceneBreak"}
 _PARAGRAPHS = frozenset({"paragraph"})
 _ITEMS = frozenset({"listItem"})
 _ITEM_REST = _LISTS | _PARAGRAPHS
-_INLINE = frozenset({"text", "hardBreak", "stop"})
+_NOTES = frozenset({"footnote", "sourceNeeded"})
+_NO_WORDS = _NOTES | {"stop"}  # what stands in a line without being any of its words
+_INLINE = _NO_WORDS | {"text", "hardBreak"}
+
+# Where a sentence may end: the word before it, the sign, and the space after it.
+_SENTENCE_END = re.compile(r"(\w*)([.!?\u2026])[\"'\u2019\u201d)\]]*\s+(?=\S)")
 
 
 class DocumentError(Exception):
@@ -76,6 +89,25 @@ class MarkPlace:
     excerpt: str
     section_id: str | None  # the heading, section or topic, under which it starts
     on: On  # where it starts: on words, on none of them (a stop), or on a whole section
+
+
+@dataclass(frozen=True)
+class Cited:
+    """A source that footnotes under one heading cite."""
+
+    source_id: int
+    count: int  # of the footnotes; one that names it twice counts once
+    section_id: str | None
+
+
+@dataclass(frozen=True)
+class Needed:
+    """A place that needs a source."""
+
+    id: str
+    note: str
+    excerpt: str
+    section_id: str | None
 
 
 @dataclass
@@ -139,6 +171,7 @@ class _Checker:
         self.nodes = 0
         self.headings: set[str] = set()
         self.marks: dict[str, tuple[str, str]] = {}  # id: kind and note
+        self.notes: set[str] = set()  # the ids of footnotes and sources needed
         # What is still to be read: a list of children, the list their copies go into,
         # the node types allowed there, and how many lists surround them.
         self.stack: list[tuple[list[Any], list[Node], frozenset[str], int]] = []
@@ -172,7 +205,7 @@ class _Checker:
         if kind == "sceneBreak":
             _object(value, {"type"})
             return {"type": kind}
-        # ProseMirror gives a break or a stop the marks of the text around it.
+        # ProseMirror gives a break, a stop, or a note the marks of the text around it.
         if kind == "hardBreak":
             _object(value, {"type"}, frozenset({"marks"}))
             return self.marked({"type": kind}, value)
@@ -180,6 +213,10 @@ class _Checker:
             _object(value, {"type", "attrs"}, frozenset({"marks"}))
             attrs = _object(value["attrs"], {"id", "note"})
             return self.marked({"type": kind, "attrs": self.private(_STOP_KIND, attrs)}, value)
+        if kind in _NOTES:
+            _object(value, {"type", "attrs"}, frozenset({"marks"}))
+            read = self.footnote if kind == "footnote" else self.source_needed
+            return self.marked({"type": kind, "attrs": read(value["attrs"])}, value)
         result: Node = {"type": kind}
         content = frozenset[str]()
         if kind == "paragraph" or kind == "heading":
@@ -203,13 +240,70 @@ class _Checker:
             self.later(value["content"], result["content"], content, depth)
         return result
 
-    def text(self, value: Node) -> Node:
+    def note_id(self, value: object) -> str:
+        note_id = _id(value)
+        _require(note_id not in self.notes)
+        self.notes.add(note_id)
+        return note_id
+
+    def source_needed(self, value: object) -> Node:
+        attrs = _object(value, {"id", "note"})
+        return {"id": self.note_id(attrs["id"]), "note": _string(attrs["note"], MARK_NOTE_LENGTH)}
+
+    def footnote(self, value: object) -> Node:
+        attrs = _object(value, {"id", "unsure", "parts"})
+        given = attrs["parts"]
+        _require(isinstance(attrs["unsure"], bool))
+        if not isinstance(given, list) or not 0 < len(given) <= MAX_PARTS:
+            raise DocumentError
+        parts: list[Node] = []
+        length = 0
+        for part in given:
+            if not isinstance(part, dict):
+                raise DocumentError
+            if _one_of(part.get("type"), ("words", "source")) == "source":
+                parts.append(self.source(part))
+                continue
+            content = _object(part, {"type", "content"})["content"]
+            if not isinstance(content, list) or not content:
+                raise DocumentError
+            words: list[Node] = []
+            for child in content:
+                if not isinstance(child, dict) or child.get("type") != "text":
+                    raise DocumentError
+                words.append(self.text(child, private=False))
+                length += len(words[-1]["text"])
+                _require(length <= FOOTNOTE_LENGTH)
+            parts.append({"type": "words", "content": words})
+        return {"id": self.note_id(attrs["id"]), "unsure": attrs["unsure"], "parts": parts}
+
+    def source(self, part: Node) -> Node:
+        """Whether there is such a source is not asked, so that no save is refused for it."""
+        _object(part, {"type", "source_id", "locator", "prefix", "suffix"})
+        source_id = part["source_id"]
+        # type(), because True and 1.0 equal 1.
+        _require(type(source_id) is int and 1 <= source_id <= MAX_SOURCE_ID)
+        locator = part["locator"]
+        if locator is not None:
+            _object(locator, {"type", "value"})
+            where = _string(locator["value"], LOCATOR_LENGTH)
+            _require(_ONLY_SPACE.fullmatch(where) is None)
+            locator = {"type": _one_of(locator["type"], LOCATORS), "value": where}
+        return {
+            "type": "source",
+            "source_id": source_id,
+            "locator": locator,
+            "prefix": _string(part["prefix"], BESIDE_LENGTH),
+            "suffix": _string(part["suffix"], BESIDE_LENGTH),
+        }
+
+    def text(self, value: Node, private: bool = True) -> Node:
         _object(value, {"type", "text"}, frozenset({"marks"}))
         result: Node = {"type": "text", "text": _string(value["text"])}
         _require(result["text"] != "")
-        return self.marked(result, value)
+        return self.marked(result, value, private)
 
-    def marked(self, result: Node, value: Node) -> Node:
+    def marked(self, result: Node, value: Node, private: bool = True) -> Node:
         """Adds to the copy of an inline node the marks it was given."""
         if "marks" not in value:
             return result
@@ -222,7 +316,8 @@ class _Checker:
         for mark in given:
             if not isinstance(mark, dict):
                 raise DocumentError
-            kind = _one_of(mark.get("type"), ("bold", "italic", *PRIVATE_KINDS))
+            allowed = ("bold", "italic", *(PRIVATE_KINDS if private else ()))
+            kind = _one_of(mark.get("type"), allowed)
             _require(kind not in seen)
             seen.add(kind)
             if kind in PRIVATE_KINDS:
@@ -291,12 +386,26 @@ def textblocks(block: Block) -> Iterator[Node]:
 
 
 def plain_text(nodes: list[Node], line_break: str) -> str:
-    """The words of a paragraph or heading, without its marks and stops."""
+    """The words of a paragraph or heading, without its marks, stops, and notes."""
     return "".join(
         node["text"] if node["type"] == "text" else line_break
         for node in nodes
-        if node["type"] != "stop"
+        if node["type"] not in _NO_WORDS
     )
+
+
+def typed_in(note: Node) -> str:
+    """All that was typed in a footnote or a source needed."""
+    if note["type"] == "sourceNeeded":
+        return str(note["attrs"]["note"])
+    said = []
+    for part in note["attrs"]["parts"]:
+        if part["type"] == "words":
+            said.append("".join(node["text"] for node in part["content"]))
+        else:
+            where = part["locator"]["value"] if part["locator"] else ""
+            said.append(" ".join(filter(None, (part["prefix"], where, part["suffix"]))))
+    return "".join(said)
 
 
 def _words(block: Block) -> int:
@@ -325,6 +434,84 @@ def private_marks(blocks: list[Block]) -> Iterator[tuple[str, Node]]:
                 yield mark["type"], mark["attrs"]
 
 
+def notes(blocks: list[Block]) -> Iterator[Node]:
+    """The footnotes and sources needed themselves, not copies, in the order of the text."""
+    return (node for node in _walk(blocks) if node["type"] in _NOTES)
+
+
+def footnotes(doc: Doc) -> list[Node]:
+    """The attributes of each footnote in the order of the text, as the formatter takes them."""
+    return [
+        copy.deepcopy(node["attrs"]) for node in notes(doc["content"]) if node["type"] == "footnote"
+    ]
+
+
+def _lines(doc: Doc) -> Iterator[tuple[str | None, list[Node]]]:
+    """What is in each paragraph and heading, with the heading that it is under."""
+    section_id: str | None = None
+    for block in doc["content"]:
+        for textblock in textblocks(block):
+            if textblock["type"] == "heading":
+                section_id = textblock["attrs"]["id"]
+            yield section_id, textblock.get("content", [])
+
+
+def cited(doc: Doc) -> list[Cited]:
+    """Each source once for each heading it is cited under, in the order of the text."""
+    count: dict[tuple[int, str | None], int] = {}
+    for section_id, line in _lines(doc):
+        for node in line:
+            if node["type"] != "footnote":
+                continue
+            parts = node["attrs"]["parts"]
+            for source_id in dict.fromkeys(p["source_id"] for p in parts if p["type"] == "source"):
+                count[source_id, section_id] = count.get((source_id, section_id), 0) + 1
+    return [Cited(source_id, many, section_id) for (source_id, section_id), many in count.items()]
+
+
+def needed(doc: Doc) -> list[Needed]:
+    """The places that need a source, in the order of the text.
+
+    The excerpt is the end of the sentence before the place, or if nothing is before it in its
+    paragraph, the words after it.
+    """
+    found: list[Needed] = []
+    for section_id, line in _lines(doc):
+        # All kept as the line is read, so that many places do not mean reading it many times.
+        opening: str | None = None
+        excerpt: str | None = None  # until there are more words
+        before = ""  # only the end of it
+        for node in line:
+            if node["type"] != "sourceNeeded":
+                if node["type"] not in _NO_WORDS:
+                    before = (before + plain_text([node], " "))[-2 * EXCERPT_LENGTH :]
+                    excerpt = None
+                continue
+            if excerpt is None:
+                excerpt = _last_sentence(before)
+            if excerpt == "":
+                if opening is None:
+                    opening = plain_text(line, " ").strip()[:EXCERPT_LENGTH]
+                excerpt = opening
+            attrs = node["attrs"]
+            found.append(Needed(attrs["id"], attrs["note"], excerpt, section_id))
+    return found
+
+
+def _last_sentence(words: str) -> str:
+    """The end of the last sentence. Rather too much of it than too little."""
+    words = words.strip()
+    start = 0
+    for end in _SENTENCE_END.finditer(words):
+        word, sign = end.groups()
+        after = words[end.end()]
+        # Not after "Dr." or "St.", or where it goes on as in "ca. 1900".
+        is_short = sign == "." and len(word) <= 3 and word[:1].isupper()
+        if not (is_short or after.islower() or after.isdigit()):
+            start = end.end()
+    return words[start:][-EXCERPT_LENGTH:].strip()
+
+
 @dataclass
 class _Found:
     """A mark while its places are being gathered."""
@@ -348,8 +535,8 @@ def marks(doc: Doc) -> list[MarkPlace]:
     """The private marks, in the order in which they first stand in the text.
 
     The excerpt is the marked words; for a whole section, its title; for a stop, or a mark
-    on nothing but breaks and stops, the words of its paragraph before it, or else those
-    after it.
+    on nothing but breaks, stops, and notes, the words of its paragraph before it, or else
+    those after it.
     """
     found: dict[str, _Found] = {}
     section_id: str | None = None
@@ -381,11 +568,11 @@ def marks(doc: Doc) -> list[MarkPlace]:
                     if node["type"] == "text":
                         found_here.add(node["text"], number, position)
                         continue
-                    # A break or a stop has no words, but a mark on it alone is still a place.
+                    # A break, a stop, or a note has no words, but a mark on it is still a place.
                     around = before if before.strip() else opening
                     found_here.around = found_here.around or around
-                    # A stop does not divide the marked words; a break leaves a space.
-                    if node["type"] == "stop" and found_here.end == (number, position - 1):
+                    # A stop or a note does not divide the marked words; a break leaves a space.
+                    if node["type"] in _NO_WORDS and found_here.end == (number, position - 1):
                         found_here.end = (number, position)
                 before = (before + plain_text([node], " "))[-EXCERPT_LENGTH:]
     return [
@@ -461,7 +648,8 @@ def put(doc: Doc, blocks: list[Block], before: str | None) -> Doc:
 
     A text that is only one empty paragraph is replaced by the blocks. Where an incoming
     heading has the id of one already there, or an incoming mark has the id of a mark there
-    with another kind or note, the incoming one gets a new id, so that the result is allowed.
+    with another kind or note, the incoming one gets a new id, so that the result is allowed. So
+    does an incoming footnote or source needed with an id that one there has, whatever it says.
     """
     content = copy.deepcopy(doc["content"])
     incoming = copy.deepcopy(blocks)
@@ -482,6 +670,11 @@ def put(doc: Doc, blocks: list[Block], before: str | None) -> Doc:
     for _, attrs in private_marks(incoming):
         attrs["id"] = renamed.get(attrs["id"], attrs["id"])
 
+    noted = {note["attrs"]["id"] for note in notes(content)}
+    for note in notes(incoming):
+        if note["attrs"]["id"] in noted:
+            note["attrs"]["id"] = new_id()
+
     if content == EMPTY["content"]:
         return {"type": "doc", "content": incoming}
     content[index:index] = incoming
@@ -501,12 +694,12 @@ def relevel(blocks: list[Block], level: int) -> list[Block]:
 
 
 def new_id() -> str:
-    """An id for a heading or a mark."""
+    """An id for a heading, a mark, or a note."""
     return "".join(secrets.choice(_ID_ALPHABET) for _ in range(_ID_LENGTH))
 
 
 def with_new_ids(blocks: list[Block]) -> list[Block]:
-    """A copy of the blocks with new ids for every heading and mark, for a duplicate.
+    """A copy of the blocks with new ids for every heading, mark, and note, for a duplicate.
 
     What shared a mark id before shares the new one.
     """
@@ -521,14 +714,16 @@ def with_new_ids(blocks: list[Block]) -> list[Block]:
             # The second entry is for one object that stands in two places of the blocks.
             renamed[attrs["id"]] = renamed[fresh] = fresh
         attrs["id"] = renamed[attrs["id"]]
+    for note in notes(result):
+        note["attrs"]["id"] = new_id()
     return result
 
 
 def without_private(doc: Doc) -> Doc:
-    """The text as others may see it: no marks, stops, statuses, or notes.
+    """The text as others may see it: no marks, stops, statuses, or notes to self.
 
-    Headings, and whatever else has a note, keep their attributes, emptied, so that the result is
-    still an allowed text.
+    Footnotes stay as they are. Headings, and whatever else has a note, keep their attributes,
+    emptied, so that the result is still an allowed text.
     Text that only a private mark or a stop had divided is joined again.
     """
     result = copy.deepcopy(doc)

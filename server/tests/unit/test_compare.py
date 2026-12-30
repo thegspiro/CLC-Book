@@ -7,7 +7,20 @@ from string import ascii_letters, digits
 import pytest
 
 from clcbook.writing.compare import missing
-from tests.unit.test_document import A, B, doc, h, marked, p, private, stop, text
+from tests.unit.test_document import (
+    A,
+    B,
+    doc,
+    footnote,
+    h,
+    marked,
+    needs,
+    p,
+    private,
+    source,
+    stop,
+    text,
+)
 
 CHINESE = "".join(chr(0x4E00 + (number * 37) % 5000) for number in range(3000))
 
@@ -28,10 +41,38 @@ CHINESE = "".join(chr(0x4E00 + (number * 37) % 5000) for number in range(3000))
         (doc(h(1, A, "T", note="plan")), doc(h(1, A, "T")), 5),
         (doc(p("x", stop(B, "come back"))), doc(p("x")), 10),
         (doc(p(CHINESE)), doc(p(CHINESE + "\u4e00")), 0),
+        (doc(p("x", footnote("so it was"))), doc(p("x")), 10),
+        (doc(p("x", footnote("so it was"))), doc(p("x", footnote("so it was", "too"))), 0),
+        (doc(p("x", needs(note="ask Ann"))), doc(p("x")), 22),
+        (doc(p("x", footnote(source(prefix="see also")))), doc(p("x", footnote(source()))), 9),
+        (doc(p("x", footnote("why"), "y")), doc(p("x"), p("y", footnote("why"))), 0),
     ],
 )
 def test_missing(old: dict[str, object], new: dict[str, object], expected: int) -> None:
     assert missing(old, new) == expected
+
+
+def test_a_note_that_only_cites_counts_for_something() -> None:
+    """Nothing is typed in it, but a source was looked up, so many of them are much to lose."""
+    many = [footnote(source(number + 1), note_id=f"{number:012d}") for number in range(40)]
+    assert missing(doc(p("x", *many)), doc(p("x"))) > 200
+    assert missing(doc(p("x", *many)), doc(p("x", *reversed(many)))) == 0
+    one, other = doc(p("x", footnote(source(3)))), doc(p("x", footnote(source(4))))
+    assert 0 < missing(one, other) < 20
+
+
+def test_what_is_chosen_in_a_note_counts_for_something() -> None:
+    def at(kind: str) -> dict[str, object]:
+        return doc(p("x", footnote(source(3, locator={"type": kind, "value": "12"}))))
+
+    assert 0 < missing(at("page"), at("time")) < 20
+    assert missing(at("page"), at("page")) == 0
+    unsure, sure = doc(p("x", footnote("y", unsure=True))), doc(p("x", footnote("y")))
+    assert 0 < missing(unsure, sure) < 20
+    assert missing(sure, unsure) == 0
+    many = [needs(f"{number:012d}") for number in range(40)]
+    assert missing(doc(p("x", *many)), doc(p("x"))) > 200
+    assert 0 < missing(doc(p("x", *many)), doc(p("x", *many[1:]))) < 20
 
 
 def test_a_text_without_spaces() -> None:

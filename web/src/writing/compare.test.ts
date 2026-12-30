@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { align, compare, rowsOf, type Comparison } from "./compare";
-import { block, heading, line, words } from "./sampleText";
+import { byName, wordsOf, type Told } from "./notes/words";
+import { block, cited, footnote, heading, line, needed, said, words } from "./sampleText";
 
 const p = (text: string) => line(words(text));
 const doc = (...content: object[]) => block("doc", ...content);
@@ -9,6 +10,7 @@ const own = (type: string, id: string, note = "") => ({
   attrs: { id: id.padEnd(12, "0"), note },
 });
 
+const plain = (note: Told) => (typeof note === "string" ? note : wordsOf(note));
 /** As lines: = the same, + added, - removed, ~ changed, > moved to here, < from here. */
 const told = ({ blocks }: Comparison) =>
   blocks.map((one) => {
@@ -21,7 +23,7 @@ const told = ({ blocks }: Comparison) =>
     const sign = { same: "=", added: "+", removed: "-", changed: "~", moved: ">", left: "<" }[
       one.is
     ];
-    return [`${sign}${sign === "~" ? parts : one.line.text}`, ...one.notes].join(" | ");
+    return [`${sign}${sign === "~" ? parts : one.line.text}`, ...one.notes.map(plain)].join(" | ");
   });
 
 test("two texts that are the same", () => {
@@ -236,6 +238,102 @@ test("a mark around words that were rewritten is only told of when it covers oth
   const wider = doc(line(words("They "), marked("met on a dry Sunday", edit), words(" there.")));
   expect(compare(before, wider).blocks[0]?.notes).toEqual([
     "The mark Re-edit is on “met on a dry Sunday” now. It was on “a wet Sunday”.",
+  ]);
+});
+
+const from = (id: string, text: string) => footnote(id, said(words(text)));
+test("footnotes that are new, gone, changed, or in another place are told with their words", () => {
+  const say = byName((id: number) => (id === 1 ? "Ellison, The Hall" : null));
+  const before = doc(
+    line(words("They met on Sundays."), from("a", "So she said."), words(" It rained.")),
+    line(words("The piano was old."), footnote("b", cited(1, "12")), words(" Nobody minded.")),
+    line(words("In spring they moved."), from("c", "Not all of them.")),
+  );
+  const now = doc(
+    line(words("They met on Sundays."), words(" It rained."), from("a", "So she said.")),
+    line(
+      words("The piano"),
+      from("d", "A gift."),
+      words(" was old."),
+      footnote("b", cited(2, "12")),
+    ),
+    line(words("In spring they moved.")),
+  );
+  const last = now as { content: { content: object[] }[] };
+  last.content[1]?.content.push(words(" Nobody minded."));
+  const found = compare(before, now, null, say);
+  expect(told(found)).toEqual([
+    "~They met on Sundays. It rained. | Footnote 1 is in another place now.",
+    "~The piano was old. Nobody minded. | + Footnote 2 was added after “The piano”: “A gift.” | Footnote 3 was “Ellison, The Hall, p. 12”, and is “a source, p. 12” now.",
+    "~In spring they moved. | − Footnote 3 was taken out after “In spring they moved.”. It was “Not all of them.”",
+  ]);
+  expect(found).toMatchObject({ added: 0, removed: 0, changes: 1, isOther: false });
+  // The numbers stand where they are in the text.
+  const signs = found.blocks.map(({ line }) =>
+    line.runs.map(({ text, signs = [] }) => text + signs.map((one) => `^${one}`).join("")).join(""),
+  );
+  expect(signs).toEqual([
+    "They met on Sundays. It rained.^1",
+    "The piano^2 was old.^3 Nobody minded.",
+    "In spring they moved.",
+  ]);
+});
+
+test("in a line that is new or gone, or was written anew, and with an id of its own after a paste", () => {
+  const before = doc(p("One."), line(words("The roof leaked all winter."), from("a", "Ask Ruth.")));
+  const now = doc(p("One."), line(words("Nobody knew her name."), from("b", "Nor his.")));
+  expect(told(compare(before, now))).toEqual([
+    ...["=One.", "-The roof leaked all winter. | − Footnote 1 was taken out. It was “Ask Ruth.”"],
+    "+Nobody knew her name. | + Footnote 1 was added: “Nor his.”",
+  ]);
+  const pasted = doc(p("One."), line(words("The roof leaked all winter."), from("c", "Ask Ruth.")));
+  expect(told(compare(before, pasted))).toEqual(["=One.", "=The roof leaked all winter."]);
+  const wider = doc(
+    p("One."),
+    line(words("The old roof leaked nearly all winter."), from("a", "Ask Ruth."), words(" So.")),
+  );
+  const [, block] = compare(before, wider).blocks;
+  expect(block?.notes).toEqual([]);
+  const signs = block?.parts.flatMap((one) =>
+    "runs" in one ? one.runs.flatMap(({ signs = [] }) => signs) : [],
+  );
+  expect(signs).toEqual(["1"]);
+});
+
+test("a source that is needed, its note, and what became of it", () => {
+  const at = (...more: object[]) => doc(line(words("One two."), ...more));
+  const notes = (one: object, other: object) => compare(one, other).blocks[0]?.notes ?? [];
+  const [none, bare, noted] = [at(), at(needed("a")), at(needed("a", "Ask Ruth"))];
+  expect(notes(none, noted)).toEqual([
+    "+ The mark Source needed was added after “One two.”, with the note “Ask Ruth”.",
+  ]);
+  expect(notes(noted, none)).toEqual([
+    "− The mark Source needed was taken away after “One two.”. Its note was “Ask Ruth”.",
+  ]);
+  expect(notes(bare, noted)).toEqual([
+    "The note of the mark Source needed is “Ask Ruth” now. There was none.",
+  ]);
+  expect(notes(noted, at(from("a", "She said.")))).toEqual([
+    "Footnote 1 is there now, where a source was needed: “She said.”",
+    "The note of what was needed was “Ask Ruth”.",
+  ]);
+  const unsure = from("a", "She said.");
+  const both = [at({ ...unsure, attrs: { ...unsure.attrs, unsure: true } }), at(unsure)] as const;
+  expect(notes(...both)).toEqual(["Footnote 1 is checked now."]);
+  const bold = { type: "text", text: "She said.", marks: [{ type: "bold" }] };
+  const [looks = ""] = notes(at(unsure), at(footnote("a", said(bold))));
+  expect(plain(looks)).toBe("Footnote 1 is not the same as before: “She said.”");
+  // It looks here as it does in the footnote.
+  expect(looks).toContainEqual({ text: "She said.", bold: true, italic: false });
+});
+
+test("a footnote in words that look otherwise is not taken for another look", () => {
+  const before = doc(line(words("They "), words("sang", "italic"), words(" on Sundays.")));
+  const now = doc(
+    line(words("They "), words("sang", "italic"), words(" on"), from("a", "b"), words(" Sundays.")),
+  );
+  expect(told(compare(before, now))).toEqual([
+    "~They sang on Sundays. | + Footnote 1 was added after “They sang on”: “b”",
   ]);
 });
 

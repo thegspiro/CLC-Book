@@ -6,7 +6,7 @@ import type { Editor } from "@tiptap/core";
 import type { Page } from "@playwright/test";
 import { countWords } from "../src/writing/reading";
 import { schema } from "../src/writing/schema";
-import { longChapter, writeBook, writtenBook } from "./books";
+import { longChapter, notedChapter, writeBook, writtenBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
 import { run } from "./run";
 import { deviceHere, intoText, isPhone, toChapter, without } from "./screen";
@@ -546,6 +546,30 @@ test("whatever is done to a text, the server accepts it and counts the same word
         ),
       ];
       const words = () => Array.from({ length: 1 + below(5) }, () => one(pieces)).join("");
+      // Some are of a kind that is not allowed.
+      const footnote = () => ({
+        id: one(["note00000000", "note00000001", "x"]),
+        unsure: random() < 0.5,
+        parts: Array.from({ length: below(4) }, () =>
+          random() < 0.5
+            ? { type: "words", content: [{ type: "text", text: words() }] }
+            : {
+                ...{ type: "source", source_id: below(4), prefix: words(), suffix: "" },
+                locator: one([null, { type: "page", value: words() }]),
+              },
+        ),
+      });
+      const putNote = () => {
+        const { tr, schema, selection } = editor.state;
+        const parts = [{ type: "words", content: [{ type: "text", text: `${below(9)}` }] }];
+        const id = one(["note00000000", "note00000001"]);
+        const node =
+          random() < 0.5
+            ? schema.nodes.footnote?.create({ id, unsure: false, parts })
+            : schema.nodes.sourceNeeded?.create({ id, note: "" });
+        if (node !== undefined && selection.$to.parent.isTextblock)
+          editor.view.dispatch(tr.insert(selection.to, node));
+      };
       const html = (depth = 0): string => {
         const inner = () =>
           depth > 8
@@ -569,6 +593,14 @@ test("whatever is done to a text, the server accepts it and counts the same word
           () =>
             `<span data-mark="reEdit" data-id="edit00000000" data-note="${below(3)}">${inner()}</span>`,
           () => `<span data-stop data-id="stop00000000" data-note="${below(3)}"></span>`,
+          () =>
+            `<span data-source-needed data-id="${one(["need00000000", "x"])}" data-note="${words()}"></span>`,
+          () => {
+            const note = document.createElement("sup");
+            note.dataset.footnote = JSON.stringify(footnote());
+            note.textContent = "[1]";
+            return `${note.outerHTML}${one(["", "<p data-note-line>[1] So</p>"])}`;
+          },
         ])();
       };
       const press = (key: string, more = {}) =>
@@ -625,7 +657,7 @@ test("whatever is done to a text, the server accepts it and counts the same word
       });
       for (let step = 0; step < 300; step++) {
         if (random() < 0.7) select();
-        const what = below(20);
+        const what = below(21);
         const { from, to } = editor.state.selection;
         doing = `seed ${seed}, step ${step}, kind ${what}, selected ${from} to ${to} in ${result.at(-1) ?? "the start"}`;
         if (what < 5) await toolbar();
@@ -641,6 +673,7 @@ test("whatever is done to a text, the server accepts it and counts the same word
         else if (what < 16) withShortcut();
         else if (what < 17) note();
         else if (what < 18) move();
+        else if (what < 19) putNote();
         else {
           const own = random() < 0.5;
           const pasted = html();
@@ -754,43 +787,47 @@ test("a late answer leaves the cursor and the words alone", async ({ page, isMob
   expect((await stored(page)).text).toEqual(await inEditor(page));
 });
 
-test("typing in 20,000 words stays under 50 ms a key", async ({ page, stack, browserName }) => {
-  test.skip(browserName === "webkit", without.speed);
-  test.setTimeout(120_000);
-  await page.goto("/settings");
-  await run("true", []);
-  await writeBook(stack.database, [{ ...(longChapter[0] as (typeof longChapter)[0]), id: 90 }]);
-  await openPiece(page, "/write/90");
-  await page.keyboard.press("ControlOrMeta+Home");
-  await text(page).locator("p").nth(120).click();
-  // From each key until the browser has drawn what it did.
-  await page.evaluate(() => {
-    const times: number[] = [];
-    Object.assign(window, { times });
-    document.addEventListener(
-      "keydown",
-      ({ timeStamp }) => {
-        requestAnimationFrame(() => {
-          const channel = new MessageChannel();
-          channel.port1.onmessage = () => times.push(performance.now() - timeStamp);
-          channel.port2.postMessage(null);
-        });
-      },
-      { capture: true },
+for (const [what, chapter] of [
+  ["20,000 words", longChapter],
+  ["20,000 words with 60 footnotes", notedChapter],
+] as const)
+  test(`typing in ${what} stays under 50 ms a key`, async ({ page, stack, browserName }) => {
+    test.skip(browserName === "webkit", without.speed);
+    test.setTimeout(120_000);
+    await page.goto("/settings");
+    await run("true", []);
+    await writeBook(stack.database, [{ ...(chapter[0] as (typeof chapter)[0]), id: 90 }]);
+    await openPiece(page, "/write/90");
+    await page.keyboard.press("ControlOrMeta+Home");
+    await text(page).locator("p").nth(120).click();
+    // From each key until the browser has drawn what it did.
+    await page.evaluate(() => {
+      const times: number[] = [];
+      Object.assign(window, { times });
+      document.addEventListener(
+        "keydown",
+        ({ timeStamp }) => {
+          requestAnimationFrame(() => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => times.push(performance.now() - timeStamp);
+            channel.port2.postMessage(null);
+          });
+        },
+        { capture: true },
+      );
+    });
+    await page.keyboard.type("They sang until it was dark, and then a while longer. ".repeat(4), {
+      delay: 60,
+    });
+    const times = await page.evaluate(() => (window as unknown as { times: number[] }).times);
+    times.sort((a, b) => a - b);
+    const at = (part: number) => Math.round(times[Math.floor(times.length * part)] ?? 0);
+    process.stdout.write(
+      `a key: middle ${at(0.5)} ms, 95 in 100 ${at(0.95)} ms, slowest ${at(0.999)} ms\n`,
     );
+    expect(times.length).toBeGreaterThan(200);
+    expect(at(0.95)).toBeLessThan(50);
   });
-  await page.keyboard.type("They sang until it was dark, and then a while longer. ".repeat(4), {
-    delay: 60,
-  });
-  const times = await page.evaluate(() => (window as unknown as { times: number[] }).times);
-  times.sort((a, b) => a - b);
-  const at = (part: number) => Math.round(times[Math.floor(times.length * part)] ?? 0);
-  process.stdout.write(
-    `a key: middle ${at(0.5)} ms, 95 in 100 ${at(0.95)} ms, slowest ${at(0.999)} ms\n`,
-  );
-  expect(times.length).toBeGreaterThan(200);
-  expect(at(0.95)).toBeLessThan(50);
-});
 
 test("on a phone: sheets that give the focus back, the buttons at the bottom, undo at the top", async ({
   browser,

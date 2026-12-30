@@ -77,3 +77,23 @@ export interface Version extends Content {
   created_at: string;
   by: string | null;
 }
+
+/** Of GET /notes: what the text of a chapter or page cites, and where it still needs a source. */
+export interface PieceNotes {
+  id: number;
+  revision: number;
+  cited: {
+    source_id: number;
+    /** Of the footnotes that cite it under this heading. */
+    count: number;
+    /** Null before the first heading. */
+    heading_id: string | null;
+  }[];
+  needed: {
+    id: string;
+    note: string;
+    /** The end of the sentence before the place. */
+    excerpt: string;
+    heading_id: string | null;
+  }[];
+}

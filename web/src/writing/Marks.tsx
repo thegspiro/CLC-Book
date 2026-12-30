@@ -4,17 +4,18 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
-import type { BookMarks, BookPlace } from "./bookMarks";
+import type { BookKind, BookMarks, BookPlace } from "./bookMarks";
 import { kinds, type PrivateKind } from "./kinds";
 import type { MarkPlace } from "./marking";
 import { MARK_NOTE_LENGTH } from "./notes";
 import { NoteField } from "./NoteField";
+import type { Stored } from "./sent";
 import type { View } from "./views";
 import { count, counted } from "./words";
 
-export const MarkIcon = ({ kind }: { kind: PrivateKind }) => (
+export const MarkIcon = ({ kind }: { kind: BookKind }) => (
   <span className={`mark-icon mark-icon-${kind}`}>
-    <Icon name={kinds[kind].icon} />
+    <Icon name={kind === "needed" ? "needed" : kinds[kind].icon} />
   </span>
 );
 
@@ -37,7 +38,7 @@ export const spoken = (marks: MarkPlace[]) =>
 
 interface Actions {
   editable: boolean;
-  onNote: (id: string, words: string, visit: number) => void;
+  onNote: (id: string, words: string, visit: number) => Stored;
   onRemove: (id: string) => void;
   /** Back to the text. */
   onLeave: () => void;
@@ -63,9 +64,7 @@ function MarkNote({
         rows={4}
         limit={MARK_NOTE_LENGTH}
         mark={id}
-        onChange={(words, visit) => {
-          onNote(id, words, visit);
-        }}
+        onChange={(words, visit) => onNote(id, words, visit)}
         onLeave={onLeave}
       />
       {editable && (
@@ -233,16 +232,22 @@ function Places({ places, now }: { places: BookPlace[]; now: Now }) {
   );
 }
 
-/** Under the chapters: what to come back to, and in Editing all three kinds with their counts. */
+const nameOf = (kind: BookKind) =>
+  kind === "needed" ? "Source needed" : kind === "comeBack" ? "Come back to" : kinds[kind].name;
+
+/**
+ * Under the chapters: what to come back to, and in Editing all three kinds with their counts, and
+ * the claims that need a source.
+ */
 export function MarkList(props: { book: BookMarks; editing: boolean; now: Now }) {
   const { book, editing, now } = props;
   const { places, counts, state, again } = book;
-  const [open, setOpen] = useState<PrivateKind | null>(null);
-  const of = (kind: PrivateKind) => places.filter((one) => one.kind === kind);
+  const [open, setOpen] = useState<BookKind | null>(null);
+  const of = (kind: BookKind) => places.filter((one) => one.kind === kind);
   let body: ReactNode;
   if (editing)
-    body = (["reEdit", "comeBack", "like"] as const).map((kind) => {
-      const name = kind === "comeBack" ? "Come back to" : kinds[kind].name;
+    body = (["reEdit", "comeBack", "like", "needed"] as const).map((kind) => {
+      const name = nameOf(kind);
       const isKnown = state === "done" || kind === "comeBack";
       return (
         <div key={kind}>

@@ -10,11 +10,15 @@ import type { Edition } from "./types";
 export { dateWords, FIELDS_OF, parseDate } from "../../../citations/src/index.ts";
 export type { Formatter, Preview, Run } from "../../../citations/src/index.ts";
 
-/** Null while it loads. "failed" if it cannot be loaded, as with no connection. */
-export function useFormatter(edition: Edition) {
+/**
+ * Null while it loads. "failed" if it cannot be loaded, as with no connection. Without an edition
+ * it is not loaded.
+ */
+export function useFormatter(edition: Edition | null) {
   const [found, setFound] = useState<{ edition: Edition; is: Formatter | "failed" } | null>(null);
   const [tries, setTries] = useState(0);
   useEffect(() => {
+    if (edition === null) return;
     let isWanted = true;
     const tell = (is: Formatter | "failed") => {
       if (isWanted) setFound({ edition, is });

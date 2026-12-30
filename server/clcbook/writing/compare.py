@@ -8,7 +8,15 @@ answer is rough, and quick for the longest texts, whatever is in them.
 import re
 from collections import Counter
 
-from clcbook.writing.document import Block, Doc, plain_text, private_marks, textblocks
+from clcbook.writing.document import (
+    Block,
+    Doc,
+    notes,
+    plain_text,
+    private_marks,
+    textblocks,
+    typed_in,
+)
 
 # What is written without spaces: Chinese, Japanese, Thai, Lao, Burmese, and Khmer.
 _UNSPACED = (
@@ -78,7 +86,7 @@ def _common[T: (str, list[Block])](first: T, second: T, *, from_end: bool) -> in
 
 
 def _lines(blocks: list[Block]) -> Counter[str]:
-    """The paragraphs and headings, and each note once."""
+    """The paragraphs and headings, each note to self once, and what is in each footnote."""
     found = Counter(
         plain_text(textblock.get("content", []), "\n")
         for block in blocks
@@ -86,6 +94,18 @@ def _lines(blocks: list[Block]) -> Counter[str]:
     )
     found.update(block["attrs"]["note"] for block in blocks if block["type"] == "heading")
     found.update({attrs["id"]: attrs["note"] for _, attrs in private_marks(blocks)}.values())
+    for note in notes(blocks):
+        found[typed_in(note)] += 1
+        # Nobody typed these, but to mark a place or to choose a source is work too.
+        if note["type"] == "sourceNeeded":
+            found["source needed"] += 1
+            continue
+        if note["attrs"]["unsure"]:
+            found["unsure"] += 1
+        for part in note["attrs"]["parts"]:
+            if part["type"] == "source":
+                where = part["locator"]["type"] if part["locator"] else ""
+                found[f"source {part['source_id']} {where}"] += 1
     del found[""]
     return found
 

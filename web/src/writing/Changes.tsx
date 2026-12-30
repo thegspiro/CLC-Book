@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { forReaders, keysOf } from "../keyNames";
+import { Runs } from "../sources/Runs";
 import { Icon } from "../ui/Icon";
 import {
   rowsOf,
@@ -22,9 +23,19 @@ const forKeys = (keys: string) =>
   forReaders(keys).replace("↓", "ArrowDown").replace("↑", "ArrowUp");
 
 const Words = ({ runs }: { runs: readonly Run[] }) =>
-  runs.map(({ text, bold, italic }, index) => {
+  runs.map(({ text, bold, italic, signs = [] }, index) => {
     const words = italic ? <em>{text}</em> : text;
-    return bold ? <strong key={index}>{words}</strong> : <span key={index}>{words}</span>;
+    return (
+      <span key={index}>
+        {bold ? <strong>{words}</strong> : words}
+        {signs.map((sign, at) => (
+          <sup key={at} className={sign === "[?]" ? "note-sign note-sign-needed" : "note-sign"}>
+            <span className="sr-only">{sign === "[?]" ? " Source needed " : " Footnote "}</span>
+            {sign}
+          </sup>
+        ))}
+      </span>
+    );
   });
 
 /** With a sign for the eye, and a word for a screen reader, which says neither by itself. */
@@ -154,7 +165,7 @@ function BlockView({ block }: { block: Block }) {
       )}
       {notes.map((note, index) => (
         <p key={index} className="diff-note">
-          {note}
+          {typeof note === "string" ? note : <Runs runs={note} />}
         </p>
       ))}
     </div>

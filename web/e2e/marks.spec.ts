@@ -133,7 +133,12 @@ test("the counts are those of the outline, and of the server's own reading", asy
   await openPiece(page);
   await button(page, "Editing").click();
   const list = chapters(page).getByRole("region", { name: "Your marks" });
-  await expect(list.getByRole("button")).toHaveText(["Re-edit4", "Come back to5", "I like this3"]);
+  await expect(list.getByRole("button")).toHaveText([
+    "Re-edit4",
+    "Come back to5",
+    "I like this3",
+    "Source needed0",
+  ]);
   await words_(page, "four houses").click();
   await pressForApp(page, "4");
   await expect(list.getByRole("button", { name: /Re-edit/ })).toHaveText("Re-edit5");
@@ -526,7 +531,10 @@ test("a first mark moves nothing in Writing", async ({ page, stack }) => {
   await openPiece(page, "/write/91");
   const at = () => down(page, "Nobody expected");
   const before = await at();
-  await text(page).getByText("Nobody expected").click();
+  // On its first words. Right after a footnote, the details would be those of the footnote.
+  await text(page)
+    .getByText("Nobody expected")
+    .click({ position: { x: 20, y: 10 } });
   await pressForApp(page, "5");
   await expect(details(page).getByRole("heading", { name: "Come back" })).toBeVisible();
   expect(await at()).toBe(before);

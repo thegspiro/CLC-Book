@@ -16,6 +16,10 @@ export interface MenuItem {
   checked?: boolean;
   /** Which keys do the same, such as "Ctrl+B". */
   keys?: string;
+  /** A line below it, for what the name alone does not say. */
+  about?: string;
+  /** Before it, only to be seen. */
+  sign?: ReactNode;
 }
 
 interface Props {
@@ -46,7 +50,14 @@ export function Menu(props: Props) {
     setOpen(null);
   };
   return (
-    <span ref={wrapper} className="menu-wrapper">
+    <span
+      ref={wrapper}
+      className="menu-wrapper"
+      // Held down it would press what it has just opened, or the button again and again.
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      }}
+    >
       <button
         ref={button}
         type="button"
@@ -144,7 +155,7 @@ function List(props: {
     } else if (/^\S$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const letter = event.key.toLowerCase();
       next = [...all.slice(at + 1), ...all.slice(0, at + 1)].find((choice) =>
-        choice.textContent.toLowerCase().startsWith(letter),
+        (choice.querySelector("b") ?? choice).textContent.toLowerCase().startsWith(letter),
       );
     } else return;
     event.preventDefault();
@@ -157,7 +168,7 @@ function List(props: {
         .filter((group) => group.length > 0)
         .map((group, index) => (
           <div key={index} role="group" className="menu-group">
-            {group.map(({ label, onSelect, checked, keys }) => (
+            {group.map(({ label, onSelect, checked, keys, about, sign }) => (
               <button
                 key={label}
                 type="button"
@@ -171,7 +182,14 @@ function List(props: {
                   onSelect();
                 }}
               >
-                {label}
+                {sign !== undefined && <span aria-hidden="true">{sign}</span>}
+                {about === undefined ? (
+                  label
+                ) : (
+                  <span className="menu-words">
+                    <b>{label}</b> <span>{about}</span>
+                  </span>
+                )}
                 {keys !== undefined && <kbd aria-hidden="true">{keysOf(keys)}</kbd>}
               </button>
             ))}

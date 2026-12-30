@@ -33,12 +33,38 @@ from clcbook.models import (
     Role,
     VersionReason,
 )
-from clcbook.writing.document import EMPTY, Doc, check, count_words, new_id, plain_text, textblocks
+from clcbook.writing.document import (
+    EMPTY,
+    Doc,
+    check,
+    count_words,
+    footnotes,
+    new_id,
+    notes,
+    plain_text,
+    textblocks,
+    typed_in,
+)
 from clcbook.writing.outline import KEEP_STEPS
 from tests.factories import ORIGIN
 from tests.integration.conftest import make_user, wait_for_lock_waits
-from tests.unit.test_document import A, B, C, D, doc, h, p, private, section_mark, stop
+from tests.unit.test_document import (
+    A,
+    B,
+    C,
+    D,
+    doc,
+    footnote,
+    h,
+    needs,
+    p,
+    private,
+    section_mark,
+    source,
+    stop,
+)
 from tests.unit.test_document import text as words_of
+from tests.unit.test_document import words as note_words
 
 Json = dict[str, Any]
 E, F, G = "e" * 12, "f" * 12, "g" * 12
@@ -343,6 +369,62 @@ def test_the_marks_are_read_while_the_trash_is_too_old(admin: Writer) -> None:
     assert everything(admin.db).keys() == before  # reading them deletes nothing
 
 
+def notes_of(who: Writer) -> list[Json]:
+    answer = who.http.get("/api/notes")
+    assert answer.status_code == 200, answer.text
+    found: list[Json] = answer.json()["pieces"]
+    return found
+
+
+def test_who_may_read_the_notes(app: FastAPI, db: Session, admin: Writer, helper: Writer) -> None:
+    assert notes_of(admin) == notes_of(helper) == []
+    for role in set(Role) - {Role.ADMIN, Role.CONTRIBUTOR}:
+        answer = Writer(app, db, role).http.get("/api/notes")
+        assert (answer.status_code, answer.json()) == (403, {"error": "not_allowed"})
+    signed_out = TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+    assert signed_out.get("/api/notes").status_code == 401
+
+
+def test_the_notes_of_the_book(admin: Writer) -> None:
+    def cites(number: int, *source_ids: int) -> Json:
+        return footnote(*map(source, source_ids), note_id=f"{number:012d}")
+
+    # Source 9 is not in the library, which is for others to notice.
+    one = admin.chapter(
+        "One",
+        p("a", cites(1, 9)),
+        h(1, A, "First"),
+        p("It burned. In 1901", needs(note="Ask Ann"), cites(2, 4, 9), cites(3, 4)),
+        h(2, B, "Topic"),
+        p(cites(4, 4)),
+    )
+    preface = admin.chapter("Preface", p("b", needs()), kind="page", place="front")
+    aside = admin.chapter("Aside", p(footnote("only words")), place="aside")
+    gone = admin.chapter("Gone", p("z", needs(), cites(1, 4)))
+    admin.ask("POST", "/trash", {"item": item(gone)})
+    revisions = {piece_id: piece.revision for piece_id, piece in everything(admin.db).items()}
+    assert notes_of(admin) == [
+        {
+            "id": preface,
+            "revision": revisions[preface],
+            "cited": [],
+            "needed": [{"id": "e" * 12, "note": "", "excerpt": "b", "heading_id": None}],
+        },
+        {
+            "id": one,
+            "revision": revisions[one],
+            "cited": [
+                {"source_id": 9, "count": 1, "heading_id": None},
+                {"source_id": 4, "count": 2, "heading_id": A},
+                {"source_id": 9, "count": 1, "heading_id": A},
+                {"source_id": 4, "count": 1, "heading_id": B},
+            ],
+            "needed": [{"id": "e" * 12, "note": "Ask Ann", "excerpt": "In 1901", "heading_id": A}],
+        },
+        {"id": aside, "revision": revisions[aside], "cited": [], "needed": []},
+    ]
+
+
 def test_the_tree(admin: Writer) -> None:
     part = admin.add("Part one", kind="part")
     one = admin.chapter("One", *book_text(), part_id=part)
@@ -509,6 +591,96 @@ def test_renaming_a_heading_keeps_its_marks_and_undo_its_looks(admin: Writer) ->
     admin.write(one, *written(admin.db, one)["content"], p("more"))
     admin.undo()
     assert written(admin.db, one) == doc(*before["content"], p("more"))
+
+
+def every_note(db: Session) -> list[str]:
+    """The notes that can be seen, each as it is stored."""
+    return sorted(
+        json.dumps(note, sort_keys=True)
+        for piece in everything(db).values()
+        if not hidden(piece)
+        for note in notes((piece.text or EMPTY)["content"])
+    )
+
+
+def test_notes_go_through_every_change_of_the_outline_as_they_are(admin: Writer) -> None:
+    page = {"type": "time", "value": " 1:02 "}
+    long = source(2**53 - 1, locator=page, prefix="see ", suffix=", twice")
+    bold = {"type": "bold"}
+
+    def noted(number: int) -> list[Any]:
+        note = footnote(long, note_words(words_of("so", bold)), note_id=f"{number:012d}")
+        return [note | {"marks": [bold]}, needs(f"{number + 50:012d}", "Ask")]
+
+    first, topic, second = h(1, A, "First"), h(2, B, "Topic"), h(1, C, "Second")
+    for number, heading in enumerate((first, topic, second)):
+        heading["content"] += noted(number)
+    one = admin.chapter("One", first, p("a", *noted(3)), topic, p("b"), second, p("c", *noted(4)))
+    two = admin.chapter("Two", p("x", *noted(5)))
+    kept, start = every_note(admin.db), texts(admin.db)
+    assert len(kept) == 12
+    changes: list[Callable[[], Any]] = [
+        lambda: admin.move(one, A, piece_id=two),
+        lambda: admin.move(one, C, place="loose"),
+        lambda: split(admin, one, C),
+        lambda: reshape(admin, item(one, B), into="chapter"),
+        lambda: reshape(admin, item(one, B), combine_with_previous=True),
+        lambda: reshape(admin, item(two), combine_with_previous=True),
+        lambda: admin.ask("PATCH", "/items", {"item": item(one, A), "title": "New"}),
+        lambda: admin.ask("POST", "/trash", {"item": item(one, B)}),
+    ]
+    for change in changes:
+        change()
+        assert every_note(admin.db) == kept
+        check_all(admin.db)
+        admin.undo()
+        assert texts(admin.db) == start
+    for change in (changes[2], changes[5], changes[6]):  # and one after another
+        change()
+        assert every_note(admin.db) == kept
+    for _ in range(3):
+        admin.undo()
+    assert texts(admin.db) == start
+
+
+def test_the_notes_of_a_heading_stay_before_those_that_follow(admin: Writer) -> None:
+    def noted(level: int, heading_id: str, title: str, number: int) -> Json:
+        made = h(level, heading_id, title)
+        made["content"].append(footnote(title, note_id=str(number) * 12))
+        return made
+
+    def order_of(*piece_ids: int) -> list[str]:
+        now = everything(admin.db)
+        return [n["id"][0] for key in piece_ids for n in footnotes(now[key].text or EMPTY)]
+
+    church = [h(1, C, "Church"), p("The church.")]
+    one = admin.chapter("One", p("a"), noted(1, A, "Mill", 1), *church)
+    split(admin, one, A)
+    (made,) = everything(admin.db).keys() - {one}
+    assert written(admin.db, made) == doc(p(footnote("Mill", note_id="1" * 12)), *church)
+
+    line = p("b", footnote("x", note_id="3" * 12))
+    two = admin.chapter("Two", p("a"), noted(1, A, "Mill", 1), noted(2, B, "Wheel", 2), line)
+    before = everything(admin.db).keys()
+    admin.ask("POST", "/trash", {"item": item(two, A)})
+    (cut,) = everything(admin.db).keys() - before
+    assert order_of(cut) == ["1", "2", "3"]
+    admin.ask("POST", "/put-back", {"item": item(cut)})
+    assert order_of(two) == ["1", "2", "3"]
+    reshape(admin, item(two, A), into="loose")
+    (loose,) = [e["id"] for e in admin.outline()["loose"]]
+    assert order_of(two, loose) == ["1", "2", "3"]
+
+
+def test_joined_chapters_have_no_two_notes_with_one_id(admin: Writer) -> None:
+    admin.chapter("One", p("a", footnote("x"), needs()))
+    two = admin.chapter("Two", p("b", footnote("y"), needs()))
+    reshape(admin, item(two), combine_with_previous=True)
+    check_all(admin.db)
+    (joined,) = [piece for piece in everything(admin.db).values() if not hidden(piece)]
+    assert joined.text is not None
+    said = [note["parts"] for note in footnotes(joined.text)]
+    assert said == [[note_words("x")], [note_words("y")]]
 
 
 def test_undo_of_a_rename_does_not_drop_a_newer_name(admin: Writer, two: tuple[int, int]) -> None:
@@ -1457,13 +1629,16 @@ def all_words(db: Session, *only: int) -> Counter[str]:
         parts = [piece.title, piece.note]
         for block in (piece.text or {"content": []})["content"]:
             parts += [plain_text(b.get("content", []), " ") for b in textblocks(block)]
+        if piece.text is not None:
+            parts += [typed_in(n) for n in notes(piece.text["content"]) if n["type"] == "footnote"]
         found.update(WORD.findall(" ".join(parts)))
         found.update(f"note {n}" for n in notes_in(piece.text))
     return found
 
 
 def notes_in(value: Any) -> list[str]:
-    """The notes of headings, marks, and stops. One mark in several places counts once."""
+    """The notes of headings, marks, stops, and sources needed. A mark in several places counts
+    once."""
     seen: dict[str, str] = {}
     lone: list[str] = []
 
@@ -1531,6 +1706,7 @@ class Words:
 
     def __init__(self, rng: random.Random) -> None:
         self.rng = rng
+        self.for_notes = random.Random(1)  # its own, so that the changes stay those of each seed
         self.count = 0
 
     def one(self) -> str:
@@ -1545,6 +1721,11 @@ class Words:
                 inline.append(words_of(self.one(), private("like", new_id(), self.one())))
             if self.rng.random() < 0.2:
                 inline.append(stop(new_id(), self.one()))
+            if self.for_notes.random() < 0.2:
+                inline.append(needs(new_id(), self.one()))
+            if self.for_notes.random() < 0.3:
+                cites = source(self.for_notes.randint(1, 9), prefix=self.one())
+                inline.append(footnote(cites, self.one(), note_id=new_id()))
             if self.rng.random() < 0.1:
                 inline.append(" long" * 70)
             heading = h(self.rng.choice([1, 1, 2]), new_id(), "", note=self.one())

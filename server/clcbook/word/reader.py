@@ -52,7 +52,8 @@ from clcbook.word.parts import (
     rank,
     without_blanks,
 )
-from clcbook.word.pieces import Maker, note_words, words_in
+from clcbook.word.pieces import Maker, words_in
+from clcbook.writing.document import typed_in
 
 
 def read(file: BinaryIO) -> Book:
@@ -146,7 +147,7 @@ def _topics(book: Book, parts: list[Part]) -> set[tuple[int, int]]:
 
 
 def _all_words(line: Line) -> str:
-    notes = [note_words(atom.value) for atom in line.atoms if isinstance(atom.value, dict)]
+    notes = [typed_in(atom.value) for atom in line.atoms if isinstance(atom.value, dict)]
     return " ".join(filter(None, [plain(line.atoms).strip(), *notes]))
 
 

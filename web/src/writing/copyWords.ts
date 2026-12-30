@@ -1,28 +1,64 @@
 /** Copies a text that the page may not be able to show, so that it can be put anywhere. */
 
+import { isFootnote, type FootnoteAttrs } from "./notes/shape";
+import {
+  anyWords,
+  footnoteHtml,
+  lineHtml,
+  lineText,
+  plainly,
+  type NoteRun,
+  type Say,
+} from "./notes/words";
 import type { Doc } from "./types";
 
 interface Part {
   type?: string;
   text?: string;
   content?: Part[];
-  attrs?: { level?: number };
+  attrs?: { level?: number } | FootnoteAttrs;
   marks?: { type: string }[];
 }
 
-const INLINE = new Set(["text", "hardBreak", "stop"]);
+const INLINE = new Set(["text", "hardBreak", "stop", "footnote", "sourceNeeded"]);
 
-/** Its words, one paragraph after another, whatever else is in it. */
-export function plainWords(text: Doc): string {
+/** The footnotes of a text in order, each with what it says. */
+function notesOf(text: Doc, say: Say) {
+  const found = new Map<Part, { number: number; runs: readonly NoteRun[] }>();
+  const look = (node: Part) => {
+    if (node.type === "footnote")
+      found.set(node, {
+        number: found.size + 1,
+        runs: isFootnote(node.attrs) ? say(node.attrs) : [{ text: anyWords(node.attrs) }],
+      });
+    else node.content?.forEach(look);
+  };
+  look(text);
+  return found;
+}
+
+/** Its words, one paragraph after another, whatever else is in it, and then its footnotes. */
+export function plainWords(text: Doc, say = plainly): string {
+  const notes = notesOf(text, say);
   const paragraphs: string[] = [];
   const look = ({ content = [] }: Part) => {
     if (content.some(({ type = "" }) => INLINE.has(type)))
       paragraphs.push(
-        content.map((one) => (one.type === "hardBreak" ? "\n" : (one.text ?? ""))).join(""),
+        content
+          .map((one) => {
+            const note = notes.get(one);
+            if (note !== undefined) return `[${note.number}]`;
+            return one.type === "hardBreak" ? "\n" : (one.text ?? "");
+          })
+          .join(""),
       );
     else content.forEach(look);
   };
   look(text);
+  if (notes.size > 0)
+    paragraphs.push(
+      [...notes.values()].map(({ number, runs }) => lineText(number, runs)).join("\n"),
+    );
   return paragraphs.join("\n\n");
 }
 
@@ -34,35 +70,41 @@ const within = (tag: string, html: string) => (tag === "" ? html : `<${tag}>${ht
 const escaped = (words: string) =>
   words.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-function written({ type = "", text = "", content = [], attrs, marks = [] }: Part): string {
+function written(node: Part, notes: ReturnType<typeof notesOf>): string {
+  const { type = "", text = "", content = [], attrs = {}, marks = [] } = node;
   // Come back and the like are not for anyone else.
   const look = marks.flatMap((mark) => TAGS[mark.type] ?? []);
   if (type === "text") return look.reduce((html, tag) => within(tag, html), escaped(text));
-  if (type === "stop") return "";
+  if (type === "stop" || type === "sourceNeeded") return "";
+  if (type === "footnote" && isFootnote(attrs))
+    return footnoteHtml(attrs, notes.get(node)?.number ?? "?");
   if (type === "hardBreak") return "<br>";
   if (type === "sceneBreak") return "<hr>";
-  const tag = type === "heading" ? (attrs?.level === 2 ? "h3" : "h2") : TAGS[type];
+  const tag =
+    type === "heading" ? ("level" in attrs && attrs.level === 2 ? "h3" : "h2") : TAGS[type];
   if (tag === undefined) throw new Error(`no ${type} here`);
-  return within(tag, content.map(written).join(""));
+  return within(tag, content.map((one) => written(one, notes)).join(""));
 }
 
 /**
  * With its headings, lists, and the like, or null if it is not a text as this page knows it. Made
  * without the editor, which the outline does not load.
  */
-export function asHtml(text: Doc): string | null {
+export function asHtml(text: Doc, say = plainly): string | null {
   try {
-    return written(text);
+    const notes = notesOf(text, say);
+    const lines = [...notes.values()].map(({ number, runs }) => lineHtml(number, runs));
+    return written(text, notes) + lines.join("");
   } catch {
     return null;
   }
 }
 
 /** Whether they are on the clipboard now. */
-export async function copyWords(text: Doc): Promise<boolean> {
-  const plain = plainWords(text);
+export async function copyWords(text: Doc, say = plainly): Promise<boolean> {
+  const plain = plainWords(text, say);
   try {
-    const html = asHtml(text);
+    const html = asHtml(text, say);
     if (html === null || typeof ClipboardItem === "undefined")
       await navigator.clipboard.writeText(plain);
     else {

@@ -3,6 +3,7 @@
 import copy
 import json
 import random
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -11,23 +12,32 @@ import pytest
 
 from clcbook.writing.document import (
     EMPTY,
+    Cited,
     Doc,
     DocumentError,
     MarkPlace,
+    Needed,
     check,
+    cited,
     count_words,
+    footnotes,
     marks,
+    needed,
+    plain_text,
     put,
     relevel,
     sections,
     take,
+    typed_in,
     with_new_ids,
     without_private,
 )
 
-CASES = json.loads(
+SHARED = json.loads(
     (Path(__file__).parents[3] / "shared/writing/cases.json").read_text(encoding="utf-8")
 )
+CASES = [case for case in SHARED if "refused" not in case]
+REFUSED = [case for case in SHARED if "refused" in case]
 A, B, C, D = "a" * 12, "b" * 12, "c" * 12, "d" * 12
 M, N = "m" * 12, "n" * 12
 
@@ -45,6 +55,31 @@ def private(kind: str, mark_id: str = M, note: str = "") -> dict[str, Any]:
 
 def stop(mark_id: str = M, note: str = "") -> dict[str, Any]:
     return {"type": "stop", "attrs": {"id": mark_id, "note": note}}
+
+
+def words(*content: Any) -> dict[str, Any]:
+    return {"type": "words", "content": [text(c) if isinstance(c, str) else c for c in content]}
+
+
+def source(source_id: Any = 12, **more: Any) -> dict[str, Any]:
+    made = {"type": "source", "source_id": source_id, "locator": None, "prefix": "", "suffix": ""}
+    return made | more
+
+
+def footnote(*parts: Any, unsure: bool = False, note_id: str = "f" * 12) -> dict[str, Any]:
+    return {
+        "type": "footnote",
+        "attrs": {
+            "id": note_id,
+            "unsure": unsure,
+            "parts": [words(part) if isinstance(part, str) else part for part in parts],
+        },
+    }
+
+
+def needs(note_id: str = "e" * 12, note: str = "") -> dict[str, Any]:
+    """A place that needs a source."""
+    return {"type": "sourceNeeded", "attrs": {"id": note_id, "note": note}}
 
 
 def marked(made: dict[str, Any], *with_marks: dict[str, Any]) -> dict[str, Any]:
@@ -102,7 +137,8 @@ def nested_quote(depth: int) -> dict[str, Any]:
 
 def test_there_are_enough_cases() -> None:
     assert len(CASES) >= 10
-    assert len({case["name"] for case in CASES}) == len(CASES)
+    assert len({case["name"] for case in SHARED}) == len(SHARED)
+    assert {case["refused"] for case in REFUSED} == {"shape", "ids"}
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
@@ -115,6 +151,13 @@ def test_case(case: dict[str, Any]) -> None:
         for entry in [section, *section.topics]:
             found.append({"title": entry.title, "level": entry.level, "words": entry.words})
     assert found == case["sections"]
+
+
+@pytest.mark.parametrize("case", REFUSED, ids=[case["name"] for case in REFUSED])
+def test_refused_case(case: dict[str, Any]) -> None:
+    with pytest.raises(DocumentError) as error:
+        check(case["text"])
+    assert error.value.code == "bad_text"
 
 
 # --- what is accepted
@@ -145,6 +188,8 @@ def everything() -> Doc:
             ),
             node("hardBreak"),
             stop("s" * 12),
+            footnote("x" * 10_000, source(prefix="p" * 500), unsure=True),
+            needs(note="n" * 2000),
         ),
         p(),
         node("blockquote", p("q")),
@@ -161,6 +206,7 @@ def test_every_allowed_thing_is_accepted_and_copied() -> None:
     checked["content"][0]["attrs"]["note"] = "changed"
     checked["content"][2]["content"][0]["marks"][2]["attrs"]["note"] = "changed"
     checked["content"][1]["attrs"]["marks"][0]["note"] = "changed"
+    checked["content"][2]["content"][3]["attrs"]["parts"][1]["prefix"] = "changed"
     assert given == before
 
 
@@ -293,6 +339,18 @@ BAD: dict[str, Callable[[], object]] = {
     "lone surrogate in a note": lambda: doc(h(1, A, note="\udfff")),
     "NUL": lambda: doc(p("a\x00b")),
     "NUL in a mark note": lambda: doc(p(stop(M, "\x00"))),
+    # JSON has no way to tell these from what is allowed, so they are not among the shared cases.
+    "source 1.0": lambda: doc(p(footnote(source(1.0)))),
+    "NUL in a footnote": lambda: doc(p(footnote("\x00"))),
+    "NUL in a prefix": lambda: doc(p(footnote(source(prefix="\x00")))),
+    "NUL in a place": lambda: doc(p(footnote(source(locator={"type": "page", "value": "1\x00"})))),
+    "NUL in a source needed": lambda: doc(p(needs(note="\x00"))),
+    "lone surrogate in a footnote": lambda: doc(p(footnote("\ud800"))),
+    "lone surrogate in a suffix": lambda: doc(p(footnote(source(suffix="\udfff")))),
+    "locator type not a string": lambda: doc(
+        p(footnote(source(locator={"type": [], "value": "1"})))
+    ),
+    "one note id in two blocks": lambda: doc(h(1, A, "x"), p(footnote("a")), p(needs("f" * 12))),
 }
 
 
@@ -520,7 +578,7 @@ def test_without_private() -> None:
 
 
 def test_without_private_empties_the_note_of_whatever_has_one() -> None:
-    """Also of a kind that is not allowed in a text yet, such as a place that needs a source."""
+    """Also of a kind that is not allowed in a text yet, such as a picture."""
     needed = {"type": "sourceNeeded", "attrs": {"id": N, "note": "secret"}}
     image = {"type": "image", "attrs": {"src": "a", "note": "secret"}}
     clean = without_private(doc(p("a", needed, "b"), image))
@@ -628,7 +686,198 @@ def test_marks_on_breaks_and_stops_get_new_ids_too() -> None:
     assert result["content"][2]["content"][0]["marks"][0]["attrs"]["id"] != M
 
 
+# --- footnotes, and sources that are needed
+
+
+def test_footnotes_in_the_order_of_the_text() -> None:
+    made = check(
+        doc(
+            h(1, A, ""),
+            p(footnote("one", note_id="1" * 12)),
+            node(
+                "bulletList", node("listItem", p(needs()), p(footnote(source(), note_id="2" * 12)))
+            ),
+            node("blockquote", p("q", footnote("three", note_id="3" * 12, unsure=True))),
+        )
+    )
+    found = footnotes(made)
+    assert found == [
+        {"id": "1" * 12, "unsure": False, "parts": [words("one")]},
+        {"id": "2" * 12, "unsure": False, "parts": [source()]},
+        {"id": "3" * 12, "unsure": True, "parts": [words("three")]},
+    ]
+    found[0]["parts"][0]["content"][0]["text"] = "changed"
+    assert footnotes(made)[0]["parts"] == [words("one")]
+
+
+def test_notes_are_no_words_and_no_marks() -> None:
+    line = ["so", footnote("not a word"), "me ", needs(note="nor this"), "thing"]
+    made = check(doc(h(1, A, ""), p(*line)))
+    assert count_words(made) == 2
+    assert plain_text(made["content"][1]["content"], " ") == "some thing"
+    assert marks(made) == []
+
+
+def test_what_was_typed_in_a_note() -> None:
+    page = {"type": "page", "value": "12"}
+    parts = [
+        words("So ", text("it", {"type": "bold"}), " was. "),
+        source(locator=page, prefix="See"),
+    ]
+    assert typed_in(footnote(*parts, source(suffix=" too"))) == "So it was. See 12 too"
+    assert typed_in(needs(note="ask")) == "ask"
+
+
+def test_a_mark_goes_on_across_a_note_and_may_stand_on_one_alone() -> None:
+    mark = private("like")
+    made = check(
+        doc(
+            p(text("some", mark), marked(footnote("x"), mark), text("thing", mark)),
+            p("before ", marked(needs(), private("reEdit", N))),
+        )
+    )
+    assert marks(made) == [
+        MarkPlace(M, "like", "", "something", None, "words"),
+        MarkPlace(N, "reEdit", "", "before ", None, "words"),
+    ]
+
+
+def test_what_is_cited_once_for_each_source_and_section() -> None:
+    def cites(number: int, *source_ids: int) -> dict[str, Any]:
+        return footnote(*map(source, source_ids), "and so", note_id=f"{number:012d}")
+
+    made = check(
+        doc(
+            p("a", cites(1, 9), cites(2, 4, 9)),
+            h(1, A, "One"),
+            p(cites(3, 4), footnote("only words")),
+            h(2, B, "Topic"),
+            node("blockquote", p(cites(4, 4, 4), cites(5, 4))),
+            h(1, C, "Two"),
+        )
+    )
+    # Two parts of one footnote are one footnote.
+    assert cited(made) == [
+        Cited(9, 2, None),
+        Cited(4, 1, None),
+        Cited(4, 1, A),
+        Cited(4, 2, B),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "excerpt"),
+    [
+        (["Built in 1901", needs()], "Built in 1901"),
+        (["It burned. It was built in 1901", needs(), ". Then"], "It was built in 1901"),
+        (["It burned. It was built in 1901.", needs(), " Then"], "It was built in 1901."),
+        (["It burned. It was built in 1901. ", needs(), "Then"], "It was built in 1901."),
+        (["“Is it?” she asked. “It is.” He left", needs()], "He left"),
+        (["Where? Here! There", needs()], "There"),
+        (["Seen by Dr. Roe at St. Ann", needs()], "Seen by Dr. Roe at St. Ann"),
+        (
+            ["Seen by J. Roe ca. 1900, e.g. at noon", needs()],
+            "Seen by J. Roe ca. 1900, e.g. at noon",
+        ),
+        (["x" * 100, needs()], "x" * 80),
+        (["One. " + "word " * 40, needs()], ("word " * 40).strip()[-80:].strip()),
+        (["so", footnote("no"), "me ", text("bold", {"type": "bold"}), needs()], "some bold"),
+        (["one", node("hardBreak"), "two", needs()], "one two"),
+        ([needs(), "Only after"], "Only after"),
+        (["  ", needs(), "x" * 100], "x" * 80),
+        ([needs()], ""),
+    ],
+)
+def test_the_excerpt_of_a_source_needed(line: list[Any], excerpt: str) -> None:
+    (found,) = needed(check(doc(h(1, A), p("Another one. Not this."), p(*line))))
+    assert found == Needed("e" * 12, "", excerpt, A)
+
+
+def test_new_ids_for_notes() -> None:
+    blocks = [
+        p("a", footnote("x"), needs(note="y")),
+        node("blockquote", p(footnote("z", note_id=N))),
+    ]
+    kept = copy.deepcopy(blocks)
+    fresh = with_new_ids(blocks)
+    assert blocks == kept
+    assert notes_in(check(doc(*blocks, *fresh))) == notes_in(doc(*blocks, *blocks))
+
+
+def test_put_gives_a_note_a_new_id_only_where_its_own_is_taken() -> None:
+    # Two notes with one id are never the same note, also when they say the same.
+    target = check(doc(p(footnote("x"), needs(M, "a"))))
+    incoming = [p(footnote("x"), footnote("y", note_id=M), needs(N, "b"))]
+    result = check(put(target, incoming, None))
+    assert result["content"][0] == target["content"][0]
+    first, second, third = result["content"][1]["content"]
+    assert first["attrs"]["parts"] == [words("x")] and second["attrs"]["parts"] == [words("y")]
+    assert third == needs(N, "b")
+    assert put(EMPTY, incoming, None) == doc(*incoming)
+
+
+def test_a_text_of_300_footnotes_is_quick() -> None:
+    line = "It is said that the mill was built in the year of the flood. "
+    blocks = [
+        p(line * 3, footnote(source(n % 40 + 1), "So it is said.", note_id=f"n{n:011d}"), line)
+        for n in range(300)
+    ]
+    # And as many in one paragraph, which must not be read once for each.
+    inline: list[Any] = []
+    for n in range(300):
+        inline += [line, needs(f"m{n:011d}")]
+    given = doc(*blocks, p(*inline))
+    taken = []
+    for _ in range(5):
+        start = time.perf_counter()
+        made = check(given)
+        count_words(made), sections(made), footnotes(made), cited(made), needed(made)
+        with_new_ids(made["content"]), without_private(made)
+        taken.append(time.perf_counter() - start)
+    assert min(taken) < 0.2
+
+
+@pytest.mark.parametrize("before", ["", "It was so. " * 20])
+def test_many_places_that_need_a_source_in_a_row_are_quick(before: str) -> None:
+    marks_ = [needs(f"m{n:011d}") for n in range(5_000)]
+    line = [before] if before else []
+    for made in (doc(p(*line, *marks_, "After")), doc(p(*line, "  ", *marks_, *["b "] * 5_000))):
+        start = time.perf_counter()
+        found = needed(made)
+        assert time.perf_counter() - start < 0.2
+        assert len(found) == 5_000 and len({one.excerpt for one in found}) == 1
+
+
 # --- random texts
+
+
+def random_note(rng: random.Random, note_id: str) -> dict[str, Any]:
+    if rng.random() < 0.3:
+        return needs(note_id, rng.choice(["", "Ask at the library"]))
+    parts: list[Any] = []
+    for _ in range(rng.randint(1, 3)):
+        kind = rng.choice(["page", "time", "chapter", "section", "number", "volume"])
+        locator = rng.choice([None, {"type": kind, "value": str(rng.randint(1, 99))}])
+        cites = source(rng.randint(1, 5), locator=locator, prefix=rng.choice(["", "See"]))
+        parts.append(
+            rng.choice([cites, "So it was said.", words("In ", text("it", {"type": "bold"}))])
+        )
+    return footnote(*parts, unsure=rng.random() < 0.2, note_id=note_id)
+
+
+def notes_in(*texts: Doc) -> list[str]:
+    """Every footnote and source needed as it is, but for the ids."""
+    found = []
+
+    def walk(node: Any) -> None:
+        if node["type"] in ("footnote", "sourceNeeded"):
+            found.append(json.dumps(node["attrs"] | {"id": ""}))
+        for child in node.get("content", []):
+            walk(child)
+
+    for made in texts:
+        walk(made)
+    return sorted(found)
 
 
 def random_text(rng: random.Random, prefix: str, blocks: int) -> Doc:
@@ -645,6 +894,11 @@ def random_text(rng: random.Random, prefix: str, blocks: int) -> Doc:
         for _ in range(rng.randrange(5)):
             if rng.random() < 0.15:
                 made.append(stop(new_id(), "here"))
+                continue
+            if rng.random() < 0.2:
+                note = random_note(rng, new_id())
+                like = rng.random() < 0.2
+                made.append(marked(note, {"type": "italic"}, shared["like"]) if like else note)
                 continue
             styles = [{"type": s} for s in ("bold", "italic") if rng.random() < 0.3]
             own = [shared[kind] for kind in kinds if rng.random() < 0.2]
@@ -679,6 +933,10 @@ def test_random_texts_keep_every_word() -> None:
         clean = check(without_private(made))
         assert count_words(clean) == count_words(made)
         assert marks(clean) == []
+        assert footnotes(clean) == footnotes(made)
+        assert [(n.id, n.note) for n in needed(clean)] == [(n.id, "") for n in needed(made)]
+        copied = check(doc(*made["content"], *with_new_ids(made["content"])))
+        assert notes_in(copied) == notes_in(made, made)
         headings = [b["attrs"]["id"] for b in made["content"] if b["type"] == "heading"]
         if headings:
             heading_id = rng.choice(headings)
@@ -692,6 +950,9 @@ def test_random_texts_keep_every_word() -> None:
             places = [b["attrs"]["id"] for b in other["content"] if b["type"] == "heading"]
             joined = check(put(other, blocks, rng.choice([None, *places])))
             assert count_words(rest) + count_words(joined) == count_words(made) + count_words(other)
+            assert notes_in(rest, joined) == notes_in(made, other)
+            # Put where it is already, as after a restore, nothing shares an id either.
+            assert notes_in(check(put(made, blocks, None))) == notes_in(made, doc(*blocks))
             moved += 1
         assert made == kept
     assert moved > 200

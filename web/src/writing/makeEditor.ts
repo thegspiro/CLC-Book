@@ -1,5 +1,6 @@
 import { Editor } from "@tiptap/core";
 import { copied, pasteSection } from "./moving";
+import { checkNotes } from "./notes/shape";
 import { cleanHtml, isOwn } from "./paste";
 import { extensions, schema } from "./schema";
 
@@ -16,6 +17,7 @@ interface Options {
 
 export function makeEditor(options: Options): Editor {
   const { element, text, editable = true, attributes = {}, margin } = options;
+  checkNotes(text);
   const doc = schema.nodeFromJSON(text);
   doc.check();
   const edges = {

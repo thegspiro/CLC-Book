@@ -5,7 +5,7 @@ import { codeOf, isEnded, useMe, useSession } from "../session";
 import { useOnce } from "../useOnce";
 import { isOnlyHere } from "./drafts";
 import { sourcesServer } from "./server";
-import type { Content, Edition, Kind, Source, Version } from "./types";
+import type { Content, Edition, Kind, PieceNotes, Source, Version } from "./types";
 
 /** What was done last, and the source with which it can be undone. */
 interface News {
@@ -30,6 +30,12 @@ interface Shared {
   putBack: (id: number) => Promise<Source>;
   setEdition: (edition: Edition) => Promise<void>;
   versions: (id: number) => Promise<Version[]>;
+  /** What the texts cite, and where they need a source. Null until it is read: see bookNotes.ts. */
+  notes: PieceNotes[] | null;
+  /** The code of what went wrong with reading that last. */
+  notesError: string | null;
+  /** Answers with them as they are now, or throws. */
+  readNotes: () => Promise<PieceNotes[]>;
   /** What the list was narrowed to, for whoever comes back to it. */
   narrowed: { words: string; kind: Kind | "" };
   narrow: (to: { words: string; kind: Kind | "" }) => void;
@@ -63,6 +69,9 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [narrowed, narrow] = useState<Shared["narrowed"]>({ words: "", kind: "" });
   const [news, tell] = useState<News | null>(null);
+  const [notes, setNotes] = useState<PieceNotes[] | null>(null);
+  const [notesError, setNotesError] = useState<string | null>(null);
+  const notesTurn = useRef(0);
   const reading = useRef<Promise<Source[] | null> | null>(null);
   // How many changes were sent or answered. An answer to reading from before one is too old.
   const changes = useRef(0);
@@ -96,6 +105,21 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
       reading.current = null;
     }
   };
+  const readNotes = async (): Promise<PieceNotes[]> => {
+    const mine = ++notesTurn.current; // an answer that comes late is not shown over a newer one
+    try {
+      const { pieces } = await server.notes();
+      if (mine === notesTurn.current) {
+        setNotes(pieces);
+        setNotesError(null);
+      }
+      return pieces;
+    } catch (cause) {
+      const code = codeOf(cause);
+      if (mine === notesTurn.current && !isEnded(code)) setNotesError(code);
+      throw cause;
+    }
+  };
   const change = async <T,>(work: Promise<T>, show: (answer: T) => void): Promise<T> => {
     changes.current += 1;
     try {
@@ -112,6 +136,7 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
 
   const shared: Shared = {
     ...{ sources, edition, error, busy, narrowed, narrow, news, tell },
+    ...{ notes, notesError, readNotes },
     reload: () => (reading.current ??= read()),
     make: (key, content) => change(server.make(key, content), showOne),
     save: (id, revision, content) => change(server.save(id, revision, content), showOne),
@@ -127,10 +152,13 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
   return <Context value={shared}>{children}</Context>;
 }
 
-/** The sources, asked for anew whenever a screen that uses them opens. */
-export function useSources(): Shared {
+/**
+ * The sources, asked for anew whenever a screen that uses them opens, or once it has something to
+ * use them for.
+ */
+export function useSources(isWanted = true): Shared {
   const shared = useContext(Context);
   if (shared === null) throw new Error("useSources needs a SourcesProvider");
-  useOnce(shared.reload);
+  useOnce(shared.reload, isWanted);
   return shared;
 }

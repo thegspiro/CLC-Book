@@ -18,6 +18,7 @@ import {
 import { canJoin, liftTarget } from "@tiptap/pm/transform";
 import { keepMarks } from "./marking";
 import { HEADING_NOTE_LENGTH, noteOf } from "./notes";
+import { toAfterNote } from "./notes/commands";
 import { positionOf } from "./reading";
 import { deepestList, MAX_LIST_DEPTH } from "./repair";
 import { inVisit } from "./visits";
@@ -247,6 +248,7 @@ const splitHeading: Command = (state, dispatch) => {
  * divided. False where the editor's own Enter does the rest.
  */
 export function enter(editor: Editor): boolean {
+  toAfterNote(editor.view);
   if (!editor.state.selection.empty && !(editor.state.selection instanceof NodeSelection))
     editor.commands.deleteSelection();
   const { state, view } = editor;

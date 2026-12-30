@@ -172,3 +172,11 @@ test("the list does not say that words are kept which the browser cannot keep", 
   vi.restoreAllMocks();
   forgetHere();
 });
+
+test("the sources do not wait long for what still needs one", async () => {
+  history.replaceState(null, "", "/sources");
+  const { routes } = sourcesModel();
+  fakeServer({ "GET /me": me, ...routes, "GET /notes": () => new Promise(() => undefined) });
+  render(<App origin={site.public_origin} site={site} />);
+  expect(await screen.findByRole("table", { name: "Sources" }, { timeout: 3_000 })).toBeTruthy();
+});
