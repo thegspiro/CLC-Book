@@ -83,9 +83,13 @@ def _record(subject: Subject, story: str, library: dict[int, str], family: list[
     lines = [subject.name]
     if subject.thing is not None:
         lines.append(_THINGS[subject.thing])
+    if subject.published:
+        lines.append(f"Published name: {subject.published}")
     if subject.others:
         names = (
-            other["name"] + (" (with a pointer in the index)" if other["points"] else "")
+            other["name"]
+            + (f" (published as {other['published']})" if other.get("published") else "")
+            + (" (with a pointer in the index)" if other["points"] else "")
             for other in subject.others
         )
         lines.append("Other names: " + "; ".join(names))

@@ -23,7 +23,7 @@ from tests.unit.test_facts import ABOUT, facts, row
 Json = dict[str, Any]
 STATUS = {"not_signed_in": 401, "not_allowed": 403, "not_found": 404}
 STATUS |= {"bad_subject": 422, "invalid_request": 422}
-CONTENT = ("kind", "thing", "name", "others", "note", "facts")
+CONTENT = ("kind", "thing", "name", "others", "note", "facts", "published")
 
 
 @pytest.fixture
@@ -100,6 +100,10 @@ class Person:
 
 def other(name: str, points: bool = False) -> Json:
     return {"name": name, "points": points}
+
+
+def stands_in(name: str, published: str, points: bool = False) -> Json:
+    return other(name, points) | {"published": published}
 
 
 def thomas(**content: Any) -> Json:
@@ -196,6 +200,7 @@ def test_adding_one(admin: Person, helper: Person) -> None:
         "thing": None,
         "name": "Avery, Thomas",
         "others": [other("Tom", True), other("T. A.")],
+        "published": "",
         "note": "in the blue box",
         "facts": {},
         "revision": 1,
@@ -246,6 +251,10 @@ def test_a_key_that_is_none_is_refused(admin: Person, key: str) -> None:
         ("bad_subject", {"others": [other("Tom"), other("tom")]}),
         ("bad_subject", {"note": "x" * 20_001}),
         ("bad_subject", {"facts": facts(row(kind="scroll"))}),
+        ("bad_subject", {"published": "x" * 301}),
+        ("bad_subject", {"published": "half \ud83d"}),
+        ("bad_subject", {"kind": "place", "published": "Hill Hall"}),
+        ("bad_subject", {"kind": "place", "others": [stands_in("Tom", "Bert")]}),
         # What no page sends.
         ("invalid_request", {"name": None}),
         ("invalid_request", {"note": None}),
@@ -256,6 +265,8 @@ def test_a_key_that_is_none_is_refused(admin: Person, key: str) -> None:
         ("invalid_request", {"others": [other("Tom") | {"points": 1}]}),
         ("invalid_request", {"others": [other("Tom") | {"more": 1}]}),
         ("invalid_request", {"story": ""}),
+        ("invalid_request", {"published": 1}),
+        ("invalid_request", {"others": [other("Tom") | {"published": None}]}),
     ],
 )
 def test_what_is_no_record_is_refused(admin: Person, code: str, content: Json) -> None:
@@ -393,7 +404,7 @@ def test_facts_belong_to_it_as_its_name_does(admin: Person, helper: Person) -> N
 def test_a_page_from_before_the_facts_takes_none_away(admin: Person) -> None:
     """One that was open during the update sends the names and notes that it knows of."""
     made = admin.add(facts=KNOWN)
-    old = {name: made[name] for name in ("revision", *CONTENT[:-1])}
+    old = {name: made[name] for name in ("revision", *CONTENT[:-2])}
     assert admin.ask("PUT", f"/{made['id']}", old) == made
     saved = admin.ask("PUT", f"/{made['id']}", old | {"note": "new"})
     assert (saved["note"], saved["facts"]) == ("new", KNOWN)
@@ -410,6 +421,52 @@ def test_a_merge_takes_the_facts_along(admin: Person) -> None:
     assert admin.do("unmerge", goes) == goes
     admin.merge(goes, stays)
     assert admin.now(stays) == now
+
+
+# --- published names
+
+
+def test_a_published_name_belongs_to_it_as_its_name_does(admin: Person, helper: Person) -> None:
+    names: Json = {"others": [stands_in("Tom", " Bert ", True), stands_in("T. A.", " ")]}
+    made = helper.add(published=" Hale, Bertram ", **names)
+    assert made["published"] == "Hale, Bertram"
+    assert made["others"] == [stands_in("Tom", "Bert", True), other("T. A.")]
+    assert admin.subjects() == [made]
+    saved = admin.save(made, published="Hale, Albert")
+    assert (saved["published"], saved["revision"]) == ("Hale, Albert", 2)
+    assert admin.save(made, published="Hale, Albert") == saved  # the answer was lost
+    helper.refused("subject_changed", "PUT", f"/{made['id']}", change(made, published=""))
+    assert admin.versions(made)[0]["published"] == "Hale, Bertram"
+    assert admin.save(saved, published="")["published"] == ""
+
+
+def test_a_page_from_before_them_takes_none_away(admin: Person) -> None:
+    made = admin.add(published="Hale, Bertram", others=[stands_in("Tom", "Bert"), other("T. A.")])
+    old = {name: made[name] for name in ("revision", *CONTENT[:-1])}
+    old["others"] = [other("tom", True), other("Tommy")]
+    saved = admin.ask("PUT", f"/{made['id']}", old)
+    assert saved["published"] == "Hale, Bertram"
+    assert saved["others"] == [stands_in("tom", "Bert", True), other("Tommy")]
+    # A place has none.
+    place = admin.ask("PUT", f"/{made['id']}", old | {"kind": "place", "revision": 2})
+    assert (place["published"], place["others"]) == ("", old["others"])
+
+
+def test_a_merge_brings_no_real_name_back(admin: Person) -> None:
+    stays, goes = admin.named("Avery", "Tom")
+    goes = admin.save(goes, published="Bert", others=[stands_in("Tommy", "Bertie")])
+    admin.merge(goes, stays)
+    now = admin.now(stays)
+    assert now["published"] == "Bert"
+    assert now["others"] == [stands_in("Tom", "Bert"), stands_in("Tommy", "Bertie")]
+    # One that has its own keeps it, and a place takes none.
+    admin.do("unmerge", goes)
+    for content, published in (({"published": "Al"}, "Al"), ({"kind": "place"}, "")):
+        other_one = admin.add(f"{published:x>12}".lower(), name="Al V.", others=[], **content)
+        admin.merge(goes, other_one)
+        assert admin.now(other_one)["published"] == published
+        assert ("published" in str(admin.now(other_one)["others"])) == bool(published)
+        admin.do("unmerge", goes)
 
 
 # --- removing

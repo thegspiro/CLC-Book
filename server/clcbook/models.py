@@ -17,10 +17,13 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects import mysql
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+NAMES_NOTE = "Some names in this book have been changed."
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -346,6 +349,8 @@ class Subject(Base):
     kind: Mapped[str] = mapped_column(String(20))
     thing: Mapped[str | None] = mapped_column(String(20))  # what kind of thing, if it is one
     name: Mapped[str] = mapped_column(String(300))  # as the index prints it
+    # What a person is called in a file with published names, in the same form. "" for no other.
+    published: Mapped[str] = mapped_column(String(300), server_default=text("''"))
     others: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
     facts: Mapped[dict[str, Any]] = mapped_column(JSON)  # see subjects/facts.py
@@ -375,6 +380,7 @@ class SubjectVersion(Base):
     kind: Mapped[str] = mapped_column(String(20))
     thing: Mapped[str | None] = mapped_column(String(20))
     name: Mapped[str] = mapped_column(String(300))
+    published: Mapped[str] = mapped_column(String(300), server_default=text("''"))
     others: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
     facts: Mapped[dict[str, Any]] = mapped_column(JSON)
@@ -483,6 +489,8 @@ class BookLayout(Base):
     title: Mapped[str] = mapped_column(String(300))
     subtitle: Mapped[str] = mapped_column(String(300))
     author: Mapped[str] = mapped_column(String(300))
+    # What tells the readers that names were changed. "" for nothing.
+    names_note: Mapped[str] = mapped_column(String(300), server_default=NAMES_NOTE)
     updated_at: Mapped[datetime]
     updated_by: Mapped[int | None] = _user_or_null()
 

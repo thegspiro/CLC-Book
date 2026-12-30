@@ -135,3 +135,11 @@ def test_family_is_said_on_both_sides() -> None:
     assert thomas == (
         "Avery, Thomas\nFamily: Child of Avery, Ruth\nFamily: Married to Lee, Ann (removed)\n"
     )
+
+
+def test_a_published_name_is_said() -> None:
+    others = [{"name": "Tom", "points": True, "published": "Bert"}]
+    made = written([subject("Avery, Thomas", others=others, published="Hale, Bertram")], [])
+    assert made is not None
+    assert "Avery, Thomas\nPublished name: Hale, Bertram\n" in made.decode()
+    assert "Other names: Tom (published as Bert) (with a pointer in the index)" in made.decode()
