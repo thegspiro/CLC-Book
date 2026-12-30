@@ -22,6 +22,8 @@ if TYPE_CHECKING:  # that module needs this one
     from clcbook.exports.book import Entry
 
 MARK = "indexMark"  # the node that with_marks() puts into a line
+_NAME_LENGTH = 60  # what is longer than this is no name, but a passage
+_FIRST_WORD = re.compile(r"\s*\S+")
 
 
 @dataclass(frozen=True)
@@ -185,10 +187,13 @@ def _letter(name: str) -> str:
 # --- the marks
 
 
-def with_marks(text: Doc, places: Iterable[Place]) -> Doc:
+def with_marks(text: Doc, places: Iterable[Place], *, after_words: bool = False) -> Doc:
     """The text with a mark at each of these places in it. A footnote has its mark on itself.
 
     A tag can stand on a stop, so this goes before without_private(), which leaves the marks.
+
+    In a Word file a mark stands `after_words` that it is about. For a passage, which may go on over
+    the page, these are its first word.
     """
     by_tag = {place.tag_id: place for place in places}
     if not by_tag:
@@ -196,26 +201,41 @@ def with_marks(text: Doc, places: Iterable[Place]) -> Doc:
     text = copy.deepcopy(text)
     lines = [line for block in text["content"] for line in textblocks(block) if "content" in line]
     ends: dict[str, tuple[int, int]] = {}
+    lengths: dict[str, int] = {}
     for number, line in enumerate(lines):
         for at, node in enumerate(line["content"]):
-            ends |= dict.fromkeys(_tag_ids(node), (number, at))
+            for tag_id in _tag_ids(node):
+                ends[tag_id] = (number, at)
+                lengths[tag_id] = lengths.get(tag_id, 0) + len(node.get("text", ""))
+    names = {
+        place.tag_id
+        for place in by_tag.values()
+        if after_words and place.end is None and lengths.get(place.tag_id, 0) <= _NAME_LENGTH
+    }
     begun: set[str] = set()
     for number, line in enumerate(lines):
         content: list[Node] = []
         for at, node in enumerate(line["content"]):
             here = [by_tag[tag_id] for tag_id in _tag_ids(node) if tag_id in by_tag]
-            for place in here:
-                if place.tag_id not in begun:
-                    begun.add(place.tag_id)
-                    content.append({"type": MARK, "mark": place.mark, "end": False})
+            begins = [one for one in here if one.tag_id not in begun and one.tag_id not in names]
+            if begins and after_words and node["type"] == "text":
+                first = _FIRST_WORD.match(node["text"])
+                cut = first.end() if first else 0
+                if cut:
+                    content.append({**node, "text": node["text"][:cut]})
+                    node = {**node, "text": node["text"][cut:]}
+            for place in begins:
+                begun.add(place.tag_id)
+                content.append({"type": MARK, "mark": place.mark, "end": False})
             if node["type"] == "footnote":
                 for tag_id in _tag_ids_in(node):
                     if tag_id in by_tag:
                         node["mark"] = by_tag[tag_id].mark
             content.append(node)
             for place in here:
-                if place.end is not None and ends[place.tag_id] == (number, at):
-                    content.append({"type": MARK, "mark": place.end, "end": True})
+                last = place.mark if place.tag_id in names else place.end
+                if last is not None and ends[place.tag_id] == (number, at):
+                    content.append({"type": MARK, "mark": last, "end": True})
         line["content"] = content
     return text
 

@@ -19,6 +19,7 @@ from clcbook.exports.looks import LOOKS, PAGE_SIZES, typeset_dir
 from clcbook.exports.typesetting import (
     Block,
     Book,
+    IndexPlace,
     Run,
     Typeset,
     TypesettingError,
@@ -28,6 +29,7 @@ from clcbook.exports.typesetting import (
     start,
 )
 from clcbook.exports.word_file import layout_of, write
+from clcbook.word.model import IndexMark, Spot
 from clcbook.word.package import Element, Package
 from clcbook.word.reader import read
 from clcbook.writing.document import plain_text, textblocks
@@ -231,6 +233,118 @@ def test_a_line_that_the_pdf_leaves_out_is_not_here_either() -> None:
     ]
 
 
+# --- the index
+
+
+def place(mark: int, end: int | None = None, note: int | None = None) -> IndexPlace:
+    return {"mark": mark, "end": end, "note": note}
+
+
+def entry(name: str, *places: IndexPlace, **more: Any) -> Any:
+    return {
+        "name": name,
+        "letter": name[0],
+        "places": list(places),
+        "subs": [],
+        "points_to": [],
+    } | (more)
+
+
+def with_mark(words: str, at: int, mark: int, is_end: bool = True) -> Run:
+    return {"t": "text", "s": words, "b": False, "i": False, "marks": [(at, mark, is_end)]}
+
+
+def index_marks(data: bytes) -> list[list[IndexMark]]:
+    return [piece.index_marks for piece in read(io.BytesIO(data)).pieces]
+
+
+def with_index(**changes: Any) -> Book:
+    first = p(
+        with_mark("Tom came. ", 3, 1),
+        {"t": "br"},
+        with_mark("a\r\nb\u200bcd", 4, 2),
+        {**note("Tom"), "mark": 3},
+    )
+    pieces: list[Any] = [
+        chapter(1, "One", p(" "), first, p(with_mark("In all ", 2, 4, False))),
+        chapter(2, "Two", p(with_mark("the hall", 8, 6))) | {"marks": [5]},
+    ]
+    pieces[0]["blocks"].append(p(with_mark("the end.", 7, 7)))
+    subs = [{"words": "youth", "places": [place(2), place(4, 7)]}]
+    index = [
+        entry("Avery, Thomas", place(1), place(3, note=1), place(3, note=1), subs=subs),
+        entry("Hall", place(5), points_to=["Avery, Thomas"]),
+        entry("Mill", place(6)),
+        entry("Tom Jr.", points_to=["Avery, Thomas", "Mill"]),
+    ]
+    return book(*pieces, **({"index": index} | changes))
+
+
+def test_what_the_index_prints_becomes_marks_and_an_index_that_word_makes() -> None:
+    data = write(with_index())
+    first, second = index_marks(data)
+    [(_, note_id)] = {(at.at.block, at.at.note) for at in first if at.at.note}
+    assert first == [
+        IndexMark(Spot(0, 3), "Avery, Thomas"),
+        IndexMark(Spot(0, 3), "Hall", see="Avery, Thomas"),
+        IndexMark(Spot(0, 3), "Tom Jr.", see="Avery, Thomas; Mill"),
+        IndexMark(Spot(0, 17), "Avery, Thomas", "youth"),
+        IndexMark(Spot(0, 0, note_id), "Avery, Thomas"),
+        IndexMark(Spot(1, 2), "Avery, Thomas", "youth"),
+    ]
+    assert second == [IndexMark(Spot(-1, 3), "Hall"), IndexMark(Spot(0, 8), "Mill")]
+    assert paragraphs(data)[-7:] == [
+        ("Heading1", "Index"),
+        ("Index1", "Avery, Thomas"),
+        ("Index2", "youth"),
+        ("Index1", "Hall"),
+        ("Index2", "See also Avery, Thomas"),
+        ("Index1", "Mill"),
+        ("Index1", "Tom Jr. See Avery, Thomas; Mill"),
+    ]
+
+
+def test_a_passage_of_which_nothing_prints_has_no_bookmark() -> None:
+    def bookmarks(end: int, begin: int) -> int:
+        blocks = [p(with_mark("one", 3, end)), p(" "), p(with_mark("two", 0, begin, False))]
+        index = [entry("Mill", place(1, 2))]
+        data = write(book(chapter(1, "One", *blocks), index=index))
+        assert [each.entry for each in index_marks(data)[0]] == ["Mill"]
+        return len(list(xml(data).iter("w:bookmarkStart")))
+
+    assert bookmarks(end=2, begin=1) == 0
+    assert bookmarks(end=1, begin=2) == 1
+
+
+def test_the_index_is_the_last_and_in_the_contents() -> None:
+    whole = with_index(contents=True, bibliography=[[text("Alder, Ann.")]])
+    data = write(whole)
+    assert styled(data, "TOC1")[-2:] == ["Bibliography", "Index"]
+    assert styled(data, "Heading1")[-2:] == ["Bibliography", "Index"]
+    alone = write({**whole, "bibliography_only": True})
+    assert {style for style, _ in paragraphs(alone)} == {"Heading1", "Bibliography"}
+
+
+def test_the_words_are_the_same_with_an_index_as_without() -> None:
+    marked, plain = with_index(), without_index(with_index())
+    [one, two] = [read(io.BytesIO(write(of))).pieces for of in (marked, plain)]
+    ids = re.compile(r"'id': '\w+'")
+    assert [ids.sub("", repr(piece.text)) for piece in one] == [
+        ids.sub("", repr(piece.text)) for piece in two
+    ]
+    assert footnotes(write(marked)) == footnotes(write(plain))
+
+
+def without_index(of: Any) -> Any:
+    """Without its marks too."""
+    if isinstance(of, list):
+        return [without_index(each) for each in of]
+    if not isinstance(of, dict):
+        return of
+    kept = {name: without_index(each) for name, each in of.items() if name not in ("mark", "marks")}
+    return kept | ({"index": []} if "index" in kept else {})
+
+
 # --- as in the PDF
 
 
@@ -331,23 +445,37 @@ def test_the_same_book_gives_the_same_file(tmp_path: Path) -> None:
     assert str(tmp_path).encode() not in inside
 
 
+def in_libreoffice(folder: Path) -> list[str]:
+    """The pages of the book in this folder, as LibreOffice prints them."""
+    subprocess.run(
+        [
+            *("soffice", f"-env:UserInstallation=file://{folder}/office", "--headless"),
+            *("--convert-to", "pdf", "--outdir", folder / "out", folder / "book.docx"),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=100,
+    )
+    return page_texts(PdfReader(folder / "out" / "book.pdf"))
+
+
 @pytest.mark.skipif(shutil.which("soffice") is None, reason="LibreOffice is not here")
 def test_libreoffice_opens_it(tmp_path: Path) -> None:
     pieces = [*with_citations()["pieces"], *parts_and_pages()]
     whole = with_citations(pieces=pieces)
     whole["citations"]["chapters"] += [[] for _ in parts_and_pages()]
     made(tmp_path, whole)
-    subprocess.run(
-        [
-            *("soffice", f"-env:UserInstallation=file://{tmp_path}/office", "--headless"),
-            *("--convert-to", "pdf", "--outdir", tmp_path / "out", tmp_path / "book.docx"),
-        ],
-        check=True,
-        capture_output=True,
-        timeout=100,
-    )
-    pages = page_texts(PdfReader(tmp_path / "out" / "book.pdf"))
+    pages = in_libreoffice(tmp_path)
     printed = squash("".join(pages))
     assert squash("The Lamp on Quarry Road") in squash(pages[0])
     for words in ("Contents", "Chapter 1. One", "Part 2. The Later Years", "OPENS4", "Alder, Ann."):
         assert squash(words) in printed, words
+
+
+@pytest.mark.skipif(shutil.which("soffice") is None, reason="LibreOffice is not here")
+def test_libreoffice_opens_one_with_an_index(tmp_path: Path) -> None:
+    made(tmp_path, with_index())
+    pages = in_libreoffice(tmp_path)
+    assert "XE" not in "".join(pages)
+    last = squash(pages[-1])
+    assert last.startswith("Index") and squash("Tom Jr. See Avery, Thomas; Mill") in last

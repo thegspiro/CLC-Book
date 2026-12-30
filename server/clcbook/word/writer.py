@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from xml.sax.saxutils import escape, quoteattr
 
 from clcbook.word import templates
-from clcbook.word.model import IndexMark, Picture, Piece
+from clcbook.word.model import IndexMark, IndexPassage, Picture, Piece
 from clcbook.word.templates import Layout
 from clcbook.writing.document import Block, Node, textblocks, typed_words, without_private
 
@@ -79,7 +79,11 @@ class Contents:
 
 @dataclass(frozen=True)
 class Index:
+    """The lines stand there until Word makes its own: 1 for a name or 2 for a subheading, and the
+    words."""
+
     title: str
+    lines: Sequence[tuple[int, str]] = ()
 
 
 @dataclass(frozen=True)
@@ -139,23 +143,36 @@ def _mark(kind: str) -> str:
     return f'<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>'
 
 
+def _code(words: str, look: str = "") -> str:
+    """A part of what a field says."""
+    code = f'<w:instrText xml:space="preserve">{escape(_clean(words))}</w:instrText>'
+    return f"<w:r>{look}{code}</w:r>"
+
+
 def _field(code: str, shown: str | None = None) -> str:
-    inside = f'<w:r><w:instrText xml:space="preserve"> {escape(_clean(code))} </w:instrText></w:r>'
     result = "" if shown is None else _mark("separate") + shown
-    return _mark("begin") + inside + result + _mark("end")
+    return _mark("begin") + _code(f" {code} ") + result + _mark("end")
 
 
-def _index_field(mark: IndexMark) -> str:
+def _index_field(mark: IndexMark, *, has_pages: bool = False, bookmark: str = "") -> str:
+    """`has_pages` says whether the entry has any, beside what it points to. With a bookmark, it
+    names all the pages of that."""
+
     def quoted(words: str) -> str:
         # A straight quotation mark would end the entry.
-        return words.replace("\\", "\\\\").replace('"', "\u201d")
+        return words.replace("\\", "\\\\").replace('"', '\\"')
 
     def level(words: str) -> str:
         # A colon begins a subheading, and a semicolon what to sort by.
         return quoted(words).replace(":", "\\:").replace(";", "\\;")
 
     entry = ":".join(level(words) for words in (mark.entry, mark.sub) if words)
-    return _field(f'XE "{entry}"' + (f' \\t "See {quoted(mark.see)}"' if mark.see else ""))
+    if not mark.see:
+        return _field(f'XE "{entry}"' + (f' \\r "{bookmark}"' if bookmark else ""))
+    # The first words are slanted, as Word proposes it.
+    see = _code("See also" if has_pages else "See", "<w:rPr><w:i/></w:rPr>")
+    code = _code(f' XE "{entry}" \\t "') + see + _code(f' {quoted(mark.see)}" ')
+    return _mark("begin") + code + _mark("end")
 
 
 @dataclass
@@ -211,6 +228,9 @@ class _Writer:
         self.pictures = [shown for piece in pieces for shown in piece.pictures]
         # The credits may stand before the pictures, so every caption has its name from the start.
         self.captioned = {id(shown): number for number, shown in enumerate(self.pictures, 1)}
+        self.passages = 0  # those of the index so far, each with a bookmark
+        marks = (mark for item in items if isinstance(item, Piece) for mark in item.index_marks)
+        self.with_pages = {mark.entry for mark in marks if not mark.see}
 
     # --- the file
 
@@ -314,16 +334,10 @@ class _Writer:
             self.contents(item)
         elif isinstance(item, Index):
             self.add("Heading1", _run(item.title))
-            entries = sorted(
-                {
-                    mark.entry
-                    for piece in self.items
-                    if isinstance(piece, Piece)
-                    for mark in piece.index_marks
-                },
-                key=str.casefold,
+            # A space between two letters, and two columns.
+            self.made(
+                'INDEX \\h " " \\c "2"', [(f"Index{level}", words) for level, words in item.lines]
             )
-            self.made('INDEX \\c "2"', [("Index1", entry) for entry in entries])
         elif isinstance(item, Credits):
             self.credits(item)
         else:
@@ -417,7 +431,17 @@ class _Writer:
             result.inserts.setdefault((block, note), []).append((offset, what))
 
         for mark in piece.index_marks:
-            insert(mark.at.block, mark.at.offset, mark.at.note, _index_field(mark))
+            at, bookmark = mark.at, ""
+            if isinstance(mark, IndexPassage):
+                self.passages += 1
+                # Each picture with a caption has two of these numbers.
+                number, bookmark = 2 * len(self.captioned) + self.passages, f"_Index{self.passages}"
+                opening = f'<w:bookmarkStart w:id="{number}" w:name="{bookmark}"/>'
+                insert(at.block, at.offset, at.note, opening)
+                insert(mark.end.block, mark.end.offset, None, f'<w:bookmarkEnd w:id="{number}"/>')
+            has_pages = mark.entry in self.with_pages
+            code = _index_field(mark, has_pages=has_pages, bookmark=bookmark)
+            insert(at.block, at.offset, at.note, code)
         for shown in piece.pictures:
             if shown.alone or not 0 <= shown.at.block <= last:
                 block = min(max(shown.at.block, 0), last + 1)

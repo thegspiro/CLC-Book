@@ -43,6 +43,14 @@ class IndexMark:
     see: str = ""
 
 
+@dataclass(frozen=True, kw_only=True)
+class IndexPassage(IndexMark):
+    """One that names all the pages up to another place in the same piece. Only the writer knows
+    these: what is read from a file has the place where each begins."""
+
+    end: Spot
+
+
 @dataclass(frozen=True)
 class Link:
     """Words that lead somewhere: to a page or passage of this book, or to an address."""

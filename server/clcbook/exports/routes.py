@@ -104,9 +104,9 @@ class NewExport(WhatToCheck):
         return self
 
     @model_validator(mode="after")
-    def _the_index_is_a_pdf(self) -> Self:
+    def _the_index_alone_is_a_pdf(self) -> Self:
         if self.layout == "word" and self.only == "index":
-            raise ValueError("a Word file has no index yet")
+            raise ValueError("Word makes the index from the pages of the whole book")
         return self
 
 

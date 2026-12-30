@@ -39,7 +39,7 @@ from clcbook.transfer import files as sent_files
 from clcbook.transfer import saved
 from clcbook.word.model import Book as WordBook
 from clcbook.word.reader import read
-from clcbook.writing.document import count_words, plain_text
+from clcbook.writing.document import count_words, notes, plain_text, typed_in
 from tests.integration.conftest import NOW, wait_for_lock_waits
 from tests.integration.test_outline import Json, Writer, item
 from tests.integration.test_outline import everything as all_pieces
@@ -1174,18 +1174,54 @@ def test_the_index_follows_what_becomes_of_a_record(
     assert admin.call("POST", "/checks", {"piece_ids": None})["has_index"] is False
 
 
-def test_the_word_file_has_no_index_yet(
+def marks_and_words(data: bytes) -> tuple[list[tuple[str, str, str, str]], list[str]]:
+    """The marks for the index with the words before each, and the words of every line and note."""
+    marks, words = [], []
+    for piece in read(io.BytesIO(data)).pieces:
+        lines = [plain_text(line["content"], " ") for line in piece.text["content"]]
+        said_in = {
+            note["attrs"]["id"]: typed_in(note)
+            for note in notes(piece.text["content"])
+            if note["type"] == "footnote"
+        }
+        for mark in piece.index_marks:
+            said = said_in[mark.at.note] if mark.at.note else lines[mark.at.block]
+            marks.append((said[: mark.at.offset], mark.entry, mark.sub, mark.see))
+        words += [piece.title, *lines, *said_in.values()]
+    return marks, words
+
+
+def test_the_word_file_has_marks_and_an_index_that_word_makes(
     admin: Maker, named: dict[str, int], make_all: Make
 ) -> None:
-    admin.refuse("invalid_request", "POST", "", ONLY_INDEX | {"layout": "word"})
-    before = admin.order(layout="word")
+    admin.look(title="The Whole Book")
+    whole, some = admin.order(layout="word"), admin.order(named["one"], layout="word")
+    everything = int(admin.call("POST", "", EVERYTHING, 201)["id"])
     make_all()
+    data = admin.word(whole)
+    marks, words = marks_and_words(data)
+    assert marks == [
+        ("Tom", "Avery, Thomas", "", ""),
+        ("Tom", "Tom", "", "Avery, Thomas"),
+        ("", "Berg, Ann", "", ""),  # at the beginning of the note
+        ("", "Berg, Ann", "at the mill", ""),
+        ("Tommy", "Avery, Thomas", "", ""),
+    ]
+    [index] = [left for left in read(io.BytesIO(data)).left_out if left.kind == "index"]
+    assert index.title == "Index"
+    lines = ["Avery, Thomas", "Berg, Ann", "at the mill", "Tom. See Avery, Thomas"]
+    assert index.words.split("\n") == lines
+    assert "SECRET" not in all_in(data) and "Avery, Tommy" not in all_in(data)
+    assert opened(admin, everything).read("The Whole Book.docx") == data
+    # Only the whole book has one, and Word cannot make it without the book.
+    assert marks_and_words(admin.word(some))[0] == []
+    admin.refuse("invalid_request", "POST", "", ONLY_INDEX | {"layout": "word"})
     for name in ("tom", "ann"):
         change_subject(admin, named[name], "remove")
-    after = admin.order(layout="word")
+    without = admin.order(layout="word")
     make_all()
-    assert admin.word(before) == admin.word(after)
-    assert "SECRET" not in all_in(admin.word(before))
+    assert marks_and_words(admin.word(without)) == ([], words)
+    assert "INDEX" not in all_in(admin.word(without))
 
 
 @pytest.fixture

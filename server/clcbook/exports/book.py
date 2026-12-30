@@ -269,16 +269,17 @@ def to_book(
     subjects: Iterable[Subject] | None = None,
     whole: bool,
     only: Only | None = None,
+    for_word: bool = False,
 ) -> Book:
     """Only the whole book has an index, and only if it is given the records of the people, places,
-    and things."""
+    and things. `for_word` puts its marks where Word has them."""
     texts = [_text(entry.piece) for entry in entries]
     its_index = index.build(entries if whole and subjects is not None else [], subjects or [])
     places: dict[int, list[index.Place]] = {}
     for place in its_index.places():
         places.setdefault(place.piece, []).append(place)
     pieces = [
-        _piece(entry, index.with_marks(text, places.get(number, [])))
+        _piece(entry, index.with_marks(text, places.get(number, []), after_words=for_word))
         for number, (entry, text) in enumerate(zip(entries, texts, strict=True))
     ]
     book = _book(layout, day, pieces, whole=whole)

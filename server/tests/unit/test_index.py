@@ -270,11 +270,11 @@ def test_marks_stand_in_the_text_without_dividing_it() -> None:
     ]
 
 
-def marks_in(*blocks: Any) -> list[tuple[str, int, bool]]:
+def marks_in(*blocks: Any, after_words: bool = False) -> list[tuple[str, int, bool]]:
     """The words of the run at each mark, how far into it, and whether it is an end."""
     given = doc(*blocks)
     [entry] = built(subject(12), texts=[given]).entries
-    made = to_blocks(with_marks(given, entry.places))
+    made = to_blocks(with_marks(given, entry.places, after_words=after_words))
     assert to_blocks(given) == without_marks(copy.deepcopy(made))
     return [
         (run["s"], at, is_end)
@@ -310,6 +310,34 @@ def test_a_tag_on_a_stop_or_on_nothing_that_prints_stands_beside_it() -> None:
 def test_a_break_or_a_needed_source_that_is_tagged() -> None:
     made = marks_in(p("one", marked({"type": "hardBreak"}, tag()), text("two", tag())))
     assert made == [("one", 3, False)]
+
+
+def after_words(*blocks: Any) -> list[tuple[str, int, bool]]:
+    return marks_in(*blocks, after_words=True)
+
+
+def test_a_mark_for_word_stands_after_the_words_it_is_about() -> None:
+    assert after_words(p("“", text("Tom", tag()), " came")) == [("“Tom came", 4, True)]
+    slanted = text("Avery", {"type": "italic"}, tag())
+    assert after_words(p(text("Tom ", tag()), slanted, ".")) == [("Avery", 5, True)]
+    assert after_words(titled(1, A, "The ", text("Hall", tag()), " burns")) == [
+        ("The Hall burns", 14, True)
+    ]
+    assert after_words(p("before ", marked(stop(), tag()), "after")) == [("before after", 7, True)]
+    assert after_words(p("x", marked(footnote("n"), tag()))) == [("", 0, True)]
+
+
+def test_a_mark_for_word_on_a_long_passage_stands_after_its_first_word() -> None:
+    long = "Tom came to the hall in the rain, and nobody there knew him. "
+    assert after_words(p("Then ", text(long, tag()), "z")) == [(f"Then {long}z", 8, False)]
+    assert after_words(p("Then ", text("Tom came", tag())), p(text("and left", tag()), ".")) == [
+        ("Then Tom came", 8, False),
+        ("and left.", 8, True),
+    ]
+    assert after_words(p(text("Tom", tag())), p(text("left", tag()))) == [
+        ("Tom", 3, False),
+        ("left", 4, True),
+    ]
 
 
 def test_nothing_private_goes_with_the_marks() -> None:
