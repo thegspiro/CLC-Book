@@ -23,6 +23,7 @@ from clcbook.models import (
     Subject,
 )
 from clcbook.writing.document import Doc, check, count_words, tag_marks, tags
+from clcbook.writing.mentions import without_tags
 from clcbook.writing.view import MOST_FOUND
 from tests.integration.conftest import NOW
 from tests.integration.test_outline import (
@@ -233,6 +234,27 @@ def test_a_tag_for_a_removed_record_hides_nothing_and_makes_way(admin: Writer, d
     db.get_one(Subject, gone).removed_at = None
     db.commit()
     assert (two, "Avery", gone) not in said(find(admin))
+
+
+def test_a_yes_for_two_gives_back_the_old_tag_once(admin: Writer, db: Session) -> None:
+    gone = record(db, "Avery")
+    one = admin.chapter("One", p("Then Avery came."))
+    ask(admin, "tag", yes(find(admin)))
+    before = texts(db)
+    db.get_one(Subject, gone).removed_at = NOW
+    db.commit()
+    both = record(db, "Avery, Thomas", "Avery"), record(db, "Avery, Ruth", "Avery")
+    chosen = yes(find(admin))
+    [place] = chosen["pieces"][0]["places"]
+    chosen["pieces"][0]["places"] = [place | {"subject_id": each} for each in both]
+    ask(admin, "tag", chosen)
+    assert sorted(tagged(db, one)) == [(each, "Avery") for each in both]
+    now = written(db, one)
+    # The first of the two is taken off by hand.
+    first = tags(now)[0].id
+    admin.write(one, *without_tags(now, {first})["content"])
+    admin.undo()
+    assert texts(db) == before
 
 
 def test_undoing_takes_only_the_tags_and_only_as_they_were(admin: Writer, db: Session) -> None:
