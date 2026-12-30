@@ -12,6 +12,7 @@ from clcbook.writing.document import (
     Block,
     Doc,
     notes,
+    photo_blocks,
     plain_text,
     private_marks,
     textblocks,
@@ -86,7 +87,8 @@ def _common[T: (str, list[Block])](first: T, second: T, *, from_end: bool) -> in
 
 
 def _lines(blocks: list[Block]) -> Counter[str]:
-    """The paragraphs and headings, each note to self once, and what is in each footnote."""
+    """The paragraphs and headings, each note to self once, and what is in each footnote, and each
+    photo with its own caption."""
     found = Counter(
         plain_text(textblock.get("content", []), "\n")
         for block in blocks
@@ -106,6 +108,9 @@ def _lines(blocks: list[Block]) -> Counter[str]:
             if part["type"] == "source":
                 where = part["locator"]["type"] if part["locator"] else ""
                 found[f"source {part['source_id']} {where}"] += 1
+    for block in photo_blocks(blocks):
+        found[plain_text(block["attrs"]["caption"] or [], "\n")] += 1
+        found[f"photo {block['attrs']['photo_id']}"] += 1
     del found[""]
     return found
 

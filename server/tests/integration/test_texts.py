@@ -22,7 +22,7 @@ from clcbook.app import create_app
 from clcbook.config import Settings
 from clcbook.models import Piece, PieceVersion, Role, VersionReason
 from clcbook.writing import pieces
-from clcbook.writing.document import EMPTY
+from clcbook.writing.document import EMPTY, photos
 from tests.factories import ORIGIN
 from tests.integration.conftest import wait_for_lock_waits
 from tests.integration.test_outline import Json, Writer, book_text, everything, item, written
@@ -38,6 +38,7 @@ from tests.unit.test_document import (
     h,
     needs,
     p,
+    photo,
     source,
     stop,
     tag,
@@ -1615,6 +1616,44 @@ def test_restoring_what_is_open_elsewhere(admin: Author, helper: Author, one: in
     other = admin.chapter("Two", p("x"))
     admin.refuse("not_found", "POST", f"/pieces/{other}/restore", body)
     assert admin.outline()["can_undo"]["code"] == "add"  # it is no step of the outline
+
+
+def test_photos_that_are_not_there_stand_in_the_way_of_nothing(admin: Author, one: int) -> None:
+    """There is no photo at all here. Whether there is one is never asked."""
+
+    def shown(piece_id: int) -> list[int]:
+        return [placed.photo_id for placed in photos(written(admin.db, piece_id))]
+
+    token = admin.open(one)
+    before = [photo(1), h(1, A, "First"), photo(2, "k" * 12), h(1, B, "Second"), photo(3, "l" * 12)]
+    saved = admin.save(one, token, 1, *before)
+    assert (saved["revision"], saved["words"]) == (2, 2)
+    # A chapter with only a photo is a text like any other.
+    other = admin.chapter("Two", photo(9))
+    assert admin.read(other)["text"] == doc(photo(9))
+    # The place in the other chapter has the same id, and gets another where they meet.
+    admin.move(one, A, piece_id=other)
+    assert (shown(one), shown(other)) == ([1, 3], [9, 2])
+    admin.ask("POST", "/reshape", {"item": item(other), "combine_with_previous": True})
+    assert shown(one) == [1, 3, 9, 2]
+    assert len({placed.id for placed in photos(written(admin.db, one))}) == 4
+    admin.undo()
+    admin.undo()
+    assert (shown(one), shown(other)) == ([1, 2, 3], [9])
+    admin.ask("POST", "/reshape", {"item": item(one), "split_before": B})
+    assert shown(one) == [1, 2]
+    admin.undo()
+    assert admin.read(one)["text"] == doc(*before)
+
+    token = admin.open(one, take=True)
+    now = admin.read(one)["revision"]
+    admin.save(one, token, now, p("Words alone"))
+    kept = next(v for v in admin.versions(one) if v["reason"] == "outline")
+    assert admin.restore(one, kept["id"], token=token)["text"]["content"][0] == photo(1)
+    assert admin.call("GET", f"/versions/{kept['id']}")["words"] == kept["words"]
+    assert admin.unsent(one, photo(5))["words"] == 0
+    loose = admin.call("POST", f"/versions/{kept['id']}/as-loose-piece")["piece_id"]
+    assert shown(loose) == shown(one)
 
 
 def test_only_an_admin_restores(admin: Author, helper: Author, one: int) -> None:

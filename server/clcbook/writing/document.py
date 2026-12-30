@@ -11,6 +11,7 @@ How words are counted. The browser's counter (web/src/writing/words.ts) must do 
   italic, and marks do not divide a word. A hardBreak is a new line. A stop is nothing,
   and so are a source needed and a footnote with all its words.
   Paragraphs and headings are counted one by one, so a block edge always divides words.
+  A photo is no word, and neither is its caption.
 * It is split at every \p{White_Space} character, at every em dash (U+2014), and at every
   en dash (U+2013) that does not stand between two digits (\p{Nd}), so that a range of years
   is one word.
@@ -53,6 +54,9 @@ TAG = "tag"  # says which person, place, or thing the words are about
 MAX_TAGS = 20  # on the same words
 SUBHEADING_LENGTH = 200
 MAX_SUBJECT_ID = MAX_SOURCE_ID
+MAX_PHOTO_ID = MAX_SOURCE_ID
+PHOTO_SIZES = ("text", "half", "page")
+CAPTION_LENGTH = 2_000
 
 _ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 _ID_LENGTH = 12
@@ -65,7 +69,7 @@ _ONLY_SPACE = re.compile(rf"[{_SPACE}]*")
 _BETWEEN_WORDS = re.compile(rf"[{_SPACE}\u2014]+|(?<!\d)\u2013|\u2013(?!\d)")
 
 _LISTS = frozenset({"bulletList", "orderedList"})
-_TOP = _LISTS | {"paragraph", "heading", "blockquote", "sceneBreak"}
+_TOP = _LISTS | {"paragraph", "heading", "blockquote", "sceneBreak", "photo"}
 _PARAGRAPHS = frozenset({"paragraph"})
 _ITEMS = frozenset({"listItem"})
 _ITEM_REST = _LISTS | _PARAGRAPHS
@@ -137,6 +141,17 @@ class Tagged:
     blocks: int  # the paragraphs and headings that it stands on
 
 
+@dataclass(frozen=True)
+class Placed:
+    """A photo where it stands in the text. The same one may stand in many places."""
+
+    id: str  # of the place
+    photo_id: int
+    size: str
+    caption: list[Node] | None  # None for the one of the library
+    section_id: str | None
+
+
 @dataclass
 class Section:
     """A section or a topic. A section's words and marks include those of its topics."""
@@ -202,6 +217,7 @@ class _Checker:
         # By its id, what a tag says, and the footnote in whose words it is.
         self.tags: dict[str, tuple[int, str, bool, str | None]] = {}
         self.notes: set[str] = set()  # the ids of footnotes and sources needed
+        self.photos: set[str] = set()  # the ids of their places
         # What is still to be read: a list of children, the list their copies go into,
         # the node types allowed there, and how many lists surround them.
         self.stack: list[tuple[list[Any], list[Node], frozenset[str], int]] = []
@@ -235,6 +251,9 @@ class _Checker:
         if kind == "sceneBreak":
             _object(value, {"type"})
             return {"type": kind}
+        if kind == "photo":
+            _object(value, {"type", "attrs"})
+            return {"type": kind, "attrs": self.photo(value["attrs"])}
         # ProseMirror gives a break, a stop, or a note the marks of the text around it.
         if kind == "hardBreak":
             _object(value, {"type"}, frozenset({"marks"}))
@@ -328,6 +347,35 @@ class _Checker:
             "suffix": _string(part["suffix"], BESIDE_LENGTH),
         }
 
+    def photo(self, value: object) -> Node:
+        """Whether there is such a photo is not asked, as with a source."""
+        attrs = _object(value, {"id", "photo_id", "size", "caption"})
+        place_id, photo_id, caption = _id(attrs["id"]), attrs["photo_id"], attrs["caption"]
+        _require(place_id not in self.photos)
+        self.photos.add(place_id)
+        # type(), because True and 1.0 equal 1.
+        _require(type(photo_id) is int and 1 <= photo_id <= MAX_PHOTO_ID)
+        return {
+            "id": place_id,
+            "photo_id": photo_id,
+            "size": _one_of(attrs["size"], PHOTO_SIZES),
+            "caption": None if caption is None else self.plain_words(caption, CAPTION_LENGTH),
+        }
+
+    def plain_words(self, value: object, limit: int) -> list[Node]:
+        """Texts with no more than bold and italic, so long at most together. There may be none."""
+        if not isinstance(value, list):
+            raise DocumentError
+        words: list[Node] = []
+        length = 0
+        for child in value:
+            if not isinstance(child, dict) or child.get("type") != "text":
+                raise DocumentError
+            words.append(self.text(child, allowed=_LOOKS))
+            length += len(words[-1]["text"])
+            _require(length <= limit)
+        return words
+
     def text(
         self, value: Node, note_id: str | None = None, allowed: tuple[str, ...] = _IN_LINE
     ) -> Node:
@@ -397,16 +445,7 @@ class _Checker:
         attrs = _object(value, {"id", "by", "was", "words"})
         was = _string(attrs["was"], SUGGESTED_LENGTH)
         _require(was != "")
-        if not isinstance(attrs["words"], list):
-            raise DocumentError
-        words: list[Node] = []
-        length = 0
-        for child in attrs["words"]:
-            if not isinstance(child, dict) or child.get("type") != "text":
-                raise DocumentError
-            words.append(self.text(child, allowed=_LOOKS))
-            length += len(words[-1]["text"])
-            _require(length <= SUGGESTED_LENGTH)
+        words = self.plain_words(attrs["words"], SUGGESTED_LENGTH)
         by = _string(attrs["by"], SUGGESTED_BY_LENGTH)
         id_ = _id(attrs["id"])
         result = {"id": id_, "by": by, "was": was, "words": words}
@@ -586,6 +625,23 @@ def _marks_of(kind: str, blocks: list[Block]) -> Iterator[tuple[str | None, Node
 def notes(blocks: list[Block]) -> Iterator[Node]:
     """The footnotes and sources needed themselves, not copies, in the order of the text."""
     return (node for node in _walk(blocks) if node["type"] in _NOTES)
+
+
+def photo_blocks(blocks: list[Block]) -> Iterator[Block]:
+    """The photos themselves, not copies. They stand at the top and nowhere else."""
+    return (block for block in blocks if block["type"] == "photo")
+
+
+def photos(doc: Doc) -> list[Placed]:
+    """The photos in the order of the text, whether or not there still is each."""
+    found: list[Placed] = []
+    section_id: str | None = None
+    for block in doc["content"]:
+        if block["type"] == "heading":
+            section_id = block["attrs"]["id"]
+        elif block["type"] == "photo":
+            found.append(Placed(**copy.deepcopy(block["attrs"]), section_id=section_id))
+    return found
 
 
 def footnotes(doc: Doc) -> list[Node]:
@@ -942,10 +998,10 @@ def put(doc: Doc, blocks: list[Block], before: str | None, *, moved: bool = Fals
     A text that is only one empty paragraph is replaced by the blocks. Where an incoming
     heading has the id of one already there, or an incoming mark has the id of a mark there
     with another kind or note, the incoming one gets a new id, so that the result is allowed. So
-    does an incoming footnote or source needed with an id that one there has, whatever it says,
-    and an incoming tag, or two mentions would become one. Only if the blocks were `moved` out of
-    this same text, a tag that runs on in it stays the one tag that it is. An incoming suggestion
-    gets a new id even then, as two that agree would both be stale if they shared one.
+    does an incoming photo, footnote, or source needed with an id that one there has, whatever it
+    says, and an incoming tag, or two mentions would become one. Only if the blocks were `moved`
+    out of this same text, a tag that runs on in it stays the one tag that it is. An incoming
+    suggestion gets a new id even then, as two that agree would both be stale if they shared one.
     """
     content = copy.deepcopy(doc["content"])
     incoming = copy.deepcopy(blocks)
@@ -986,6 +1042,11 @@ def put(doc: Doc, blocks: list[Block], before: str | None, *, moved: bool = Fals
         if note["attrs"]["id"] in noted:
             note["attrs"]["id"] = new_id()
 
+    placed = {block["attrs"]["id"] for block in photo_blocks(content)}
+    for block in photo_blocks(incoming):
+        if block["attrs"]["id"] in placed:
+            block["attrs"]["id"] = new_id()
+
     if content == EMPTY["content"]:
         return {"type": "doc", "content": incoming}
     content[index:index] = incoming
@@ -1005,19 +1066,19 @@ def relevel(blocks: list[Block], level: int) -> list[Block]:
 
 
 def new_id() -> str:
-    """An id for a heading, a mark, a tag, a suggestion, or a note."""
+    """An id for a heading, a mark, a tag, a suggestion, a note, or the place of a photo."""
     return "".join(secrets.choice(_ID_ALPHABET) for _ in range(_ID_LENGTH))
 
 
 def with_new_ids(blocks: list[Block]) -> list[Block]:
-    """A copy of the blocks with new ids for every heading, mark, tag, suggestion, and note, for a
-    duplicate.
+    """A copy of the blocks with new ids for every heading, mark, tag, suggestion, note, and place
+    of a photo, for a duplicate.
 
     What shared the id of a mark or a tag before shares the new one.
     """
     result = copy.deepcopy(blocks)
     for block in result:
-        if block["type"] == "heading":
+        if block["type"] in ("heading", "photo"):
             block["attrs"]["id"] = new_id()
     suggested = _marks_of("suggestion", result)
     for marks_there in (private_marks(result), tag_marks(result), suggested):

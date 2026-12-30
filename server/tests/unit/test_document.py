@@ -17,6 +17,7 @@ from clcbook.writing.document import (
     DocumentError,
     MarkPlace,
     Needed,
+    Placed,
     Tagged,
     check,
     cited,
@@ -24,6 +25,7 @@ from clcbook.writing.document import (
     footnotes,
     marks,
     needed,
+    photos,
     plain_text,
     put,
     relevel,
@@ -39,7 +41,7 @@ from clcbook.writing.document import (
 
 SHARED = [
     case
-    for name in ("cases.json", "tag-cases.json")
+    for name in ("cases.json", "tag-cases.json", "photo-cases.json")
     for case in json.loads(
         (Path(__file__).parents[3] / "shared/writing" / name).read_text(encoding="utf-8")
     )
@@ -98,6 +100,11 @@ def footnote(*parts: Any, unsure: bool = False, note_id: str = "f" * 12) -> dict
 def needs(note_id: str = "e" * 12, note: str = "") -> dict[str, Any]:
     """A place that needs a source."""
     return {"type": "sourceNeeded", "attrs": {"id": note_id, "note": note}}
+
+
+def photo(photo_id: Any = 12, block_id: str = "i" * 12, **more: Any) -> dict[str, Any]:
+    attrs = {"id": block_id, "photo_id": photo_id, "size": "text", "caption": None}
+    return {"type": "photo", "attrs": attrs | more}
 
 
 def suggested(was: str, *new: Any, by: str = "Editor", id_: str = "g" * 12) -> dict[str, Any]:
@@ -234,6 +241,7 @@ def everything() -> Doc:
         node("blockquote", p("q")),
         node("sceneBreak"),
         nested_list(6),
+        photo(size="page", caption=[text("c" * 2000, {"type": "bold"}, {"type": "italic"})]),
     )
 
 
@@ -247,6 +255,7 @@ def test_every_allowed_thing_is_accepted_and_copied() -> None:
     checked["content"][2]["content"][0]["marks"][5]["attrs"]["sub"] = "changed"
     checked["content"][1]["attrs"]["marks"][0]["note"] = "changed"
     checked["content"][2]["content"][3]["attrs"]["parts"][1]["prefix"] = "changed"
+    checked["content"][7]["attrs"]["caption"][0]["text"] = "changed"
     assert given == before
 
 
@@ -397,6 +406,9 @@ BAD: dict[str, Callable[[], object]] = {
     "NUL in the words before": lambda: doc(p(text("x", suggested("x\x00")))),
     "NUL in new words": lambda: doc(p(text("x", suggested("x", "\x00")))),
     "lone surrogate in new words": lambda: doc(p(text("x", suggested("x", "\ud800")))),
+    "photo 1.0": lambda: doc(photo(1.0)),
+    "NUL in a caption": lambda: doc(photo(caption=[text("\x00")])),
+    "lone surrogate in a caption": lambda: doc(photo(caption=[text("\ud800")])),
     "100,000 suggestions deep": lambda: doc(p(text("x", nested_suggestion(100_000)))),
     "one note id in two blocks": lambda: doc(h(1, A, "x"), p(footnote("a")), p(needs("f" * 12))),
 }
@@ -1311,6 +1323,74 @@ def test_others_see_no_mark_of_any_kind() -> None:
     ]
 
 
+# --- photos
+
+
+def test_photos_in_the_order_of_the_text() -> None:
+    own = [text("The "), text("hall", {"type": "italic"})]
+    made = check(
+        doc(
+            photo(3, M),
+            h(1, A),
+            photo(7, N, size="half", caption=own),
+            p("x"),
+            h(2, B),
+            photo(3, T, size="page", caption=[]),
+        )
+    )
+    assert photos(made) == [
+        Placed(M, 3, "text", None, None),
+        Placed(N, 7, "half", own, A),
+        Placed(T, 3, "page", [], B),
+    ]
+    assert photos(EMPTY) == []
+    photos(made)[1].caption.append(text("!"))  # type: ignore[union-attr]
+    assert photos(made)[1].caption == own
+
+
+def test_a_section_takes_its_photos_along_and_may_leave_one_behind() -> None:
+    made = check(doc(photo(1, M), h(1, A), photo(2, N), h(1, B), photo(3, T)))
+    rest, blocks = take(made, A)
+    assert [one.id for one in photos(rest)] == [M, T]
+    assert [one.id for one in photos(doc(*blocks))] == [N]
+    assert put(rest, blocks, B) == made
+    # What is left of a chapter may be one photo, and nothing takes its place.
+    rest, blocks = take(check(doc(photo(1, M), h(1, A), p("x"))), A)
+    assert rest == doc(photo(1, M))
+    assert put(rest, blocks, None)["content"][0] == photo(1, M)
+
+
+def test_put_gives_a_photo_a_new_id_only_where_its_own_is_taken() -> None:
+    there, coming = doc(photo(1, M)), [photo(2, M, caption=[text("Here")]), photo(3, N)]
+    joined = check(put(there, coming, None))
+    first, second, third = photos(joined)
+    assert (first, third) == (Placed(M, 1, "text", None, None), Placed(N, 3, "text", None, None))
+    assert (second.photo_id, second.caption) == (2, [text("Here")])
+    assert second.id not in (M, N)
+    assert coming[0]["attrs"]["id"] == M
+
+
+def test_new_ids_for_photos() -> None:
+    made = [photo(1, M), p("x"), photo(1, N)]
+    copied = with_new_ids(made)
+    assert len({M, N, *(one.id for one in photos(doc(*copied)))}) == 4
+    assert [one.photo_id for one in photos(check(doc(*made, *copied)))] == [1] * 4
+
+
+def test_others_see_a_photo_as_it_is() -> None:
+    made = check(doc(photo(caption=[text("The hall")]), p(text("x", private("like")))))
+    assert without_private(made) == doc(photo(caption=[text("The hall")]), p("x"))
+
+
+def test_what_is_beside_a_photo_does_not_run_on_across_it() -> None:
+    """One suggestion on both sides is on two paragraphs, and so is stale."""
+    one, other = suggested("a", "b"), suggested("c", "d", id_="k" * 12)
+    assert suggestions(check(doc(p(text("a", one)), photo(), p(text("c", other))))) == 2
+    assert suggestions(check(doc(p(text("a", one)), photo(), p(text("a", one))))) == 0
+    (passage,) = tags(check(doc(p(text("a", tag())), photo(), p(text("b", tag())))))
+    assert (passage.excerpt, passage.blocks) == ("a b", 2)
+
+
 # --- random texts
 
 
@@ -1341,6 +1421,10 @@ def notes_in(*texts: Doc) -> list[str]:
     for made in texts:
         walk(made)
     return sorted(found)
+
+
+def photos_in(*texts: Doc) -> list[int]:
+    return sorted(one.photo_id for made in texts for one in photos(made))
 
 
 def said_by_tags(made: Doc) -> list[tuple[int, str, str, int]]:
@@ -1393,8 +1477,10 @@ def random_text(rng: random.Random, prefix: str, blocks: int) -> Doc:
             heading = h(rng.choice([1, 2]), new_id(), marks=section_marks, note="planned")
             heading["content"] = inline() or [text("Title")]
             result.append(heading)
-        elif choice < 0.45:
+        elif choice < 0.4:
             result.append(node("sceneBreak"))
+        elif choice < 0.45:
+            result.append(photo(for_tags.randint(1, 5), new_id()))
         elif choice < 0.6:
             result.append(node("bulletList", node("listItem", p(*inline()), p(*inline()))))
         else:
@@ -1416,6 +1502,7 @@ def test_random_texts_keep_every_word() -> None:
         assert [(n.id, n.note) for n in needed(clean)] == [(n.id, "") for n in needed(made)]
         copied = check(doc(*made["content"], *with_new_ids(made["content"])))
         assert notes_in(copied) == notes_in(made, made)
+        assert photos_in(copied) == photos_in(made, made)
         assert said_by_tags(copied) == said_by_tags(made) * 2
         headings = [b["attrs"]["id"] for b in made["content"] if b["type"] == "heading"]
         if headings:
@@ -1431,10 +1518,13 @@ def test_random_texts_keep_every_word() -> None:
             joined = check(put(other, blocks, rng.choice([None, *places])))
             assert count_words(rest) + count_words(joined) == count_words(made) + count_words(other)
             assert notes_in(rest, joined) == notes_in(made, other)
+            assert photos_in(rest, joined) == photos_in(made, other)
             taken = said_by_tags(doc(*blocks))
             assert sorted(said_by_tags(joined)) == sorted([*said_by_tags(other), *taken])
             # Put where it is already, as after a restore, nothing shares an id either.
-            assert notes_in(check(put(made, blocks, None))) == notes_in(made, doc(*blocks))
+            twice = check(put(made, blocks, None))
+            assert notes_in(twice) == notes_in(made, doc(*blocks))
+            assert photos_in(twice) == photos_in(made, doc(*blocks))
             moved += 1
         assert made == kept
     assert moved > 200

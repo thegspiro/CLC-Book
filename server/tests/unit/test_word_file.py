@@ -226,6 +226,16 @@ def test_all_that_a_text_can_hold() -> None:
     assert footnotes(data) == [[("typed ", set()), ("words", {"i"})]]
 
 
+def test_a_chapter_with_nothing_to_print_is_its_title() -> None:
+    of = book(chapter(1, "Alone"), chapter(2, "Next", p("a")))
+    assert paragraphs(write(of)) == [
+        ("Heading1", "Alone"),
+        ("BodyText", ""),  # carries the end of the page
+        ("Heading1", "Next"),
+        ("BodyText", "a"),
+    ]
+
+
 @pytest.mark.parametrize("sign", "\n\r\x0b\x0c\x85\u2028\u2029")
 def test_a_sign_that_ends_a_line_in_the_pdf_keeps_the_words_apart(sign: str) -> None:
     of = book(chapter(1, "One", p(f"a{sign}b", note(f"c{sign}d"))))

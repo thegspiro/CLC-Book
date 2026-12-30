@@ -34,6 +34,8 @@ from tests.unit.test_document import (
     needs,
     node,
     p,
+    photo,
+    photos_in,
     private,
     section_mark,
     source,
@@ -57,6 +59,25 @@ def test_title_of() -> None:
     assert title_of(" \t") == (DEFAULT_TITLE, True)
     assert title_of("x" * 300) == ("x" * 300, True)
     assert title_of("x" * 301) == ("x" * 300, False)
+
+
+def test_photos_go_along_when_a_section_becomes_a_piece_and_back() -> None:
+    blocks = [h(1, A, "One"), photo(3), h(2, B, "Two"), photo(4, "k" * 12)]
+    made = from_heading(blocks)
+    check(made.text)
+    assert made.text == doc(photo(3), h(1, B, "Two"), photo(4, "k" * 12))
+    assert to_heading(made.title, made.status, made.note, made.text, 1, A) == blocks
+    # A piece that is nothing but a photo stays one, and is told by no paragraph.
+    alone = from_heading([h(1, A, "One"), photo(3)])
+    assert alone.text == doc(photo(3))
+    # What a heading had goes before the photo, as there is no paragraph to take it.
+    noted = from_heading([titled(1, A, "One", footnote("a")), photo(3)])
+    assert noted.text == doc(p(footnote("a")), photo(3))
+    folded = fold(doc(h(1, A, "One"), photo(3), h(2, B, "Two"), photo(4, "k" * 12)), B)
+    assert photos_in(check(folded)) == [3, 4]
+    assert [block["type"] for block in folded["content"]] == [
+        *("heading", "photo", "paragraph", "photo")
+    ]
 
 
 def test_a_section_becomes_a_piece_and_a_section_again() -> None:
