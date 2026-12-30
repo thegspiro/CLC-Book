@@ -474,7 +474,7 @@ You should see: `Total reclaimed space`, or `Total`, and a number.
 docker compose logs migrate
 ```
 
-You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports` and `Word exports`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs and Word files. At the end of the whole book is the bibliography. With this version it lists the sources that you marked to be listed always. A chapter cannot cite a source yet: once chapters can hold such footnotes, they are printed too, and the bibliography lists what they cite. Then read [what to know when you write](#what-to-know-when-you-write).
+You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports` and `Imports`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs and Word files. At the end of the whole book is the bibliography. With this version it lists the sources that you marked to be listed always. A chapter cannot cite a source yet: once chapters can hold such footnotes, they are printed too, and the bibliography lists what they cite. Then read [what to know when you write](#what-to-know-when-you-write).
 
 If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
 
@@ -637,6 +637,7 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 ## Good to know
 
 - **The PDFs and Word files that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too. A small text file, `about-this-folder.txt`, comes with the first of them. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
+- **A Word file that you bring in is kept as you sent it,** in the folder `imports` beside `exports`. The pictures out of it are in the folder `pictures`, in the size they have in the Word file. The nightly backup saves both. The book deletes neither, also when you send another file or take the chapters out again.
 - **If you lose a device, remove its passkey.** Go to **Settings**, **Passkeys**, on another device. That shuts the lost one out: its passkey no longer works, and every browser but the one you are using is signed out. Your other passkeys still work, so you can sign in there again.
 - **Making a new recovery code signs nobody out.** It only makes the old printed code useless. Using a recovery code or a setup link does sign out every other browser, but it removes no passkey.
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.

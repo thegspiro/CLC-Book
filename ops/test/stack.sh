@@ -378,7 +378,49 @@ if pdf_is failed; then fail "the bibliography failed: $(cat "$tmp/pdfs.body")"; 
 has_pdf 3
 ok "the bibliography is made alone, by the formatter in the worker, comes down and is kept"
 
-# 18
+# 18, with the Word file that the book makes, so that the file needs no maker of its own
+sql "UPDATE pieces SET title = 'The dam', text = '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[
+    {\"type\":\"text\",\"text\":\"The dam held.\"},{\"type\":\"footnote\",\"attrs\":{\"id\":\"a1b2c3d4e5f7\",
+    \"unsure\":false,\"parts\":[{\"type\":\"words\",\"content\":[
+    {\"type\":\"text\",\"text\":\"Ann Doe, Stone River (Dunmere: Mill Press, 1950), 45.\"}]}]}}]}]}'
+    WHERE id = 2" || fail "write a chapter with a footnote"
+[ "$(send asked POST /exports -d '{"layout":"word","piece_ids":[2]}')" = 201 ] ||
+    fail "a Word file cannot be asked for: $(cat "$tmp/asked.body")"
+wait_for 60 pdf_ends || fail "no Word file within a minute: $(cat "$tmp/pdfs.body")"
+if pdf_is failed; then fail "the Word file failed: $(cat "$tmp/pdfs.body")"; fi
+[ "$(send word GET /exports/4/file)" = 200 ] || fail "the Word file does not come down"
+check_headers word
+size=$(($(wc -c <"$tmp/word.body")))
+[ "$(send begun POST /imports -d "{\"file_name\":\"dam.docx\",\"bytes\":$size}")" = 201 ] ||
+    fail "a Word file cannot be announced: $(cat "$tmp/begun.body")"
+# In two pieces. The first is as large as a piece may be, if the file is.
+send_piece() {
+    [ "$(request sent -X PUT -H "Origin: $origin" -H "Cookie: __Host-clc_session=$session" \
+        -H 'Content-Type: application/octet-stream' --data-binary "@$1" \
+        "$origin/api/imports/1/file?at=$2")" = 200 ] || fail "a piece is refused: $(cat "$tmp/sent.body")"
+}
+half=$((size / 2))
+head -c "$half" "$tmp/word.body" >"$tmp/piece.1"
+tail -c "+$((half + 1))" "$tmp/word.body" >"$tmp/piece.2"
+send_piece "$tmp/piece.1" 0
+send_piece "$tmp/piece.2" "$half"
+import_is() {
+    [ "$(send now GET /imports/current)" = 200 ] || fail "the import is not shown"
+    grep -q "\"state\":\"$1\"" "$tmp/now.body"
+}
+wait_for 60 import_is ready || fail "the Word file is not read: $(cat "$tmp/now.body")"
+[ -e "$tmp/data/imports/$(sha256sum <"$tmp/word.body" | cut -d ' ' -f 1).docx" ] ||
+    fail "the Word file is not kept in the data folder"
+[ "$(send found GET /imports/1/found)" = 200 ] || fail "what was found is not shown"
+grep -q '"title":"Stone River"' "$tmp/found.body" || fail "the footnote's source is not recognized"
+[ "$(send brought POST /imports/1/bring-in)" = 200 ] ||
+    fail "it is not brought in: $(cat "$tmp/brought.body")"
+[ "$(sql "SELECT COUNT(*) FROM pieces WHERE id > 3 AND title = 'The dam'
+    AND text LIKE '%The dam held.%' AND text LIKE '%Mill Press, 1950%'")" = 1 ] ||
+    fail "the chapter and its footnote are not in the book"
+ok "a chapter goes out as a Word file, and the same file comes back in with its footnote"
+
+# 19
 mkdir "$tmp/locked"
 chmod 555 "$tmp/locked"
 sed "s|^DATA_PATH=.*|DATA_PATH=$tmp/locked|" "$tmp/env" >"$tmp/env.folder"
@@ -391,7 +433,7 @@ grep -q "DATA_PATH" "$tmp/folder.out" || fail "the setting is not named"
 if grep -q Traceback "$tmp/folder.out"; then fail "a traceback is shown"; fi
 ok "a folder with the wrong owner is named, with the fix"
 
-# 19
+# 20
 dc logs --no-color >"$tmp/logs"
 if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi
 for service in db api web worker backup; do
@@ -415,7 +457,7 @@ for service in db api web worker; do
 done
 ok "no password in logs or health output; the worker goes first if memory runs out; restarts, log limits and no new privileges are set"
 
-# 20, last: it takes the stack down
+# 21, last: it takes the stack down
 for setting in DB_PATH DATA_PATH BACKUP_PATH; do
     dc down --timeout 60 || fail "down before a missing $setting"
     sed "s|^$setting=.*|$setting=$tmp/unmounted|" "$tmp/env" >"$tmp/env.folder"

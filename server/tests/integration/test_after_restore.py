@@ -33,7 +33,7 @@ AFTER = (OPS / "after-restore.sql", OPS / "after-restore-sources.sql")
 SOURCE_TABLES = ("sources", "source_versions")
 TABLES = ("pieces", "piece_versions", "outline_steps", *SOURCE_TABLES)
 # Those whose ids a page that is still open may name.
-COUNTED = (*TABLES, "jobs", "exports")
+COUNTED = (*TABLES, "jobs", "exports", "imports")
 LEAP = 1_000_000  # as in restore.sh
 
 
@@ -362,7 +362,7 @@ def test_a_backup_from_before_the_exports(alembic: Alembic, engine: Engine) -> N
     assert finish(start("migrate")).returncode == 0
     ids = next_ids(engine)
     assert {ids[name] for name in TABLES} == {60_000_000}
-    assert min(ids["jobs"], ids["exports"]) >= 60_000_000
+    assert min(ids["jobs"], ids["exports"], ids["imports"]) >= 60_000_000
 
 
 def test_a_new_book_counts_from_1(engine: Engine) -> None:

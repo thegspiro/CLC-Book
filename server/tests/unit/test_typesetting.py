@@ -562,7 +562,7 @@ def is_running(pid: int) -> bool:
     try:
         # After the name, which stands in brackets. One that is dead may wait to be collected.
         return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
-    except FileNotFoundError:
+    except FileNotFoundError, ProcessLookupError:  # the second if it ends while this reads
         return False
 
 

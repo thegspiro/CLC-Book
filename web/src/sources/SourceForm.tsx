@@ -27,10 +27,13 @@ interface Props {
   problems: ReadonlyMap<string, string>;
   /** Where to go, as something is wrong there. A new one each time. */
   wrong: { field: string } | null;
+  /** Without what is only for the library: the notes, and whether it is always listed. */
+  isBare?: boolean;
 }
 
 /** What to write about a source: first its kind, and then what that kind needs. */
-export function SourceForm({ form, onChange, content, problems, wrong }: Props) {
+export function SourceForm(props: Props) {
+  const { form, onChange, content, problems, wrong, isBare = false } = props;
   const id = useId();
   const kindField = useRef<HTMLSelectElement>(null);
   const { kind } = form;
@@ -139,45 +142,50 @@ export function SourceForm({ form, onChange, content, problems, wrong }: Props) 
           </dl>
         </section>
       )}
-      <div>
-        <label className="tick">
-          <input
-            type="checkbox"
-            checked={form.always_listed}
-            aria-describedby={`${id}-listed`}
-            onChange={(event) => {
-              onChange({ ...form, always_listed: event.target.checked });
-            }}
-          />
-          {alwaysListed}
-        </label>
-        <p id={`${id}-listed`} className="quiet source-tick-about">
-          The bibliography has the sources that your footnotes use. This one is then always in it.
-        </p>
-      </div>
-      <div className="field">
-        <label htmlFor={`${id}-note`}>Notes to yourself</label>
-        <textarea
-          id={`${id}-note`}
-          data-field="note"
-          rows={4}
-          dir="auto"
-          aria-describedby={`${id}-note-help`}
-          aria-invalid={problems.has("note") || undefined}
-          value={form.note}
-          onChange={(event) => {
-            onChange({ ...form, note: event.target.value });
-          }}
-        />
-        <p id={`${id}-note-help`} className={problems.has("note") ? "field-error" : "quiet"}>
-          {problems.get("note") ?? "Such as where you found it. They are never printed."}
-        </p>
-      </div>
+      {!isBare && (
+        <>
+          <div>
+            <label className="tick">
+              <input
+                type="checkbox"
+                checked={form.always_listed}
+                aria-describedby={`${id}-listed`}
+                onChange={(event) => {
+                  onChange({ ...form, always_listed: event.target.checked });
+                }}
+              />
+              {alwaysListed}
+            </label>
+            <p id={`${id}-listed`} className="quiet source-tick-about">
+              The bibliography has the sources that your footnotes use. This one is then always in
+              it.
+            </p>
+          </div>
+          <div className="field">
+            <label htmlFor={`${id}-note`}>Notes to yourself</label>
+            <textarea
+              id={`${id}-note`}
+              data-field="note"
+              rows={4}
+              dir="auto"
+              aria-describedby={`${id}-note-help`}
+              aria-invalid={problems.has("note") || undefined}
+              value={form.note}
+              onChange={(event) => {
+                onChange({ ...form, note: event.target.value });
+              }}
+            />
+            <p id={`${id}-note-help`} className={problems.has("note") ? "field-error" : "quiet"}>
+              {problems.get("note") ?? "Such as where you found it. They are never printed."}
+            </p>
+          </div>
+        </>
+      )}
     </>
   );
 }
 
-function OneField(props: Omit<Props, "content" | "wrong"> & { look: FieldLook }) {
+function OneField(props: Omit<Props, "content" | "wrong" | "isBare"> & { look: FieldLook }) {
   const { look, form, onChange, problems } = props;
   const { field, label, hint, short } = look;
   const className = short ? "source-half" : "source-whole";

@@ -46,13 +46,16 @@ const OUTLIVES_BYTES = 60_000;
 async function call<T>(
   method: string,
   path: string,
-  body: object | undefined,
+  body: object | Uint8Array<ArrayBuffer> | undefined,
   { signal, outlives = false, as }: Options,
 ): Promise<T> {
   const init: RequestInit = { method };
   if (signal !== undefined) init.signal = signal;
   const headers: Record<string, string> = as === undefined ? {} : { [USER_KEY]: as };
-  if (body !== undefined) {
+  if (body instanceof Uint8Array) {
+    headers["Content-Type"] = "application/octet-stream";
+    init.body = body;
+  } else if (body !== undefined) {
     headers["Content-Type"] = "application/json";
     const sent = JSON.stringify(body);
     init.body = sent;
@@ -139,7 +142,7 @@ async function track<T>(request: Promise<T>): Promise<T> {
 async function send<T>(
   method: string,
   path: string,
-  body?: object,
+  body?: object | Uint8Array<ArrayBuffer>,
   options: Options = {},
 ): Promise<T> {
   if (path === "/auth/sign-out" && running.size > 0)
@@ -171,6 +174,9 @@ export const apiFor = (as: string) => ({
     send<T>("POST", path, body, { ...options, as }),
   put: <T>(path: string, body: object, options?: Options) =>
     send<T>("PUT", path, body, { ...options, as }),
+  /** A piece of a file, as it is. */
+  putBytes: <T>(path: string, bytes: Uint8Array<ArrayBuffer>, options?: Options) =>
+    send<T>("PUT", path, bytes, { ...options, as }),
   patch: <T>(path: string, body: object) => send<T>("PATCH", path, body, { as }),
   delete: <T = undefined>(path: string) => send<T>("DELETE", path, undefined, { as }),
 });

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { useAction } from "../action";
 import { apiFor } from "../api";
 import { BookLayout } from "../exports/BookLayout";
@@ -25,6 +25,7 @@ import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
 import { useOnce } from "../useOnce";
 import { useOutline } from "../writing/outline";
+import { may } from "../writing/places";
 import { isTooLong, tidy } from "../writing/title";
 import { everyPiece } from "../writing/tree";
 import type { OutlineData } from "../writing/types";
@@ -32,7 +33,7 @@ import { WaitingWords } from "../writing/UnsentWords";
 import { useDesks, useNews } from "../writing/useDesks";
 
 export function Export() {
-  const { user_key } = useMe();
+  const { user_key, role } = useMe();
   const { outline, error, drafts, reload, busy } = useOutline();
   const news = useNews();
   const navigate = useNavigate();
@@ -140,6 +141,14 @@ export function Export() {
         </div>
         <Past list={list} />
         <BookLayout />
+        {may(role, "arrange the book") && (
+          <p>
+            Your book in Word can come in here too, with its footnotes and sources.{" "}
+            <Link className="link link-tall" to="/import">
+              Bring in a Word file
+            </Link>
+          </p>
+        )}
       </div>
       {unsaved !== null && (
         <Dialog

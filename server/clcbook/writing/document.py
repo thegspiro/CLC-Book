@@ -488,7 +488,7 @@ def needed(doc: Doc) -> list[Needed]:
                     excerpt = None
                 continue
             if excerpt is None:
-                excerpt = _last_sentence(before)
+                excerpt = last_sentence(before)[-EXCERPT_LENGTH:].strip()
             if excerpt == "":
                 if opening is None:
                     opening = plain_text(line, " ").strip()[:EXCERPT_LENGTH]
@@ -498,8 +498,8 @@ def needed(doc: Doc) -> list[Needed]:
     return found
 
 
-def _last_sentence(words: str) -> str:
-    """The end of the last sentence. Rather too much of it than too little."""
+def last_sentence(words: str) -> str:
+    """The last sentence, or what there is of it. Rather too much of it than too little."""
     words = words.strip()
     start = 0
     for end in _SENTENCE_END.finditer(words):
@@ -509,7 +509,7 @@ def _last_sentence(words: str) -> str:
         is_short = sign == "." and len(word) <= 3 and word[:1].isupper()
         if not (is_short or after.islower() or after.isdigit()):
             start = end.end()
-    return words[start:][-EXCERPT_LENGTH:].strip()
+    return words[start:]
 
 
 @dataclass

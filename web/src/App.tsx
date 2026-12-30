@@ -44,6 +44,9 @@ const Export = lazy(() =>
 const ExportLook = lazy(() =>
   import("./screens/Export").then(({ ExportLook }) => ({ default: ExportLook }), outdated),
 );
+const Import = lazy(() =>
+  import("./screens/Import").then(({ Import }) => ({ default: Import }), outdated),
+);
 
 interface Site {
   public_origin: string;
@@ -176,6 +179,16 @@ function Pages() {
                       element={
                         <Suspense fallback={<Loading />}>
                           <ExportLook />
+                        </Suspense>
+                      }
+                    />
+                  )}
+                  {state.me.role === "admin" && (
+                    <Route
+                      path="/import/*"
+                      element={
+                        <Suspense fallback={<Loading />}>
+                          <Import />
                         </Suspense>
                       }
                     />

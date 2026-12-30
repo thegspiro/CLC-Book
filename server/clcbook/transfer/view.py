@@ -1,0 +1,294 @@
+"""What was found in a Word file, as the screen gets it to be checked.
+
+The texts are not in it, only what a person needs to see of them.
+"""
+
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+from clcbook.transfer import files
+from clcbook.transfer.answers import Answers
+from clcbook.transfer.saved import Saved
+from clcbook.word.model import Picture, Piece
+from clcbook.word.pieces import words_in
+from clcbook.writing.document import (
+    EXCERPT_LENGTH,
+    FOOTNOTE_LENGTH,
+    Node,
+    count_words,
+    last_sentence,
+    notes,
+    plain_text,
+    textblocks,
+    typed_in,
+)
+
+SHARP = 300  # dots for each inch, which a printer asks for
+_ROUNDED = 0.5  # what Word may have rounded away
+_POINTS = 72  # in an inch
+
+
+class CountsOut(BaseModel):
+    footnotes: int
+    sources_needed: int  # notes that said only "Verify" or the like
+    signs: int
+    pictures: int
+
+
+class PieceOut(BaseModel):
+    """`number` is the one that Word printed before the title. `title` is empty if it has none."""
+
+    index: int
+    place: Literal["front", "body", "back"]
+    number: int | None
+    title: str
+    words: int
+    counts: CountsOut
+    first_words: str
+
+
+class NoteOut(BaseModel):
+    """`number` counts the footnotes of its piece from 1. `before` is the end of the sentence
+    before it, or if there is none, the words after it. `content` is what was typed, as text
+    nodes. `proposal` is {"group", "work", "locator", "left_over"}: see matching.py."""
+
+    id: str
+    piece: int
+    number: int
+    before: str
+    content: list[Node]
+    proposal: dict[str, Any] | None
+
+
+class SignOut(BaseModel):
+    """A ##. `was` is what stood there, signs included."""
+
+    mark_id: str
+    piece: int
+    before: str
+    was: str
+
+
+class PictureOut(BaseModel):
+    """`n` is the one in the address of the picture. `is_sharp` is null if that is not known."""
+
+    n: int
+    piece: int
+    caption: str
+    credit: str
+    can_be_shown: bool
+    is_sharp: bool | None
+
+
+class DoubtOut(BaseModel):
+    """The kinds are those of word/reader.py, and two that are found here:
+
+    note_in_caption  a footnote or a source needed in a caption, which is in no text
+    long_note        a footnote that is longer than a text may hold; the words are its first
+    """
+
+    kind: str
+    words: str
+    piece: int | None
+
+
+class LeftOutOut(BaseModel):
+    kind: str
+    title: str
+    words: str
+
+
+class KeptOut(BaseModel):
+    """What stays beside the import until a text can hold it: how many of each."""
+
+    index_marks: int
+    links: int
+
+
+class AnswerOut(BaseModel):
+    kind: str
+    item: str
+    value: dict[str, Any]
+
+
+class FoundOut(BaseModel):
+    """`works` are those of matching.py: key, source_id, kind, fields, origin, words, sure."""
+
+    pieces: list[PieceOut]
+    works: list[dict[str, Any]]
+    notes: list[NoteOut]
+    signs: list[SignOut]
+    pictures: list[PictureOut]
+    doubts: list[DoubtOut]
+    left_out: list[LeftOutOut]
+    kept: KeptOut
+    answers: list[AnswerOut]
+
+
+def answers_view(answers: Answers) -> list[AnswerOut]:
+    return [AnswerOut(kind=kind, item=item, value=value) for (kind, item), value in answers.items()]
+
+
+def found_view(found: Saved, answers: Answers, data_dir: Path) -> FoundOut:
+    pieces = found.book.pieces
+    before = [_words_before(piece) for piece in pieces]
+    doubts = [
+        DoubtOut(kind=doubt.kind, words=doubt.words, piece=doubt.piece)
+        for doubt in found.book.doubts
+    ]
+    return FoundOut(
+        pieces=[_piece(index, piece) for index, piece in enumerate(pieces)],
+        works=found.works,
+        notes=list(_notes(found, before)),
+        signs=[
+            SignOut(
+                mark_id=sign.mark_id,
+                piece=index,
+                before=before[index].get(sign.mark_id, ""),
+                was=sign.was,
+            )
+            for index, piece in enumerate(pieces)
+            for sign in piece.signs
+        ],
+        pictures=list(_pictures(found, data_dir)),
+        doubts=doubts + list(_own_doubts(pieces)),
+        left_out=[
+            LeftOutOut(kind=each.kind, title=each.title, words=each.words)
+            for each in found.book.left_out
+        ],
+        kept=KeptOut(
+            index_marks=sum(len(piece.index_marks) for piece in pieces),
+            links=sum(len(piece.links) for piece in pieces),
+        ),
+        answers=answers_view(answers),
+    )
+
+
+def _piece(index: int, piece: Piece) -> PieceOut:
+    kinds = Counter(note["type"] for note in notes(piece.text["content"]))
+    said = (plain_text(line, " ").strip() for line in _lines(piece))
+    return PieceOut(
+        index=index,
+        place=piece.place,
+        number=piece.number,
+        title=piece.title,
+        words=count_words(piece.text),
+        counts=CountsOut(
+            footnotes=kinds["footnote"],
+            sources_needed=kinds["sourceNeeded"],
+            signs=len(piece.signs),
+            pictures=len(piece.pictures),
+        ),
+        first_words=next(filter(None, said), "")[:EXCERPT_LENGTH],
+    )
+
+
+def _lines(piece: Piece) -> Iterator[list[Node]]:
+    """What is in each paragraph and heading."""
+    for block in piece.text["content"]:
+        for textblock in textblocks(block):
+            yield textblock.get("content", [])
+
+
+def _words_before(piece: Piece) -> dict[str, str]:
+    """The end of the sentence before each footnote and each mark, by its id. If nothing is
+    before it in its paragraph, the words after it."""
+    result: dict[str, str] = {}
+    for line in _lines(piece):
+        opening: str | None = None
+        before = ""  # enough of the end to tell whether the sentence is longer than is shown
+        for node in line:
+            for place_id in _places(node):
+                if place_id in result:
+                    continue
+                said = _end_of(last_sentence(before))
+                if not said:
+                    if opening is None:
+                        opening = _beginning_of(plain_text(line, " ").strip())
+                    said = opening
+                result[place_id] = said
+            if node["type"] in ("text", "hardBreak"):
+                before = (before + plain_text([node], " "))[-2 * EXCERPT_LENGTH :]
+    return result
+
+
+def _end_of(words: str) -> str:
+    """At most as much of the end as an excerpt has, from the beginning of a word."""
+    if len(words) <= EXCERPT_LENGTH:
+        return words
+    end = words[-EXCERPT_LENGTH:]
+    if not words[-EXCERPT_LENGTH - 1].isspace():
+        end = end.partition(" ")[2].strip() or end  # one long word is cut all the same
+    return f"\u2026 {end.strip()}"
+
+
+def _beginning_of(words: str) -> str:
+    if len(words) <= EXCERPT_LENGTH:
+        return words
+    beginning = words[:EXCERPT_LENGTH]
+    if not words[EXCERPT_LENGTH].isspace():
+        beginning = beginning.rpartition(" ")[0].strip() or beginning
+    return f"{beginning.strip()} \u2026"
+
+
+def _places(node: Node) -> Iterator[str]:
+    if node["type"] in ("footnote", "stop"):
+        yield node["attrs"]["id"]
+    for mark in node.get("marks", []):
+        if "attrs" in mark:
+            yield mark["attrs"]["id"]
+
+
+def _notes(found: Saved, before: list[dict[str, str]]) -> Iterator[NoteOut]:
+    proposals = {proposal["note"]: proposal for proposal in found.proposals}
+    for index, piece in enumerate(found.book.pieces):
+        typed = (note for note in notes(piece.text["content"]) if note["type"] == "footnote")
+        for number, note in enumerate(typed, 1):
+            note_id = note["attrs"]["id"]
+            proposal = proposals.get(note_id)
+            yield NoteOut(
+                id=note_id,
+                piece=index,
+                number=number,
+                before=before[index].get(note_id, ""),
+                content=[node for part in note["attrs"]["parts"] for node in part["content"]],
+                proposal=proposal
+                and {name: proposal[name] for name in ("group", "work", "locator", "left_over")},
+            )
+
+
+def _pictures(found: Saved, data_dir: Path) -> Iterator[PictureOut]:
+    each = ((index, one) for index, piece in enumerate(found.book.pieces) for one in piece.pictures)
+    for n, ((index, picture), name) in enumerate(zip(each, found.pictures, strict=True)):
+        yield PictureOut(
+            n=n,
+            piece=index,
+            caption=words_in(picture.caption).strip(),
+            credit=picture.credit,
+            can_be_shown=files.shown_type(name) is not None,
+            is_sharp=_is_sharp(picture, files.pixels(data_dir, name)),
+        )
+
+
+def _is_sharp(picture: Picture, pixels: tuple[int, int] | None) -> bool | None:
+    """Whether what is seen of it has enough dots at the size that it has in Word."""
+    if pixels is None or picture.width <= 0 or picture.height <= 0:
+        return None
+    left, top, right, bottom = picture.crop
+    across = pixels[0] * (1 - left - right) * _POINTS / picture.width
+    down = pixels[1] * (1 - top - bottom) * _POINTS / picture.height
+    return min(across, down) >= SHARP - _ROUNDED
+
+
+def _own_doubts(pieces: list[Piece]) -> Iterator[DoubtOut]:
+    for index, piece in enumerate(pieces):
+        for picture in piece.pictures:
+            for note in notes(picture.caption):
+                yield DoubtOut(kind="note_in_caption", words=typed_in(note), piece=index)
+        for note in notes(piece.text["content"]):
+            if note["type"] == "footnote" and len(words := typed_in(note)) > FOOTNOTE_LENGTH:
+                yield DoubtOut(kind="long_note", words=words[:EXCERPT_LENGTH], piece=index)

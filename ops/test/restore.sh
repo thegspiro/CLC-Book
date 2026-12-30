@@ -624,7 +624,8 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
-    DROP TABLE exports, jobs, book_layout, citation_settings, source_versions, sources;
+    DROP TABLE import_answers, imports, exports, jobs, book_layout, citation_settings,
+        source_versions, sources;
     UPDATE alembic_version SET version_num = '0002'"
 # A day long past here and in 12: on the day of $good, this backup would take its place.
 clock "2001-02-03 12:00"
@@ -636,7 +637,7 @@ up api web
 dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration did not run"
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after"
 [ "$(sql 'SELECT COUNT(*) FROM sources')" = 0 ] || fail "the tables made since"
-ids_go_on sources source_versions jobs exports
+ids_go_on sources source_versions jobs exports imports
 [ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
     "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
 [ "$(sql "SELECT \`undo\`->'\$.went' FROM outline_steps WHERE id = 99")" = "[]" ] || fail "the step"
@@ -647,29 +648,30 @@ up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From before there were any texts. A page of those that were written since is still open.
-sql "DROP TABLE exports, jobs, book_layout, citation_settings, source_versions, sources,
-        outline_steps, piece_versions, pieces;
+sql "DROP TABLE import_answers, imports, exports, jobs, book_layout, citation_settings,
+        source_versions, sources, outline_steps, piece_versions, pieces;
     UPDATE alembic_version SET version_num = '0001'"
 must_back_up
 dc stop api >/dev/null 2>&1
 must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0001"
-ids_go_on pieces piece_versions outline_steps sources source_versions jobs exports
+ids_go_on pieces piece_versions outline_steps sources source_versions jobs exports imports
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
 sql "DELETE FROM source_versions; DELETE FROM sources;
-    DROP TABLE exports, jobs, book_layout, citation_settings, source_versions;
+    DROP TABLE import_answers, imports, exports, jobs, book_layout, citation_settings,
+        source_versions;
     UPDATE alembic_version SET version_num = '0003'"
 must_back_up
 dc stop api >/dev/null 2>&1
 must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0003"
-ids_go_on sources source_versions jobs exports
+ids_go_on sources source_versions jobs exports imports
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
@@ -1182,8 +1184,8 @@ refused "$good" "highest-number is a folder"
 as_root 'rmdir /t/backup/highest-number'
 # A backup from before there were any texts, on a new server whose clock is at its beginning.
 # Nothing there tells of a high number, but the update has to see that this was a restore.
-sql "DROP TABLE exports, jobs, book_layout, citation_settings, source_versions, sources,
-        outline_steps, piece_versions, pieces;
+sql "DROP TABLE import_answers, imports, exports, jobs, book_layout, citation_settings,
+        source_versions, sources, outline_steps, piece_versions, pieces;
     UPDATE alembic_version SET version_num = '0001'"
 clock "2026-04-12 12:00 UTC"
 must_back_up
@@ -1197,7 +1199,7 @@ must_restore db-2026-04-12.sql.gz
 number=$(next_id users)
 [ "$number" -ge 1000000 ] || fail "the next user: $number"
 dc run --rm -T migrate >"$tmp/migrate.out" 2>&1 || fail "migrate: $(cat "$tmp/migrate.out")"
-for table in pieces piece_versions outline_steps sources source_versions jobs exports; do
+for table in pieces piece_versions outline_steps sources source_versions jobs exports imports; do
     [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
 done
 rm "$tmp/say/mysql-now"

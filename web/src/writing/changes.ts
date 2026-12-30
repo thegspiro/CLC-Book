@@ -209,4 +209,6 @@ export const undoNames: Record<StepCode, string> = {
   split: "Undo split",
   trash: "Undo delete",
   put_back: "Undo put back",
+  import: "Undo bringing in the Word file",
+  take_out: "Undo taking out the Word file",
 };

@@ -27,6 +27,7 @@ from clcbook.exports.typesetting import end_group
 from clcbook.locks import WORKER_LOCK
 from clcbook.models import Layout
 from clcbook.startup import schema_problem_on
+from clcbook.transfer import WORD_IMPORT
 
 # Touched for as long as the worker goes round, also while it stands aside. In memory.
 ALIVE = Path("/tmp/alive")
@@ -265,9 +266,19 @@ def _word(running: Running) -> None:
     make_word(running)
 
 
+def _word_import(running: Running) -> None:
+    from clcbook.transfer.reading_job import make
+
+    make(running)
+
+
 Handlers = Mapping[str, Callable[[Running], None]]
 # What is done for each kind of job.
-HANDLERS: Handlers = {Layout.DRAFT.value: _draft, Layout.WORD.value: _word}
+HANDLERS: Handlers = {
+    Layout.DRAFT.value: _draft,
+    Layout.WORD.value: _word,
+    WORD_IMPORT: _word_import,
+}
 
 
 def _number(error: BaseException) -> int | None:

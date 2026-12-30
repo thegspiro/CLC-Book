@@ -513,6 +513,19 @@ test("opened in a second tab while it is restored: that one reads, and then goes
 test("left while it is restored: what came of it is said on the page that is there", async ({
   page,
 }) => {
+  // Safari may measure the notice later than other browsers. Here that can be put off.
+  await page.addInitScript(() => {
+    const Real = window.ResizeObserver;
+    window.ResizeObserver = class extends Real {
+      constructor(told: ResizeObserverCallback) {
+        super((entries, observer) => {
+          const late = Number(document.documentElement.dataset.late ?? 0);
+          if (late === 0) told(entries, observer);
+          else setTimeout(told, late, entries, observer);
+        });
+      }
+    };
+  });
   await page.goto("/write/3/versions?version=70");
   const restore = await heldRestore(page);
   await restore.start();
@@ -552,18 +565,57 @@ test("left while it is restored: what came of it is said on the page that is the
     await expect.poll(gaps).toBeGreaterThanOrEqual(0);
   }
   // Nor does the change go under them when a tablet or a phone is turned.
-  for (const [wide, high] of [
+  const turn = async (order: string) => {
+    for (const [wide, high] of [
+      [1180, 820],
+      [844, 390],
+    ] as const)
+      for (const key of ["Alt+ArrowUp", "Alt+ArrowDown"]) {
+        await page.setViewportSize({ width: high, height: wide });
+        await page.keyboard.press(key);
+        await expect.poll(gaps).toBeGreaterThanOrEqual(0);
+        await page.setViewportSize({ width: wide, height: high });
+        await page.waitForTimeout(300);
+        expect(await gaps(), `${key}, turned to ${wide}, ${order}`).toBeGreaterThanOrEqual(0);
+      }
+  };
+  await turn("as it comes");
+  await page.evaluate(() => {
+    document.documentElement.dataset.late = "100";
+  });
+  await turn("the notice measured late");
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.late;
+  });
+  // In Safari a scroll in the new size can come before the word that it is new.
+  await page.evaluate(() => {
+    window.addEventListener("resize", () => window.dispatchEvent(new Event("scroll")));
+  });
+  await turn("a scroll first");
+  // Somebody may go on to the next change just as it is turned, before the notice has its new height.
+  await page.evaluate(() => {
+    const keys = ["ArrowUp", "ArrowDown"];
+    window.addEventListener("resize", () => {
+      const key = keys.shift();
+      if (key === undefined) return;
+      keys.push(key);
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key, altKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+  });
+  for (const [width, height] of [
     [1180, 820],
+    [390, 844],
     [844, 390],
-  ] as const)
-    for (const key of ["Alt+ArrowUp", "Alt+ArrowDown"]) {
-      await page.setViewportSize({ width: high, height: wide });
-      await page.keyboard.press(key);
-      await expect.poll(gaps).toBeGreaterThanOrEqual(0);
-      await page.setViewportSize({ width: wide, height: high });
-      await page.waitForTimeout(300);
-      expect(await gaps(), `${key}, turned to ${wide}`).toBeGreaterThanOrEqual(0);
-    }
+    [390, 844],
+    [820, 1180],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(300);
+    expect(await gaps(), `gone on while turned to ${width}`).toBeGreaterThanOrEqual(0);
+  }
 });
 
 for (const [width, height] of [
@@ -796,10 +848,16 @@ test("of a version only the title and the text are printed, and of a comparison 
 
 test("after midnight the days have their new names, and the focus and the place stay", async ({
   page,
+  stack,
 }) => {
   test.skip(isPhone(page), without.sides);
   const late = new Date();
   late.setUTCHours(23, 59, 0, 0);
+  // Just after midnight, what was written three minutes ago is not of the day of this clock.
+  const day = quoted(late.toISOString().slice(0, 10));
+  await sql(
+    `USE ${stack.database}; UPDATE piece_versions SET created_at = ${day} WHERE id = 90; UPDATE piece_versions SET created_at = ${day} - INTERVAL 12 HOUR WHERE id = 89;`,
+  );
   await page.clock.install({ time: late });
   await page.goto("/write/3/versions?version=70");
   await expect(page.getByRole("region", { name: /^Yesterday/ })).toBeVisible();
