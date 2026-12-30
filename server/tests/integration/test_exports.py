@@ -252,6 +252,7 @@ def test_a_draft_of_the_whole_book(admin: Maker, pieces: dict[str, int], make_al
         "pieces": None,
         "only": None,
         "photo_list": False,
+        "without_photos": False,
         "names": None,
         "pages": len(pdf.pages),
         "bytes": size,
