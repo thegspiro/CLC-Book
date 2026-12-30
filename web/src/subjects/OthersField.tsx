@@ -4,13 +4,15 @@ import { emptyOther, type TypedOther } from "./form";
 
 interface Props {
   others: TypedOther[];
+  /** Whether each has room for what is printed instead of it. */
+  hasStandIns: boolean;
   /** What is wrong, by field. */
   problems: ReadonlyMap<string, string>;
   onChange: (others: TypedOther[]) => void;
 }
 
 /** What else it is called, and which of these the index is to have. */
-export function OthersField({ others, problems, onChange }: Props) {
+export function OthersField({ others, hasStandIns, problems, onChange }: Props) {
   const id = useId();
   // There is always one to type in, which counts only when something is in it.
   const [blank, setBlank] = useState(emptyOther);
@@ -50,7 +52,12 @@ export function OthersField({ others, problems, onChange }: Props) {
       <div className="source-name-rows">
         <p id={`${id}-help`} className={error === undefined ? "quiet" : "field-error"}>
           {error === undefined ? (
-            "Such as a nickname, or a name from before a wedding. A pointer in the index is a line such as “Tom, see Avery, Thomas”."
+            <>
+              Such as a nickname, or a name from before a wedding. A pointer in the index is a line
+              such as “Tom, see Avery, Thomas”.
+              {hasStandIns &&
+                " A stand-in is what readers see instead of the other name. Without one it prints as it is, and Export tells you."}
+            </>
           ) : (
             <span role="alert">{error}</span>
           )}
@@ -75,6 +82,19 @@ export function OthersField({ others, problems, onChange }: Props) {
                 put({ ...other, name });
               }}
             />
+            {hasStandIns && (
+              <Field
+                label="Stand-in"
+                value={other.published}
+                error={problems.get(`stand-in-${other.id}`) ?? null}
+                autoComplete="off"
+                dir="auto"
+                data-field={`stand-in-${other.id}`}
+                onChange={(published) => {
+                  put({ ...other, published });
+                }}
+              />
+            )}
             <div className="source-name-tools">
               <label className="tick">
                 <input

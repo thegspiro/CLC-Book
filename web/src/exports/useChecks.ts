@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFor } from "../api";
 import { codeOf, isEnded, useMe, useSession } from "../session";
-import { askedFor, type Check, type Looked, type Only, type Scope } from "./types";
+import { askedFor, type Check, type Looked, type Names, type Only, type Scope } from "./types";
 
 /** While boxes are ticked one after another, the whole book is not read for each. */
 const CALM_MS = 300;
@@ -15,16 +15,17 @@ interface Found {
   error: string | null;
   /** As the last answer had it. */
   hasIndex: boolean;
+  hasNames: boolean;
 }
 
 /** `now` is anything that makes an earlier answer old. Nothing chosen is nothing to ask. */
-export function useChecks(scope: Scope, only: Only | null, now: string) {
+export function useChecks(scope: Scope, only: Only | null, names: Names, now: string) {
   const { user_key } = useMe();
   const { ended } = useSession();
   const [found, setFound] = useState<Found | null>(null);
   const [round, setRound] = useState(0);
   const isNothing = scope?.length === 0;
-  const chosen = JSON.stringify(askedFor(scope, only));
+  const chosen = JSON.stringify(askedFor(scope, only, names));
   const key = `${chosen} ${now} ${round}`;
   const onEnded = useRef(ended);
   useEffect(() => {
@@ -40,8 +41,9 @@ export function useChecks(scope: Scope, only: Only | null, now: string) {
       apiFor(user_key)
         .post<Looked>("/exports/checks", JSON.parse(chosen) as object)
         .then(
-          ({ checks, has_index: hasIndex }) => {
-            if (isCurrent) setFound({ key, checks, error: null, hasIndex });
+          ({ checks, has_index: hasIndex, published }) => {
+            const hasNames = published > 0;
+            if (isCurrent) setFound({ key, checks, error: null, hasIndex, hasNames });
           },
           (cause: unknown) => {
             if (!isCurrent) return;
@@ -50,6 +52,7 @@ export function useChecks(scope: Scope, only: Only | null, now: string) {
             else
               setFound((before) => ({
                 ...{ key, checks: null, error: code, hasIndex: before?.hasIndex ?? false },
+                hasNames: before?.hasNames ?? false,
               }));
           },
         );
@@ -74,6 +77,8 @@ export function useChecks(scope: Scope, only: Only | null, now: string) {
     checks: found?.checks ?? null,
     error: found?.error ?? null,
     hasIndex: found?.hasIndex ?? false,
+    /** Whether anybody has a published name. */
+    hasNames: found?.hasNames ?? false,
     isReading: found?.key !== key,
     again: () => {
       setRound(round + 1);

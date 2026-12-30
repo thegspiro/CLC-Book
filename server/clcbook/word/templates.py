@@ -118,6 +118,7 @@ def styles(layout: Layout) -> str:
         + _style("Title", "Title", f"{single.format(2400, 480)}{center}", _size(size * 2.2))
         + _style("Subtitle", "Subtitle", title, "<w:i/>" + _size(size * 1.2))
         + _style("Author", "Author", f"{single.format(720, 0)}{center}", _size(size * 1.2))
+        + _style("BookNote", "Book Note", single.format(0, 0))
         + _style(
             "Quote",
             "Quote",

@@ -85,8 +85,9 @@ def test_one_that_stops_partway_can_be_run_again(
     assert (made(engine), version_number(engine)) == (not done, THIS)
     alembic.downgrade(BEFORE)
     assert (made(engine), version_number(engine)) == (False, BEFORE)
+    assert everything(book) == before
     alembic.upgrade("head")
-    assert everything(book) == before and schema_differences(engine) == []
+    assert schema_differences(engine) == []
 
 
 def two_who_are_linked(db: Session) -> None:

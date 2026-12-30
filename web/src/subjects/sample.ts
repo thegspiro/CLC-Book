@@ -7,7 +7,7 @@ let ids = 0;
 
 export const subject = (name: string, more: Partial<Subject> = {}): Subject => ({
   id: ++ids,
-  ...{ kind: "person", thing: null, name, others: [], note: "", facts: {} },
+  ...{ kind: "person", thing: null, name, published: "", others: [], note: "", facts: {} },
   ...{ revision: 1, removed: false, merged_into: null },
   updated_at: "2026-12-30T10:00:00Z",
   ...more,
@@ -102,10 +102,10 @@ export function subjectsModel(start: Subject[] = some, links: FamilyLink[] = [])
   };
   /** As someone else would, in another window. */
   const save = (id: number, change: Partial<Content>) => {
-    const { kind, thing, name, others, note, facts = {}, revision } = find(id);
+    const { kind, thing, name, published = "", others, note, facts = {}, revision } = find(id);
     before.set(id, [
       {
-        ...{ kind, thing, name, others, note, facts, revision },
+        ...{ kind, thing, name, published, others, note, facts, revision },
         ...{ created_at: "2026-12-30T10:00:00Z", by: "Test Admin" },
       },
       ...(before.get(id) ?? []),

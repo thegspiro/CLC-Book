@@ -13,12 +13,13 @@ const site = { public_origin: "https://book.example.org" };
 
 const layout: BookLayout = {
   ...{ look: "open", page_size: "6x9", title: "A Hall of Our Own", subtitle: "", author: "" },
+  names_note: "Some names in this book have been changed.",
   ...{ looks: ["open", "old_style", "modern"], page_sizes: ["6x9", "5.5x8.5", "7x10"] },
 };
 const pdf = (id: number, more: Partial<Pdf> = {}): Pdf => ({
   ...{ id, layout: "draft", state: "done", error: null, created_at: "2026-12-29T10:00:00Z" },
   ...{ by: "Test Admin", title: "", pieces: null, only: null, pages: 212, bytes: 1_200_000 },
-  ...{ notices: [], may_delete: true },
+  ...{ names: null, notices: [], may_delete: true },
   ...more,
 });
 const place = (piece_id: number | null, excerpt = "", heading_id: string | null = null) => ({
@@ -50,6 +51,7 @@ function serve(given: {
   pdfs?: Pdf[];
   checks?: Check[];
   hasIndex?: boolean;
+  published?: number;
   routes?: Parameters<typeof fakeServer>[0];
 }) {
   const now = { exports: given.pdfs ?? [], stalled: false };
@@ -58,7 +60,10 @@ function serve(given: {
     "GET /outline": sample(),
     "GET /exports": () => ({ ...now }),
     "GET /exports/layout": layout,
-    "POST /exports/checks": { checks: given.checks ?? [], has_index: given.hasIndex ?? false },
+    "POST /exports/checks": {
+      ...{ checks: given.checks ?? [], has_index: given.hasIndex ?? false },
+      published: given.published ?? 0,
+    },
     "POST /exports": () => {
       const made = pdf(9, { state: "waiting", pages: null, bytes: null });
       now.exports = [made, ...now.exports];
@@ -311,6 +316,63 @@ test("the index is offered when there is one, for a PDF only", async () => {
   });
 });
 
+test("once someone has a published name, a file has those unless the real ones are chosen", async () => {
+  const server = serve({
+    published: 1,
+    routes: { "POST /exports": () => pdf(9, { state: "waiting", names: "real", pages: null }) },
+  });
+  await open();
+  await screen.findByRole("group", { name: "Names in this file" });
+  expect(choicesOf("Names in this file")).toEqual(["Published names", "Real names"]);
+  expect(radio("Published names").checked).toBe(true);
+  expect(server.bodies["POST /exports/checks"]).toEqual({ piece_ids: null });
+  fireEvent.click(radio("Real names"));
+  await waitFor(() => {
+    expect(server.bodies["POST /exports/checks"]).toEqual({ piece_ids: null, names: "real" });
+  });
+  fireEvent.click(button("Make PDF"));
+  expect(await region("Your files").findByText(/^PDF with real names, /)).toBeTruthy();
+  expect(server.bodies["POST /exports"]).toEqual({
+    ...{ layout: "draft", piece_ids: null, names: "real" },
+  });
+});
+
+test("without a published name there is nothing to choose", async () => {
+  const server = serve({ pdfs: [pdf(1)] });
+  await open();
+  await region("Before you print").findByText("Nothing needs another look");
+  expect(screen.queryByRole("group", { name: "Names in this file" })).toBeNull();
+  expect(region("Your files").getByText(/^PDF, /)).toBeTruthy();
+  fireEvent.click(button("Make PDF"));
+  await waitFor(() => {
+    expect(server.bodies["POST /exports"]).toEqual({ layout: "draft", piece_ids: null });
+  });
+});
+
+test("a real name that is left leads to where it can be settled", async () => {
+  const about = { subject_id: 5, title: "Avery, Thomas" };
+  const at = { ...place(11, "Then Tom left", "findingahome"), subject_id: 5 };
+  serve({
+    published: 1,
+    checks: [
+      { code: "name_untagged", count: 2, places: [at, { ...at, piece_id: 12 }] },
+      { code: "name_out_of_reach", count: 1, places: [at] },
+      { code: "stand_in_missing", count: 1, places: [at] },
+      { code: "source_names_person", count: 1, places: [{ ...place(null), source_id: 7 }] },
+      { code: "relative_unchanged", count: 1, places: [{ ...place(null), ...about }] },
+    ],
+  });
+  await open();
+  const checks = region("Before you print");
+  const to = (name: RegExp) => checks.getByRole("link", { name }).getAttribute("href");
+  fireEvent.click(await checks.findByRole("button", { name: /^Review ?2 real names have no tag/ }));
+  expect(to(/Finding a home/)).toBe("/people/mentions?of=5");
+  expect(to(/^Review ?1 real name is where/)).toBe("/write/11#findingahome");
+  expect(to(/^Review ?1 place has another name/)).toBe("/people/5");
+  expect(to(/^Review ?1 source names/)).toBe("/sources/7");
+  expect(to(/^Review ?1 relative/)).toBe("/people/5");
+});
+
 test("a book with nothing tagged offers no index, and says why if it went meanwhile", async () => {
   const server = serve({
     hasIndex: true,
@@ -318,7 +380,7 @@ test("a book with nothing tagged offers no index, and says why if it went meanwh
   });
   await open();
   fireEvent.click(await screen.findByRole("radio", { name: "Only the index" }));
-  server.routes["POST /exports/checks"] = { checks: [], has_index: false };
+  server.routes["POST /exports/checks"] = { checks: [], has_index: false, published: 0 };
   fireEvent.click(button("Make PDF"));
   expect((await screen.findByRole("alert")).textContent).toContain("There is no index yet.");
   expect(radio("Only the index").checked).toBe(true);
@@ -1040,7 +1102,7 @@ test("nothing is saved before Save, and then the look is there", async () => {
   await screen.findByRole("heading", { level: 1, name: "Export" });
   expect(server.bodies["PUT /exports/layout"]).toEqual({
     ...{ look: "old_style", page_size: "5.5x8.5", title: "A Hall of Our Own" },
-    ...{ subtitle: "A history of it", author: "" },
+    ...{ subtitle: "A history of it", author: "", names_note: layout.names_note },
   });
   expect(server.names["PUT /exports/layout"]).toBe("a");
   expect(await screen.findByText("Old style")).toBeTruthy();

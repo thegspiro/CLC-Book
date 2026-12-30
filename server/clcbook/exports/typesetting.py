@@ -173,6 +173,7 @@ class Book(TypedDict):
     subtitle: str
     author: str
     title_page: bool
+    names_note: NotRequired[str]  # on a page after the title page, if names were changed
     contents: bool
     pieces: list[Piece]
     # The process takes these out, and puts what they become into the notes and the bibliography.

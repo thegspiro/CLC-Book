@@ -34,7 +34,7 @@ from clcbook.auth.guard import COOKIE
 from clcbook.config import Settings
 from clcbook.exports import draft, everything, files, leftovers, pictures, typesetting, worker
 from clcbook.exports.worker import HANDLERS, Running
-from clcbook.models import Export, Import, Job, JobState, Layout, Piece, Role, User
+from clcbook.models import NAMES_NOTE, Export, Import, Job, JobState, Layout, Piece, Role, User
 from clcbook.subjects import links
 from clcbook.subjects import store as subjects
 from clcbook.transfer import files as sent_files
@@ -246,6 +246,7 @@ def test_a_draft_of_the_whole_book(admin: Maker, pieces: dict[str, int], make_al
         "title": "The Whole Book",
         "pieces": None,
         "only": None,
+        "names": None,
         "pages": len(pdf.pages),
         "bytes": size,
         "notices": [],
@@ -1190,7 +1191,7 @@ def test_the_index_follows_what_becomes_of_a_record(
             {"piece_id": named["two"], "title": "Two"} | at | name,
         ]
     some = admin.call("POST", "/checks", {"piece_ids": [named["two"]]})
-    assert some == {"checks": [], "has_index": True}
+    assert some == {"checks": [], "has_index": True, "published": 0}
     # Between asking for it and making it, the last one can go too.
     gone = int(admin.call("POST", "", ONLY_INDEX, 201)["id"])
     change_subject(admin, named["ann"], "remove")
@@ -1249,6 +1250,181 @@ def test_the_word_file_has_marks_and_an_index_that_word_makes(
     make_all()
     assert marks_and_words(admin.word(without)) == ([], words)
     assert "INDEX" not in all_in(admin.word(without))
+
+
+# --- published names
+
+REAL = ("Avery", "Thomas", "Tom", "AVERY")
+
+
+def publish(who: Maker, subject_id: int, published: str, **others: str) -> None:
+    """Gives a person a published name, and the other names what stands in for them."""
+    every = who.http.get("/api/subjects").json()["subjects"]
+    [now] = [one for one in every if one["id"] == subject_id]
+    body = {key: now[key] for key in ("kind", "thing", "name", "note")} | {
+        "revision": now["revision"],
+        "published": published,
+        "others": [
+            other | ({"published": others[other["name"]]} if other["name"] in others else {})
+            for other in now["others"]
+        ],
+    }
+    answer = who.http.put(f"/api/subjects/{subject_id}", json=body)
+    assert answer.status_code == 200, answer.text
+
+
+@pytest.fixture
+def renamed(admin: Maker, named: dict[str, int]) -> dict[str, int]:
+    """One of the people has a published name, and every place that names them is tagged. The
+    record that was merged into theirs has "Tommy", which is one of their names now."""
+    tom = named["tom"]
+    quote = {
+        "type": "blockquote",
+        "content": [p("I told ", words_of("Thomas", tag("e" * 12, tom)), " to wait.")],
+    }
+    said = {"type": "words", "content": [words_of("Thomas Avery", tag("f" * 12, tom))]}
+    admin.put_text(
+        named["one"],
+        doc(
+            p(words_of("Tom", tag("a" * 12, tom)), " came, and ", footnote(said)),
+            quote,
+            p(words_of("Avery\u2019s", tag("g" * 12, tom, "at the mill")), " barn."),
+        ),
+    )
+    publish(admin, tom, "Hale, Bertram", **{"Tom": "Bert", "Avery, Tommy": "Hale, Bertie"})
+    return named
+
+
+def ask(who: Maker, **more: Any) -> int:
+    body = {"layout": "draft", "piece_ids": None} | more
+    return int(who.call("POST", "", body, 201)["id"])
+
+
+def test_a_draft_has_the_published_names(
+    admin: Maker, renamed: dict[str, int], make_all: Make
+) -> None:
+    before = {key: (e.revision, e.text) for key, e in all_pieces(admin.db).items()}
+    admin.look(title="The Whole Book", author="A. Writer")
+    whole, silent = ask(admin, names="published"), ask(admin)
+    alone, some = ask(admin, only="index"), ask(admin, piece_ids=[renamed["one"]])
+    real = ask(admin, names="real")
+    make_all()
+    pdf = admin.pdf(whole)
+    printed = page_texts(pdf)
+    every = "".join(printed)
+    assert not [name for name in REAL if name in every or name in str(pdf.metadata)]
+    assert NAMES_NOTE in printed[1] and "Contents" in printed[2]
+    for words in ("Bert came", "I told Bertram to wait.", "Bertram Hale", "Hale\u2019s barn"):
+        assert squash(words) in squash(every), words
+    last = squash(printed[-1])
+    assert re.search(r"Index[ .]*6", printed[2])
+    # In the order of the published names, and with nothing that points from a real one.
+    assert "IndexBert,seeHale,BertramHale,Bertram,4,4n1,5atthemill,4" in last
+    assert page_texts(admin.pdf(silent)) == printed
+    assert page_texts(admin.pdf(alone)) == printed[-1:]
+    assert NAMES_NOTE not in "".join(page_texts(admin.pdf(some)))
+    assert "Bertcame" in squash("".join(page_texts(admin.pdf(some))))
+    # With the real names, it is the book as it is written.
+    every = "".join(page_texts(admin.pdf(real)))
+    assert squash("Thomas Avery") in squash(every) and "Hale" not in every
+    assert NAMES_NOTE not in every
+    listed = admin.listed()
+    assert [listed[one]["names"] for one in (whole, silent, alone, some, real)] == [
+        *["published"] * 4,
+        "real",
+    ]
+    assert re.fullmatch(
+        r"The Whole Book, editing draft, real names, \d{4}-\d\d-\d\d\.pdf", admin.file_name(real)
+    )
+    assert "names" not in admin.file_name(whole)
+    assert before == {key: (e.revision, e.text) for key, e in all_pieces(admin.db).items()}
+
+
+def test_no_part_of_a_word_file_has_a_real_name(
+    admin: Maker, renamed: dict[str, int], make_all: Make
+) -> None:
+    admin.look(title="The Whole Book")
+    whole, real = ask(admin, layout="word"), ask(admin, layout="word", names="real")
+    everything = int(admin.call("POST", "", EVERYTHING, 201)["id"])
+    make_all()
+    data = admin.word(whole)
+    assert not [name for name in REAL if name in all_in(data)]
+    marks, words = marks_and_words(data)
+    assert ("Bert", "Hale, Bertram", "", "") in marks and "Bert came, and " in words
+    assert ("Bert", "Bert", "", "Hale, Bertram") in marks
+    assert NAMES_NOTE in all_in(data)
+    # A copy of everything is what is written here.
+    assert opened(admin, everything).read("The Whole Book.docx") == admin.word(real)
+    assert "Avery, Thomas" in all_in(admin.word(real)) and "Hale" not in all_in(admin.word(real))
+    assert admin.listed()[everything]["names"] is None
+    admin.refuse("invalid_request", "POST", "", EVERYTHING | {"names": "real"})
+    admin.refuse("invalid_request", "POST", "", ONLY_INDEX | {"names": "both"})
+
+
+def test_the_note_about_changed_names(
+    admin: Maker, renamed: dict[str, int], make_all: Make
+) -> None:
+    admin.look(names_note="Not every name is real.")
+    own = ask(admin)
+    make_all()
+    admin.look(names_note="")
+    none = ask(admin)
+    make_all()
+    assert "Not every name is real." in page_texts(admin.pdf(own))[1]
+    assert len(admin.pdf(none).pages) == len(admin.pdf(own).pages) - 1
+    # Nor when nobody in the book has another name.
+    admin.look(names_note=NAMES_NOTE)
+    admin.put_text(renamed["one"], doc(p("words")))
+    admin.put_text(renamed["two"], doc(p("words")))
+    unchanged = ask(admin)
+    make_all()
+    assert NAMES_NOTE not in "".join(page_texts(admin.pdf(unchanged)))
+
+
+def test_the_checks_say_where_a_real_name_is_left(admin: Maker, renamed: dict[str, int]) -> None:
+    def found(**more: Any) -> dict[str, list[Json]]:
+        answer = admin.call("POST", "/checks", {"piece_ids": None} | more)
+        assert answer["published"] == 1
+        return {check["code"]: check["places"] for check in answer["checks"]}
+
+    admin.look(title="The Whole Book")
+    assert found() == {}
+    tom = renamed["tom"]
+    book = add_source(admin, "The Avery Barn", "Marsh", always_listed=True)
+    three = admin.add("The Averys")
+    admin.put_text(three, doc(h(1, A, "Before"), p("Then Thomas Avery left.")))
+    admin.look(title="The Avery House")
+    none = {"piece_id": None, "heading_id": None, "source_id": None, "subject_id": None}
+    now = found()
+    assert now["name_untagged"] == [
+        none
+        | {
+            "piece_id": three,
+            "heading_id": A,
+            "subject_id": tom,
+            "title": "The Averys",
+            "excerpt": "Then Thomas Avery left.",
+        }
+    ]
+    assert now["name_out_of_reach"][-1] == none | {
+        "title": "The Avery House",
+        "excerpt": "The Avery House",
+    }
+    assert now["source_names_person"] == [
+        none | {"source_id": book, "title": "The Avery Barn", "excerpt": "The Avery Barn"}
+    ]
+    assert found(names="real") == {}
+    assert set(found(only="bibliography")) == {"source_names_person"}
+    assert found(only="index") == {}
+    assert set(found(piece_ids=[renamed["one"]])) == {"name_out_of_reach"}
+    # Somebody else in the book is called that already.
+    add_subject(admin, "Hale, Bertram")
+    [taken] = found(only="index")["stand_in_taken"]
+    assert taken == none | {
+        "subject_id": tom,
+        "title": "Avery, Thomas",
+        "excerpt": "Hale, Bertram",
+    }
 
 
 @pytest.fixture
@@ -1704,6 +1880,7 @@ def test_the_checks_answer_and_change_nothing(admin: Maker) -> None:
             {"code": "no_title", "count": 1, "places": []},
         ],
         "has_index": False,
+        "published": 0,
     }
     some = admin.call("POST", "/checks", {"piece_ids": [two]})
     assert [check["code"] for check in some["checks"]] == ["nothing_written"]
@@ -1721,6 +1898,7 @@ def test_the_layout_and_its_defaults(admin: Maker, helper: Maker) -> None:
         "title": "",
         "subtitle": "",
         "author": "",
+        "names_note": NAMES_NOTE,
         "looks": ["open", "old_style", "modern"],
         "page_sizes": ["6x9", "5.5x8.5", "7x10"],
     }
@@ -1739,9 +1917,14 @@ def test_the_layout_and_its_defaults(admin: Maker, helper: Maker) -> None:
     for wrong in ({"look": "ugly"}, {"page_size": "a4"}, {"look": None}, {"more": "x"}):
         admin.refuse("invalid_request", "PUT", "/layout", changed | wrong)
     for title in ("a\nb", "a" * 301, "a\0"):
-        for name in ("title", "subtitle", "author"):
+        for name in ("title", "subtitle", "author", "names_note"):
             admin.refuse("bad_title", "PUT", "/layout", changed | {name: title})
     assert helper.call("GET", "/layout") == now | {"title": ""}
+    # A page from before there was a note says nothing of it, and does not change it.
+    assert admin.look(names_note=" Not all names are real. ")["names_note"].startswith("Not all")
+    assert admin.call("PUT", "/layout", changed)["names_note"] == "Not all names are real."
+    assert admin.look(names_note=" ")["names_note"] == ""
+    assert admin.call("PUT", "/layout", changed | {"names_note": None})["names_note"] == ""
 
 
 def test_two_can_save_the_first_layout_at_once(admin: Maker, app: FastAPI, db: Session) -> None:

@@ -30,27 +30,51 @@ class Content:
     kind: str
     thing: str | None  # what kind of thing, and null for a person or a place
     name: str
-    others: list[Json]  # each a name, and whether the index prints a pointer from it
+    # Each a name, whether the index prints a pointer from it, and if it has one, what stands in
+    # for it in a file with published names.
+    others: list[Json]
     note: str
     # What is known of it, as subjects/facts.py has it. None if whoever writes it says nothing of
     # that, as a page from before there were any facts does: then they stay as they are.
     facts: Json | None = None
+    # What a person is called in a file with published names, or "". None as for the facts, and
+    # then what stands in for each other name stays too.
+    published: str | None = None
 
 
 def clean(
-    kind: str, thing: str | None, name: str, others: list[Json], note: str, facts: object = None
+    kind: str,
+    thing: str | None,
+    name: str,
+    others: list[Json],
+    note: str,
+    facts: object = None,
+    published: str | None = None,
 ) -> Content:
     """The record as it is stored, with its names trimmed. A ValueError if it cannot be one."""
     if kind not in KINDS or (thing not in THINGS if kind == "thing" else thing is not None):
         raise ValueError("not a kind of record")
-    kept = [{"name": _name(other["name"]), "points": other["points"]} for other in others]
+    kept = [
+        {"name": _name(other["name"]), "points": other["points"]}
+        | _stand_in(other.get("published", ""))
+        for other in others
+    ]
     if len(kept) > MOST_OTHERS:
         raise ValueError(f"at most {MOST_OTHERS} other names")
     if len({_alike(other["name"]) for other in kept}) < len(kept):
         raise ValueError("a name that comes twice")
     check_note(note)
     known = None if facts is None else its.clean(facts)
-    return Content(kind, thing, _name(name), kept, note, known)
+    if published is not None:
+        published = _stand_in(published).get("published", "")
+    if kind != "person" and (published or any("published" in other for other in kept)):
+        raise ValueError("only a person has a published name")
+    return Content(kind, thing, _name(name), kept, note, known, published)
+
+
+def _stand_in(name: str) -> Json:
+    """Nothing if there is none, as in the records from before there were any."""
+    return {"published": _name(name)} if name.strip() else {}
 
 
 def _name(value: str) -> str:
@@ -73,10 +97,16 @@ def both(stays: Content, goes: Content) -> Content:
     """What the one that stays says once the other is merged into it."""
     others = list(stays.others)
     there = {_alike(name) for name in (stays.name, *(other["name"] for other in others))}
-    for other in ({"name": goes.name, "points": False}, *goes.others):
+    # Nobody's real name may come back because of a merge.
+    has_names = stays.kind == "person"
+    published = stays.published or goes.published if has_names else stays.published
+    given = {"name": goes.name, "points": False} | _stand_in(goes.published or "")
+    for other in (given, *goes.others):
         if _alike(other["name"]) not in there:
             there.add(_alike(other["name"]))
-            others.append(other)
+            others.append(
+                other if has_names else {"name": other["name"], "points": other["points"]}
+            )
     if len(others) > MOST_OTHERS:
         raise ApiError(409, "cannot_merge")
     note = _below(stays.note, goes.name, goes.note)
@@ -85,7 +115,7 @@ def both(stays: Content, goes: Content) -> Content:
     facts = stays.facts
     if goes.facts:
         facts = _facts_together(facts or {}, goes.name, goes.facts)
-    return Content(stays.kind, stays.thing, stays.name, others, note, facts)
+    return Content(stays.kind, stays.thing, stays.name, others, note, facts, published)
 
 
 def _below(text: str, name: str, more: str) -> str:
@@ -119,8 +149,18 @@ def follow(merged: dict[int, int]) -> dict[int, int]:
 
 def _content(subject: Subject) -> Content:
     return Content(
-        subject.kind, subject.thing, subject.name, subject.others, subject.note, subject.facts
+        *(subject.kind, subject.thing, subject.name, subject.others, subject.note),
+        *(subject.facts, subject.published),
     )
+
+
+def _with_its_stand_ins(content: Content, subject: Subject) -> Content:
+    """What a page says that knows of no published names, with those that are there."""
+    if content.kind != "person":
+        return replace(content, published="")
+    there = {_alike(one["name"]): _stand_in(one.get("published", "")) for one in subject.others}
+    others = [there.get(_alike(other["name"]), {}) | other for other in content.others]
+    return replace(content, others=others, published=subject.published)
 
 
 def _not_found() -> NoReturn:
@@ -163,6 +203,7 @@ def add(db: Session, key: str, content: Content, user_id: int, now: datetime) ->
             others=content.others,
             note=content.note,
             facts=content.facts or {},
+            published=content.published or "",
             revision=1,
             created_at=now,
             updated_at=now,
@@ -183,6 +224,8 @@ def save(
         raise ApiError(409, "subject_removed")
     if content.facts is None:
         content = replace(content, facts=subject.facts)
+    if content.published is None:
+        content = _with_its_stand_ins(content, subject)
     if _content(subject) == content:
         return subject  # also when the answer to the first try was lost
     if subject.revision != revision:
@@ -203,6 +246,7 @@ def _change(db: Session, subject: Subject, content: Content, user_id: int, now: 
             others=subject.others,
             note=subject.note,
             facts=subject.facts,
+            published=subject.published,
             created_at=subject.updated_at,
             created_by=subject.updated_by,
         )
@@ -210,6 +254,7 @@ def _change(db: Session, subject: Subject, content: Content, user_id: int, now: 
     subject.kind, subject.thing, subject.name = content.kind, content.thing, content.name
     subject.others, subject.note = content.others, content.note
     subject.facts = content.facts or {}
+    subject.published = content.published or ""
     subject.revision += 1
     subject.updated_at, subject.updated_by = now, user_id
 

@@ -16,8 +16,8 @@ export function Versions({ subject, isChanged }: { subject: Subject; isChanged: 
       way={{ ...way, differences: (one, other) => differences(one, other, nameOf) }}
       isChanged={isChanged}
       one={subject}
-      contentOf={({ kind, thing, name, others, note, facts = {} }): Content => ({
-        ...{ kind, thing, name, others, note, facts },
+      contentOf={({ kind, thing, name, published = "", others, note, facts = {} }): Content => ({
+        ...{ kind, thing, name, published, others, note, facts },
       })}
       server={{
         ...{ save, reload },

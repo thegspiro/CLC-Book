@@ -7,20 +7,21 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
-from clcbook.exports import index, typesetting
+from clcbook.exports import index, stand_ins, typesetting
 from clcbook.exports.characters import missing
 from clcbook.exports.looks import DEFAULT_LOOK, DEFAULT_PAGE_SIZE
 from clcbook.exports.printed import printed_strings, strings
 from clcbook.exports.typesetting import Block, Book, Json, Note, Run, Text
-from clcbook.models import BookLayout, Piece, PieceKind, Place, Source, Subject
+from clcbook.models import NAMES_NOTE, BookLayout, Piece, PieceKind, Place, Source, Subject
 from clcbook.sources import store
 from clcbook.sources.fields import NAMES
+from clcbook.subjects.links import Link
 from clcbook.writing.document import (
     EXCERPT_LENGTH,
     Doc,
@@ -43,6 +44,8 @@ SHOWN_WORDS = 1_500
 type Only = Literal["bibliography", "index"]
 # The edition and every source, as store.for_formatter() gives them.
 type Library = tuple[str, list[Json]]
+# Whether people have their published names in a file, or their real ones.
+type WhichNames = Literal["published", "real"]
 
 
 class PieceNotFound(Exception):
@@ -61,6 +64,7 @@ def read_layout(db: Session) -> BookLayout:
         title="",
         subtitle="",
         author="",
+        names_note=NAMES_NOTE,
     )
 
 
@@ -277,12 +281,14 @@ def to_book(
     library: Library,
     *,
     subjects: Iterable[Subject] | None = None,
+    names_note: str = "",
     whole: bool,
     only: Only | None = None,
     for_word: bool = False,
 ) -> Book:
     """Only the whole book has an index, and only if it is given the records of the people, places,
-    and things. `for_word` puts its marks where Word has them."""
+    and things. `for_word` puts its marks where Word has them. The `names_note` tells the readers
+    that names were changed, which was done before this: see stand_ins.py."""
     texts = [_text(entry.piece) for entry in entries]
     its_index = index.build(
         entries if whole and subjects is not None else [], subjects or [], for_word=for_word
@@ -296,6 +302,8 @@ def to_book(
     ]
     book = _book(layout, day, pieces, whole=whole)
     _add_citations(book, [_footnotes(without_private(t)) for t in texts], library, whole=whole)
+    if names_note.strip():
+        book["names_note"] = names_note
     book["bibliography_only"] = only == "bibliography"
     book["index"], book["index_only"] = index.to_print(its_index), only == "index"
     return book
@@ -434,6 +442,13 @@ Code = Literal[
     "nothing_written",
     "missing_characters",
     "no_title",
+    # These are only of a file with published names: see stand_ins.py.
+    "name_untagged",
+    "name_out_of_reach",
+    "stand_in_missing",
+    "source_names_person",
+    "relative_unchanged",
+    "stand_in_taken",
 ]
 
 
@@ -470,6 +485,7 @@ def checks(
     sources: list[Source],
     subjects: list[Subject] | None = None,
     *,
+    names_note: str = "",
     whole: bool,
     only: Only | None = None,
 ) -> list[Check]:
@@ -480,7 +496,8 @@ def checks(
     """
     looking = _Looking(layout.look, sources, is_printed=only is None)
     if whole and only is None:
-        looking.for_missing([layout.title, layout.subtitle, layout.author], layout.title)
+        on_title_page = [layout.title, layout.subtitle, layout.author, names_note]
+        looking.for_missing(on_title_page, layout.title)
     for entry in entries:
         looking.at_piece(entry.piece)
     if whole and only != "index":
@@ -501,6 +518,64 @@ def checks(
     if whole and only is None and not layout.title.strip():
         result.append(Check(code="no_title", count=1, places=[]))
     return result
+
+
+def name_checks(
+    entries: list[Entry],
+    layout: BookLayout,
+    sources: list[Source],
+    subjects: list[Subject],
+    links: list[Link],
+    changed: stand_ins.Changed,
+    *,
+    whole: bool,
+    only: Only | None = None,
+) -> list[Check]:
+    """What could still give a real name away in a file with published names. The pieces and the
+    records are as they were before the names in them were changed."""
+    cited = {part["source_id"] for one in entries for part in _cited(_footnotes(_text(one.piece)))}
+    printed = [one for one in listed(entries, sources) if whole or one.id in cited]
+    # The file itself has the title and the author in it, also if it is only some chapters.
+    on_title_page = [layout.title, layout.subtitle, layout.author]
+    left = [
+        *changed.left,
+        *stand_ins.beside(entries, subjects, links, printed, on_title_page),
+    ]
+    if only == "bibliography":
+        left = [one for one in left if one.kind == "source_names_person"]
+    elif only == "index":
+        left = [one for one in left if one.is_in_index]
+    by_id = {one.id: one for one in subjects}
+    by_source = {one.id: one for one in printed}
+    found: dict[Code, list[CheckPlace]] = {}
+    about: dict[str, Any]
+    for one in left:
+        if one.piece is not None:
+            piece = entries[one.piece].piece
+            about = {"piece_id": piece.id, "title": piece.title}
+        elif one.source_id is not None:
+            about = {"piece_id": None, "title": _name_of(by_source[one.source_id])}
+        elif one.kind == "name_out_of_reach":
+            about = {"piece_id": None, "title": layout.title}
+        else:
+            about = {"piece_id": None, "title": by_id[one.subject_id].name}
+        place = CheckPlace(
+            heading_id=one.section_id,
+            source_id=one.source_id,
+            # Without a piece, this would be the place to go to.
+            subject_id=None
+            if one.kind in ("name_out_of_reach", "source_names_person")
+            else one.subject_id,
+            excerpt=one.words[:EXCERPT_LENGTH],
+            **about,
+        )
+        found.setdefault(one.kind, []).append(place)
+    order: tuple[Code, ...] = get_args(stand_ins.Kind)
+    return [
+        Check(code=code, count=len(found[code]), places=found[code][:MOST_PLACES])
+        for code in order
+        if code in found
+    ]
 
 
 class _Looking:

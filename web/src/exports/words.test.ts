@@ -6,6 +6,7 @@ import {
   checkLines,
   contentsOf,
   excerptOf,
+  formatName,
   listed,
   noticeOf,
   placeName,
@@ -84,6 +85,20 @@ test("every other check has a line of its own", () => {
   expect(lines(check("something_new", 4))).toEqual(["4 places to look at"]);
 });
 
+test("what could give a real name away has a line for each way", () => {
+  const codes = [
+    ...["name_untagged", "name_out_of_reach", "stand_in_missing"],
+    ...["source_names_person", "relative_unchanged", "stand_in_taken"],
+  ];
+  const [one, many] = [1, 1200].map((count) => lines(...codes.map((code) => check(code, count))));
+  expect(one?.map((words) => words.split(" ").slice(0, 3).join(" "))).toEqual([
+    ...["1 real name", "1 real name", "1 place has"],
+    ...["1 source names", "1 relative of", "1 published name"],
+  ]);
+  expect(many?.every((words) => words.startsWith("1,200 "))).toBe(true);
+  expect(many?.join(" ")).not.toContain("to look at");
+});
+
 test("missing characters are named, once each, with what that means", () => {
   const [line] = checkLines([
     check("missing_characters", 2, [place(11, "漢 字"), place(null, "字 א")]),
@@ -119,6 +134,9 @@ test("words that were cut off have three dots, and no half word", () => {
 });
 
 test("names and sizes", () => {
+  expect(formatName("draft")).toBe("PDF");
+  expect(formatName("word", "real")).toBe("Word file with real names");
+  expect(formatName("draft", "published")).toBe("PDF with published names");
   expect(sizeName("5.5x8.5")).toBe("5.5 × 8.5 inches");
   expect([sizeOf(900), sizeOf(840_000), sizeOf(1_260_000)]).toEqual(["1 KB", "840 KB", "1.3 MB"]);
   expect(sizeOf(999_990_000)).toBe("1 GB");

@@ -5,7 +5,7 @@ import { kindOf, whenWords } from "./words";
 
 /** What a record says, for reading. */
 export function Facts({ subject }: { subject: Content }) {
-  const { kind, name, others, note, facts } = subject;
+  const { kind, name, published = "", others, note, facts } = subject;
   const { story = "", rows = [] } = facts ?? {};
   return (
     <dl className="source-facts">
@@ -13,6 +13,12 @@ export function Facts({ subject }: { subject: Content }) {
         <dt>Name</dt>
         <dd dir="auto">{name}</dd>
       </div>
+      {published !== "" && (
+        <div>
+          <dt>Published name</dt>
+          <dd dir="auto">{published}</dd>
+        </div>
+      )}
       <div>
         <dt>Kind</dt>
         <dd>{kindOf(subject)}</dd>
@@ -20,9 +26,15 @@ export function Facts({ subject }: { subject: Content }) {
       {others.length > 0 && (
         <div>
           <dt>Other names</dt>
-          {others.map(({ name, points }) => (
+          {others.map(({ name, points, published = "" }) => (
             <dd key={name}>
               <bdi>{name}</bdi>
+              {published !== "" && (
+                <span className="quiet">
+                  {" (published as "}
+                  <bdi>{published}</bdi>)
+                </span>
+              )}
               {points && <span className="quiet"> (with a pointer in the index)</span>}
             </dd>
           ))}

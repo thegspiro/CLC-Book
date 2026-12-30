@@ -7,7 +7,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from clcbook.exports import jobs
-from clcbook.models import Import, ImportAnswer, User
+from clcbook.models import NAMES_NOTE, Import, ImportAnswer, User
 from tests.integration.conftest import NOW, Alembic
 from tests.integration.test_exports_migration import (
     BEFORE,
@@ -51,6 +51,11 @@ def everything(engine: Engine) -> dict[str, list[Any]]:
     return dump(engine) | exports
 
 
+def with_the_note(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """The same at 0012, which gives the look of the book one more column, with words in it."""
+    return before | {"book_layout": [(*row, NAMES_NOTE) for row in before["book_layout"]]}
+
+
 def add_import(db: Session, user: User, **overrides: Any) -> Import:
     values: dict[str, Any] = {
         "file_name": "made-up.docx",
@@ -85,7 +90,7 @@ def test_the_book_is_the_same_after_the_upgrade_and_the_way_back(
     assert all(before.values())
     for _ in range(2):
         alembic.upgrade("head")
-        assert everything(engine) == before
+        assert everything(engine) == with_the_note(before)
         made = {*IMPORT_TABLES, *SUBJECT_TABLES, *MENTION_TABLES, *LINK_TABLES}
         assert tables(engine) == AT_0006 | made
         assert schema_differences(engine) == []
@@ -105,7 +110,7 @@ def test_the_upgrade_finishes_after_stopping_between_tables(
     assert tables(engine) == AT_0006 | set(IMPORT_TABLES[:made])
     assert version_number(engine) == "0006"
     alembic.upgrade("head")
-    assert everything(engine) == before
+    assert everything(engine) == with_the_note(before)
     assert schema_differences(engine) == []
 
 

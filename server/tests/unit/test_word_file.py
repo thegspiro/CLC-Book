@@ -157,6 +157,21 @@ def test_a_title_page_with_nothing_on_it() -> None:
     assert [style for style, _ in paragraphs(data)][:2] == ["Title", "TOCHeading"]
 
 
+def test_the_note_about_names_is_on_a_page_of_its_own() -> None:
+    data = write(book(title_page=True, contents=True, names_note="Some names were changed."))
+    found = [style for style, _ in paragraphs(data)]
+    assert found[found.index("BookNote") + 1] == "TOCHeading"
+    assert styled(data, "BookNote") == ["Some names were changed."]
+    [note] = [
+        one
+        for one in xml(data).iter("w:p")
+        if "BookNote" in [each.get("w:val", "") for each in one.iter("w:pStyle")]
+    ]
+    assert list(note.iter("w:pageBreakBefore"))
+    for changes in ({"title_page": True, "names_note": " "}, {"title_page": True}):
+        assert styled(write(book(**changes)), "BookNote") == []
+
+
 def test_some_chapters_have_nothing_around_them_and_keep_their_numbers(tmp_path: Path) -> None:
     some = with_citations(whole=False)
     some["pieces"][0]["number"], some["pieces"][1]["number"] = 4, 7
