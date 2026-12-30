@@ -266,10 +266,12 @@ def _cut(doc: Doc, heading_id: str) -> tuple[Doc, list[Block], str | None]:
     return rest, blocks, ids[after] if after < len(ids) else None
 
 
-def _insert(doc: Doc, blocks: list[Block], before: str | None) -> tuple[Doc, dict[str, str]]:
+def _insert(
+    doc: Doc, blocks: list[Block], before: str | None, *, moved: bool = False
+) -> tuple[Doc, dict[str, str]]:
     """put(), and the id that each heading of the blocks has now. The first is the first."""
     there = {heading_id for heading_id, _ in headings.levels(doc)}
-    result = put(doc, blocks, before)
+    result = put(doc, blocks, before, moved=moved)
     now = [found for found, _ in headings.levels(result) if found not in there]
     return result, dict(zip(_heading_ids(blocks), now, strict=True))
 
@@ -691,7 +693,7 @@ class Outline:
             not_possible()  # into itself
         onto = rest if source is target else text_of(target)
         _spot(onto, level, before)
-        text, ids = _insert(onto, blocks, before)
+        text, ids = _insert(onto, blocks, before, moved=source is target)
         if source is not target:
             self.write(source, rest)
             self._went = {(source.id, old): (target.id, new) for old, new in ids.items()}
@@ -1111,7 +1113,8 @@ class Outline:
             there = {found for found, _ in headings.levels(onto)}
             if any({found, old_ids.get(found)} & there for found in _heading_ids(blocks)):
                 _changed_since()
-        restored, ids = _insert(onto, blocks, how["before"])
+        # They were in that text before, and so was a tag that runs on in it.
+        restored, ids = _insert(onto, blocks, how["before"], moved=True)
         if source is not piece:
             self.write(piece, rest)
             self._carry({(piece.id, old): (source.id, new) for old, new in ids.items()})

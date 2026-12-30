@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from clcbook.writing.document import EMPTY, check, count_words, footnotes, marks, take
+from clcbook.writing.document import EMPTY, check, count_words, footnotes, marks, tags, take
 from clcbook.writing.headings import (
     DEFAULT_TITLE,
     fold,
@@ -29,7 +29,10 @@ from tests.unit.test_document import (
     section_mark,
     source,
     stop,
+    tag,
     text,
+    titled,
+    words,
 )
 
 BOLD = {"type": "bold"}
@@ -242,3 +245,66 @@ def test_to_heading_at_either_level(level: int) -> None:
         == blocks
         == [h(level, A, "One", status="done", note="n"), p("a")]
     )
+
+
+def test_tags_on_a_heading_go_to_the_first_paragraph() -> None:
+    bold = text(" Mill", BOLD, tag("1" * 12, 1), tag("2" * 12, 2))
+    heading = titled(1, A, text("Avery", tag("1" * 12, 1)), bold)
+    own = tag("3" * 12, 3, "own")
+    made = from_heading([heading, p(), p("a", text("b", own)), p("c")])
+    assert made.title == "Avery Mill"
+    assert check(made.text) == doc(
+        p(),
+        p(
+            text("a", tag("1" * 12, 1), tag("2" * 12, 2)),
+            text("b", own, tag("1" * 12, 1), tag("2" * 12, 2)),
+        ),
+        p("c"),
+    )
+    renamed = check(rename(doc(heading, p("a")), A, "New"))
+    assert renamed["content"][0]["content"] == [text("New", tag("1" * 12, 1), tag("2" * 12, 2))]
+
+
+def test_a_tag_that_runs_on_from_the_heading_is_not_added_twice() -> None:
+    body = [p("a"), p(text("b", tag()))]
+    assert from_heading([titled(1, A, text("One", tag())), *body]).text == doc(*body)
+
+
+def test_a_tag_on_a_title_with_no_words_under_it_goes() -> None:
+    """There is nothing that it could be about, and a text never gets words of its own."""
+    heading = titled(1, A, text("One", tag()))
+    assert from_heading([heading]).text == EMPTY
+    assert from_heading([heading, p(), h(2, B, "")]).text == doc(p(), h(1, B, ""))
+
+
+def test_words_never_get_more_tags_than_they_may_have() -> None:
+    many = [tag(f"{n:012d}", n + 1) for n in range(21)]
+    heading = titled(1, A, text("One", *many[:20]), text("two", many[20]))
+    made = check(from_heading([heading, p("a"), p("b")]).text)
+    assert made == doc(p(text("a", *many[:20])), p(text("b", many[20])))
+    assert len(tags(check(rename(doc(heading), A, "New")))) == 20
+
+
+def test_tags_on_and_in_the_notes_of_a_heading_go_along() -> None:
+    note = marked(footnote(words(text("why", tag("1" * 12)))), tag("2" * 12))
+    heading = titled(1, A, "One", note)
+    made = check(from_heading([heading, p("a")]).text)
+    assert made == doc(p(note, "a"))
+    assert check(rename(doc(heading), A, "New"))["content"][0]["content"] == [text("New"), note]
+
+
+def test_a_tag_may_have_the_id_of_a_private_mark() -> None:
+    like, own = private("like", A, "good"), tag(A)
+    heading = titled(1, A, text("One", like), text("two", own), stop(B, "z"), text("x", tag(B)))
+    made = check(from_heading([heading, p("a")]).text)
+    assert sorted(kinds(made)) == [(A, "like", "good"), (B, "comeBack", "z")]
+    assert sorted(one.id for one in tags(made)) == [A, B]
+
+
+def test_fold_and_a_long_heading_keep_their_tags() -> None:
+    topic = titled(2, B, text("Two", tag()), " mills")
+    assert check(fold(doc(h(1, A), topic, p("b")), B)) == doc(h(1, A), p(*topic["content"]), p("b"))
+    long = titled(1, A, text("word " * 80, tag()), "end")
+    made = from_heading([long, p("a")])
+    assert check(made.text) == doc(p(*long["content"]), p("a"))
+    assert to_heading(made.title, made.status, made.note, made.text, 1, A) == [long, p("a")]

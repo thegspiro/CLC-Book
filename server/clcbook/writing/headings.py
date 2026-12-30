@@ -6,6 +6,8 @@ A title is plain and short, and a heading need not be either. So that nothing is
   paragraph. On the way back that paragraph is the heading again.
 * A private mark on a heading goes to the first paragraph that has words without a mark of its
   kind. If there is none, it becomes a stop with the same note, at the start.
+* A tag on words of a heading goes to the same paragraph, and stays off only where there are no
+  words at all: it says what words are about, and a stop has none.
 * A footnote or a source needed in a heading goes to the start of the first paragraph under that
   heading, or into a new one, so that it never comes to stand under another heading.
 * Only bold, italic, and the id of the heading go. Undo brings those back.
@@ -16,14 +18,16 @@ As in document.py, no function changes its arguments.
 import copy
 import unicodedata
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from itertools import takewhile
 
 from clcbook.writing.document import (
     EMPTY,
     HEADING_NOTE_LENGTH,
+    MAX_TAGS,
     STATUSES,
+    TAG,
     Block,
     Doc,
     DocumentError,
@@ -31,6 +35,7 @@ from clcbook.writing.document import (
     notes,
     plain_text,
     private_marks,
+    tag_marks,
     textblocks,
 )
 
@@ -48,13 +53,20 @@ class Whole:
     text: Doc
 
 
+# The kind of a private mark or a tag, and its id. A tag may have the id of a private mark.
+type _Key = tuple[str, str]
+
+
 @dataclass(frozen=True)
 class _Mark:
     kind: str
-    id: str
-    note: str
+    attrs: Node
     is_stop: bool
     only_on_notes: bool  # on footnotes and sources needed, which keep their marks
+
+    @property
+    def key(self) -> _Key:
+        return self.kind, self.attrs["id"]
 
 
 def heading(level: int, heading_id: str, title: str, status: str, note: str) -> Block:
@@ -99,20 +111,35 @@ def title_of(words: str) -> tuple[str, bool]:
 
 
 def _marks(block: Block) -> list[_Mark]:
-    """The private marks on a heading and in it, each once."""
+    """The private marks and the tags on a heading and in it, each once."""
     stops = {n["attrs"]["id"] for n in block.get("content", []) if n["type"] == "stop"}
-    found: dict[str, _Mark] = {}
+    found: dict[_Key, _Mark] = {}
     elsewhere = _count_marks([block]) - _count_marks(list(notes([block])))
-    for kind, attrs in private_marks([block]):
-        mark_id = attrs["id"]
-        mark = _Mark(kind, mark_id, attrs["note"], mark_id in stops, mark_id not in elsewhere)
-        found.setdefault(mark_id, mark)
+    for kind, attrs in _all_marks([block]):
+        key = kind, attrs["id"]
+        is_stop = kind != TAG and attrs["id"] in stops
+        # That of a whole section has its kind among them.
+        says = {name: value for name, value in attrs.items() if name != "kind"}
+        found.setdefault(key, _Mark(kind, says, is_stop, key not in elsewhere))
     return list(found.values())
 
 
-def _count_marks(nodes: list[Node]) -> Counter[str]:
-    """In how many places each private mark is, by its id."""
-    return Counter(attrs["id"] for _, attrs in private_marks(nodes))
+def _all_marks(nodes: list[Node]) -> Iterator[tuple[str, Node]]:
+    """The private marks, and the tags but for those in the words of footnotes, which go along
+    with them."""
+    yield from private_marks(nodes)
+    yield from ((TAG, attrs) for note_id, attrs in tag_marks(nodes) if note_id is None)
+
+
+def _count_marks(nodes: list[Node]) -> Counter[_Key]:
+    """In how many places each private mark and each tag is."""
+    return Counter((kind, attrs["id"]) for kind, attrs in _all_marks(nodes))
+
+
+def _has_room(node: Node, kind: str) -> bool:
+    """Whether a mark of this kind may be added to a text."""
+    there = [mark["type"] for mark in node.get("marks", [])].count(kind)
+    return there < (MAX_TAGS if kind == TAG else 1)
 
 
 def _own_paragraphs(blocks: list[Block]) -> list[Block]:
@@ -122,7 +149,8 @@ def _own_paragraphs(blocks: list[Block]) -> list[Block]:
 
 
 def _settle(blocks: list[Block], marks: list[_Mark], onto: str, moved: Sequence[Node] = ()) -> None:
-    """Puts each mark that is not in the blocks on words in them, or else in as a stop.
+    """Puts each mark that is not in the blocks on words in them, or else in as a stop, unless it
+    is a tag.
 
     `onto` is the type of block that may take them. `moved` are the notes that came from the
     heading into the blocks: a mark on one of them that was on words too goes on words again, if
@@ -132,20 +160,18 @@ def _settle(blocks: list[Block], marks: list[_Mark], onto: str, moved: Sequence[
     there = _count_marks(blocks) - on_moved
     everywhere = [found for block in blocks for found in textblocks(block) if found["type"] == onto]
     for mark in marks:
-        if mark.id in there or mark.only_on_notes:
+        if mark.key in there or mark.only_on_notes:
             continue
         places = everywhere
-        if mark.id in on_moved and onto == "paragraph":
+        if mark.key in on_moved and onto == "paragraph":
             places = _own_paragraphs(blocks)
-        attrs = {"id": mark.id, "note": mark.note}
         if not mark.is_stop:
             free: list[Node] = []
             for place in places:
                 free = [
                     child
                     for child in place.get("content", [])
-                    if child["type"] == "text"
-                    and all(other["type"] != mark.kind for other in child.get("marks", []))
+                    if child["type"] == "text" and _has_room(child, mark.kind)
                 ]
                 if any(child["text"].strip() for child in free):
                     break
@@ -154,15 +180,18 @@ def _settle(blocks: list[Block], marks: list[_Mark], onto: str, moved: Sequence[
                 for child in free:
                     child["marks"] = [
                         *child.get("marks", []),
-                        {"type": mark.kind, "attrs": dict(attrs)},
+                        {"type": mark.kind, "attrs": dict(mark.attrs)},
                     ]
                 continue
-            if mark.id in on_moved:
+            if mark.key in on_moved or mark.kind == TAG:
                 continue
         if not places:
             places.append({"type": onto})
             blocks.insert(0, places[0])
-        places[0]["content"] = [{"type": "stop", "attrs": attrs}, *places[0].get("content", [])]
+        places[0]["content"] = [
+            {"type": "stop", "attrs": mark.attrs},
+            *places[0].get("content", []),
+        ]
 
 
 def _take_notes(blocks: list[Block], given: list[Node]) -> None:

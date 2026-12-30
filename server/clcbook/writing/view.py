@@ -14,7 +14,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.models import Piece, PieceKind, PieceStatus, Place
-from clcbook.writing.document import EMPTY, MarkPlace, On, Section, cited, marks, needed, sections
+from clcbook.writing.document import (
+    EMPTY,
+    MarkPlace,
+    On,
+    Section,
+    cited,
+    marks,
+    needed,
+    sections,
+    tags,
+)
 from clcbook.writing.hidden import is_hidden
 from clcbook.writing.outline import (
     TRASH_LIFE,
@@ -187,6 +197,34 @@ class NotesOut(BaseModel):
     pieces: list[PieceNotesOut]
 
 
+class TagOut(BaseModel):
+    """`excerpt` is the tagged words, or for a place without any the words beside it, and
+    `section_id` the section or topic in which it starts. `note_id` is of the footnote in whose
+    words it stands. `blocks` is how many paragraphs it stands on."""
+
+    id: str
+    subject_id: int
+    sub: str
+    listed: bool
+    excerpt: str
+    section_id: str | None
+    note_id: str | None
+    blocks: int
+
+
+class PieceTagsOut(BaseModel):
+    """The tags in the order of the text."""
+
+    piece_id: int
+    tags: list[TagOut]
+
+
+class TagsOut(BaseModel):
+    """Every chapter and page outside the trash, in the order of the outline."""
+
+    pieces: list[PieceTagsOut]
+
+
 def _come_back(found: list[MarkPlace]) -> int:
     return sum(mark.kind == "comeBack" for mark in found)
 
@@ -351,6 +389,20 @@ def notes_view(db: Session) -> NotesOut:
             )
         )
     return NotesOut(pieces=found)
+
+
+def tags_view(db: Session) -> TagsOut:
+    """The tags of all texts. They name the record that was chosen, also if that was merged into
+    another one since."""
+    return TagsOut(
+        pieces=[
+            PieceTagsOut(
+                piece_id=piece.id,
+                tags=[TagOut(**vars(tag)) for tag in tags(piece.text or EMPTY)],
+            )
+            for piece in _in_order(db)
+        ]
+    )
 
 
 def read(db: Session, now: datetime) -> list[Piece] | None:

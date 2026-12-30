@@ -19,7 +19,9 @@ from tests.unit.test_document import (
     private,
     source,
     stop,
+    tag,
     text,
+    words,
 )
 
 CHINESE = "".join(chr(0x4E00 + (number * 37) % 5000) for number in range(3000))
@@ -130,6 +132,15 @@ def test_a_note_on_words_that_are_divided_counts_once() -> None:
     whole = doc(p(marked(text("one two"), mark)))
     divided = doc(p(text("one", mark), text(" ", mark, {"type": "bold"}), text("two", mark)))
     assert missing(divided, whole) == 0
+
+
+def test_tags_are_nothing_that_can_be_missing() -> None:
+    plain = doc(p("one two"), p("three", footnote("See Avery")))
+    note = footnote(words("See ", text("Avery", tag("1" * 12))))
+    with_tags = doc(p(text("one", tag(sub="mill")), " two"), p(text("three", tag()), note))
+    other = doc(p(text("one two", tag(subject_id=3))), p("three", footnote("See Avery")))
+    for old, new in ((plain, with_tags), (with_tags, plain), (with_tags, other)):
+        assert missing(old, new) == 0
 
 
 @pytest.mark.parametrize(

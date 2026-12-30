@@ -17,6 +17,7 @@ from clcbook.writing.document import (
     DocumentError,
     MarkPlace,
     Needed,
+    Tagged,
     check,
     cited,
     count_words,
@@ -27,19 +28,25 @@ from clcbook.writing.document import (
     put,
     relevel,
     sections,
+    tags,
     take,
     typed_in,
     with_new_ids,
     without_private,
 )
 
-SHARED = json.loads(
-    (Path(__file__).parents[3] / "shared/writing/cases.json").read_text(encoding="utf-8")
-)
+SHARED = [
+    case
+    for name in ("cases.json", "tag-cases.json")
+    for case in json.loads(
+        (Path(__file__).parents[3] / "shared/writing" / name).read_text(encoding="utf-8")
+    )
+]
 CASES = [case for case in SHARED if "refused" not in case]
 REFUSED = [case for case in SHARED if "refused" in case]
 A, B, C, D = "a" * 12, "b" * 12, "c" * 12, "d" * 12
 M, N = "m" * 12, "n" * 12
+T, U = "t" * 12, "u" * 12
 
 
 def text(value: str, *with_marks: dict[str, Any]) -> dict[str, Any]:
@@ -51,6 +58,11 @@ def text(value: str, *with_marks: dict[str, Any]) -> dict[str, Any]:
 
 def private(kind: str, mark_id: str = M, note: str = "") -> dict[str, Any]:
     return {"type": kind, "attrs": {"id": mark_id, "note": note}}
+
+
+def tag(tag_id: str = T, subject_id: Any = 12, sub: Any = "", listed: Any = True) -> dict[str, Any]:
+    attrs = {"id": tag_id, "subject_id": subject_id, "sub": sub, "listed": listed}
+    return {"type": "tag", "attrs": attrs}
 
 
 def stop(mark_id: str = M, note: str = "") -> dict[str, Any]:
@@ -107,6 +119,11 @@ def h(level: Any, heading_id: str, title: str = "Title", **attrs: Any) -> dict[s
         "marks": [],
     } | attrs
     return made
+
+
+def titled(level: int, heading_id: str, *content: Any) -> dict[str, Any]:
+    """A heading with these words, which may be marked."""
+    return h(level, heading_id, "") | {"content": p(*content)["content"]}
 
 
 def section_mark(kind: str, mark_id: str = M, note: str = "") -> dict[str, Any]:
@@ -185,10 +202,12 @@ def everything() -> Doc:
                 private("comeBack", M, "n" * 2000),
                 private("reEdit", N),
                 private("like", "o" * 12),
+                *[tag(f"{n:012d}", n + 1, "s" * 200) for n in range(20)],
             ),
             node("hardBreak"),
             stop("s" * 12),
             footnote("x" * 10_000, source(prefix="p" * 500), unsure=True),
+            footnote(words(text("Avery", tag())), note_id="g" * 12),
             needs(note="n" * 2000),
         ),
         p(),
@@ -205,6 +224,7 @@ def test_every_allowed_thing_is_accepted_and_copied() -> None:
     assert checked == before == given
     checked["content"][0]["attrs"]["note"] = "changed"
     checked["content"][2]["content"][0]["marks"][2]["attrs"]["note"] = "changed"
+    checked["content"][2]["content"][0]["marks"][5]["attrs"]["sub"] = "changed"
     checked["content"][1]["attrs"]["marks"][0]["note"] = "changed"
     checked["content"][2]["content"][3]["attrs"]["parts"][1]["prefix"] = "changed"
     assert given == before
@@ -347,6 +367,9 @@ BAD: dict[str, Callable[[], object]] = {
     "NUL in a source needed": lambda: doc(p(needs(note="\x00"))),
     "lone surrogate in a footnote": lambda: doc(p(footnote("\ud800"))),
     "lone surrogate in a suffix": lambda: doc(p(footnote(source(suffix="\udfff")))),
+    "tag 1.0": lambda: doc(p(text("a", tag(subject_id=1.0)))),
+    "NUL in a subheading": lambda: doc(p(text("a", tag(sub="\x00")))),
+    "lone surrogate in a subheading": lambda: doc(p(text("a", tag(sub="\ud800")))),
     "locator type not a string": lambda: doc(
         p(footnote(source(locator={"type": [], "value": "1"})))
     ),
@@ -595,6 +618,7 @@ def test_every_function_takes_every_allowed_text() -> None:
     count_words(made)
     sections(made)
     marks(made)
+    tags(made)
     check(without_private(made))
     rest, blocks = take(made, A)
     check(put(rest, blocks, None))
@@ -848,6 +872,177 @@ def test_many_places_that_need_a_source_in_a_row_are_quick(before: str) -> None:
         assert len(found) == 5_000 and len({one.excerpt for one in found}) == 1
 
 
+# --- tags
+
+
+def tagged(tag_id: str, excerpt: str, section_id: str | None = None, **more: Any) -> Tagged:
+    given: dict[str, Any] = {
+        "subject_id": 12,
+        "sub": "",
+        "listed": True,
+        "note_id": None,
+        "blocks": 1,
+    } | more
+    return Tagged(id=tag_id, excerpt=excerpt, section_id=section_id, **given)
+
+
+def tag_ids(made: Doc) -> list[str]:
+    return [one.id for one in tags(made)]
+
+
+def test_tags_in_the_order_of_the_text() -> None:
+    fire = tag("4" * 12, 4, "the fire")
+    made = check(
+        doc(
+            p("Then ", text("Thomas ", tag(T)), text("Avery", tag(T), {"type": "bold"}), " came."),
+            titled(1, A, text("Mill", tag("3" * 12, 3)), text(" and barn", tag(U, 5))),
+            node("bulletList", node("listItem", p(text("It burned", fire)), p())),
+            p("not this"),
+            titled(2, B, text("On", fire)),
+            p("said", footnote(words("See ", text("Avery", tag("2" * 12, listed=False))))),
+            node("blockquote", p(text("x" * 70, fire))),
+        )
+    )
+    assert tags(made) == [
+        tagged(T, "Thomas Avery"),
+        tagged("3" * 12, "Mill", A, subject_id=3),
+        tagged(U, " and barn", A, subject_id=5),
+        tagged("4" * 12, "It burned On " + "x" * 67, A, subject_id=4, sub="the fire", blocks=3),
+        tagged("2" * 12, "Avery", B, listed=False, note_id="f" * 12),
+    ]
+
+
+def test_tags_that_overlap_each_stand_on_their_own() -> None:
+    whole, inner = tag(T, 1), [tag(U, 2), tag(M, 1, "again")]
+    before, after = text("The mill of ", whole), text(" burned", whole)
+    assert tags(check(doc(p(before, text("Avery", whole, *inner), after, ".")))) == [
+        tagged(T, "The mill of Avery burned", subject_id=1),
+        tagged(U, "Avery", subject_id=2),
+        tagged(M, "Avery", subject_id=1, sub="again"),
+    ]
+    assert tags(check(doc(p(before, text("Avery", *inner), after)))) == [
+        tagged(T, "The mill of   burned", subject_id=1),
+        tagged(U, "Avery", subject_id=2),
+        tagged(M, "Avery", subject_id=1, sub="again"),
+    ]
+
+
+def test_the_excerpt_of_a_tag_with_no_words_across_a_break_and_in_a_note() -> None:
+    note = footnote(
+        words("See ", text("Avery", tag(M))),
+        source(3),
+        words(text("Mill", tag(M)), text(", 1901", tag(N))),
+    )
+    made = check(
+        doc(
+            p("one ", marked(node("hardBreak"), tag(T)), "two"),
+            p(
+                text("some", tag(U)),
+                marked(needs(), tag(U)),
+                text("thing", tag(U)),
+                marked(node("hardBreak"), tag(U)),
+                text("new", tag(U)),
+            ),
+            p(note),
+        )
+    )
+    assert tags(made) == [
+        tagged(T, "one "),
+        tagged(U, "something new"),
+        tagged(M, "Avery Mill", note_id="f" * 12),
+        tagged(N, ", 1901", note_id="f" * 12),
+    ]
+
+
+def test_put_gives_a_tag_a_new_id_where_its_own_is_taken() -> None:
+    target = check(doc(p(text("x", tag(T))), p("y", footnote(words(text("z", tag(U)))))))
+    incoming = [
+        p(text("a", tag(T), tag(M)), "b", text("c", tag(T))),  # it agrees, and is another mention
+        p("d", footnote(words(text("e", tag(U, 7)), "f", text("g", tag(U, 7))))),
+        p(text("h", tag(T))),
+    ]
+    kept = copy.deepcopy(incoming)
+    result = check(put(target, incoming, None))
+    assert incoming == kept
+    assert result["content"][:2] == target["content"]
+    first, second, third, fourth, fifth = tags(result)
+    assert (first.id, second.id, fourth.id) == (T, U, M)
+    assert (third.excerpt, third.blocks) == ("a c h", 2) and third.id not in {T, U, M}
+    assert (fifth.excerpt, fifth.subject_id) == ("e g", 7) and fifth.id not in {T, U, M}
+    assert put(EMPTY, incoming, None) == doc(*incoming)
+
+
+def test_a_passage_that_is_divided_is_a_tag_in_each_text() -> None:
+    made = check(doc(p(text("a", tag())), h(1, A), p(text("b", tag()))))
+    rest, blocks = take(made, A)
+    assert tag_ids(rest) == tag_ids(doc(*blocks)) == [T]
+    assert len(tag_ids(check(put(rest, blocks, None)))) == 2
+    # What is only moved within its text, or back to it, stays the one tag that it is.
+    assert put(rest, blocks, None, moved=True) == made
+    # But never one with another that says something else, or that is in a note.
+    for other in (p(text("a", tag(sub="other"))), p(footnote(words(text("a", tag()))))):
+        assert len(tag_ids(check(put(doc(other), blocks, None, moved=True)))) == 2
+
+
+def test_new_ids_for_tags() -> None:
+    blocks = [
+        titled(1, A, text("a", tag(T), tag(U, 2))),
+        p(marked(node("hardBreak"), tag(T)), footnote(words(text("b", tag(M)), text("c", tag(M))))),
+    ]
+    kept = copy.deepcopy(blocks)
+    fresh = with_new_ids(blocks)
+    assert blocks == kept
+    found = tags(check(doc(*blocks, *fresh)))
+    assert len(found) == 6
+    said = [(one.subject_id, one.excerpt, one.blocks) for one in found]
+    assert said[:3] == said[3:] == [(12, "a", 2), (2, "a", 1), (12, "bc", 1)]
+
+
+def test_without_private_has_no_tags_and_what_they_had_divided_is_one() -> None:
+    italic = {"type": "italic"}
+    note = footnote(words("See ", text("Ave", tag(M)), "ry", text(" Mill", italic, tag(M))), "x")
+    made = check(
+        doc(
+            titled(1, A, "The ", text("Mill", tag(T))),
+            p("a", text("b", tag(T), italic), text("c", italic), marked(note, tag(U)), "d"),
+        )
+    )
+    kept = copy.deepcopy(made)
+    assert check(without_private(made)) == doc(
+        h(1, A, "The Mill", status="not_started"),
+        p("a", text("bc", italic), footnote(words("See Avery", text(" Mill", italic)), "x"), "d"),
+    )
+    assert made == kept
+
+
+def test_a_long_text_with_2000_tags_is_quick() -> None:
+    line = "It is said that the old mill was built in the year of "
+    blocks = [
+        p(line, text("Thomas Avery", tag(f"t{n:011d}", n % 90 + 1)), " and of the flood.")
+        for n in range(1_800)
+    ]
+    # And many on the same words, all in one paragraph, and many in footnotes.
+    many = [tag(f"u{n:011d}", n + 1) for n in range(20)]
+    blocks.append(p(*[text("the flood ", *many[: 10 + n % 11]) for n in range(80)]))
+    for n in range(180):
+        words_ = words("See ", text("Avery", tag(f"v{n:011d}")))
+        blocks.append(p(line, footnote(words_, note_id=f"{n:012d}")))
+    given = doc(*blocks)
+    taken, copied = [], []
+    for _ in range(5):
+        start = time.perf_counter()
+        made = check(given)
+        assert count_words(made) > 20_000 and len(tags(made)) == 2_000
+        sections(made), marks(made), without_private(made)
+        taken.append(time.perf_counter() - start)
+        start = time.perf_counter()
+        fresh = with_new_ids(made["content"])
+        put(made, made["content"], None)  # every tag that comes in is there already
+        copied.append(time.perf_counter() - start)
+    assert len({one.id for one in tags(check(doc(*made["content"], *fresh)))}) == 4_000
+    assert min(taken) < 0.2 and min(copied) < 0.5
+
+
 # --- random texts
 
 
@@ -880,6 +1075,11 @@ def notes_in(*texts: Doc) -> list[str]:
     return sorted(found)
 
 
+def said_by_tags(made: Doc) -> list[tuple[int, str, str, int]]:
+    """Every tag as it is, but for its id and the section."""
+    return [(one.subject_id, one.sub, one.excerpt, one.blocks) for one in tags(made)]
+
+
 def random_text(rng: random.Random, prefix: str, blocks: int) -> Doc:
     """An allowed text whose heading and mark ids begin with the prefix, so never clash."""
 
@@ -888,6 +1088,16 @@ def random_text(rng: random.Random, prefix: str, blocks: int) -> Doc:
 
     kinds = ("comeBack", "reEdit", "like")
     shared = {kind: private(kind, new_id(), rng.choice(["", "a note"])) for kind in kinds}
+
+    for_tags = random.Random(1)  # its own, so that the texts stay those of the seed
+    passage = tag(prefix + "t" * 11, 1, "a passage")
+
+    def tagging() -> list[dict[str, Any]]:
+        own = [passage] if for_tags.random() < 0.2 else []
+        while for_tags.random() < 0.2:
+            tag_id = prefix + "".join(for_tags.choices("ijklmn", k=11))
+            own.append(tag(tag_id, for_tags.randint(2, 9)))
+        return own
 
     def inline() -> list[Any]:
         made: list[Any] = []
@@ -901,7 +1111,7 @@ def random_text(rng: random.Random, prefix: str, blocks: int) -> Doc:
                 made.append(marked(note, {"type": "italic"}, shared["like"]) if like else note)
                 continue
             styles = [{"type": s} for s in ("bold", "italic") if rng.random() < 0.3]
-            own = [shared[kind] for kind in kinds if rng.random() < 0.2]
+            own = [shared[kind] for kind in kinds if rng.random() < 0.2] + tagging()
             words = rng.choice(["one ", "two", "7\u20138", "a\u2013b ", " — ", "אב "])
             one = node("hardBreak") if rng.random() < 0.15 else text(words)
             made.append(marked(one, *styles, *own) if styles or own else one)
@@ -933,10 +1143,12 @@ def test_random_texts_keep_every_word() -> None:
         clean = check(without_private(made))
         assert count_words(clean) == count_words(made)
         assert marks(clean) == []
+        assert tags(clean) == []
         assert footnotes(clean) == footnotes(made)
         assert [(n.id, n.note) for n in needed(clean)] == [(n.id, "") for n in needed(made)]
         copied = check(doc(*made["content"], *with_new_ids(made["content"])))
         assert notes_in(copied) == notes_in(made, made)
+        assert said_by_tags(copied) == said_by_tags(made) * 2
         headings = [b["attrs"]["id"] for b in made["content"] if b["type"] == "heading"]
         if headings:
             heading_id = rng.choice(headings)
@@ -945,12 +1157,14 @@ def test_random_texts_keep_every_word() -> None:
             end = made["content"].index(blocks[0]) + len(blocks)
             after = made["content"][end]["attrs"]["id"] if end < len(made["content"]) else None
             if rest != EMPTY:
-                assert put(rest, blocks, after) == made
+                assert put(rest, blocks, after, moved=True) == made
             other = random_text(rng, "y", rng.randrange(1, 6))
             places = [b["attrs"]["id"] for b in other["content"] if b["type"] == "heading"]
             joined = check(put(other, blocks, rng.choice([None, *places])))
             assert count_words(rest) + count_words(joined) == count_words(made) + count_words(other)
             assert notes_in(rest, joined) == notes_in(made, other)
+            taken = said_by_tags(doc(*blocks))
+            assert sorted(said_by_tags(joined)) == sorted([*said_by_tags(other), *taken])
             # Put where it is already, as after a restore, nothing shares an id either.
             assert notes_in(check(put(made, blocks, None))) == notes_in(made, doc(*blocks))
             moved += 1

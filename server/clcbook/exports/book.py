@@ -259,19 +259,18 @@ def to_book(
     whole: bool,
     only: Only | None = None,
 ) -> Book:
+    texts = [without_private(_text(entry.piece)) for entry in entries]
     pieces: list[typesetting.Piece] = [
         {
             "kind": entry.piece.kind.value,
             "number": entry.number,
             "title": entry.piece.title,
-            "blocks": to_blocks(_text(entry.piece)),
+            "blocks": _blocks(text["content"]),
         }
-        for entry in entries
+        for entry, text in zip(entries, texts, strict=True)
     ]
     book = _book(layout, day, pieces, whole=whole)
-    _add_citations(
-        book, [_footnotes(_text(entry.piece)) for entry in entries], library, whole=whole
-    )
+    _add_citations(book, [_footnotes(text) for text in texts], library, whole=whole)
     book["bibliography_only"] = only == "bibliography"
     return book
 
@@ -305,8 +304,8 @@ def to_show(pieces: Iterable[Piece]) -> Entry | None:
 
 
 def shown_pages(entry: Entry, layout: BookLayout, day: date, library: Library) -> Book:
-    text = _text(entry.piece)
-    blocks = first_words(to_blocks(text), SHOWN_WORDS)
+    text = without_private(_text(entry.piece))
+    blocks = first_words(_blocks(text["content"]), SHOWN_WORDS)
     piece: typesetting.Piece = {
         "kind": entry.piece.kind.value,
         "number": entry.number,

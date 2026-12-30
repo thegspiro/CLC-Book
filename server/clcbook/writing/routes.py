@@ -24,10 +24,12 @@ from clcbook.writing.view import (
     MarksOut,
     NotesOut,
     OutlineOut,
+    TagsOut,
     marks_view,
     notes_view,
     outline_view,
     read,
+    tags_view,
 )
 
 router = APIRouter(prefix="/api/outline")
@@ -248,6 +250,12 @@ def delete_for_good(piece_id: PathId, request: Request, db: DbSession, user: Wri
 def get_notes(db: DbSession, user: Writer) -> NotesOut:
     """What the texts cite, and where they still need a source, for those who may see the marks."""
     return notes_view(db)
+
+
+@texts_router.get("/tags")
+def get_tags(db: DbSession, user: Writer) -> TagsOut:
+    """Which people, places, and things the texts are tagged with, and where."""
+    return tags_view(db)
 
 
 VERSION_NAME_LENGTH = 120
