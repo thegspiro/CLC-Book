@@ -397,7 +397,9 @@ function Row(props: {
     <li className="import-row index-row">
       <h3 id={`${id}-name`} dir="auto">
         {onChoose === null && record !== null ? (
-          <Link to={`/people/${record.id}`}>{name.name}</Link>
+          <Link className="link link-tall" to={`/people/${record.id}`}>
+            {name.name}
+          </Link>
         ) : (
           name.name
         )}
@@ -417,9 +419,13 @@ function Row(props: {
         {sees.length > 0 && (
           <p className="quiet" dir="auto">
             {sees.map((see) => `“${see}”`).join(", ")}{" "}
-            {sees.length === 1
-              ? "leads to it. It becomes another name, with a pointer in the index."
-              : "lead to it. They become other names, with pointers in the index."}
+            {onChoose === null
+              ? sees.length === 1
+                ? "is another name of it, with a pointer in the index."
+                : "are other names of it, with pointers in the index."
+              : sees.length === 1
+                ? "leads to it. It becomes another name, with a pointer in the index."
+                : "lead to it. They become other names, with pointers in the index."}
           </p>
         )}
         {lost.length > 0 && (

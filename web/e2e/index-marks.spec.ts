@@ -66,7 +66,7 @@ for (const [width, height] of [
       const small = await page.locator(".index-marks :is(a, button, select)").evaluateAll((all) =>
         all
           .filter((one) => one.getClientRects().length > 0)
-          .filter((one) => one.getBoundingClientRect().height < 44 && !one.closest("h3"))
+          .filter((one) => one.getBoundingClientRect().height < 44)
           .map((one) => one.outerHTML.slice(0, 200)),
       );
       expect(small, name).toEqual([]);
