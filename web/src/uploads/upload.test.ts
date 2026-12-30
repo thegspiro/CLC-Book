@@ -8,7 +8,9 @@ const end = (upload: Upload, is = "done") =>
   vi.waitFor(() => {
     expect(upload.now().is).toBe(is);
   });
-const bytesOf = async (what: File) => new Uint8Array(await what.arrayBuffer());
+/** Not with toEqual(), which takes seconds for so many bytes. */
+const isWhole = async (kept: Uint8Array | undefined, what: File) =>
+  kept !== undefined && Buffer.from(kept).equals(Buffer.from(await what.arrayBuffer()));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -21,7 +23,7 @@ test("is begun, and sent in pieces", async () => {
   upload.go();
   await end(upload);
   expect(calls).toEqual(["begin a.png", "put 1 0", `put 1 ${PIECE}`, `put 1 ${2 * PIECE}`]);
-  expect(all[0]?.kept).toEqual(await bytesOf(what));
+  expect(await isWhole(all[0]?.kept, what)).toBe(true);
   expect(upload.id).toBe(1);
 });
 
@@ -39,7 +41,7 @@ test("goes on by itself, in smaller pieces, when the connection was gone", async
   await vi.advanceTimersByTimeAsync(20_000);
   await end(upload);
   expect(all).toHaveLength(1); // the key is the same
-  expect(all[0]?.kept).toEqual(await bytesOf(what));
+  expect(await isWhole(all[0]?.kept, what)).toBe(true);
   // A slow connection may never carry a large piece in time.
   expect(calls).toContain("put 1 1000000");
 });
@@ -58,7 +60,7 @@ test("begins again if the server gave it up meanwhile, but not for ever", async 
   const upload = new Upload(server, "scan", what);
   upload.go();
   await end(upload);
-  expect(all[0]?.kept).toEqual(await bytesOf(what));
+  expect(await isWhole(all[0]?.kept, what)).toBe(true);
   expect(calls.filter((call) => call === "begin a.png")).toHaveLength(2);
 
   const gone = new ApiError(404, "not_found");
@@ -85,7 +87,7 @@ test("asks where to go on when the server has less than was thought", async () =
   await end(upload);
   expect(calls).toContain("where 1");
   expect(calls).toContain("put 1 1000");
-  expect(all[0]?.kept).toEqual(await bytesOf(what));
+  expect(await isWhole(all[0]?.kept, what)).toBe(true);
 });
 
 test("with all of it there, an empty piece ends it", async () => {
