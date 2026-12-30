@@ -10,11 +10,12 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from clcbook.auth.passkeys import clean_label
 from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.models import Audience
-from clcbook.sharing import release, store
+from clcbook.sharing import passwords, release, store
 from clcbook.sharing.release import NotThere
 from clcbook.writing.routes import Admin, HeadingId, PathId, PieceId
 
@@ -87,9 +88,35 @@ class PartOut(BaseModel):
     is_there: store.State
 
 
+class PasswordOut(BaseModel):
+    """`entered` is how many times, and `devices` is on about how many."""
+
+    id: int
+    label: str
+    created_at: datetime
+    canceled_at: datetime | None
+    entered: int
+    devices: int
+    last_used_at: datetime | None
+
+
 class SharingOut(BaseModel):
     parts: list[PartOut]
-    passwords: list[dict[str, Any]]
+    passwords: list[PasswordOut]
+
+
+class NewPassword(_Request):
+    # Generous, so that a label that is merely too long is answered with invalid_label.
+    label: Annotated[str, Field(max_length=1000)]
+    password: Annotated[str, Field(max_length=200)]
+
+
+class SuggestionOut(BaseModel):
+    password: str
+
+
+class PasswordId(BaseModel):
+    id: int
 
 
 def _view(db: Session) -> SharingOut:
@@ -109,7 +136,18 @@ def _view(db: Session) -> SharingOut:
             )
             for one in store.listed(db)
         ],
-        passwords=[],
+        passwords=[
+            PasswordOut(
+                id=one.id,
+                label=one.label,
+                created_at=one.created_at,
+                canceled_at=one.canceled_at,
+                entered=one.entered,
+                devices=one.devices,
+                last_used_at=one.last_used_at,
+            )
+            for one in passwords.every(db)
+        ],
     )
 
 
@@ -180,3 +218,26 @@ def take_down(share_id: PathId, request: Request, db: DbSession, user: Admin) ->
     store.take_down(db, share_id, user.id, client_ip(request))
     db.commit()
     return _view(db)
+
+
+# --- guest passwords
+
+
+@router.get("/passwords/suggestion")
+def suggest_password(user: Admin) -> SuggestionOut:
+    return SuggestionOut(password=passwords.suggest())
+
+
+@router.post("/passwords")
+def add_password(body: NewPassword, db: DbSession, user: Admin) -> PasswordId:
+    """The password is in no answer after this. Only a scrambled form of it is kept."""
+    try:
+        label = clean_label(body.label)
+    except ValueError:
+        raise ApiError(422, "invalid_label") from None
+    return PasswordId(id=passwords.add(db, label, body.password, user.id, datetime.now(UTC)))
+
+
+@router.post("/passwords/{password_id}/cancel", status_code=204)
+def cancel_password(password_id: PathId, db: DbSession, user: Admin) -> None:
+    passwords.cancel(db, password_id, datetime.now(UTC))

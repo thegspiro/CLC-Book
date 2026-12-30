@@ -206,10 +206,14 @@ done
 [ "$(cat "$tmp/limit.body")" = '{"error":"slow_down"}' ] || fail "what 429 says"
 check_headers limit
 [ "$(visit 203.0.113.7 /api/setup/options)" = 429 ] || fail "setup is not limited"
+[ "$(visit 203.0.113.7 /api/read/enter)" = 429 ] || fail "the guest password is not limited"
 [ "$(visit 203.0.113.8 /api/auth/options)" = 200 ] || fail "another visitor is limited too"
+[ "$(visit 203.0.113.8 /api/read/enter)" = 422 ] || fail "another guest is limited too"
+[ "$(request other -H 'CF-Connecting-IP: 203.0.113.7' "$origin/api/read")" = 200 ] ||
+    fail "the limit reaches what readers get"
 [ "$(request other -H 'CF-Connecting-IP: 203.0.113.7' "$origin/api/health")" = 200 ] ||
-    fail "the limit reaches beyond sign-in and setup"
-ok "sign-in and setup are limited to each visitor, answering 429 slow_down"
+    fail "the limit reaches beyond sign-in, setup and the guest password"
+ok "sign-in, setup and the guest password are limited to each visitor, answering 429 slow_down"
 
 # 11
 dd if=/dev/zero of="$tmp/big" bs=1024 count=1100 2>/dev/null

@@ -191,7 +191,7 @@ def digest(made: Release, audience: Audience) -> str:
     return hashlib.sha256(json.dumps(seen, sort_keys=True).encode()).hexdigest()
 
 
-def _lock(db: Session) -> None:
+def lock(db: Session) -> None:
     """Commits first, so that all that is read afterwards is new."""
     db.commit()
     db.execute(text("SELECT version_num FROM alembic_version FOR UPDATE")).all()
@@ -226,7 +226,7 @@ def publish(
     if "nothing_written" in made.warnings:
         raise ApiError(409, "nothing_written")
 
-    _lock(db)
+    lock(db)
     piece = db.get(Piece, piece_id)
     if piece is None or piece.place == Place.TRASH or piece.revision != revision:
         raise _changed_since()
@@ -251,7 +251,7 @@ def publish(
 
 def take_down(db: Session, share_id: int, user_id: int, ip: str | None) -> None:
     """In the caller's transaction, which must commit. Its link and what was ticked stay."""
-    _lock(db)
+    lock(db)
     share = db.get(Share, share_id)
     if share is None:
         raise ApiError(404, "not_found")
