@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { App } from "../App";
 import { Outdated } from "../screens/Outdated";
@@ -123,7 +123,9 @@ test("a guests' part without a password shows only where to type it", async () =
   guarded();
   open("/read/the-flood");
   await heading("This part is for guests");
-  expect(document.title).toBe("For guests | River Town");
+  await waitFor(() => {
+    expect(document.title).toBe("For guests | River Town");
+  });
   expect(screen.queryByText(/The Flood|The Mill/)).toBeNull();
   await enter("maple river");
   await screen.findByText("The water rose.");
@@ -132,7 +134,8 @@ test("a guests' part without a password shows only where to type it", async () =
 });
 
 test("after Leave nothing of the part is left", async () => {
-  const { container } = (guarded(true), open("/read/the-flood"));
+  guarded(true);
+  const { container } = open("/read/the-flood");
   await screen.findByText("The water rose.");
   fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
   await heading("This part is for guests");
@@ -200,15 +203,116 @@ test("no answer is explained, and can be tried again", async () => {
   await screen.findByText("The wheel turned.");
 
   server.routes["GET /read"] = { error: "unavailable", status: 503 };
-  cleanUpAndOpen();
+  fireEvent.click(screen.getByRole("link", { name: "River Town" }));
   await heading("This page could not be opened");
   server.routes["GET /read"] = outside;
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await heading("River Town");
 });
-const cleanUpAndOpen = () => {
+
+/** An answer that comes only when it is let go. */
+function held(answer: object) {
+  let release: () => void = () => undefined;
+  const handler = () =>
+    new Promise<object>((resolve) => {
+      release = () => {
+        resolve(answer);
+      };
+    });
+  return {
+    handler,
+    release: () =>
+      act(async () => {
+        release();
+        await new Promise((resolve) => setTimeout(resolve));
+      }),
+  };
+}
+
+test("a late answer does not take the place of the part opened since", async () => {
+  const server = guarded(true);
+  const late = held(millText);
+  server.routes["GET /read/the-mill"] = late.handler;
+  open("/read/the-mill");
+  fireEvent.click(await screen.findByRole("link", { name: "River Town" }));
+  fireEvent.click(await screen.findByRole("link", { name: /^The Flood/ }));
+  await screen.findByText("The water rose.");
+  await late.release();
+  expect(screen.getByText("The water rose.")).toBeTruthy();
+  expect(screen.queryByText("The wheel turned.")).toBeNull();
+  expect(document.title).toBe("The Flood | River Town");
+});
+
+test("after Leave the window does not keep the name of the part", async () => {
+  const server = guarded(true);
+  open("/read/the-flood");
+  await screen.findByText("The water rose.");
+  const late = held(refused);
+  server.routes["GET /read/the-flood"] = late.handler;
+  fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
+  await waitFor(() => {
+    expect(screen.queryByText("The water rose.")).toBeNull();
+  });
+  expect(document.title).toBe("River Town");
+  await late.release();
+  expect(document.title).toBe("For guests | River Town");
+});
+
+test("on the front page the heading has the focus after entering and after leaving", async () => {
+  guarded();
+  open("/read");
+  const field = await password();
+  field.focus();
+  await enter("maple river");
+  await screen.findByRole("link", { name: /^The Flood/ });
+  expect(document.activeElement).toBe(await heading("River Town"));
+  const leave = screen.getByRole("button", { name: "Leave" });
+  leave.focus();
+  fireEvent.click(leave);
+  await password();
+  expect(document.activeElement).toBe(await heading("River Town"));
+});
+
+test("the front page shows no guests' part before the server has said it again", async () => {
+  const server = guarded(true);
+  open("/read/the-mill");
+  await screen.findByRole("link", { name: /^The Flood/ });
+  const late = held(outside);
+  server.routes["GET /read"] = late.handler;
   fireEvent.click(screen.getByRole("link", { name: "River Town" }));
-};
+  expect(screen.queryByText(/The Flood/)).toBeNull();
+  await late.release();
+  await heading("River Town");
+  expect(screen.queryByText(/The Flood/)).toBeNull();
+});
+
+test("without an answer about the list, a part shows nothing that is for guests", async () => {
+  const server = guarded(true);
+  open("/read/the-flood");
+  const others = await screen.findByRole("navigation", { name: "Other parts" });
+  server.routes["GET /read"] = { error: "unavailable", status: 503 };
+  fireEvent.click(within(others).getByRole("link", { name: "The Mill" }));
+  await screen.findByText("The wheel turned.");
+  await waitFor(() => {
+    expect(screen.queryByRole("button", { name: "Leave" })).toBeNull();
+  });
+  expect(screen.queryByText(/The Flood/)).toBeNull();
+});
+
+test("a list asked for before the refusal does not bring the guests' parts back", async () => {
+  const server = guarded(true);
+  open("/read/the-mill");
+  const link = await screen.findByRole("link", { name: /^The Flood/ });
+  const late = held(inside);
+  let asked = 0;
+  server.routes["GET /read"] = () => (asked++ === 0 ? late.handler() : outside);
+  server.guest.isIn = false;
+  fireEvent.click(link);
+  await heading("This part is for guests");
+  await late.release();
+  expect(screen.queryByRole("button", { name: "Leave" })).toBeNull();
+  expect(asked).toBe(2);
+});
 
 test("a page from before an update can be reloaded without an account", () => {
   render(<Outdated forReaders />);

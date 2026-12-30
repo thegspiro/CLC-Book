@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
 import { api } from "../api";
 import { messages } from "../messages";
 import { codeOf } from "../session";
@@ -48,12 +48,7 @@ export function Part({ slug, book, parts, entered, refused, problem }: Props) {
     };
   }, [slug]);
 
-  if (state.is === "opening")
-    return (
-      <p className="loading" role="status">
-        Opening the page
-      </p>
-    );
+  if (state.is === "opening") return <Opening book={book} what="page" />;
   if (state.is === "refused") {
     if (state.code === "guest_password")
       return (
@@ -87,6 +82,18 @@ export function Part({ slug, book, parts, entered, refused, problem }: Props) {
         </nav>
       )}
     </div>
+  );
+}
+
+/** Until the answer is here. The window no longer has the name of what was there before. */
+export function Opening({ book, what }: { book: string; what: "book" | "page" }) {
+  useLayoutEffect(() => {
+    document.title = book;
+  }, [book]);
+  return (
+    <p className="loading" role="status">
+      Opening the {what}
+    </p>
   );
 }
 

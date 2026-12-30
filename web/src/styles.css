@@ -7194,8 +7194,9 @@ dialog:has(> .subject-sides) {
   color: var(--pri);
 }
 
+/* The color shows it, and the outline where the device has colors of its own. */
 .reader-notes li:focus {
-  outline: none;
+  outline: 3px solid transparent;
 }
 
 .reader-notes li > a:hover {
