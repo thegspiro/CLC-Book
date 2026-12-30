@@ -34,11 +34,13 @@ from clcbook.writing.mentions import (
 
 if TYPE_CHECKING:  # that module needs this one
     from clcbook.exports.book import Entry
+    from clcbook.exports.photos import Placed
 
 Kind = Literal[
     "name_untagged",  # a tag, or a no in Find mentions, settles it
     "name_out_of_reach",  # in a title, beside a source, in a subheading, or on the title page
     "stand_in_missing",  # another name of theirs, which nothing stands in for
+    "photo_names_person",  # its caption or its credit, where no tag can be
     "source_names_person",
     "relative_unchanged",
     "stand_in_taken",
@@ -58,6 +60,7 @@ class Left:
     piece: int | None = None
     section_id: str | None = None
     source_id: int | None = None
+    photo_id: int | None = None  # if the words are those of the library
     is_in_index: bool = False
 
 
@@ -355,9 +358,10 @@ def beside(
     links: Iterable[Link],
     sources: Iterable[Source],
     title_page: Iterable[str],
+    photos: Iterable[Placed] = (),
 ) -> list[Left]:
-    """What gives a real name away, or a stand-in, that is in no text. The sources are those that
-    are printed, and the pieces are as they were."""
+    """What gives a real name away, or a stand-in, that is in no text. The sources and the photos
+    are those that are printed, and the pieces are as they were."""
     subjects = list(subjects)
     people = _People(subjects)
     left = [
@@ -365,6 +369,20 @@ def beside(
         for words in title_page
         for spot in people.telling(words)
     ]
+    for photo in photos:
+        its = photo.photo_id if photo.own_caption is None else None
+        named_in = {
+            spot.subject_id: (_around(words, spot.start, spot.end), photo_id)
+            for words, photo_id in ((photo.credit, photo.photo_id), (photo.words, its))
+            for spot in people.telling(words)
+        }
+        left += [
+            Left(
+                *("photo_names_person", subject_id, words, photo.piece, photo.section_id),
+                photo_id=photo_id,
+            )
+            for subject_id, (words, photo_id) in named_in.items()
+        ]
     for source in sources:
         told: set[int] = set()
         for words, subject_id in _in_source(source, people):

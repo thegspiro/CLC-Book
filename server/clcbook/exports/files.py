@@ -11,6 +11,7 @@ import hashlib
 import logging
 import os
 import re
+import shutil
 import tempfile
 import time
 import unicodedata
@@ -163,6 +164,19 @@ def making(data_dir: Path, job_id: int, suffix: str) -> Iterator[Path]:
         path.unlink(missing_ok=True)
 
 
+@contextmanager
+def making_in_folder(data_dir: Path, job_id: int) -> Iterator[Path]:
+    """As making(), but a folder, for what is made with many files that would fill the memory."""
+    folder = _partial(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    remove_unfinished(data_dir, job_id)
+    path = Path(tempfile.mkdtemp(dir=folder, prefix=f"{job_id}-"))
+    try:
+        yield path
+    finally:
+        unlink(path)
+
+
 def remove_unfinished(data_dir: Path, job_id: int) -> None:
     for its_job, path in unfinished(data_dir):
         if its_job == job_id:
@@ -176,7 +190,10 @@ def remove(data_dir: Path, sha256: bytes, suffix: str) -> None:
 def unlink(path: Path) -> None:
     """If it cannot be removed, it only takes up room, so that stops nothing."""
     try:
-        path.unlink(missing_ok=True)
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
     except OSError as error:
         _log.warning("a file of an export stays: %s %s", type(error).__name__, error.errno)
 

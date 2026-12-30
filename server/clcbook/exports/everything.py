@@ -98,7 +98,7 @@ def make(running: Running) -> None:
     with failures(), tempfile.TemporaryDirectory(prefix="clcbook-") as name:
         files.clear_left_behind(data_dir)
         with running.reading() as db:
-            book, loose = read_book(db, running.job_id, "word"), _read_loose(db)
+            book, loose = read_book(db, running.data_dir, running.job_id, "word"), _read_loose(db)
             sources, brought, people = _read_sources(db), _read_brought(db), _read_people(db)
 
         def word_file(what: str, its_book: Book) -> Path:

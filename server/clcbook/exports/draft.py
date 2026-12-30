@@ -1,4 +1,5 @@
-"""From the job to the finished file: the editing draft as a PDF, or the book as a Word file."""
+"""From the job to the finished file: the editing draft or the reading copy as a PDF, or the book as
+a Word file."""
 
 import errno
 import tempfile
@@ -11,7 +12,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.exports import files, stand_ins, typesetting
-from clcbook.exports.book import PieceNotFound, chosen, read_layout, read_pieces, to_book
+from clcbook.exports.book import (
+    PieceNotFound,
+    chosen,
+    read_layout,
+    read_photos,
+    read_pieces,
+    to_book,
+)
 from clcbook.exports.typesetting import Book, Kind, Typeset, TypesettingError
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Export
@@ -20,10 +28,16 @@ from clcbook.subjects import store as subject_store
 from clcbook.writing.mentions import refusals
 
 MOST_SECONDS = 600.0
+# Every photo is read and made smaller first. A large one takes a second or two.
+MOST_SECONDS_WITH_PHOTOS = 3600.0
 
 
 def make(running: Running) -> None:
     _make(running, "draft", "book.pdf")
+
+
+def make_reading(running: Running) -> None:
+    _make(running, "reading", "book.pdf")
 
 
 def make_word(running: Running) -> None:
@@ -31,19 +45,35 @@ def make_word(running: Running) -> None:
 
 
 def _make(running: Running, kind: Kind, name_of_file: str) -> None:
-    with failures(), tempfile.TemporaryDirectory(prefix="clcbook-") as name:
+    with failures():
         files.clear_left_behind(running.data_dir)
         with running.reading() as db:
-            book = read_book(db, running.job_id, kind)
-        folder = Path(name)
-        made = typeset(running, folder, book, kind)
-        with files.incoming(running.data_dir, folder / name_of_file) as file:
-            finish(running, file, made.pages or None, made.notices)
+            book = read_book(db, running.data_dir, running.job_id, kind)
+        with _work_folder(running, book) as folder:
+            _make_in(running, folder, book, kind, name_of_file)
+
+
+@contextmanager
+def _work_folder(running: Running, book: Book) -> Iterator[Path]:
+    """In memory, or on the drive if the book has photos, which take a megabyte each."""
+    if book.get("originals"):
+        with files.making_in_folder(running.data_dir, running.job_id) as folder:
+            yield folder
+    else:
+        with tempfile.TemporaryDirectory(prefix="clcbook-") as name:
+            yield Path(name)
+
+
+def _make_in(running: Running, folder: Path, book: Book, kind: Kind, name_of_file: str) -> None:
+    made = typeset(running, folder, book, kind)
+    with files.incoming(running.data_dir, folder / name_of_file) as file:
+        finish(running, file, made.pages or None, made.notices)
 
 
 def typeset(running: Running, folder: Path, book: Book, kind: Kind) -> Typeset:
     process = typesetting.start(folder, book, kind)
-    return typesetting.result(folder, running.wait(process, MOST_SECONDS))
+    seconds = MOST_SECONDS_WITH_PHOTOS if book.get("originals") else MOST_SECONDS
+    return typesetting.result(folder, running.wait(process, seconds))
 
 
 def finish(running: Running, file: files.Incoming, pages: int | None, notices: list[str]) -> None:
@@ -65,7 +95,7 @@ def finish(running: Running, file: files.Incoming, pages: int | None, notices: l
     running.finish(store)
 
 
-def read_book(db: Session, job_id: int, kind: Kind) -> Book:
+def read_book(db: Session, data_dir: Path, job_id: int, kind: Kind) -> Book:
     scope = db.scalars(select(Export.scope).where(Export.job_id == job_id)).one()
     whole, only = scope["pieces"] is None, scope.get("only")
     piece_ids = None if whole else [piece["id"] for piece in scope["pieces"]]
@@ -86,7 +116,9 @@ def read_book(db: Session, job_id: int, kind: Kind) -> Book:
         names_note=names_note,
         whole=whole,
         only=only,
-        for_word=kind == "word",
+        kind=kind,
+        library_of_photos=read_photos(db, data_dir),
+        photo_list=scope.get("photo_list", False),
     )
 
 

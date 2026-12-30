@@ -13,19 +13,6 @@
 #let height = float(sys.inputs.height) * 1in
 #let piece = book.pieces.at(0, default: none)
 
-// One line of a title, cut off after a word if it does not fit.
-#let shortened(title, style) = {
-  let room = (width - margin.inside - margin.outside) * 0.85
-  let fits(it) = measure(style(it)).width <= room
-  if fits(title) { return style(title) }
-  let kept = title.split(" ")
-  while kept.len() > 1 and not fits(kept.join(" ") + " …") { let _ = kept.pop() }
-  // A single word that does not fit is cut off inside it.
-  let kept = kept.join(" ")
-  while kept != "" and not fits(kept + " …") { kept = kept.clusters().slice(0, -1).join() }
-  style(kept + " …")
-}
-
 #let running-head = context {
   let number = here().page()
   if number == 1 or piece == none { return }
@@ -33,7 +20,7 @@
   let title = own(if calc.even(number) and own(book.title) != "" { book.title } else { piece.title })
   let side = if look.head-side == center { center } else if calc.even(number) { left } else { right }
   set text(font: look.display)
-  align(side, shortened(title, look.head))
+  align(side, shortened(title, look.head, width - margin.inside - margin.outside))
 }
 
 #let foot = context {

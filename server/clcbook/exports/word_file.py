@@ -128,7 +128,7 @@ def _piece(piece: typesetting.Piece, index_marks: list[IndexMark]) -> Item:
 
 
 def _blocks(blocks: list[Block]) -> list[Node]:
-    return [_block(block) for block in blocks]
+    return [_block(block) for block in blocks if block["t"] != "photo"]
 
 
 def _block(block: Block) -> Node:
@@ -146,6 +146,8 @@ def _block(block: Block) -> Node:
             return {"type": kind, "content": items}
         case "break":
             return {"type": "sceneBreak"}
+        case "photo":
+            raise ValueError("no Word file has a photo yet")
 
 
 def _line(runs: list[Run]) -> list[Node]:

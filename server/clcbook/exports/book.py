@@ -3,21 +3,23 @@
 What is printed goes through without_private(). Only the checks look at the private marks.
 """
 
+import copy
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any, Literal, get_args
 
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
-from clcbook.exports import index, stand_ins, typesetting
+from clcbook.exports import index, photos, stand_ins, typesetting
 from clcbook.exports.characters import missing
 from clcbook.exports.looks import DEFAULT_LOOK, DEFAULT_PAGE_SIZE
 from clcbook.exports.printed import printed_strings, strings
-from clcbook.exports.typesetting import Block, Book, Json, Note, Run, Text
+from clcbook.exports.typesetting import Block, Book, Json, Kind, Note, Only, Photo, Run, Text
 from clcbook.models import NAMES_NOTE, BookLayout, Piece, PieceKind, Place, Source, Subject
 from clcbook.sources import store
 from clcbook.sources.fields import NAMES
@@ -40,8 +42,6 @@ MOST_PLACES = 50
 SHOWN_FROM_WORDS = 50
 SHOWN_WORDS = 1_500
 
-# A part of the book that can be made as a PDF of its own.
-type Only = Literal["bibliography", "index"]
 # The edition and every source, as store.for_formatter() gives them.
 type Library = tuple[str, list[Json]]
 # Whether people have their published names in a file, or their real ones.
@@ -73,6 +73,11 @@ def read_pieces(db: Session, *, with_texts: bool) -> list[Piece]:
     among them."""
     every = select(Piece).where(Piece.place != Place.TRASH)
     return list(db.scalars(every if with_texts else every.options(defer(Piece.text))))
+
+
+def read_photos(db: Session, data_dir: Path) -> photos.Library:
+    """What a book needs of each photo in the library."""
+    return {}  # until there is one
 
 
 def citations_state(db: Session) -> tuple[str, int, int]:
@@ -181,7 +186,8 @@ def _runs(nodes: list[Node]) -> list[Run]:
     return runs
 
 
-def _blocks(nodes: list[Node]) -> list[Block]:
+def _blocks(nodes: list[Node], pictures: Mapping[str, Photo] | None = None) -> list[Block]:
+    """`pictures` has the photos that print, by the id of their block. Any other is left out."""
     blocks: list[Block] = []
     for node in nodes:
         match node["type"]:
@@ -198,9 +204,44 @@ def _blocks(nodes: list[Node]) -> list[Block]:
                 blocks.append({"t": "list", "ordered": ordered, "items": items})
             case "sceneBreak":
                 blocks.append({"t": "break"})
+            case "photo":
+                if pictures and node["attrs"]["id"] in pictures:
+                    blocks.append(pictures[node["attrs"]["id"]])
             case other:
                 raise ValueError(f"no way to print a {other}")
     return blocks
+
+
+def without_needed(text: Doc) -> Doc:
+    """For a reading copy, which does not say where a source is still needed. The space before it
+    goes too, if the words go on with one or with a stop."""
+    text = copy.deepcopy(text)
+    for block in text["content"]:
+        for line in textblocks(block):
+            kept: list[Node] = []
+            is_gone = False
+            for node in line.get("content", []):
+                if node["type"] == "sourceNeeded":
+                    is_gone = True
+                    continue
+                if is_gone and node["type"] == "text" and _GOES_ON.match(node["text"]):
+                    _drop_last_space(kept)
+                is_gone = is_gone and node["type"] == "stop"
+                kept.append(node)
+            if is_gone:
+                _drop_last_space(kept)
+            if "content" in line:
+                line["content"] = kept
+    return text
+
+
+_GOES_ON = re.compile(r"[\s,.;:!?)\]\u2019\u201d]")
+
+
+def _drop_last_space(line: list[Node]) -> None:
+    last = next((node for node in reversed(line) if node["type"] != "stop"), None)
+    if last is not None and last["type"] == "text":
+        last["text"] = last["text"].rstrip(" ")
 
 
 def _lines(text: Doc) -> Iterator[tuple[str | None, list[Node]]]:
@@ -255,6 +296,8 @@ def _book(layout: BookLayout, day: date, pieces: list[typesetting.Piece], *, who
         "bibliography_only": False,
         "index": [],
         "index_only": False,
+        "photo_list": False,
+        "photos_only": False,
         "first_page": 1,
     }
 
@@ -284,20 +327,40 @@ def to_book(
     names_note: str = "",
     whole: bool,
     only: Only | None = None,
-    for_word: bool = False,
+    kind: Kind = "draft",
+    library_of_photos: photos.Library | None = None,
+    photo_list: bool = False,
 ) -> Book:
     """Only the whole book has an index, and only if it is given the records of the people, places,
-    and things. `for_word` puts its marks where Word has them. The `names_note` tells the readers
-    that names were changed, which was done before this: see stand_ins.py."""
+    and things. A Word file has the marks for it elsewhere, and no photos yet. The
+    `names_note` tells the readers that names were changed, which was done before this: see
+    stand_ins.py."""
+    for_word = kind == "word"
     texts = [_text(entry.piece) for entry in entries]
+    if kind == "reading":
+        texts = [without_needed(text) for text in texts]
+    all_photos = photos.placed([entry.piece for entry in entries], library_of_photos or {})
+    printed = [] if for_word else [one for one in all_photos if one.prints]
+    has_index = whole and subjects is not None
     its_index = index.build(
-        entries if whole and subjects is not None else [], subjects or [], for_word=for_word
+        *(entries if has_index else [], subjects or []),
+        photos.in_index(printed) if has_index else [],
+        for_word=for_word,
     )
     places: dict[int, list[index.Place]] = {}
     for place in its_index.places():
-        places.setdefault(place.piece, []).append(place)
+        if not place.photo:
+            places.setdefault(place.piece, []).append(place)
+    pictures: dict[int, dict[str, Photo]] = {}
+    for mark, one in enumerate(printed, 1):
+        block = photos.to_block(one, mark, with_picture=kind == "reading")
+        pictures.setdefault(one.piece, {})[one.id] = block
     pieces = [
-        _piece(entry, index.with_marks(text, places.get(number, []), after_words=for_word))
+        _piece(
+            entry,
+            index.with_marks(text, places.get(number, []), after_words=for_word),
+            pictures.get(number, {}),
+        )
         for number, (entry, text) in enumerate(zip(entries, texts, strict=True))
     ]
     book = _book(layout, day, pieces, whole=whole)
@@ -306,11 +369,14 @@ def to_book(
         book["names_note"] = names_note
     book["bibliography_only"] = only == "bibliography"
     book["index"], book["index_only"] = index.to_print(its_index), only == "index"
+    book["photo_list"], book["photos_only"] = whole and photo_list, only == "photos"
+    if kind == "reading" and only is None:
+        book["originals"] = photos.originals(printed)
     return book
 
 
-def _piece(entry: Entry, text: Doc) -> typesetting.Piece:
-    blocks = _blocks(without_private(text)["content"])
+def _piece(entry: Entry, text: Doc, pictures: Mapping[str, Photo]) -> typesetting.Piece:
+    blocks = _blocks(without_private(text)["content"], pictures)
     left = index.settle(blocks)
     piece: typesetting.Piece = {
         "kind": entry.piece.kind.value,
@@ -338,9 +404,19 @@ def listed(entries: list[Entry], sources: Iterable[Source]) -> list[Source]:
     ]
 
 
-def has_index(entries: list[Entry], subjects: Iterable[Subject]) -> bool:
+def printed_photos(entries: list[Entry], library: photos.Library) -> list[photos.Placed]:
+    return [one for one in photos.placed([e.piece for e in entries], library) if one.prints]
+
+
+def has_index(
+    entries: list[Entry], subjects: Iterable[Subject], library: photos.Library | None = None
+) -> bool:
     """Whether the index of these pieces has an entry."""
-    return any(one.prints for one in index.tagged(entries, subjects))
+    subjects = list(subjects)
+    if any(one.prints for one in index.tagged(entries, subjects)):
+        return True
+    seen = photos.in_index(printed_photos(entries, library or {}))
+    return any(True for _ in index.pictured(seen, subjects))
 
 
 # --- the pages for choosing a look
@@ -409,7 +485,7 @@ class _Cut:
                     items = [self.blocks(item) for item in block["items"]]
                     items = [item for item in items if item]
                     kept.append({"t": "list", "ordered": block["ordered"], "items": items})
-                case "break":
+                case "break" | "photo":
                     kept.append(block)
         return kept
 
@@ -441,11 +517,16 @@ Code = Literal[
     "unsure_note",
     "nothing_written",
     "missing_characters",
+    "photo_removed",
+    "photo_faulty",
+    "photo_no_caption",
+    "photo_small",
     "no_title",
     # These are only of a file with published names: see stand_ins.py.
     "name_untagged",
     "name_out_of_reach",
     "stand_in_missing",
+    "photo_names_person",
     "source_names_person",
     "relative_unchanged",
     "stand_in_taken",
@@ -458,7 +539,8 @@ class CheckPlace(BaseModel):
     it is where the first tag for it is.
 
     `source_id` is there if it is about one source, and `subject_id` if it is about the record of
-    a person, place, or thing. Without a piece, `title` is the name of the one or the other, as it
+    a person, place, or thing, and `photo_id` if what is to be changed is in the library of photos
+    and not in the text. Without a piece, `title` is the name of the one or the other, as it
     stands in the bibliography or the index only. With none of them it is about the title page,
     and `title` is the book's.
     """
@@ -467,6 +549,7 @@ class CheckPlace(BaseModel):
     heading_id: str | None
     source_id: int | None = None
     subject_id: int | None = None
+    photo_id: int | None = None
     title: str
     excerpt: str
 
@@ -488,11 +571,12 @@ def checks(
     names_note: str = "",
     whole: bool,
     only: Only | None = None,
+    library: photos.Library | None = None,
 ) -> list[Check]:
     """What to look at before a PDF is made, and only what there is.
 
-    For the bibliography or the index alone the title page is not looked at, and characters are
-    only in what it is made of. All else is as for the whole book, whose pages it names.
+    For a part of the book alone the title page is not looked at, and characters are only in what
+    it is made of. All else is as for the whole book, whose pages it names.
     """
     looking = _Looking(layout.look, sources, is_printed=only is None)
     if whole and only is None:
@@ -500,7 +584,8 @@ def checks(
         looking.for_missing(on_title_page, layout.title)
     for entry in entries:
         looking.at_piece(entry.piece)
-    if whole and only != "index":
+    looking.at_photos(entries, library or {}, are_printed=only in (None, "photos"))
+    if whole and only in (None, "bibliography"):
         for source in listed(entries, sources):
             # In the whole book, what is cited was looked at where it is.
             if only is not None or source.id not in looking.cited:
@@ -508,8 +593,8 @@ def checks(
                 looking.for_missing(
                     printed_strings(source.kind, source.fields), name, source_id=source.id
                 )
-    if whole and only != "bibliography" and subjects is not None:
-        looking.at_index(entries, subjects)
+    if whole and only in (None, "index") and subjects is not None:
+        looking.at_index(entries, subjects, photos.in_index(printed_photos(entries, library or {})))
     result = [
         Check(code=code, count=len(places), places=places[:MOST_PLACES])
         for code, places in looking.found.items()
@@ -530,6 +615,7 @@ def name_checks(
     *,
     whole: bool,
     only: Only | None = None,
+    library: photos.Library | None = None,
 ) -> list[Check]:
     """What could still give a real name away in a file with published names. The pieces and the
     records are as they were before the names in them were changed."""
@@ -539,12 +625,17 @@ def name_checks(
     on_title_page = [layout.title, layout.subtitle, layout.author]
     left = [
         *changed.left,
-        *stand_ins.beside(entries, subjects, links, printed, on_title_page),
+        *stand_ins.beside(
+            *(entries, subjects, links, printed, on_title_page),
+            printed_photos(entries, library or {}),
+        ),
     ]
     if only == "bibliography":
         left = [one for one in left if one.kind == "source_names_person"]
     elif only == "index":
         left = [one for one in left if one.is_in_index]
+    elif only == "photos":
+        left = [one for one in left if one.kind == "photo_names_person"]
     by_id = {one.id: one for one in subjects}
     by_source = {one.id: one for one in printed}
     found: dict[Code, list[CheckPlace]] = {}
@@ -564,8 +655,9 @@ def name_checks(
             source_id=one.source_id,
             # Without a piece, this would be the place to go to.
             subject_id=None
-            if one.kind in ("name_out_of_reach", "source_names_person")
+            if one.kind in ("name_out_of_reach", "source_names_person", "photo_names_person")
             else one.subject_id,
+            photo_id=one.photo_id,
             excerpt=one.words[:EXCERPT_LENGTH],
             **about,
         )
@@ -594,6 +686,10 @@ class _Looking:
             "unsure_note": [],
             "nothing_written": [],
             "missing_characters": [],
+            "photo_removed": [],
+            "photo_faulty": [],
+            "photo_no_caption": [],
+            "photo_small": [],
         }
         self.cited: set[int] = set()
         self._look = look
@@ -620,7 +716,9 @@ class _Looking:
                 add("come_back", mark.section_id, mark.excerpt)
             elif mark.kind == "reEdit":
                 add("re_edit", mark.section_id, mark.excerpt)
-        if piece.kind != PieceKind.PART and piece.words == 0 and not _footnotes(text):
+        has_photos = any(block["type"] == "photo" for block in text["content"])
+        is_empty = piece.words == 0 and not _footnotes(text) and not has_photos
+        if piece.kind != PieceKind.PART and is_empty:
             add("nothing_written", None, "")
 
         printed: dict[str | None, list[str]] = {None: [piece.title]}  # by the heading it is under
@@ -654,7 +752,39 @@ class _Looking:
             for heading_id, said in printed.items():
                 self.for_missing(said, piece.title, piece.id, heading_id)
 
-    def at_index(self, entries: list[Entry], subjects: list[Subject]) -> None:
+    def at_photos(
+        self, entries: list[Entry], library: photos.Library, *, are_printed: bool
+    ) -> None:
+        """`are_printed`: their words, in the text or in the list of photos."""
+        for one in photos.placed([entry.piece for entry in entries], library):
+            piece, record = entries[one.piece].piece, one.record
+            codes: list[Code] = []
+            if record is None or record.is_removed:
+                codes.append("photo_removed")
+            else:
+                if record.is_faulty:
+                    codes.append("photo_faulty")
+                if not one.words:
+                    codes.append("photo_no_caption")
+                if one.is_small:
+                    codes.append("photo_small")
+                if are_printed:
+                    self.for_missing([one.words, one.credit], piece.title, piece.id, one.section_id)
+            for code in codes:
+                # Whoever chose no caption for this place changes that in the text.
+                is_there = code == "photo_no_caption" and one.own_caption is None
+                place = CheckPlace(
+                    piece_id=piece.id,
+                    heading_id=one.section_id,
+                    photo_id=one.photo_id if is_there else None,
+                    title=piece.title,
+                    excerpt=(one.words or one.credit)[:EXCERPT_LENGTH],
+                )
+                self.found[code].append(place)
+
+    def at_index(
+        self, entries: list[Entry], subjects: list[Subject], seen: list[index.OfPhoto]
+    ) -> None:
         """What it leaves out, and characters that are missing in what is only there."""
         printed: dict[int, Subject] = {}
         first: dict[int, str] = {}  # where each is tagged first
@@ -676,6 +806,10 @@ class _Looking:
                 excerpt=tag.excerpt if subject is None else subject.name[:EXCERPT_LENGTH],
             )
             self.found["subject_missing" if subject is None else "subject_removed"].append(place)
+        for photo, subject in index.pictured(seen, subjects):
+            title = entries[photo.piece].piece.title.strip() or "Untitled"
+            printed[subject.id] = subject
+            first.setdefault(subject.id, f"{title}: in a photo")
         for subject in printed.values():
             names = [subject.name, *(each["name"] for each in subject.others if each["points"])]
             self.for_missing(names, subject.name, subject_id=subject.id)

@@ -5,18 +5,19 @@ import json
 import subprocess
 from datetime import UTC, datetime
 from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from clcbook.exports import book
-from clcbook.exports.book import PieceNotFound, checks, chosen, first_words, to_blocks
+from clcbook.exports import book, photos, stand_ins
+from clcbook.exports.book import PieceNotFound, checks, chosen, first_words, has_index, to_blocks
 from clcbook.exports.printed import printed_strings
-from clcbook.exports.typesetting import Block, Run
+from clcbook.exports.typesetting import Block, Only, Run
 from clcbook.models import BookLayout, Piece, PieceKind, Place, Source, Subject
 from clcbook.sources.fields import DATES, KINDS, NAMES, TEXTS
 from clcbook.sources.formatter import CITATIONS_DIR
-from clcbook.writing.document import Doc, count_words, textblocks, without_private
+from clcbook.writing.document import Doc, Node, count_words, textblocks, without_private
 from tests.unit.test_document import (
     CASES,
     A,
@@ -502,11 +503,17 @@ def found_in(
     whole: bool = True,
     sources: list[Source] | None = None,
     subjects: list[Subject] | None = None,
-    only: book.Only | None = None,
+    only: Only | None = None,
+    library: photos.Library | None = None,
     **more: str,
 ) -> dict[str, Any]:
     entries = chosen(pieces, None)
-    made = checks(entries, layout(**more), sources or [], subjects, whole=whole, only=only)
+    made = checks(
+        *(entries, layout(**more), sources or [], subjects),
+        whole=whole,
+        only=only,
+        library=library,
+    )
     return {check.code: check.model_dump()["places"] for check in made}
 
 
@@ -517,12 +524,14 @@ def place(
     id_: int | None = 1,
     source_id: int | None = None,
     subject_id: int | None = None,
+    photo_id: int | None = None,
 ) -> Any:
     return {
         "piece_id": id_,
         "heading_id": heading,
         "source_id": source_id,
         "subject_id": subject_id,
+        "photo_id": photo_id,
         "title": title,
         "excerpt": excerpt,
     }
@@ -831,3 +840,155 @@ def test_only_the_first_words(n: int) -> None:
     cut = first_words(one(text_["content"][0], *text_["content"][1:]), n)
     found = " ".join(plain(runs) for runs in runs_in(cut)).split()
     assert found == list("abcdefgh")[:n]
+
+
+# --- the photos. How they are set is tested in test_photo_pages.py.
+
+
+def in_text(block_id: str, photo_id: int, size: str = "text", caption: Any = None) -> Node:
+    attrs = {"id": block_id * 12, "photo_id": photo_id, "size": size, "caption": caption}
+    return {"type": "photo", "attrs": attrs}
+
+
+def record(caption: str = "The Mill", **more: Any) -> photos.Record:
+    content = [text(caption)] if caption else []
+    values: dict[str, Any] = {"width": 3000, "height": 2000} | more
+    return photos.Record(caption=content, credit="Ann", **values)
+
+
+def with_photos(library: photos.Library, *blocks: Node, **more: Any) -> Any:
+    entries = chosen([piece(1, text=doc(p("a"), *blocks, p("b")))], None)
+    values: dict[str, Any] = {"whole": True, "library_of_photos": library} | more
+    return book.to_book(entries, layout(), DAY, NONE, **values)
+
+
+def test_a_photo_in_a_text_is_a_block_of_the_book() -> None:
+    own = [text("The "), text("old", ITALIC), text(" mill")]
+    library = {1: record(original=Path("/data/one")), 2: record(is_removed=True)}
+    blocks = [in_text("a", 1), in_text("b", 2), in_text("c", 1, "half", own), in_text("d", 9)]
+    made = with_photos(library, *blocks, kind="reading", photo_list=True)
+    [_, one, other, _] = made["pieces"][0]["blocks"]  # what was removed or is not there goes
+    assert one == {
+        **{"t": "photo", "id": "a" * 12, "path": "/photos/1.pdf", "size": "text"},
+        **{"width": 3000, "height": 2000, "caption": [run("The Mill")], "credit": "Ann"},
+        **{"listed": [run("The Mill")], "mark": 1},
+    }
+    assert (other["size"], other["mark"], other["credit"]) == ("half", 2, "Ann")
+    assert other["caption"] == [run("The "), run("old", i=True), run(" mill")]
+    assert made["photo_list"] and not made["photos_only"]
+    # Once, for the larger of the two places.
+    assert made["originals"] == {"/photos/1.pdf": {"file": "/data/one", "longest": 1650}}
+
+    draft = with_photos(library, *blocks)
+    assert [block.get("path") for block in draft["pieces"][0]["blocks"]] == [None] * 4
+    assert "originals" not in draft and not draft["photo_list"]
+    assert len(with_photos(library, *blocks, kind="word")["pieces"][0]["blocks"]) == 2
+    alone = with_photos(library, *blocks, kind="reading", only="photos")
+    assert alone["photos_only"] and "originals" not in alone
+
+
+@pytest.mark.parametrize(
+    ("size", "shape", "longest"),
+    [
+        ("text", (3000, 2000), 1650),
+        ("text", (2000, 4000), 1800),  # two thirds of the page high
+        ("half", (3000, 2000), 825),
+        ("page", (1000, 1000), 1650),
+        ("page", (100, 400), 2700),
+        ("half", (0, 0), 2700),  # nobody knows its shape
+    ],
+)
+def test_a_photo_is_made_as_large_as_its_place(
+    size: str, shape: tuple[int, int], longest: int
+) -> None:
+    library = {1: record(width=shape[0], height=shape[1], original=Path("/x"))}
+    made = with_photos(library, in_text("a", 1, size), kind="reading")
+    assert made["originals"]["/photos/1.pdf"]["longest"] == longest
+
+
+def test_who_is_in_a_photo_is_in_the_index() -> None:
+    subjects = [
+        person(1, "Avery"),
+        person(2, "Berg", removed_at=DAY),
+        person(3, "Tom", merged_into=1),
+    ]
+    library = {1: record(people=(3, 1, 2, 9)), 2: record(people=(1,), is_removed=True)}
+    text_ = doc(in_text("a", 1), in_text("b", 2), p(text("Tom", tag("1" * 12, 1))))
+    entries = chosen([piece(1, text=text_)], None)
+    given_: Any = {"subjects": subjects, "library_of_photos": library, "whole": True}
+    made = book.to_book(entries, layout(), DAY, NONE, **given_)
+    [avery] = made["index"]
+    assert avery["name"] == "Avery"
+    assert avery["places"] == [
+        {"mark": 2, "end": None, "note": None},
+        {"mark": 1, "end": None, "note": None, "photo": True},
+    ]
+    [word] = book.to_book(entries, layout(), DAY, NONE, **given_, kind="word")["index"]
+    assert word["places"] == [{"mark": 1, "end": None, "note": None}]
+    only_seen = chosen([piece(1, text=doc(in_text("a", 1)))], None)
+    assert has_index(only_seen, subjects, library) and not has_index(only_seen, subjects)
+
+
+def test_the_checks_of_photos() -> None:
+    library = {
+        1: record("", width=1649, height=1000),
+        2: record(is_removed=True),
+        3: record("", is_faulty=True, width=0, height=0),
+        4: record("漢"),
+    }
+    text_ = doc(
+        in_text("a", 1),
+        in_text("b", 1, "half"),
+        h(1, A, "Section"),
+        *(in_text("c", 1, "half", []), in_text("d", 2), in_text("e", 9), in_text("f", 3)),
+        in_text("g", 4, "page"),
+    )
+    found = {
+        "photo_removed": [place("T1", "The Mill", A), place("T1", "", A)],
+        "photo_faulty": [place("T1", "Ann", A)],
+        "photo_no_caption": [
+            *(place("T1", "Ann", photo_id=1), place("T1", "Ann", photo_id=1)),
+            *(place("T1", "Ann", A), place("T1", "Ann", A, photo_id=3)),
+        ],
+        "photo_small": [place("T1", "Ann")],
+    }
+    missing = {"missing_characters": [place("T1", "漢", A)]}
+    assert found_in(piece(1, text=text_), library=library) == found | missing
+    assert found_in(piece(1, text=text_), library=library, only="photos") == found | missing
+    assert found_in(piece(1, text=text_), library=library, only="index") == found
+    # A chapter with nothing but a photo is no empty one.
+    assert found_in(piece(1, text=doc(in_text("a", 5))), library={5: record()}) == {}
+
+
+def test_a_real_name_in_a_caption_is_found() -> None:
+    subject = person(1, "Hall, Edith", kind="person", published="Marsh, Ruth", others=[])
+    library = {1: record("Edith Hall and a dog"), 2: record("A dog")}
+    own = [text("With Edith Hall")]
+    entries = chosen([piece(1, text=doc(in_text("a", 1), in_text("b", 2, caption=own)))], None)
+    changed = stand_ins.change(entries, [subject], set())
+    given_: Any = (entries, layout(), [], [subject], [], changed)
+    wanted: list[tuple[Only | None, int]] = [(None, 2), ("photos", 2), ("index", 0)]
+    for only, count in wanted:
+        made = book.name_checks(*given_, whole=True, only=only, library=library)
+        assert sum(check.count for check in made if check.code == "photo_names_person") == count
+    [check] = book.name_checks(*given_, whole=True, only="photos", library=library)
+    assert [one.model_dump() for one in check.places] == [
+        place("T1", "Edith Hall and a dog", photo_id=1),
+        place("T1", "With Edith Hall"),
+    ]
+
+
+def test_a_reading_copy_does_not_say_where_a_source_is_needed() -> None:
+    lines = [
+        (p("Built in 1901 ", NEEDED, ". Then"), "Built in 1901. Then"),
+        (p("one ", NEEDED, " two"), "one two"),
+        (p("one", NEEDED, " two"), "one two"),
+        (p("one ", NEEDED, "two"), "one two"),
+        (p("one ", NEEDED), "one"),
+    ]
+    entries = chosen([piece(1, text=doc(*(line for line, _ in lines)))], None)
+    made = book.to_book(entries, layout(), DAY, NONE, whole=False, kind="reading")
+    assert [plain(runs) for runs in runs_in(made["pieces"][0]["blocks"])] == [
+        words_ for _, words_ in lines
+    ]
+    assert "needed" in repr(book.to_book(entries, layout(), DAY, NONE, whole=False))

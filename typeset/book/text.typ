@@ -1,6 +1,6 @@
 // Everything that the draft and the book pages share: from the data of a book to its text.
 // The words are strings throughout. Nothing here evaluates them or reads them as markup.
-#import "looks.typ": bar, draft-pitch, label-of, looks, page-pitch
+#import "looks.typ": bar, draft-pitch, label-of, looks, page-pitch, reading-pitch
 
 #let book = json(bytes(sys.inputs.book))
 #let look = looks.at(book.look)
@@ -351,8 +351,9 @@
   it
 }
 
-// `gap` is the space around a quote or a list. A list within a list has none of its own.
-#let blocks(all, gap) = {
+// `gap` is the space around a quote or a list. A list within a list has none of its own. `photo` is
+// how a photo is set, which stands in none of these: see photos.typ.
+#let blocks(all, gap, photo: _ => none) = {
   let apart(it) = if gap == none { it } else { block(width: 100%, above: gap, below: gap, it) }
   for one in all {
     if one.t == "p" {
@@ -372,6 +373,8 @@
         set par.line(numbering: none)
         align(look.side, look.ornament)
       })
+    } else if one.t == "photo" {
+      photo(one)
     }
   }
 }
@@ -382,6 +385,18 @@
 
 #let folio = text(font: look.display, ..look.folio, context counter(page).display())
 
+// One line of a title, cut off after a word if it does not fit.
+#let shortened(title, style, room) = {
+  let fits(it) = measure(style(it)).width <= room * 0.85
+  if fits(title) { return style(title) }
+  let kept = title.split(" ")
+  while kept.len() > 1 and not fits(kept.join(" ") + " …") { let _ = kept.pop() }
+  // A single word that does not fit is cut off inside it.
+  let kept = kept.join(" ")
+  while kept != "" and not fits(kept + " …") { kept = kept.clusters().slice(0, -1).join() }
+  style(kept + " …")
+}
+
 // The top of the page on which a piece opens. `drop` is the space above it.
 #let opening(label-text, title, drop) = {
   v(drop)
@@ -391,7 +406,7 @@
   if look.after-title != none { block(above: 1.3em, look.after-title) }
 }
 
-#let piece-page(piece, index, drop, gap) = {
+#let piece-page(piece, index, drop, gap, photo: _ => none) = {
   let label-text = label-of(piece)
   let part = piece.kind == "part"
   show heading.where(level: 1): block(width: 100%, below: 3.36em, {
@@ -407,5 +422,5 @@
   counter(footnote).update(0)
   [#heading(level: 1, name)#place-of(index)]
   piece.at("marks", default: ()).map(mark).join()
-  blocks(piece.blocks, gap)
+  blocks(piece.blocks, gap, photo: photo)
 }

@@ -19,14 +19,19 @@
   at.y < top and at.x < left + it.value.width
 }).map(it => it.value.mark)
 
-// The numbers of the pages, each once, with the first and the last page and the note. A page in a
-// range is covered by it, but not a note there. Ranges that share a page are one.
+// The numbers of the pages, each once, with the first and the last page, the note, and whether only
+// photos are what the entry has there. A page in a range is covered by it, but not a note there, and
+// not a photo, which would not be seen from the range. Ranges that share a page are one.
 #let numbers(places, pages) = {
   // Before the first pages are laid out, no mark is anywhere.
   let page(mark) = pages.at(str(mark), default: 0)
-  let (ranges, others) = ((), ())
+  let (ranges, others, pictured) = ((), (), ())
   for place in places {
     let first = page(place.mark)
+    if place.at("photo", default: false) {
+      pictured.push(first)
+      continue
+    }
     let last = if place.end == none { first } else { page(place.end) }
     if last > first { ranges.push((first, last)) } else { others.push((first, place.note)) }
   }
@@ -39,17 +44,20 @@
   let is-covered((at, note)) = {
     note == none and joined.any(((first, last)) => first <= at and at <= last)
   }
-  let single = others.filter(it => not is-covered(it)).map(((at, note)) => (at, at, note))
-  (joined.map(((first, last)) => (first, last, none)) + single)
+  let single = others.filter(it => not is-covered(it)).map(((at, note)) => (at, at, note, false))
+  let seen = single.filter(((_, _, note, _)) => note == none).map(((at, ..)) => at)
+  let only-seen = pictured.filter(at => at not in seen).map(at => (at, at, none, true))
+  (joined.map(((first, last)) => (first, last, none, false)) + single + only-seen)
     .dedup()
-    .sorted(key: ((first, _, note)) => (first, if note == none { 0 } else { note }))
+    .sorted(key: ((first, _, note, _)) => (first, if note == none { 0 } else { note }))
 }
 
 // A line does not end within one of them.
-#let number-words((first, last, note)) = box({
-  str(first)
-  if last > first { "–" + str(last) }
-  if note != none { "n" + str(note) }
+#let number-words((first, last, note, is-photo)) = box({
+  let it = str(first)
+  if last > first { it += "–" + str(last) }
+  if note != none { it += "n" + str(note) }
+  if is-photo { emph(it) } else { it }
 })
 
 // The words with the numbers of their pages. `inset` is how far in the first line is, and every
