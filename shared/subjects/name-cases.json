@@ -1,0 +1,179 @@
+[
+  {
+    "name": "Thomas Avery",
+    "spoken": "Thomas Avery",
+    "turned": "Avery, Thomas"
+  },
+  {
+    "name": "Avery, Thomas",
+    "spoken": "Thomas Avery",
+    "turned": "Avery, Thomas"
+  },
+  {
+    "name": "Thomas B. Avery",
+    "spoken": "Thomas B. Avery",
+    "turned": "Avery, Thomas B."
+  },
+  { "name": "Avery, T. B.", "spoken": "T. B. Avery", "turned": "Avery, T. B." },
+  {
+    "name": "Mary-Ann Doe-Roe",
+    "spoken": "Mary-Ann Doe-Roe",
+    "turned": "Doe-Roe, Mary-Ann"
+  },
+  {
+    "name": "Anna van der Berg",
+    "spoken": "Anna van der Berg",
+    "turned": "van der Berg, Anna"
+  },
+  {
+    "name": "van der Berg, Anna",
+    "spoken": "Anna van der Berg",
+    "turned": "van der Berg, Anna"
+  },
+  {
+    "name": "Mary Van Dyke",
+    "spoken": "Mary Van Dyke",
+    "turned": "Van Dyke, Mary"
+  },
+  {
+    "name": "Juan de la Cruz",
+    "spoken": "Juan de la Cruz",
+    "turned": "de la Cruz, Juan"
+  },
+  {
+    "name": "Juan de los Santos",
+    "spoken": "Juan de los Santos",
+    "turned": "de los Santos, Juan"
+  },
+  {
+    "name": "de los Santos, Juan",
+    "spoken": "Juan de los Santos",
+    "turned": "de los Santos, Juan"
+  },
+  {
+    "name": "Ana de las Casas",
+    "spoken": "Ana de las Casas",
+    "turned": "de las Casas, Ana"
+  },
+  {
+    "name": "Zoë de Šimek",
+    "spoken": "Zoë de Šimek",
+    "turned": "de Šimek, Zoë"
+  },
+  {
+    "name": "Thomas Avery Jr.",
+    "spoken": "Thomas Avery Jr.",
+    "turned": "Avery, Thomas, Jr."
+  },
+  {
+    "name": "Thomas Avery, Jr.",
+    "spoken": "Thomas Avery, Jr.",
+    "turned": "Avery, Thomas, Jr."
+  },
+  {
+    "name": "Thomas Avery, jr.",
+    "spoken": "Thomas Avery, jr.",
+    "turned": "Avery, Thomas, jr."
+  },
+  {
+    "name": "Thomas Avery sr.",
+    "spoken": "Thomas Avery sr.",
+    "turned": "Avery, Thomas, sr."
+  },
+  {
+    "name": "Thomas Avery SR",
+    "spoken": "Thomas Avery SR",
+    "turned": "Avery, Thomas, SR"
+  },
+  {
+    "name": "Thomas Avery III",
+    "spoken": "Thomas Avery III",
+    "turned": "Avery, Thomas, III"
+  },
+  {
+    "name": "Thomas Avery, III",
+    "spoken": "Thomas Avery, III",
+    "turned": "Avery, Thomas, III"
+  },
+  {
+    "name": "Anna van Dyke, IV",
+    "spoken": "Anna van Dyke, IV",
+    "turned": "van Dyke, Anna, IV"
+  },
+  {
+    "name": "Avery, Thomas, Jr.",
+    "spoken": "Thomas Avery Jr.",
+    "turned": "Avery, Thomas, Jr."
+  },
+  {
+    "name": "Avery, Thomas, jr.",
+    "spoken": "Thomas Avery jr.",
+    "turned": "Avery, Thomas, jr."
+  },
+  {
+    "name": "Avery, Thomas, III",
+    "spoken": "Thomas Avery III",
+    "turned": "Avery, Thomas, III"
+  },
+  {
+    "name": "Avery, Thomas Jr.",
+    "spoken": "Thomas Avery Jr.",
+    "turned": "Avery, Thomas Jr."
+  },
+  { "name": "Avery, Jr.", "spoken": "Avery, Jr.", "turned": "Avery, Jr." },
+  { "name": "Avery, III", "spoken": "Avery, III", "turned": "Avery, III" },
+  { "name": "Avery Jr.", "spoken": "Avery Jr.", "turned": "Avery Jr." },
+  { "name": "Henry VIII", "spoken": "Henry VIII", "turned": "Henry VIII" },
+  {
+    "name": "Ann Lee, M.D.",
+    "spoken": "Ann Lee, M.D.",
+    "turned": "Ann Lee, M.D."
+  },
+  { "name": "Ann Lee, MD", "spoken": "Ann Lee, MD", "turned": "Ann Lee, MD" },
+  {
+    "name": "Thomas B. Avery, Ph.D.",
+    "spoken": "Thomas B. Avery, Ph.D.",
+    "turned": "Thomas B. Avery, Ph.D."
+  },
+  { "name": "Lee, M.D.", "spoken": "M.D. Lee", "turned": "Lee, M.D." },
+  {
+    "name": "van Dyke, D.D.",
+    "spoken": "D.D. van Dyke",
+    "turned": "van Dyke, D.D."
+  },
+  {
+    "name": "Lee, Ann, M.D.",
+    "spoken": "Lee, Ann, M.D.",
+    "turned": "Lee, Ann, M.D."
+  },
+  {
+    "name": "Doe, Ann, of Springfield",
+    "spoken": "Doe, Ann, of Springfield",
+    "turned": "Doe, Ann, of Springfield"
+  },
+  {
+    "name": "Catherine of Springfield",
+    "spoken": "Catherine of Springfield",
+    "turned": "Catherine of Springfield"
+  },
+  {
+    "name": "Thomas the Elder",
+    "spoken": "Thomas the Elder",
+    "turned": "Thomas the Elder"
+  },
+  {
+    "name": "Thomas Avery (the baker)",
+    "spoken": "Thomas Avery (the baker)",
+    "turned": "Thomas Avery (the baker)"
+  },
+  { "name": "Van Dyke", "spoken": "Van Dyke", "turned": "Van Dyke" },
+  { "name": "de la Cruz", "spoken": "de la Cruz", "turned": "de la Cruz" },
+  {
+    "name": "de los Santos",
+    "spoken": "de los Santos",
+    "turned": "de los Santos"
+  },
+  { "name": "Thomas", "spoken": "Thomas", "turned": "Thomas" },
+  { "name": "Avery,", "spoken": "Avery,", "turned": "Avery," },
+  { "name": "", "spoken": "", "turned": "" }
+]

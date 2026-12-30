@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useAction } from "../action";
 import { useDraftInAddress } from "../forms/useDrafts";
+import { useForThisVisit } from "../forms/useForThisVisit";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
 import { draftsOf } from "../subjects/drafts";
@@ -48,6 +49,9 @@ export function AddPerson() {
     </Layout>
   );
 }
+
+const notRemoved =
+  "This was merged into another one in another place, so it was not removed. Take it apart again first.";
 
 /** What was done last, said on the page of the record that it is about. */
 interface Done {
@@ -102,7 +106,8 @@ export function PersonPage() {
         key={subject.id}
         subject={subject}
         all={subjects ?? []}
-        done={done?.id === subject.id ? done.words : null}
+        done={done?.id === subject.id ? done : null}
+        outdated={error}
         onDone={setDone}
       />
     </Layout>
@@ -143,10 +148,12 @@ function Gone({ subjectId }: { subjectId: number }) {
 function One(props: {
   subject: Subject;
   all: Subject[];
-  done: string | null;
-  onDone: (done: Done) => void;
+  done: Done | null;
+  onDone: Dispatch<SetStateAction<Done | null>>;
+  /** Why the list could not be read again, if it could not. */
+  outdated: string | null;
 }) {
-  const { subject, all, done, onDone } = props;
+  const { subject, all, done, onDone, outdated } = props;
   const { user_key, role } = useMe();
   const { putBack, remove, unmerge, tell } = useSubjects();
   const { busy, error, run } = useAction();
@@ -161,6 +168,14 @@ function One(props: {
   const [hasWords, setHasWords] = useState(() =>
     draftsOf(user_key).some((one) => one.subject === id),
   );
+  // The button that was pressed is gone by then, and may have been far below.
+  const said = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (done !== null) said.current?.focus();
+  }, [done]);
+  useForThisVisit(() => {
+    onDone((now) => (now?.id === id ? null : now));
+  });
   const bringBack = () =>
     run(async () => {
       await putBack(id);
@@ -257,14 +272,21 @@ function One(props: {
       )}
       <div role="status" className={done === null ? "sr-only" : undefined}>
         {done !== null && (
-          <Notice tone="done">
-            <p>{done}</p>
-          </Notice>
+          <div ref={said} tabIndex={-1} className="subject-done">
+            <Notice tone="done">
+              <p>{done.words}</p>
+            </Notice>
+          </div>
         )}
       </div>
+      {outdated !== null && (
+        <Notice tone="attention">
+          <p>This page may be out of date. {messageFor(outdated)}</p>
+        </Notice>
+      )}
       {error !== null && (
         <Notice tone="error">
-          <p>{messageFor(error)}</p>
+          <p>{error === "subject_removed" ? notRemoved : messageFor(error)}</p>
         </Notice>
       )}
       {(!removed && !isMerged) || hasWords ? (

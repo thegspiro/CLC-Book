@@ -325,3 +325,102 @@ test("a refused merge says why and changes nothing", async () => {
   });
   expect(location.pathname).toBe(`/people/${thomas.id}`);
 });
+
+/** To the two side by side, with this one to stay. */
+const compare = () => {
+  click("Merge with another");
+  click(/^Šimek, Zoë/);
+};
+
+test("the two stay on the screen until they are merged and the list is read again", async () => {
+  const { server, routes } = await open(thomas.id);
+  compare();
+  await settle();
+  const read = routes["GET /subjects"] as () => object;
+  let answer: () => void = () => undefined;
+  const waits = new Promise<void>((resolve) => (answer = resolve));
+  const before = server.count("GET /subjects");
+  server.routes["GET /subjects"] = () => waits.then(read);
+  click("Merge");
+  await waitFor(() => {
+    expect(server.count("GET /subjects")).toBe(before + 1);
+  });
+  await settle();
+  expect(screen.getByRole("dialog", { name: "Merge these two?" })).toBeTruthy();
+  expect(facts("This one goes into it")).toContain("Šimek, Zoë");
+  answer();
+  await screen.findByText("“Šimek, Zoë” is merged into this one now.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+const hasFocus = (words: RegExp) =>
+  waitFor(() => {
+    expect(document.activeElement?.textContent).toMatch(words);
+  });
+
+test("the focus goes to what is said after merging and taking apart, and only then", async () => {
+  await open(thomas.id);
+  compare();
+  click("The other way around");
+  click("Merge");
+  await hasFocus(/^“Avery, Thomas” is merged into this one now/);
+  expect(heading()).toBe("Šimek, Zoë");
+  click("Take apart again Avery, Thomas");
+  await hasFocus(/^“Avery, Thomas” is in the list again/);
+  // It was about that visit.
+  fireEvent.click(screen.getByRole("link", { name: "All people and places" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Šimek, Zoë" }));
+  await hasFocus(/^Šimek, Zoë$/);
+  expect(screen.queryByText(/is in the list again/)).toBeNull();
+});
+
+test("the focus goes to what is said on the page of one that was taken apart", async () => {
+  await open(tommy.id);
+  click("Take apart again");
+  await hasFocus(/^This is in the list again/);
+});
+
+test("a merge refused for names that this page does not know of names the limit, and reads again", async () => {
+  const { server, save } = await open(thomas.id);
+  compare();
+  await settle();
+  const others = Array.from({ length: 50 }, (_, at) => ({ name: `Name ${at}`, points: false }));
+  save(zoe.id, { others });
+  server.routes[`POST /subjects/${zoe.id}/merge`] = { status: 409, error: "cannot_merge" };
+  click("Merge");
+  expect((await screen.findByRole("alert")).textContent).toContain("more than 50 other names");
+  expect(await screen.findByText(/they would have 53 other names/)).toBeTruthy();
+});
+
+test("why a merge was refused is still said when the other one is gone from the list", async () => {
+  const { server, put } = await open(thomas.id);
+  compare();
+  await settle();
+  put(zoe.id, { removed: true });
+  server.routes[`POST /subjects/${zoe.id}/merge`] = { status: 409, error: "subject_removed" };
+  click("Merge");
+  await screen.findByLabelText("Find the other one");
+  expect(screen.getByRole("alert").textContent).toContain("cannot be merged as they are now");
+  expect(screen.queryByRole("button", { name: /^Šimek, Zoë/ })).toBeNull();
+});
+
+test("one that was merged meanwhile is not removed, and the page says so", async () => {
+  const { server, put } = await open(zoe.id);
+  put(zoe.id, { merged_into: thomas.id });
+  server.routes[`POST /subjects/${zoe.id}/remove`] = { status: 409, error: "subject_removed" };
+  click("Remove");
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("so it was not removed");
+  expect(alert.textContent).not.toContain("saved");
+  expect(await screen.findByText(/so it is no longer in the list by itself/)).toBeTruthy();
+});
+
+test("if the list cannot be read after a merge, the page says that it may be out of date", async () => {
+  const { server } = await open(thomas.id);
+  compare();
+  await settle();
+  server.routes["GET /subjects"] = { status: 503, error: "busy" };
+  click("Merge");
+  await screen.findByText("“Šimek, Zoë” is merged into this one now.");
+  expect(screen.getByText(/^This page may be out of date\. The server is busy/)).toBeTruthy();
+});
