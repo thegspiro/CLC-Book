@@ -49,14 +49,14 @@ def _make(running: Running, kind: Kind, name_of_file: str) -> None:
         files.clear_left_behind(running.data_dir)
         with running.reading() as db:
             book = read_book(db, running.data_dir, running.job_id, kind)
-        with _work_folder(running, book) as folder:
+        with work_folder(running, book) as folder:
             _make_in(running, folder, book, kind, name_of_file)
 
 
 @contextmanager
-def _work_folder(running: Running, book: Book) -> Iterator[Path]:
-    """In memory, or on the drive if the book has photos, which take a megabyte each."""
-    if book.get("originals"):
+def work_folder(running: Running, *books: Book) -> Iterator[Path]:
+    """In memory, or on the drive if a book has photos, which take up to a megabyte each."""
+    if any(book.get("originals") for book in books):
         with files.making_in_folder(running.data_dir, running.job_id) as folder:
             yield folder
     else:

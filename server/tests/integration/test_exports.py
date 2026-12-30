@@ -1,5 +1,6 @@
 """PDFs of the book through HTTP, made by the worker's own loop, against a real database."""
 
+import csv
 import errno
 import hashlib
 import io
@@ -798,6 +799,77 @@ def test_everything_is_for_admins_only(
     db.commit()
     is_closed(admin)
     other.call("DELETE", f"/{export_id}", status=204)
+
+
+def test_the_photos_in_the_file_of_everything(
+    admin: Maker, photographed: dict[str, int], make_all: Make, settings: Settings, memory: Path
+) -> None:
+    [ann] = [one for one in subjects.every(admin.db) if one.name == "Berg, Ann"]
+    unused = add_photo(
+        admin,
+        photo_file(drawn(90, 60)),
+        "A bridge",
+        credit="A. Lens",
+        permission="Asked in May",
+        note="Ask Ruth.",
+        people=[ann.id],
+        taken={"date-parts": [[1931, 5]]},
+    )
+    loose = admin.add("Beside", place="loose")
+    admin.put_text(loose, doc(p("wordloose"), in_text("f", photographed["side"])))
+    make_all()
+    size = admin.call("GET", "/everything")
+    assert size["photos"] == 5 and 0 < size["photo_bytes"] < size["bytes"]
+    assert size["room"] > size["bytes"]
+    whole, less = (
+        int(admin.call("POST", "", EVERYTHING | choice, 201)["id"])
+        for choice in ({}, {"without_photos": True})
+    )
+    make_all()
+    made = admin.listed()
+    assert [made[one]["without_photos"] for one in (whole, less)] == [False, True]
+    # The damaged photo is there as it was sent. The other one is gone.
+    assert made[whole]["notices"] == ["file_missing:1", "photo_unread:2"]
+    assert made[less]["notices"] == ["photo_unread:2"]
+    archive = opened(admin, whole)
+    assert [name for name in archive.namelist() if name.startswith("Photo")] == [
+        *("Photos/The mill.jpg", "Photos/The barn.jpg", "Photos/The well.jpg"),
+        *("Photos/A bridge, 1931.jpg", "Photos.csv"),
+    ]
+    assert archive.read("Photos/A bridge, 1931.jpg") == photo_file(drawn(90, 60))
+    rows = list(csv.DictReader(io.StringIO(archive.read("Photos.csv").decode("utf-8-sig"))))
+    assert [row["Caption"] for row in rows] == [
+        *("The mill", "The barn", "The well", "The yard", "A bridge")
+    ]
+    assert rows[0]["In the book"] == "Two; Beside" and rows[3]["File"] == ""
+    assert rows[4] == {
+        **{"Number": str(unused), "File": "Photos/A bridge, 1931.jpg", "Caption": "A bridge"},
+        **{
+            "Credit": "A. Lens",
+            "Date": "May 1931",
+            "Place": "",
+            "People in this photo": "Berg, Ann",
+        },
+        **{"Permission": "Asked in May", "Notes to yourself": "Ask Ruth.", "In the book": ""},
+        **{"Width": "90", "Height": "60", "Name of the file when it was sent": "SECRETFILE.jpg"},
+    }
+    for name in ("Book.docx", "Loose and set aside.docx"):
+        assert "media/image1.jpeg" in " ".join(
+            zipfile.ZipFile(io.BytesIO(archive.read(name))).namelist()
+        )
+    smaller = opened(admin, less)
+    assert not [name for name in smaller.namelist() if name.startswith("Photos/")]
+    assert "Photos.csv" in smaller.namelist()
+    # Pictures were made on the drive, never in memory, and are gone.
+    assert unfinished(settings) == [] and list(memory.iterdir()) == []
+
+
+def test_how_large_everything_will_be_is_for_admins(admin: Maker, helper: Maker) -> None:
+    assert admin.call("GET", "/everything")["photos"] == 0
+    helper.refuse("not_allowed", "GET", "/everything")
+    for layout in ("draft", "word"):
+        wrong = {"layout": layout, "piece_ids": None, "without_photos": True}
+        admin.refuse("invalid_request", "POST", "", wrong)
 
 
 def test_everything_has_no_choices(admin: Maker) -> None:

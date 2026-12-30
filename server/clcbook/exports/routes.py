@@ -108,6 +108,14 @@ class NewExport(WhatToCheck):
     layout: Literal["draft", "reading", "word", "everything"]
     # The pages of a part by itself are those of a book with the list, or without it.
     photo_list: bool = False
+    # Of everything: without the originals of the photos, which can be most of it.
+    without_photos: bool = False
+
+    @model_validator(mode="after")
+    def _only_everything_has_the_originals(self) -> Self:
+        if self.without_photos and self.layout != "everything":
+            raise ValueError("only the file of everything has the originals of the photos")
+        return self
 
     @model_validator(mode="after")
     def _everything_has_no_choices(self) -> Self:
@@ -179,6 +187,7 @@ class ExportOut(BaseModel):
     pieces: list[ChosenPiece] | None
     only: Only | None
     photo_list: bool
+    without_photos: bool
     names: WhichNames | None
     pages: int | None
     bytes: int | None
@@ -202,6 +211,16 @@ class ChecksOut(BaseModel):
     has_index: bool
     has_photos: bool
     published: int
+
+
+class EverythingOut(BaseModel):
+    """About how many bytes the file of everything will have, and how many of these are the
+    originals of so many photos. `room`: how many the drive has for it."""
+
+    bytes: int
+    photos: int
+    photo_bytes: int
+    room: int
 
 
 class LayoutOut(BaseModel):
@@ -247,6 +266,7 @@ def _view(export: Export, job: Job, by: str | None, user: User) -> ExportOut:
         pieces=export.scope["pieces"],
         only=_only(export),
         photo_list=export.scope.get("photo_list", False),
+        without_photos=export.scope.get("without_photos", False),
         names=export.scope.get("names"),
         pages=export.pages,
         bytes=export.bytes,
@@ -383,6 +403,14 @@ def list_exports(db: DbSession, user: Writer) -> ExportsOut:
     )
 
 
+@router.get("/everything")
+def get_size_of_everything(request: Request, db: DbSession, user: Admin) -> EverythingOut:
+    from clcbook.exports.everything import size  # which needs the worker, as nothing else here does
+
+    found = size(db, _data_dir(request))
+    return EverythingOut(**vars(found))
+
+
 @router.post("", status_code=201)
 def add_export(body: NewExport, request: Request, db: DbSession, user: Writer) -> ExportOut:
     now, user_id = datetime.now(UTC), user.id
@@ -420,6 +448,7 @@ def add_export(body: NewExport, request: Request, db: DbSession, user: Writer) -
             "pieces": None if body.piece_ids is None else pieces,
             "only": body.only,
             "photo_list": body.photo_list,
+            "without_photos": body.without_photos,
             "names": None if layout == Layout.EVERYTHING else _names(body.names, subjects),
         },
         title=read_layout(db).title,

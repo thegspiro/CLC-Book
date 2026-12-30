@@ -148,13 +148,13 @@ def incoming(data_dir: Path, source: Path) -> Iterator[Incoming]:
 
 
 @contextmanager
-def making(data_dir: Path, job_id: int, suffix: str) -> Iterator[Path]:
+def making(data_dir: Path, job_id: int, suffix: str, beside: Path | None = None) -> Iterator[Path]:
     """An empty file for what is too large to be made elsewhere and copied. It goes again, unless
     it is put in its place meanwhile. What an earlier try at the same job left goes first, because
-    this one may need the room."""
+    this one may need the room. What this try made itself is `beside` it, and stays."""
     folder = _partial(data_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    remove_unfinished(data_dir, job_id)
+    remove_unfinished(data_dir, job_id, but=beside)
     handle, name = tempfile.mkstemp(dir=folder, prefix=f"{job_id}-", suffix=suffix)
     os.close(handle)
     path = Path(name)
@@ -177,9 +177,9 @@ def making_in_folder(data_dir: Path, job_id: int) -> Iterator[Path]:
         unlink(path)
 
 
-def remove_unfinished(data_dir: Path, job_id: int) -> None:
+def remove_unfinished(data_dir: Path, job_id: int, but: Path | None = None) -> None:
     for its_job, path in unfinished(data_dir):
-        if its_job == job_id:
+        if its_job == job_id and path != but:
             unlink(path)
 
 
