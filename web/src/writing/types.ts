@@ -66,7 +66,8 @@ export type StepCode =
   | "trash"
   | "put_back"
   | "import"
-  | "take_out";
+  | "take_out"
+  | "replace";
 
 export interface OutlineData {
   front: Piece[];

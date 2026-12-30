@@ -57,7 +57,7 @@ from clcbook.models import (
     User,
     VersionReason,
 )
-from clcbook.writing import headings
+from clcbook.writing import find, headings
 from clcbook.writing.document import (
     EMPTY,
     Block,
@@ -69,6 +69,7 @@ from clcbook.writing.document import (
     take,
     with_new_ids,
 )
+from clcbook.writing.headings import TITLE_LENGTH
 from clcbook.writing.hidden import (
     Spot,
     carried,
@@ -111,6 +112,7 @@ Code = Literal[
     "put_back",
     "import",
     "take_out",
+    "replace",
 ]
 Undo = dict[str, Any]
 Group = tuple[Place, int | None]
@@ -642,6 +644,31 @@ class Outline:
             }
         code: Code = "rename" if "title" in changes else "status" if "status" in changes else "note"
         self._finish(code)
+
+    def replace(
+        self, query: find.Query, new: str, chosen: Mapping[int, tuple[str, Sequence[int]]]
+    ) -> None:
+        """Replaces these matches in each piece, or none at all. With them comes the state in
+        which the piece was when they were counted: see find.py."""
+        self._admin_only()
+        for piece_id, (state, numbers) in chosen.items():
+            piece = self._open(piece_id)
+            if find.state_of(piece.title, piece.revision) != state:
+                _changed_since()
+            try:
+                title, text = find.replace(query, new, piece.title, piece.text, numbers)
+            except find.NothingLeftError:
+                raise ApiError(409, "nothing_left") from None
+            except IndexError:
+                not_possible()
+            if title != piece.title:
+                title = title.strip()
+                if len(title) > TITLE_LENGTH:
+                    not_possible()
+                piece.title = title
+            if text is not None:
+                self.write(piece, text)
+        self._finish("replace")
 
     def move(
         self,
