@@ -256,6 +256,8 @@ export function tag(places: Yes[]): Change {
 export interface TakenOver {
   records: number;
   pointers: number;
+  /** Other names for which a record has no room. */
+  unpointed: number;
   tags: number;
   /** Places that can have no more tags. */
   full: number;

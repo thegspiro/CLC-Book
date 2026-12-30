@@ -8,13 +8,20 @@ import type { Choice } from "./indexMarks";
 
 export interface Kept {
   choices: ReadonlyMap<string, Choice>;
+  /** The places, by their number, that somebody ticked or did not want. */
+  ticks: ReadonlyMap<string, ReadonlyMap<number, boolean>>;
+  /** The records that somebody said some names are, and that was done. */
+  said: ReadonlyMap<string, number>;
   /** The names whose places are shown. */
   shown: ReadonlySet<string>;
   /** The place that was opened last. */
   opened: string | null;
 }
 
-const none: Kept = { choices: new Map(), shown: new Set(), opened: null };
+const none: Kept = {
+  ...{ choices: new Map(), ticks: new Map(), said: new Map() },
+  ...{ shown: new Set(), opened: null },
+};
 const all = new Map<string, Kept>();
 const keys = new Map<string, string>();
 

@@ -1,22 +1,34 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link, NavigationType, useNavigationType, useSearchParams } from "react-router";
-import { useAction } from "../action";
 import { OpenPieces } from "../mentions/OpenPieces";
 import { messageFor } from "../messages";
-import { useMe, useSession } from "../session";
+import { codeOf, isEnded, useMe, useSession } from "../session";
 import { useSubjects } from "../subjects/SubjectsProvider";
-import type { Subject } from "../subjects/types";
+import { MOST_OTHERS } from "../subjects/form";
+import type { Content, Subject } from "../subjects/types";
 import { kindOf } from "../subjects/words";
 import { forgetKeys, keep, keptFor, keyFor, type Kept } from "../transfer/indexChoices";
 import {
   asRecord,
-  isDone,
+  doneFor,
+  isBegun,
   leftFor,
   linkToPlace,
   newContent,
   newOnes,
+  NAME_LENGTH,
   proposed,
   recordIn,
+  recordOf,
+  tagsFor,
   whyWords,
   type Choice,
   type IndexMarks as Marks,
@@ -45,32 +57,44 @@ const MANY = 8;
 /** /people/index-marks, and with ?of=7 for another file than the newest */
 export function IndexMarks() {
   const { user_key } = useMe();
-  const { state } = useSession();
+  const { state, ended } = useSession();
   const [server] = useState(() => importServer(user_key));
   const [given, setGiven] = useSearchParams();
   const of = Number(given.get("of"));
   const { subjects, error: failed, reload: readSubjects } = useSubjects();
   const [files, setFiles] = useState<WordFile[] | null>(null);
   const [marks, setMarks] = useState<Marks | null>(null);
-  const { error, run } = useAction();
+  const [error, setError] = useState<string | null>(null);
   const file = files?.find(({ id }) => id === of) ?? files?.[0] ?? null;
   const id = useId();
 
   const isIn = state.status === "in" && state.expired === undefined;
-  /** An older answer does not count. */
+  /** An older answer does not count, so a reading that comes after a change replaces any other. */
   const turn = useRef(0);
+  const reading = useRef(false);
   const read = async () => {
     const mine = ++turn.current;
-    const all = files ?? (await server.inTheBook());
-    const wanted = all.find((one) => one.id === of) ?? all[0];
-    const now = wanted === undefined ? null : await server.indexMarks(wanted.id);
-    if (mine !== turn.current) return;
-    setFiles(all);
-    setMarks(now);
+    reading.current = true;
+    try {
+      const all = files ?? (await server.inTheBook());
+      const wanted = all.find((one) => one.id === of) ?? all[0];
+      const now = wanted === undefined ? null : await server.indexMarks(wanted.id);
+      if (mine !== turn.current) return;
+      setFiles(all);
+      setMarks(now);
+      setError(null);
+    } catch (cause) {
+      if (mine !== turn.current) return;
+      const code = codeOf(cause);
+      if (isEnded(code)) ended(code);
+      else setError(code);
+    } finally {
+      if (mine === turn.current) reading.current = false;
+    }
   };
   const load = useRef(() => Promise.resolve());
   useEffect(() => {
-    load.current = () => run(read);
+    load.current = read;
   });
   useEffect(() => {
     if (isIn) void load.current();
@@ -108,7 +132,7 @@ export function IndexMarks() {
             </span>
           </div>
         )}
-        {code !== null ? (
+        {code !== null && (
           <>
             <Notice tone="error">
               <p>{messageFor(code)}</p>
@@ -124,7 +148,9 @@ export function IndexMarks() {
               </Button>
             </div>
           </>
-        ) : files !== null && file === null ? (
+        )}
+        {/* What was read before stays, as there are choices on it. */}
+        {code !== null && !isShown ? null : files !== null && file === null ? (
           <p>
             No Word file is in the book, so there are no marks to look at. If you bring one in, the
             marks for the index that you made in Word are shown here.
@@ -139,7 +165,9 @@ export function IndexMarks() {
           <Names
             key={marks.id}
             {...{ marks, subjects }}
-            onLook={() => void load.current()}
+            onLook={() => {
+              if (!reading.current) void load.current();
+            }}
             onChanged={async () => {
               await Promise.all([load.current(), readSubjects()]);
             }}
@@ -166,7 +194,7 @@ function Names(props: {
     keep(user_key, marks.id, now);
     setKept(now);
   };
-  const [asks, setAsks] = useState<NameChoice[] | null>(null);
+  const [asks, setAsks] = useState<Asked[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [news, setNews] = useState<{ words: string; step: changes.Step | null } | null>(null);
   const [isNothing, setNothing] = useState(false);
@@ -175,15 +203,31 @@ function Names(props: {
 
   const byId = useMemo(() => new Map(subjects.map((one) => [one.id, one])), [subjects]);
   const subjectOf = (id: number) => byId.get(id) ?? null;
-  const done = marks.names.filter((name) => isDone(name, subjectOf));
-  const open = marks.names.filter((name) => !done.includes(name));
-  const choiceFor = (name: MarkedName): Choice => {
-    const choice = kept.choices.get(name.name) ?? proposed(name);
+  const doneAs = new Map(
+    marks.names.flatMap((name) => {
+      const record = doneFor(name, subjectOf, kept.said.get(name.name));
+      return record === null ? [] : [[name, record] as const];
+    }),
+  );
+  const open = marks.names.filter((name) => !doneAs.has(name));
+  /** What somebody chose, if it is still offered. */
+  const ownChoice = (name: MarkedName): Choice | undefined => {
+    const choice = kept.choices.get(name.name);
+    const id = choice === undefined ? null : recordIn(choice);
+    if (id === null) return choice;
+    const isOffered = [...name.subject_ids, ...name.kin].includes(id) && subjectOf(id) !== null;
+    return isOffered ? choice : undefined;
+  };
+  const choiceFor = (name: MarkedName) => ownChoice(name) ?? proposed(name, subjectOf);
+  const recordFor = (choice: Choice) => {
     const id = recordIn(choice);
-    // One that is no longer offered is chosen by nobody.
-    return id === null || name.subject_ids.includes(id) ? choice : proposed(name);
+    return id === null ? null : subjectOf(id);
   };
   const chosen = open.filter((name) => choiceFor(name) !== "");
+  const isOn = (name: MarkedName, place: MarkedPlace): boolean => {
+    const id = recordIn(choiceFor(name));
+    return kept.ticks.get(name.name)?.get(place.number) ?? !(id && place.differs.includes(id));
+  };
 
   // Back leads to the place that was opened.
   const way = useNavigationType();
@@ -202,24 +246,48 @@ function Names(props: {
       chosen.map((name) => {
         const choice = choiceFor(name);
         const content = newContent(name.name, choice);
-        if (content === null) return { name: name.name, subject_id: recordIn(choice) ?? 0 };
+        const id = recordIn(choice);
+        const record = id === null ? null : subjectOf(id);
+        const { tags, sees } = leftFor(name, record);
+        const others = tags.filter((place) => !isOn(name, place));
+        const wanted = tags.filter((place) => !others.includes(place));
+        const body = { name: name.name, without: others.map(({ number }) => number) };
         const key = keyFor(user_key, marks.id, name.name, choice);
-        return { name: name.name, new: { key, ...content }, seen: name.subject_ids };
+        return {
+          ...{ name: name.name, choice, record, content, places: wanted, sees: sees.length },
+          isProposed: ownChoice(name) === undefined,
+          send:
+            content === null
+              ? { ...body, subject_id: id ?? 0 }
+              : { ...body, new: { key, ...content }, seen: name.subject_ids },
+        };
       }),
     );
   };
-  const make = async (names: NameChoice[]) => {
+  const make = async (names: Asked[]) => {
     setAsks(null);
     setNews(null);
     setBusy(true);
     let made: changes.TakenOver | null = null;
+    const sent = names.map(({ send }) => send);
     const outcome = await change(
-      changes.takeOver(marks.id, names, (one) => {
+      changes.takeOver(marks.id, sent, (one) => {
         made = one;
       }),
     );
     if (outcome !== null) {
       forgetKeys();
+      // What was new is in the list now, and would be made once more.
+      const before = keptFor(user_key, marks.id);
+      const choices = new Map(before.choices);
+      const ticks = new Map(before.ticks);
+      const said = new Map(before.said);
+      for (const { name, record } of names) {
+        choices.delete(name);
+        ticks.delete(name);
+        if (record !== null) said.set(name, record.id);
+      }
+      update({ choices, ticks, said });
       const newest = outcome.after.can_undo;
       const isNew = newest?.code === "tag" && newest.id !== outcome.before.can_undo?.id;
       setNews({ words: doneWords(made), step: isNew ? newest : null });
@@ -292,6 +360,13 @@ function Names(props: {
               key={name.name}
               {...shown(name)}
               choice={choiceFor(name)}
+              isProposed={ownChoice(name) === undefined}
+              record={recordFor(choiceFor(name))}
+              isOn={(place) => isOn(name, place)}
+              onTick={(place, on) => {
+                const ticks = new Map(kept.ticks.get(name.name)).set(place.number, on);
+                update({ ticks: new Map(kept.ticks).set(name.name, ticks) });
+              }}
               onChoose={(choice) => {
                 setNothing(false);
                 update({ choices: new Map([...kept.choices, [name.name, choice]]) });
@@ -301,7 +376,7 @@ function Names(props: {
         </ul>
         {open.length > 0 && go}
       </section>
-      {done.length > 0 && (
+      {doneAs.size > 0 && (
         <section className="import-part">
           <h2>
             <button
@@ -312,14 +387,14 @@ function Names(props: {
                 setOpen(!isOpen);
               }}
             >
-              Done: {counted(done.length, "name")}
+              Done: {counted(doneAs.size, "name")}
               <Icon name={isOpen ? "down" : "right"} />
             </button>
           </h2>
           {isOpen && (
             <ul className="import-list">
-              {done.map((name) => (
-                <Row key={name.name} {...shown(name)} choice={proposed(name)} onChoose={null} />
+              {[...doneAs].map(([name, record]) => (
+                <Row key={name.name} {...shown(name)} {...{ record }} choice="" onChoose={null} />
               ))}
             </ul>
           )}
@@ -327,7 +402,7 @@ function Names(props: {
       )}
       {asks !== null && (
         <Asks
-          {...{ names: chosen, choices: asks, subjectOf }}
+          asks={asks}
           onYes={() => void make(asks)}
           onClose={() => {
             setAsks(null);
@@ -366,7 +441,7 @@ function Names(props: {
 function doneWords(made: changes.TakenOver | null): string {
   // The answer was lost, and the outline tells that it was done.
   if (made === null) return "The names are in your list, and their places have tags.";
-  const { records, tags, pointers, full } = made;
+  const { records, tags, pointers, unpointed, full } = made;
   const said = [
     ...(records > 0 ? [`${counted(records, "new name")} in your list`] : []),
     ...(tags > 0 ? [`${counted(tags, "tag")} in the chapters`] : []),
@@ -383,6 +458,11 @@ function doneWords(made: changes.TakenOver | null): string {
           `${counted(full, "place")} got no tag, because the words there have as many as they can have.`,
         ]
       : []),
+    ...(unpointed > 0
+      ? [
+          `${counted(unpointed, "other name")} ${unpointed === 1 ? "was" : "were"} left out, because a record has room for ${MOST_OTHERS}, with up to ${count(NAME_LENGTH)} characters each.`,
+        ]
+      : []),
   ].join(" ");
 }
 
@@ -391,20 +471,36 @@ function Row(props: {
   choice: Choice;
   /** Null if there is nothing left to choose. */
   onChoose: ((choice: Choice) => void) | null;
+  /** Whether nobody has chosen it yet. */
+  isProposed?: boolean;
+  /** What is chosen, or what it is already. */
+  record: Subject | null;
+  isOn?: (place: MarkedPlace) => boolean;
+  onTick?: (place: MarkedPlace, on: boolean) => void;
   subjectOf: (id: number) => Subject | null;
   isShown: boolean;
   onShow: (isShown: boolean) => void;
   onOpen: (id: string) => void;
 }) {
-  const { name, choice, onChoose, subjectOf, isShown, onShow, onOpen } = props;
-  const { places, sees, lost } = name;
+  const { name, choice, onChoose, isProposed, record, subjectOf } = props;
+  const { isOn, onTick, isShown, onShow, onOpen } = props;
+  const { places, sees, lost, also } = name;
   const id = useId();
-  const recordId = recordIn(choice);
-  const record = recordId === null ? null : subjectOf(recordId);
   const offered = name.subject_ids.flatMap((one) => subjectOf(one) ?? []);
+  const kin = name.kin.flatMap((one) => subjectOf(one) ?? []);
   const subs = [...new Set(places.map(({ sub }) => sub).filter(Boolean))];
-  const without = places.filter(({ why }) => why !== null).length;
+  const byWord = places.filter(({ why, by_word }) => why === null && by_word).length;
   const content = newContent(name.name, choice);
+  // The one in the list, of which nothing is proposed as some of it was there before.
+  const only = recordOf(name);
+  const begun = record ?? (only === null ? null : subjectOf(only));
+  const pointed = begun !== null && leftFor(name, begun).sees.length === 0;
+  const without = places.filter(
+    ({ why, tagged }) => why !== null && !(begun !== null && tagged.includes(begun.id)),
+  ).length;
+  const canTick = (place: MarkedPlace) =>
+    choice !== "" && place.why === null && !(record && place.tagged.includes(record.id));
+  const ticks = places.some(canTick) && isOn !== undefined && onTick !== undefined;
   return (
     <li className="import-row index-row">
       <h3 id={`${id}-name`} dir="auto">
@@ -431,7 +527,7 @@ function Row(props: {
         {sees.length > 0 && (
           <p className="quiet" dir="auto">
             {sees.map((see) => `“${see}”`).join(", ")}{" "}
-            {onChoose === null
+            {pointed
               ? sees.length === 1
                 ? "is another name of it, with a pointer in the index."
                 : "are other names of it, with pointers in the index."
@@ -446,10 +542,29 @@ function Row(props: {
             under a subheading. A pointer cannot have one, so this is left out.
           </p>
         )}
+        {also.length > 0 && (
+          <p className="quiet" dir="auto">
+            It also leads to {also.map((one) => `“${one}”`).join(", ")} in Word. That is left out.
+          </p>
+        )}
+        {byWord > 0 && (
+          <p>
+            {`${counted(byWord, "place")} ${
+              onChoose === null
+                ? `${byWord === 1 ? "is" : "are"} tagged`
+                : byWord === 1
+                  ? "gets its tag"
+                  : "get their tags"
+            } on the word before the mark, as the name is not there.`}
+          </p>
+        )}
         {without > 0 && (
           <p>
-            {`${counted(without, "place")} ${without === 1 ? "gets" : "get"} no tag. Show the places to see why.`}
+            {`${counted(without, "place")} ${without === 1 ? "is" : "are"} left out. Show the places to see why.`}
           </p>
+        )}
+        {onChoose !== null && begun !== null && isBegun(name, begun) && (
+          <p dir="auto">{begunWords(name, begun)}</p>
         )}
       </div>
       {onChoose !== null && (
@@ -472,6 +587,15 @@ function Row(props: {
                   {`“${one.name}”, ${withArticle(kindOf(one))} in your list`}
                 </option>
               ))}
+              {kin.length > 0 && (
+                <optgroup label="Others with this last name">
+                  {kin.map((one) => (
+                    <option key={one.id} value={asRecord(one.id)}>
+                      {`“${one.name}”, ${withArticle(kindOf(one))} in your list`}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
               {newOnes.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
@@ -481,6 +605,9 @@ function Row(props: {
             <Icon name="down" />
           </span>
           <div id={`${id}-help`} className="quiet">
+            {isProposed === true && choice !== "" && (
+              <p className="index-proposal">This is a proposal. Change it if it is wrong.</p>
+            )}
             {offered.length > 1 && name.is_sure && (
               <p>Several in your list have this name. Choose which one it is.</p>
             )}
@@ -513,7 +640,25 @@ function Row(props: {
           {isShown && (
             <ul className="index-places">
               {places.map((place, at) => (
-                <Place key={at} {...{ place, onOpen, record }} id={`mark-${name.name}-${at}`} />
+                <Place
+                  key={at}
+                  {...{ place, onOpen }}
+                  record={begun}
+                  id={`mark-${name.name}-${at}`}
+                  tick={
+                    !ticks ? undefined : !canTick(place) ? null : (
+                      <input
+                        type="checkbox"
+                        aria-label={`Tag “${place.words}”`}
+                        aria-describedby={`mark-${name.name}-${at}`}
+                        checked={isOn(place)}
+                        onChange={(event) => {
+                          onTick(place, event.target.checked);
+                        }}
+                      />
+                    )
+                  }
+                />
               ))}
             </ul>
           )}
@@ -523,6 +668,25 @@ function Row(props: {
   );
 }
 
+/** What is there of a name for which something was made before. */
+function begunWords(name: MarkedName, record: Subject): string {
+  const { tags, sees } = leftFor(name, record);
+  const all = name.places.filter(({ why }) => why === null).length;
+  return [
+    `“${record.name}” is in your list.`,
+    ...(tags.length > 0
+      ? [
+          `${count(tags.length)} of ${counted(all, "place")} ${tags.length === 1 ? "has" : "have"} no tag for it.`,
+        ]
+      : []),
+    ...(sees.length > 0
+      ? [
+          `${sees.map((see) => `“${see}”`).join(", ")} ${sees.length === 1 ? "has" : "have"} no pointer to it.`,
+        ]
+      : []),
+  ].join(" ");
+}
+
 const withArticle = (kind: string) =>
   /^[aeiou]/i.test(kind) ? `an ${kind.toLowerCase()}` : `a ${kind.toLowerCase()}`;
 
@@ -530,10 +694,12 @@ function Place(props: {
   id: string;
   place: MarkedPlace;
   record: Subject | null;
+  /** To leave it out, null if it cannot be, and undefined if no place here can be. */
+  tick: ReactNode;
   onOpen: (id: string) => void;
 }) {
-  const { id, place, record, onOpen } = props;
-  const { before, words, after, sub, piece, where, tagged } = place;
+  const { id, place, record, tick, onOpen } = props;
+  const { before, words, after, sub, piece, where, why, by_word, tagged, differs } = place;
   const link = linkToPlace(place);
   const sentence = (
     <span dir="auto" className="find-words">
@@ -543,15 +709,21 @@ function Place(props: {
     </span>
   );
   const about = [
-    ...(piece === null
+    ...(piece === null || why !== null
       ? [whyWords(place)]
       : [`In “${numbered({ title: piece.title, number: piece.chapter })}”`]),
     ...(where === "footnote" ? ["In a footnote"] : []),
     ...(sub === "" ? [] : [`Subheading “${sub}”`]),
+    ...(why === null && by_word ? ["The name is not there"] : []),
     ...(record !== null && tagged.includes(record.id) ? ["It has its tag"] : []),
+    ...(record !== null && differs.includes(record.id)
+      ? ["It has a tag with another subheading"]
+      : []),
   ].join(" · ");
   return (
-    <li className="find-place">
+    <li className={tick === undefined ? "find-place" : "find-place find-place-ticks"}>
+      {tick !== undefined &&
+        (tick === null ? <span /> : <label className="find-tick">{tick}</label>)}
       {link === null ? (
         <div className="index-lost">
           {before + words + after !== "" && sentence}
@@ -577,45 +749,83 @@ function Place(props: {
   );
 }
 
-/** Asks once more, with how many of each there will be. */
-function Asks(props: {
-  names: MarkedName[];
-  choices: NameChoice[];
-  subjectOf: (id: number) => Subject | null;
-  onYes: () => void;
-  onClose: () => void;
-}) {
-  const { names, choices, subjectOf, onYes, onClose } = props;
-  const made = { person: 0, place: 0, thing: 0, known: 0, tags: 0, pointers: 0 };
-  choices.forEach((choice, at) => {
-    const name = names[at];
-    if (name === undefined) return;
-    if ("new" in choice) made[choice.new.kind] += 1;
-    else made.known += 1;
-    const { tags, sees } = leftFor(name, "new" in choice ? null : subjectOf(choice.subject_id));
-    made.tags += tags.length;
-    made.pointers += sees.length;
-  });
-  const { person, place, thing, known, tags, pointers } = made;
-  const all = [
-    [person, counted(person, "new person", "new people")],
-    [place, counted(place, "new place")],
-    [thing, counted(thing, "new thing")],
-    [known, `${counted(known, "name")} that ${known === 1 ? "is" : "are"} in your list already`],
-    [tags, `${counted(tags, "tag")} in the chapters`],
-    [
-      pointers,
-      pointers === 1
-        ? "1 other name, with its pointer in the index"
-        : `${count(pointers)} other names, with their pointers in the index`,
-    ],
-  ] as const;
-  const isOne = choices.length === 1;
+/** What was chosen for a name when the question was asked, as the marks can be read again since. */
+interface Asked {
+  name: string;
+  choice: Choice;
+  isProposed: boolean;
+  /** The one in the list, or what a new one says. */
+  record: Subject | null;
+  content: Content | null;
+  places: MarkedPlace[];
+  sees: number;
+  send: NameChoice;
+}
+
+const groups: readonly [Choice | "known", string][] = [
+  ["person", "New people"],
+  ["place", "New places"],
+  ["organization", "New organizations"],
+  ["event", "New events"],
+  ["ministry", "New ministries"],
+  ["publication", "New publications"],
+  ["subject", "New subjects"],
+  ["other", "Other new things"],
+  ["known", "Already in your list"],
+];
+
+/** Asks once more, with every name and what it becomes. */
+function Asks(props: { asks: Asked[]; onYes: () => void; onClose: () => void }) {
+  const { asks, onYes, onClose } = props;
+  const id = useId();
+  const tags = tagsFor(
+    asks.map(({ name, record, places }) => ({
+      places,
+      record: record === null ? `new ${name}` : `${record.id}`,
+    })),
+  );
+  const pointers = asks.reduce((sum, { sees }) => sum + sees, 0);
+  const isOne = asks.length === 1;
   return (
     <Dialog calm title={isOne ? "Add this name?" : "Add these names?"} onClose={onClose}>
-      <ul className="import-open">
-        {all.flatMap(([many, words]) => (many > 0 ? [<li key={words}>{words}</li>] : []))}
-      </ul>
+      {groups.map(([group, title]) => {
+        const all = asks.filter(({ choice, record }) =>
+          group === "known" ? record !== null : choice === group,
+        );
+        return (
+          all.length > 0 && (
+            <section key={group} className="index-asked" aria-labelledby={`${id}-${group}`}>
+              <h3 id={`${id}-${group}`}>{title}</h3>
+              <ul className="import-open">
+                {all.map(({ name, record, content, isProposed }) => (
+                  <li key={name} dir="auto">
+                    {`“${name}”`}
+                    {record !== null
+                      ? ` → “${record.name}” in your list`
+                      : content !== null && content.name !== name && ` → “${content.name}”`}
+                    {isProposed && <span className="quiet"> (proposed)</span>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )
+        );
+      })}
+      {tags + pointers > 0 && (
+        <section className="index-asked" aria-labelledby={`${id}-more`}>
+          <h3 id={`${id}-more`}>What they get</h3>
+          <ul className="import-open">
+            {tags > 0 && <li>{counted(tags, "tag")} in the chapters</li>}
+            {pointers > 0 && (
+              <li>
+                {pointers === 1
+                  ? "1 other name, with its pointer in the index"
+                  : `${count(pointers)} other names, with their pointers in the index`}
+              </li>
+            )}
+          </ul>
+        </section>
+      )}
       <p>
         No word of the book changes. One Undo takes all of these tags off again. What is new in your
         list stays there, and you can remove it there.

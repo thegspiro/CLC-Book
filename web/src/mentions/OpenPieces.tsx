@@ -14,14 +14,19 @@ export function OpenPieces({ open, onLook }: { open: OpenPiece[]; onLook: () => 
   useEffect(() => {
     look.current = onLook;
   });
-  // For as long as there is something to warn of, it is asked whether that is still so.
+  // For as long as there is something to warn of, it is asked whether that is still so, also if
+  // one of these looks fails.
   const isLater = useRef(false);
   useEffect(() => {
     if (open.length === 0) return;
     const again = () => {
       if (document.visibilityState === "visible") look.current();
     };
-    const timer = setTimeout(again, isLater.current ? LATER_MS : SOON_MS);
+    let timer = setTimeout(goOn, isLater.current ? LATER_MS : SOON_MS);
+    function goOn() {
+      again();
+      timer = setTimeout(goOn, LATER_MS);
+    }
     isLater.current = true;
     document.addEventListener("visibilitychange", again);
     return () => {

@@ -1,5 +1,5 @@
 """Writes a made-up book in Word with marks for its index to the path it is given, for
-index-marks.spec.ts.
+index-marks.spec.ts. With a number behind it the book has so many names more.
 
 Run it with the server and its tests on PYTHONPATH.
 """
@@ -36,5 +36,15 @@ body = (
         + run(" kept the books of the mill for eleven years, and wrote in pencil only.")
     )
 )
+FIRST = ("Ann", "Cy", "Dan", "Eve", "Joe", "Zoe")
+LAST = ("Avery", "Roe", "Poe", "Doe", "Simek", "van der Berg")
+for number in range(int(sys.argv[2]) if len(sys.argv) > 2 else 0):
+    first, last = FIRST[number % 6], LAST[(number // 6 + number) % 6]
+    said, entry = f"{first} {last}", f"{last}, {first}"
+    if number % 5 == 4:
+        said = entry = ("Springfield, Ohio", "Hill Street Mission", "ordination", "The Lantern")[
+            number // 5 % 4
+        ] + (f" {number}" if number >= 20 else "")
+    body += par(run(f"In week {number + 1} they wrote to {said}") + index(entry) + run(" again."))
 notes = {1: par(run("So Ann Roe") + index("Ann Roe") + run(" told it."))}
 Path(sys.argv[1]).write_bytes(word_file(body, notes).getvalue())

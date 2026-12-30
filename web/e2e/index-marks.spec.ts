@@ -9,20 +9,20 @@ import { run } from "./run";
 /** What the marks for the index in a made-up Word file become, from the file to the text. */
 
 const server = fileURLToPath(new URL("../../server", import.meta.url));
-const test = base.extend<object, { book: string }>({
-  book: [
-    async ({}, use) => {
-      const folder = await mkdtemp(join(tmpdir(), "clcbook-marks-"));
-      const path = join(folder, "The Averys.docx");
-      const script = fileURLToPath(new URL("word_marks.py", import.meta.url));
-      await run(process.env.E2E_PYTHON ?? "", [script, path], {
-        env: { ...process.env, PYTHONPATH: server },
-      });
-      await use(path);
-      await rm(folder, { recursive: true });
-    },
-    { scope: "worker" },
-  ],
+/** A made-up book, with so many names more. */
+async function withBook(more: number, use: (path: string) => Promise<void>) {
+  const folder = await mkdtemp(join(tmpdir(), "clcbook-marks-"));
+  const path = join(folder, "The Averys.docx");
+  const script = fileURLToPath(new URL("word_marks.py", import.meta.url));
+  await run(process.env.E2E_PYTHON ?? "", [script, path, `${more}`], {
+    env: { ...process.env, PYTHONPATH: server },
+  });
+  await use(path);
+  await rm(folder, { recursive: true });
+}
+const test = base.extend<object, { book: string; longBook: string }>({
+  book: [({}, use) => withBook(0, use), { scope: "worker" }],
+  longBook: [({}, use) => withBook(30, use), { scope: "worker" }],
 });
 
 /** Where to put pictures of it, to be looked at by hand. */
@@ -111,7 +111,8 @@ for (const [width, height] of [
     await page.getByRole("button", { name: "Add 4 names" }).click();
     const ask = page.getByRole("dialog");
     await expect(ask.getByRole("listitem")).toHaveText([
-      ...["3 new people", "1 new place", "5 tags in the chapters"],
+      ...["“Ann Roe” → “Roe, Ann”", "“Avery, Ruth” (proposed)", "“Avery, Thomas” (proposed)"],
+      ...["“Hill Street Hall”", "5 tags in the chapters"],
       "1 other name, with its pointer in the index",
     ]);
     await isFine("question");
@@ -136,6 +137,62 @@ for (const [width, height] of [
     await expect(text(page).locator(".tag, [data-tag]").first()).toBeVisible();
     expect(await text(page).innerText()).toBe(words);
   });
+
+test("with many names each is there to be read before any is made", async ({
+  page,
+  setupUrl,
+  longBook,
+}) => {
+  test.setTimeout(120_000);
+  await setUp(page, setupUrl);
+  await bringIn(page, longBook);
+  await page.goto("/people/index-marks");
+  await expect(row(page, "Springfield, Ohio")).toContainText("This is a proposal");
+  await what(page, "ordination").selectOption("New subject");
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    expect(await axeViolations(page)).toEqual([]);
+    if (folder) await page.screenshot({ path: `${folder}/many-${width}.png`, fullPage: true });
+    await page
+      .getByRole("button", { name: /^Add \d+ names$/ })
+      .first()
+      .click();
+    const ask = page.getByRole("dialog");
+    await expect(ask.getByText("“Springfield, Ohio” (proposed)")).toBeVisible();
+    await expect(ask.getByText("“ordination”")).toBeVisible();
+    expect(await axeViolations(page)).toEqual([]);
+    if (folder) await page.screenshot({ path: `${folder}/many-question-${width}.png` });
+    await ask.getByRole("button", { name: "Add them" }).scrollIntoViewIfNeeded();
+    if (folder) await page.screenshot({ path: `${folder}/many-question-end-${width}.png` });
+    await ask.getByRole("button", { name: "Cancel" }).click();
+  }
+});
+
+test("a place can be left out, and is not proposed after that", async ({
+  page,
+  setupUrl,
+  book,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setUp(page, setupUrl);
+  await bringIn(page, book);
+  await page.goto("/people/index-marks");
+  const thomas = row(page, "Avery, Thomas");
+  await thomas.getByRole("button", { name: "Show the places" }).click();
+  await thomas.getByRole("checkbox", { name: "Tag “Avery”" }).uncheck();
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  expect(await axeViolations(page)).toEqual([]);
+  if (folder) await page.screenshot({ path: `${folder}/ticks-390.png`, fullPage: true });
+  await page.getByRole("button", { name: "Add 2 names" }).click();
+  await expect(page.getByRole("dialog")).toContainText("2 tags in the chapters");
+  await page.getByRole("dialog").getByRole("button", { name: "Add them" }).click();
+  await expect(thomas).toContainText("1 of 2 places has no tag for it.");
+  await expect(what(page, "Avery, Thomas")).toHaveValue("");
+  await page.getByRole("button", { name: "Close" }).click();
+  if (folder) await page.screenshot({ path: `${folder}/begun-390.png`, fullPage: true });
+});
 
 test("a chapter that is open in another window is named before the tags", async ({
   page,
