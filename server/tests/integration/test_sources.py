@@ -113,9 +113,9 @@ def reviewer(app: FastAPI, db: Session) -> Person:
     return Person(app, db, Role.REVIEWER)
 
 
-def at_once(
-    root_engine: Engine, engine: Engine, calls: list[Callable[[], Json]], *, hold: str
-) -> list[Json]:
+def at_once[T](
+    root_engine: Engine, engine: Engine, calls: list[Callable[[], T]], *, hold: str
+) -> list[T]:
     """Runs them together: each has started, and waits for this table, before any goes on."""
     with ThreadPoolExecutor(len(calls)) as pool:
         with engine.connect() as holder:

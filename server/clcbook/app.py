@@ -24,6 +24,7 @@ from clcbook.errors import ApiError
 from clcbook.exports import routes as exports
 from clcbook.exports.pictures import Pictures
 from clcbook.sources import routes as sources
+from clcbook.subjects import routes as subjects
 from clcbook.transfer import routes as transfer
 from clcbook.writing import routes as writing
 
@@ -224,6 +225,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(writing.router)
     app.include_router(writing.texts_router)
     app.include_router(sources.router)
+    app.include_router(subjects.router)
     app.include_router(exports.router)
     app.include_router(transfer.router)
     check_guards(app)
