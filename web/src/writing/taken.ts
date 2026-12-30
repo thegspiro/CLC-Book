@@ -5,11 +5,17 @@
  */
 
 import { recall, remember } from "../stored";
+import { isTagAttrs, type TagAttrs } from "./tags/shape";
 
 export interface Taken {
   /** Of each section and mark in it, by its id. */
   notes: Record<string, string>;
-  /** The marks that a cut took along, and how much of the text each is on. */
+  /** What each tag in it says, by its id. An older version of this page kept none. */
+  tags?: Record<string, TagAttrs>;
+  /**
+   * The marks and tags that a cut took along, and how much of the text each is on. Of a copy, whose
+   * tags have ids of their own, only those.
+   */
   cut: Record<string, number>;
   /**
    * Those of them that were pasted: where, and how much they were on there without it. Once a mark
@@ -56,6 +62,7 @@ const isTaken = (value: unknown): value is Taken =>
   isRecord(value) &&
   isRecordOf(value.notes, (note) => typeof note === "string") &&
   isRecordOf(value.cut, isNumber) &&
+  (value.tags === undefined || isRecordOf(value.tags, (tag) => isTagAttrs(tag))) &&
   isRecordOf(
     value.pasted,
     (one) => isRecord(one) && typeof one.at === "string" && isNumber(one.rest),
@@ -85,6 +92,9 @@ export const take = (one: Taken) => {
 
 export const noteTaken = (id: string): string | undefined =>
   now().all.find(({ notes }) => Object.hasOwn(notes, id))?.notes[id];
+
+export const tagTaken = (id: string): TagAttrs | undefined =>
+  now().all.find(({ tags = {} }) => Object.hasOwn(tags, id))?.tags?.[id];
 
 /** The newest cut with any of these marks. */
 export const cutWith = (ids: ReadonlySet<string>): Taken | undefined =>

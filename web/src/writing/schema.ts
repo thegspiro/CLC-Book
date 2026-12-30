@@ -16,6 +16,7 @@ import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, NOTED, noteOf } from "./notes";
 import { Notes } from "./notes/commands";
 import { Footnote, SourceNeeded } from "./notes/nodes";
 import { Repair } from "./repair";
+import { KEPT, subheading, TAG, type TagAttrs } from "./tags/shape";
 import { statuses } from "./words";
 
 /** Everything that comes from HTML is checked, since any page can put anything on the clipboard. */
@@ -198,6 +199,41 @@ const privateMark = (name: PrivateKind) =>
     ],
   });
 
+const tagIn = (element: HTMLElement): TagAttrs | false => {
+  const id = element.getAttribute("data-tag");
+  if (!isId(id)) return false;
+  const subject_id = Number(element.getAttribute("data-subject") ?? KEPT);
+  return {
+    id,
+    subject_id: Number.isSafeInteger(subject_id) && subject_id > 0 ? subject_id : KEPT,
+    sub: subheading(element.getAttribute("data-sub") ?? ""),
+    listed: !element.hasAttribute("data-passing"),
+  };
+};
+
+/** Which person, place, or thing the words are about. Many may be on the same words. */
+export const tag = Mark.create({
+  name: TAG,
+  keepOnSplit: false,
+  excludes: "",
+  addAttributes: () => ({
+    id: { isRequired: true, rendered: false },
+    subject_id: { isRequired: true, rendered: false },
+    sub: { isRequired: true, rendered: false },
+    listed: { isRequired: true, rendered: false },
+  }),
+  parseHTML: () => [{ tag: "span[data-tag]", getAttrs: tagIn }],
+  renderHTML: ({ mark }) => {
+    const { id, subject_id, sub, listed } = mark.attrs as TagAttrs;
+    const says = {
+      "data-subject": String(subject_id),
+      ...(sub === "" ? {} : { "data-sub": sub }),
+      ...(listed ? {} : { "data-passing": "" }),
+    };
+    return ["span", { "data-tag": id, ...(subject_id === KEPT ? {} : says) }, 0];
+  },
+});
+
 /** Come back at a place with no words selected. */
 const Stop = Node.create({
   name: "stop",
@@ -235,6 +271,7 @@ const nodesAndMarks: Extensions = [
   ...[SceneBreak, HardBreak, Stop, Footnote, SourceNeeded],
   ...[bold, italic],
   ...privateKinds.map(privateMark),
+  tag,
 ];
 
 export const schema = getSchema(nodesAndMarks);

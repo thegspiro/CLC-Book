@@ -153,7 +153,7 @@ function WritePiece({ id }: { id: number }) {
   const [editor, setEditor] = useState<TextEditor | null>(null);
   const [text, setText] = useState<Node | null>(null);
   const [place, setPlace] = useState<Place>({
-    ...{ heading_id: null, marks: [], in_title: false, note: null },
+    ...{ heading_id: null, marks: [], tags: [], in_title: false, note: null },
   });
   /** The mark or note that was made or pressed last, until the cursor moves. */
   const [asked, setAsked] = useState<string | null>(null);

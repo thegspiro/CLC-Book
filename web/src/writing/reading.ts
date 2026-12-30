@@ -3,6 +3,7 @@
 import type { Node } from "@tiptap/pm/model";
 import type { Selection } from "@tiptap/pm/state";
 import { noteAt } from "./notes/numbers";
+import { tagsAt } from "./tags/reading";
 import { nested } from "./tree";
 import type { Heading, Status } from "./types";
 import { wordsIn } from "./words";
@@ -76,6 +77,8 @@ export interface Place {
   heading_id: string | null;
   /** The private marks there, by their ids. Those of a whole section are not among them. */
   marks: string[];
+  /** The tags there, by their ids. */
+  tags: string[];
   /** Whether it is in the title of that section. */
   in_title: boolean;
   /** The footnote, or the source that is needed, that it is right after. */
@@ -100,7 +103,7 @@ export function placeAt(doc: Node, selection: Selection): Place {
   });
   const in_title = $head.parent.type.name === "heading";
   const note = noteAt({ doc, selection })?.attrs.id ?? null;
-  return { heading_id, marks: [...new Set(marks)], in_title, note };
+  return { heading_id, marks: [...new Set(marks)], tags: tagsAt(selection), in_title, note };
 }
 
 /** Where a section or topic begins, or null if it is not there. */
