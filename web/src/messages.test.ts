@@ -69,6 +69,8 @@ const codes = [
   "empty_file",
   "wrong_kind",
   "in_use",
+  "guest_password",
+  "bad_guest_password",
   "too_many_requests",
   "slow_down",
   "offline",

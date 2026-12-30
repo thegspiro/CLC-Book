@@ -58,6 +58,12 @@ const IndexMarks = lazy(() =>
 const Zotero = lazy(() =>
   import("./screens/Zotero").then(({ Zotero }) => ({ default: Zotero }), outdated),
 );
+const Reading = lazy(() =>
+  import("./reading/Reading").then(
+    ({ Reading }) => ({ default: Reading }),
+    () => ({ default: () => <Outdated forReaders /> }),
+  ),
+);
 
 interface Site {
   public_origin: string;
@@ -86,13 +92,31 @@ export function App({ origin, site }: { origin: string; site: Site }) {
   return (
     <BrowserRouter>
       <SessionProvider>
-        <OwnViewing>
-          <Routes>
-            {/* Outside Pages, so that nobody is asked for before the link is used. */}
-            <Route path="/setup" element={<Setup />} />
-            <Route path="*" element={<Pages />} />
-          </Routes>
-        </OwnViewing>
+        <Routes>
+          {/* For anyone, so nobody is asked for, and the look is not that of who writes here. */}
+          <Route
+            path="/read/*"
+            element={
+              <ViewingProvider userKey="reader">
+                <Suspense fallback={<Loading />}>
+                  <Reading />
+                </Suspense>
+              </ViewingProvider>
+            }
+          />
+          <Route
+            path="*"
+            element={
+              <OwnViewing>
+                <Routes>
+                  {/* Outside Pages, so that nobody is asked for before the link is used. */}
+                  <Route path="/setup" element={<Setup />} />
+                  <Route path="*" element={<Pages />} />
+                </Routes>
+              </OwnViewing>
+            }
+          />
+        </Routes>
       </SessionProvider>
     </BrowserRouter>
   );

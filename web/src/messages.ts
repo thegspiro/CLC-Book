@@ -124,6 +124,10 @@ export const messages = {
     "Sources cannot be read from this kind of file. In Zotero, open the File menu, choose Export Library, and under Format choose CSL JSON. Then choose the new file here.",
   nothing_in_file:
     "There is nothing in this file. In Zotero, see whether your library has sources in it, then export it again and choose the new file here.",
+  // For readers without an account.
+  guest_password: "Type the password you were given to read it.",
+  bad_guest_password:
+    "That password does not open anything here. Check each word and try again, or ask the person who gave it to you.",
   // Made by the web server in front of it.
   slow_down: "There were too many tries. Wait a minute, then try again.",
   // Made in the browser, or by something between it and the server.
