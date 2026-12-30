@@ -78,6 +78,25 @@ export function beats(): Locks {
   };
 }
 
+/** Some browsers now and then never answer. */
+const PATIENCE_MS = 5_000;
+
+/** The answer, or this instead if none comes. What comes later is given to `late`. */
+function inTime<T>(asked: Promise<T>, ms: number, instead: T, late: (answer: T) => void) {
+  return new Promise<T>((resolve) => {
+    let isLate = false;
+    const timer = setTimeout(() => {
+      isLate = true;
+      resolve(instead);
+    }, ms);
+    void asked.then((answer) => {
+      clearTimeout(timer);
+      if (isLate) late(answer);
+      else resolve(answer);
+    });
+  });
+}
+
 export function browserLocks(): Locks {
   // Only missing where passkeys are missing too, such as at an address without https.
   const manager = (navigator as { locks?: LockManager }).locks;
@@ -85,7 +104,23 @@ export function browserLocks(): Locks {
   const none: Release = () => undefined;
   // Where neither works, an unsent text may be offered twice, which is better than not at all.
   return {
-    hold: (id) => locks.hold(id).catch(() => none),
-    claim: (id, wait) => locks.claim(id, wait).catch(() => none),
+    hold: (id) => {
+      const asked = locks.hold(id).catch(() => none);
+      // One that comes late is still held until it is let go of.
+      const letGo = () => {
+        void asked.then((release) => {
+          release();
+        });
+      };
+      return inTime(asked, PATIENCE_MS, letGo, () => undefined);
+    },
+    // Without an answer another window may well have it.
+    claim: (id, wait) =>
+      inTime(
+        locks.claim(id, wait).catch(() => none),
+        wait + PATIENCE_MS,
+        null,
+        (release) => release?.(),
+      ),
   };
 }

@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { beats } from "./locks";
+import { beats, browserLocks } from "./locks";
 
 beforeEach(() => {
   vi.useFakeTimers();
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 test("without the browser's locks, a window counts as there while its heart beats", async () => {
@@ -38,4 +39,49 @@ test("what windows that ended without a word have left is cleared away, and no o
   await vi.advanceTimersByTimeAsync(10_000);
   await beats().hold("b");
   expect(Object.keys(localStorage).sort()).toEqual(["clc.draft.a", "clc.draft.b", "clc.other"]);
+});
+
+/** Locks of a browser that answers only when it is told to. */
+function slowLocks() {
+  const isFree: boolean[] = [];
+  const answers: (() => void)[] = [];
+  const request = (_: string, __: LockOptions, work: (lock: object) => Promise<void>) =>
+    new Promise<void>((resolve) => {
+      answers.push(() => {
+        const at = isFree.push(false) - 1;
+        void work({}).then(() => {
+          isFree[at] = true;
+          resolve();
+        });
+      });
+    });
+  vi.stubGlobal("navigator", { locks: { request } });
+  return { isFree, answers };
+}
+
+test("a lock that is never given holds nobody up, and one that comes late is let go of", async () => {
+  const { isFree, answers } = slowLocks();
+  const got = vi.fn<(release: () => void) => void>();
+  void browserLocks().hold("a").then(got);
+  await vi.advanceTimersByTimeAsync(4_900);
+  expect(got).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(got).toHaveBeenCalledOnce();
+  answers[0]?.();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(isFree).toEqual([false]); // it is as good as one that came in time
+  got.mock.calls[0]?.[0]();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(isFree).toEqual([true]);
+});
+
+test("without an answer the words of another window stay with it", async () => {
+  const { isFree, answers } = slowLocks();
+  const got = vi.fn<(release: unknown) => void>();
+  void browserLocks().claim("a", 0).then(got);
+  await vi.advanceTimersByTimeAsync(5_100);
+  expect(got).toHaveBeenCalledExactlyOnceWith(null);
+  answers[0]?.();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(isFree).toEqual([true]);
 });

@@ -66,7 +66,11 @@ const type = (label: string | RegExp, value: string) => {
 };
 const value = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value;
 const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
-const isSaved = () => screen.findByText("All changes saved");
+/** Without findByText(), which prints the whole page each time that it does not find it yet. */
+const isSaved = () =>
+  waitFor(() => {
+    expect(screen.queryByText("All changes saved") !== null).toBe(true);
+  });
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 const other = (at: number, of: number) =>
   within(screen.getByRole("group", { name: `Other name ${at} of ${of}` }));
@@ -540,6 +544,23 @@ test("two with too many names together are not merged, and it says why", async (
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
 });
 
+test("the focus is on what was done from the moment that it is said", async () => {
+  await open(thomas.id);
+  const apart = button("Take apart again Avery, Tommy");
+  apart.focus();
+  const had: boolean[] = [];
+  // Told as soon as the page has changed, before anything that React does later.
+  const watcher = new MutationObserver(() => {
+    const said = screen.queryByText(/is in the list again, as it was before/);
+    if (said !== null) had.push(document.activeElement?.className === "subject-done");
+  });
+  watcher.observe(document.body, { childList: true, subtree: true });
+  fireEvent.click(apart);
+  await screen.findByText(/is in the list again, as it was before/);
+  watcher.disconnect();
+  expect(had[0]).toBe(true);
+});
+
 test("a refused merge says why and changes nothing", async () => {
   const { server } = await open(thomas.id);
   server.routes[`POST /subjects/${zoe.id}/merge`] = { status: 409, error: "note_too_long" };
@@ -595,7 +616,8 @@ test("the focus goes to what is said after merging and taking apart, and only th
   click("Merge");
   await hasFocus(/^“Avery, Thomas” is merged into this one now/);
   expect(heading()).toBe("Šimek, Zoë");
-  click("Take apart again Avery, Thomas");
+  // It comes with the form, a moment after what is said.
+  fireEvent.click(await screen.findByRole("button", { name: "Take apart again Avery, Thomas" }));
   await hasFocus(/^“Avery, Thomas” is in the list again/);
   // It was about that visit.
   fireEvent.click(screen.getByRole("link", { name: "All people and places" }));

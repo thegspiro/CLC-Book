@@ -42,8 +42,11 @@ export function useDraft<Draft extends Begun<unknown>>(from: {
   isNew: boolean;
   /** The key that the address names. */
   wanted: string | null;
+  /** Words to begin with if there are no others, such as those that were looked for. */
+  first?: ((key: string) => Draft) | undefined;
 }) {
   const { user, store, lock, isIts, isNew, wanted } = from;
+  const [first] = useState(() => from.first);
   const { draftBy } = store;
   const [candidates] = useState(() => {
     const named = wanted === null ? null : draftBy(user, wanted);
@@ -89,7 +92,13 @@ export function useDraft<Draft extends Begun<unknown>>(from: {
       return { draft, elsewhere };
     };
     void Promise.all([look(), renew()]).then(([found]) => {
-      if (!isGone) setFound({ ...found, keys });
+      if (isGone) return;
+      let { draft } = found;
+      if (draft === null && first !== undefined) {
+        draft = first(next);
+        store.keepDraft(user, draft);
+      }
+      setFound({ ...found, draft, keys });
     });
     // Saved or discarded there, they are not elsewhere any more.
     const lookAgain = () => {
@@ -105,7 +114,7 @@ export function useDraft<Draft extends Begun<unknown>>(from: {
       window.removeEventListener("storage", lookAgain);
       for (const release of held) release();
     };
-  }, [user, lock, draftBy, candidates]);
+  }, [user, lock, store, draftBy, candidates, first]);
 
   return found;
 }

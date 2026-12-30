@@ -67,7 +67,7 @@ interface Given<One, Content, Form, Draft> {
   toMend: (content: Content, form: Form) => string | null;
 }
 
-export function useEditor<One extends Saved & Content, Content, Form, Draft>(
+export function useEditor<One extends Saved & Content, Content, Form, Draft extends Begun<unknown>>(
   given: Given<One, Content, Form, Draft>,
 ) {
   const { way, one, keptFor, begun, keys, onDraft, onMade, server, toMend } = given;
@@ -105,10 +105,25 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
   // With words that are not saved the page stays when the session ends.
   useEffect(() => hold(() => latest.current.isChanged, { asksItself: true }), [hold]);
 
+  // One that was left while it was saving has let go of its keys, and its page is another by now.
+  const isGone = useRef(false);
+  useEffect(() => {
+    isGone.current = false;
+    return () => {
+      isGone.current = true;
+    };
+  }, []);
+  /** Not if another form has these words by now, and has gone on with them or thrown them away. */
+  const mayTouch = ({ key, at }: Typed<Form>) =>
+    !isGone.current || store.draftBy(user_key, key)?.at === at;
+  const drop = (typed: Typed<Form>) => {
+    if (mayTouch(typed)) store.dropDraft(user_key, typed.key);
+  };
+
   // The key that the page knows of. At first it may know one that is gone, or none.
   const told = useRef<string | null | undefined>(undefined);
   const tell = (key: string | null) => {
-    if (told.current === key) return;
+    if (told.current === key || isGone.current) return;
     told.current = key;
     onDraft?.(key);
   };
@@ -125,12 +140,12 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
     const before = latest.current.typed;
     latest.current.typed = next;
     setTyped(next);
-    if (before !== null && before.key !== next?.key) store.dropDraft(user_key, before.key);
+    if (before !== null && before.key !== next?.key) drop(before);
     if (next === null || next.same) {
-      if (next !== null) store.dropDraft(user_key, next.key);
+      if (next !== null) drop(next);
       setIsKept(true);
       tell(null);
-    } else {
+    } else if (mayTouch(next)) {
       setIsKept(keep(keptFor, next));
       tell(next.key);
     }
@@ -189,10 +204,11 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
     const { typed } = latest.current;
     if (typed !== null && typed.form !== sent.form)
       left = { form: typed.form, revision: left?.revision ?? made.revision };
+    const isOurs = mayTouch(typed ?? sent);
     put(null);
     // Under the key that is held already. It was sent for this same record.
-    if (left !== null) keep(made.id, { ...left, key: sent.key, at: Date.now() });
-    onMade?.(made);
+    if (left !== null && isOurs) keep(made.id, { ...left, key: sent.key, at: Date.now() });
+    if (!isGone.current) onMade?.(made);
   };
 
   const saveIt = async ({ id, revision }: One, sent: Typed<Form>): Promise<void> => {
@@ -321,6 +337,6 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
 }
 
 export type Editor = Omit<
-  ReturnType<typeof useEditor<Saved, unknown, unknown, unknown>>,
+  ReturnType<typeof useEditor<Saved, unknown, unknown, Begun<unknown>>>,
   "form" | "content" | "change"
 >;

@@ -35,6 +35,8 @@ interface Props {
   insteadOf?: number;
   /** The key of the unsaved words to go on with, if there are any. */
   draft?: string | null;
+  /** What a new one begins with if there is no draft. It is kept under this key from then on. */
+  first?: ((key: string) => Form) | undefined;
   /** Told under which key what is typed is kept, and null when there is nothing unsaved. */
   onDraft?: (key: string | null) => void;
   onMade?: (source: Source) => void;
@@ -43,7 +45,9 @@ interface Props {
 }
 
 /** A form for another source, on a page or in a dialog. `onMade` is told once it is saved. */
-export function NewSource(props: Pick<Props, "insteadOf" | "draft" | "onDraft" | "onMade">) {
+export function NewSource(
+  props: Pick<Props, "insteadOf" | "draft" | "first" | "onDraft" | "onMade">,
+) {
   return <SourceEditor source={null} {...props} />;
 }
 
@@ -52,12 +56,18 @@ const idOf = ({ source, insteadOf }: Props) => source?.id ?? insteadOf ?? null;
 
 export function SourceEditor(props: Props) {
   const { user_key } = useMe();
-  const { source, draft = null } = props;
+  const { source, draft = null, first } = props;
   const keptFor = idOf(props);
   const found = useDraft({
     ...{ user: user_key, store: sourceDrafts, lock: "source", wanted: draft },
     isIts: (draft) => draft.source === keptFor,
     isNew: keptFor === null,
+    first:
+      first === undefined
+        ? undefined
+        : (key) => ({
+            ...{ key, source: keptFor, form: first(key), revision: null, at: Date.now() },
+          }),
   });
   if (found === null)
     return (

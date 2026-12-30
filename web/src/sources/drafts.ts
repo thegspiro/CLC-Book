@@ -1,7 +1,6 @@
 /** What someone has typed for a source and not saved: see forms/drafts.ts. */
 
 import { draftsIn, isNumberOrNull, isObject, type Begun } from "../forms/drafts";
-import { newId } from "../writing/ids";
 import type { Form } from "./form";
 import { kinds } from "./kinds";
 
@@ -40,5 +39,3 @@ function isDraft(value: unknown): value is Draft {
 
 export const sourceDrafts = draftsIn("source-draft", isDraft);
 export const { draftBy, keepDraft, dropDraft, draftsOf, isOnlyHere, forgetHere } = sourceDrafts;
-
-export const newKey = newId;

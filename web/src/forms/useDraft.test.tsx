@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
@@ -59,22 +59,53 @@ afterEach(() => {
 });
 
 function open(path: string, start: Source[] = some) {
-  history.replaceState(null, "", path);
   const model = sourcesModel(start);
   const server = fakeServer({ "GET /me": me, ...subjectsModel().routes, ...model.routes });
   const site = { public_origin: "https://book.example.org" };
-  render(
-    <StrictMode>
-      <App origin={site.public_origin} site={site} />
-    </StrictMode>,
-  );
-  return { ...model, server };
+  /** Another window, or the first one. All windows of a browser have the same storage. */
+  const show = () => {
+    history.replaceState(null, "", path);
+    const { container } = render(
+      <StrictMode>
+        <App origin={site.public_origin} site={site} />
+      </StrictMode>,
+    );
+    return within(container);
+  };
+  const one = show();
+  /** Holds the answer to this back, once it has come to the server. */
+  const slow = (route: string) => {
+    const real = model.routes[route] as (body: unknown) => object;
+    let answer: (isLost?: boolean) => void = () => undefined;
+    server.routes[route] = (body) =>
+      new Promise((resolve, reject) => {
+        server.routes[route] = real;
+        answer = (isLost = false) => {
+          if (isLost) reject(new Error("the connection is gone"));
+          else resolve(real(body));
+          Object.assign(server.routes, model.routes); // one that was made has its own
+        };
+      });
+    return async (isLost?: boolean) => {
+      answer(isLost);
+      await settle();
+    };
+  };
+  return { ...model, server, one, show, slow };
 }
 
 const title = "Title of the book";
-const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const click = (name: string) =>
+  fireEvent.click(screen.getByText(name, { selector: "button, button *" }));
+/** Without find…(), which prints the whole page each time that it does not find it yet. */
+const found = async (look: () => HTMLElement | null) => {
+  await waitFor(() => {
+    expect(look() !== null).toBe(true);
+  });
+  return look() as HTMLElement;
+};
 const type = async (label: string, value: string) => {
-  fireEvent.change(await screen.findByLabelText(label), { target: { value } });
+  fireEvent.change(await found(() => screen.queryByLabelText(label)), { target: { value } });
 };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 30)));
 
@@ -119,7 +150,11 @@ test("a key that was sent is not used for something else, and the next one is he
   server.routes["POST /sources"] = () => {
     throw new Error("the connection is gone");
   };
+  grants = false;
   click("Save");
+  await settle();
+  expect(server.count("POST /sources")).toBe(0); // it waits for the lock on the next one
+  grants = true;
   await screen.findByRole("alert");
   const { key } = server.bodies["POST /sources"] as { key: string };
   expect(draftsOf("a").map((one) => one.key)).toEqual([key]);
@@ -170,4 +205,128 @@ test("what is typed after one was saved in a better form only is this window's t
   await type("Name of the magazine or newsletter", "Mud");
   expect(draftsOf("a")).toHaveLength(1);
   expect(free).toEqual([]);
+});
+
+test("two windows on one record: what one discards takes nothing from the other", async () => {
+  const { one, show } = open(`/sources/${rivers.id}`);
+  const typeIn = async (at: typeof one, label: string, value: string) => {
+    fireEvent.change(await at.findByLabelText(label), { target: { value } });
+  };
+  await one.findByLabelText(title);
+  // No lock that is asked for from here on is given before the other window has looked.
+  grants = false;
+  await typeIn(one, title, "Mine");
+  const other = show();
+  await settle();
+  await settle();
+  grants = true;
+  await typeIn(other, "Publisher", "Other Press");
+  expect(other.getByLabelText<HTMLInputElement>(title).value).toBe("A History of Rivers");
+  expect(draftsOf("a")).toHaveLength(2);
+  fireEvent.click(other.getByRole("button", { name: "Discard changes" }));
+  expect(draftsOf("a").map(({ form }) => form.text.title)).toEqual(["Mine"]);
+});
+
+/** What is stored, by its title, and for which source. */
+const stored = () => draftsOf("a").map(({ form, source }) => [form.text.title, source]);
+const goTo = async (name: string) => {
+  fireEvent.click(await found(() => screen.queryByText(name, { selector: "a, a *" })));
+};
+const isShown = (words: string) =>
+  waitFor(() => {
+    expect(screen.queryByLabelText<HTMLInputElement>(title)?.value).toBe(words);
+  });
+
+test("a save that ends after its form was left takes nothing from the one that went on", async () => {
+  const { slow, now } = open(`/sources/${rivers.id}`);
+  const answer = slow(`PUT /sources/${rivers.id}`);
+  await type(title, "Mud");
+  click("Save");
+  await goTo("All sources");
+  await goTo("A History of Rivers");
+  await isShown("Mud");
+  await type(title, "Mud and Clay");
+  const address = location.href;
+  await answer();
+  expect(now.sources.find(({ id }) => id === rivers.id)?.fields.title).toBe("Mud");
+  expect(stored()).toEqual([["Mud and Clay", rivers.id]]);
+  expect(location.href).toBe(address);
+  await isShown("Mud and Clay");
+});
+
+test("it does not bring back what was discarded meanwhile either", async () => {
+  const { slow } = open(`/sources/${rivers.id}`);
+  const answer = slow(`PUT /sources/${rivers.id}`);
+  await type(title, "Mud");
+  click("Save");
+  await type(title, "Clay");
+  await goTo("All sources");
+  await goTo("A History of Rivers");
+  await isShown("Clay");
+  click("Discard changes");
+  await answer();
+  expect(stored()).toEqual([]);
+});
+
+test.each([
+  [false, []],
+  [true, [["Mud", rivers.id]]],
+])("words that nobody went on with stay only if the answer is lost: %s", async (isLost, left) => {
+  const { slow } = open(`/sources/${rivers.id}`);
+  const answer = slow(`PUT /sources/${rivers.id}`);
+  await type(title, "Mud");
+  click("Save");
+  await goTo("All sources");
+  await answer(isLost);
+  expect(stored()).toEqual(left);
+  expect(location.pathname).toBe("/sources");
+});
+
+test("something new that is made after its form was left: the form that went on keeps its words", async () => {
+  const { slow, now } = open("/sources/new", []);
+  const answer = slow("POST /sources");
+  await type(title, "Mud");
+  click("Save");
+  await settle();
+  await type(title, "Mud, too");
+  await goTo("All sources");
+  await goTo("Mud, too");
+  await isShown("Mud, too");
+  await type(title, "Mud and Clay");
+  await answer();
+  expect(stored()).toEqual([["Mud and Clay", null]]);
+  expect(location.pathname).toBe("/sources/new"); // it takes nobody away from there
+  click("Save");
+  await waitFor(() => {
+    expect(stored()).toEqual([]);
+  });
+  expect(now.sources.map(({ fields }) => fields.title)).toEqual(["Mud and Clay"]);
+});
+
+test("what was typed for it after Save, and nobody went on with, is then for the one that was made", async () => {
+  const { slow, now } = open("/sources/new", []);
+  const answer = slow("POST /sources");
+  await type(title, "Mud");
+  click("Save");
+  await settle();
+  await type(title, "Mud and Clay");
+  await goTo("All sources");
+  await answer();
+  expect(stored()).toEqual([["Mud and Clay", now.sources[0]?.id]]);
+  expect(location.pathname).toBe("/sources");
+});
+
+test("the words that were looked for are this window's when they become a new source", async () => {
+  open(`/people/${thomas.id}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Born" }));
+  fireEvent.click(screen.getByRole("button", { name: "Name its source for Born" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  await type("Find a source", "Lamp oil");
+  fireEvent.click(await dialog.findByRole("button", { name: "Add “Lamp oil” as a new source" }));
+  await isShown("Lamp oil");
+  expect(stored()).toEqual([["Lamp oil", null]]);
+  expect(free).toEqual([]);
+  click("Back to your sources"); // nothing was typed for it, so nothing stays
+  await dialog.findByLabelText("Find a source");
+  expect(stored()).toEqual([]);
 });
