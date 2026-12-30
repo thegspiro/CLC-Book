@@ -25,9 +25,11 @@ from clcbook.sources import store as sources
 from clcbook.subjects import store as subjects
 from clcbook.writing import headings
 from clcbook.writing.hidden import is_hidden
+from clcbook.writing.mentions import refusals
 from clcbook.writing.outline import members
 
-# In the trash it is closed. What is gone from every text can still be read, until it is taken down.
+# Only what is there can be read. The rest is closed, and stays in the list until it is taken down:
+# what is in the trash can come back, and what is gone is in no text.
 type State = Literal["yes", "trash", "gone"]
 
 
@@ -36,7 +38,7 @@ type State = Literal["yes", "trash", "gone"]
 
 @dataclass(frozen=True)
 class Spot:
-    piece_id: int
+    piece_id: int | None  # None: it was deleted for good
     state: State
 
 
@@ -54,9 +56,9 @@ class Outline:
     def spot(self, share: Share) -> Spot:
         """Where it is now. A section is in the chapter it was published from, if that has its
         heading, or else in whichever has it."""
-        own = self.pieces[share.piece_id]
+        own = None if share.piece_id is None else self.pieces[share.piece_id]
         if not share.heading_id:
-            return _spot(own)
+            return _spot(own) if own else Spot(None, "gone")
         # A piece that went into another keeps its old text, but its words are in the other one.
         seen = [piece for piece in self.pieces.values() if not is_hidden(piece)]
         holders = [piece for piece in seen if self._holds(piece, share.heading_id)]
@@ -66,7 +68,7 @@ class Outline:
             )
         if own in seen and own.place == Place.TRASH:
             return _spot(own)
-        return Spot(own.id, "gone")
+        return Spot(own.id if own else None, "gone")
 
     def _holds(self, piece: Piece, heading_id: str) -> bool:
         """Also if it is that section, put in the trash alone, where its heading is the title."""
@@ -81,6 +83,8 @@ class Outline:
 
         def place(share: Share) -> tuple[int, int, int]:
             piece_id = self.spot(share).piece_id
+            if piece_id is None:
+                return len(self._order), 0, share.id
             ids = self._heading_ids[piece_id]
             if not share.heading_id:
                 at = -1
@@ -120,7 +124,7 @@ def readable(db: Session, share: Share) -> bool:
     if not share.heading_id:
         place = db.scalar(select(Piece.place).where(Piece.id == share.piece_id))
         return place is not None and place != Place.TRASH
-    return read_outline(db).spot(share).state != "trash"
+    return read_outline(db).spot(share).state == "yes"
 
 
 def _shared(db: Session, *audiences: Audience) -> list[Share]:
@@ -132,7 +136,7 @@ def readable_parts(db: Session, *audiences: Audience) -> list[Share]:
     if not (shares := _shared(db, *audiences)):
         return []
     outline = read_outline(db)
-    return outline.in_order(share for share in shares if outline.spot(share).state != "trash")
+    return outline.in_order(share for share in shares if outline.spot(share).state == "yes")
 
 
 # --- for the author
@@ -152,15 +156,19 @@ def listed(db: Session) -> list[Listed]:
         return []
     outline = _read_with_texts(db)
     records, library = subjects.every(db), sources.for_formatter(db)
+    refused = refusals(db, subjects.ends(db))
     result = []
     for share in outline.in_order(shares):
         spot = outline.spot(share)
+        piece = None if spot.piece_id is None else outline.pieces[spot.piece_id]
         try:
-            part = release.part_of(outline.pieces[spot.piece_id], share.heading_id)
-        except NotThere:  # there is nothing to compare it with, or to publish again
+            part = release.part_of(piece, share.heading_id) if piece else None
+        except NotThere:
+            part = None
+        if piece is None or part is None:  # nothing to compare it with, or to publish again
             result.append(Listed(share, spot, text_changed=False, names_changed=False))
             continue
-        said, names = release.digests(part, records, library)
+        said, names = release.digests(piece, part, records, library, refused)
         result.append(
             Listed(
                 share,
@@ -231,9 +239,15 @@ def publish(
     if piece is None or piece.place == Place.TRASH or piece.revision != revision:
         raise _changed_since()
     part = release.part_of(piece, heading_id)  # the same text, so it is there
-    now_made_of = release.digests(part, subjects.every(db), sources.for_formatter(db))
+    records, library = subjects.every(db), sources.for_formatter(db)
+    refused = refusals(db, subjects.ends(db))
+    now_made_of = release.digests(piece, part, records, library, refused)
     if now_made_of != (made.text_digest, made.names_digest):
         raise _changed_since()
+    if audience == Audience.PUBLIC:
+        told = {one.heading_id for one in made.problems if one.kind == "holds_guests_section"}
+        if {one for one, _ in release.guests_sections(db, part, heading_id)} != told:
+            raise _changed_since()
     share = find(db, piece_id, heading_id)
     if share is None:
         share = Share(slug=secrets.token_urlsafe(16), heading_id=heading_id)
@@ -250,13 +264,27 @@ def publish(
 
 
 def take_down(db: Session, share_id: int, user_id: int, ip: str | None) -> None:
-    """In the caller's transaction, which must commit. Its link and what was ticked stay."""
+    """In the caller's transaction, which must commit. Its link and what was ticked stay, unless
+    it was deleted for good, as then nothing can be published there again."""
     lock(db)
     share = db.get(Share, share_id)
     if share is None:
         raise ApiError(404, "not_found")
     if share.audience == Audience.PRIVATE:
         return
-    share.audience, share.body = Audience.PRIVATE, None
     log(db, "part_taken_down", user_id, ip, {"slug": share.slug})
+    piece_id = read_outline(db).spot(share).piece_id
+    if piece_id is None:
+        db.delete(share)
+        db.flush()
+        return
+    share.audience, share.body = Audience.PRIVATE, None
+    if piece_id != share.piece_id and not _has_row(db, piece_id, share.heading_id):
+        share.piece_id = piece_id
     db.flush()
+
+
+def _has_row(db: Session, piece_id: int, heading_id: str) -> bool:
+    """A section that an earlier version brought back is in two chapters, each with its own."""
+    asked = select(Share.id).where(Share.piece_id == piece_id, Share.heading_id == heading_id)
+    return db.scalar(asked) is not None

@@ -8,8 +8,6 @@ from typing import Any
 
 import pytest
 
-from clcbook.errors import ApiError
-from clcbook.sharing import passwords
 from clcbook.sharing.passwords import WORDS, normal, scramble, suggest
 
 SALT = b"s" * 16
@@ -77,14 +75,6 @@ def test_two_are_scrambled_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     for thread in threads:
         thread.join()
     assert most == 2
-
-
-def test_who_waits_too_long_is_told_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(passwords, "MOST_SECONDS", 0.01)
-    with passwords._scrambling, passwords._scrambling, pytest.raises(ApiError) as refused:
-        scramble("stone", SALT)
-    assert (refused.value.status, refused.value.code) == (503, "busy")
-    assert len(scramble("stone", SALT)) == 32
 
 
 def test_the_words() -> None:

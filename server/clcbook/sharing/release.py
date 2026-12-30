@@ -177,12 +177,19 @@ def _digest(value: object) -> bytes:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).digest()
 
 
-def digests(part: Piece, subjects: Iterable[Subject], library: Library) -> tuple[bytes, bytes]:
+def digests(
+    piece: Piece,
+    part: Piece,
+    subjects: Iterable[Subject],
+    library: Library,
+    refused: set[tuple[int, str]],
+) -> tuple[bytes, bytes]:
     """Of what readers get from the text, and of the published names in it.
 
     The first is another once the words, a cited source, or the edition is. The second is another
     once somebody who is named there gets a published name, also if nobody ever tagged them, and
-    once a tag has another name printed for the same words.
+    once a tag, or a no in Find mentions, has another name printed for the same words. `piece` is
+    what the part was taken from, and `refused` is what somebody said no to.
     """
     edition, sources = library
     subjects = list(subjects)
@@ -200,7 +207,7 @@ def digests(part: Piece, subjects: Iterable[Subject], library: Library) -> tuple
         ]
     )
     people = [[one.id, forms(one), names_said(one)] for one in _named(part, subjects, used)]
-    changed = stand_ins.change([Entry(part, None)], subjects, ()).entries[0].piece
+    changed, _ = _with_published_names(piece, part, subjects, refused)
     # Only where a name was changed, or this would be another with each word that is.
     renamed = [new for old, new in zip(blocks, _said(changed), strict=True) if old != new]
     return said, _digest([people, renamed])
@@ -542,7 +549,7 @@ def _with_relatives(part: Piece, subjects: Iterable[Subject]) -> Piece:
     return _copy(part, part.title, {"type": "doc", "content": [*_text(part)["content"], line]})
 
 
-def _guests_sections(db: Session, part: Piece, heading_id: str) -> Iterator[tuple[str, str]]:
+def guests_sections(db: Session, part: Piece, heading_id: str) -> Iterator[tuple[str, str]]:
     """The sections and topics inside this part that are for guests, each with its title."""
     inside = [one for one, _ in levels(_text(part)) if one != heading_id]
     # A share can still have the chapter that its section was in before, so only the heading tells.
@@ -607,7 +614,7 @@ def _all_problems(
                 heading_id=one.section_id,
             )
     if audience == Audience.PUBLIC:
-        for section_id, name in _guests_sections(db, part, heading_id):
+        for section_id, name in guests_sections(db, part, heading_id):
             problems.add("holds_guests_section", section_id, name, name, heading_id=section_id)
     return problems.found()
 
@@ -632,7 +639,8 @@ def make(db: Session, piece_id: int, heading_id: str, audience: Audience) -> Rel
     part, left_out = _known_only(part_of(piece, heading_id))
     subjects, library = subject_store.every(db), store.for_formatter(db)
     ends = subject_store.ends(db)
-    named, left = _with_published_names(piece, part, subjects, refusals(db, ends))
+    refused = refusals(db, ends)
+    named, left = _with_published_names(piece, part, subjects, refused)
     title, text = title_of(named.title)[0], _text(named)
     if heading_id:
         title, text = _on_its_own(text)
@@ -641,7 +649,7 @@ def make(db: Session, piece_id: int, heading_id: str, audience: Audience) -> Rel
     by_id = {one.id: one for one in subjects}
     tagged = {ends.get(tag.subject_id, tag.subject_id) for tag in tags(_text(part))}
     rows = select(Source.id).where(Source.removed_at.is_(None))
-    text_digest, names_digest = digests(part, subjects, library)
+    text_digest, names_digest = digests(piece, part, subjects, library, refused)
     return Release(
         title=title,
         blocks=blocks,

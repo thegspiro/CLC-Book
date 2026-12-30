@@ -211,6 +211,14 @@ check_headers limit
 [ "$(visit 203.0.113.8 /api/read/enter)" = 422 ] || fail "another guest is limited too"
 [ "$(request other -H 'CF-Connecting-IP: 203.0.113.7' "$origin/api/read")" = 200 ] ||
     fail "the limit reaches what readers get"
+# One IPv6 visitor has all addresses that begin with the same four groups, however they are written.
+count=0
+while [ "$count" -lt 30 ] && [ "$(visit "2001:db8:7::$count" /api/auth/options)" = 200 ]; do
+    count=$((count + 1))
+done
+[ "$count" -ge 21 ] && [ "$count" -lt 30 ] || fail "$count tries from the addresses of one IPv6 visitor"
+[ "$(visit 2001:db8:7:0:1:2:3:4 /api/auth/options)" = 429 ] || fail "a long address is another visitor"
+[ "$(visit 2001:db8:7:1::1 /api/auth/options)" = 200 ] || fail "another IPv6 visitor is limited too"
 [ "$(request other -H 'CF-Connecting-IP: 203.0.113.7' "$origin/api/health")" = 200 ] ||
     fail "the limit reaches beyond sign-in, setup and the guest password"
 ok "sign-in, setup and the guest password are limited to each visitor, answering 429 slow_down"

@@ -83,11 +83,11 @@ def test_what_is_not_there() -> None:
 
 
 def text_digest(part: Piece, library: Any = NONE) -> bytes:
-    return digests(part, [], library)[0]
+    return digests(part, part, [], library, set())[0]
 
 
 def names_digest(part: Piece, *people: Subject, library: Any = NONE) -> bytes:
-    return digests(part, people, library)[1]
+    return digests(part, part, people, library, set())[1]
 
 
 def test_what_readers_do_not_get_is_not_in_the_digest() -> None:
@@ -155,7 +155,7 @@ def test_somebody_who_is_named_gets_a_published_name(part: Piece) -> None:
     given = names_digest(part, HALE)
     other_one = names_digest(part, someone(THOMAS, "Avery, Thomas", "Marsh, Bertram"))
     assert len({without, given, other_one}) == 3
-    assert text_digest(part) == digests(part, [HALE], NONE)[0]
+    assert text_digest(part) == digests(part, part, [HALE], NONE, set())[0]
 
 
 def test_a_source_that_names_them_counts_too() -> None:
@@ -204,7 +204,8 @@ def test_every_name_of_who_is_in_it_counts() -> None:
 def test_what_nobody_knows_yet_stops_no_digest() -> None:
     text_ = doc(p("So", {"type": "map"}), {"type": "photo", "attrs": {"id": ids("k")}})
     part = part_of(piece(1, title="The Mill", text=text_), "")
-    assert digests(part, [HALE], NONE) == digests(made(p("So")), [HALE], NONE)
+    so = made(p("So"))
+    assert digests(part, part, [HALE], NONE, set()) == digests(so, so, [HALE], NONE, set())
 
 
 # --- the blocks

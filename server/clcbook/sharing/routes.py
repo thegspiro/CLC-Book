@@ -73,12 +73,12 @@ class PreviewOut(BaseModel):
 
 
 class PartOut(BaseModel):
-    """`piece_id` is where a section is now. `is_there` is "gone" if its heading is in no text:
-    the copy can still be read. In the trash it cannot."""
+    """`piece_id` is where a section is now, or null if its chapter was deleted for good. Readers
+    get it only while `is_there` is "yes". It is "gone" if its heading is in no text."""
 
     id: int
     slug: str
-    piece_id: int
+    piece_id: int | None
     heading_id: str | None
     audience: Audience
     title: str

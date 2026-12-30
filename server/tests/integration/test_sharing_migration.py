@@ -188,6 +188,13 @@ def test_a_part_has_one_row_and_a_link_of_its_own(db: Session) -> None:
     db.add(share(one, slug="b" * 22, heading_id="h" * 12))
     db.commit()
     assert count(db, "shares") == 2
+    # Those whose chapters are gone do not stand in each other's way.
+    db.add(share(other, slug="c" * 22))
+    db.commit()
+    for gone in (one, other):
+        db.delete(gone)
+    db.commit()
+    assert db.scalar(text("SELECT COUNT(*) FROM shares WHERE piece_id IS NULL")) == 3
 
 
 def test_a_link_counts_its_capitals(db: Session) -> None:
@@ -215,4 +222,6 @@ def test_what_goes_with_a_piece_a_password_and_a_user(db: Session, admin: User) 
     db.delete(one)
     db.delete(readers)
     db.commit()
-    assert count(db, "shares") == count(db, "guest_devices") == 0
+    assert count(db, "guest_devices") == 0
+    # A section can be in another chapter by now, so its link stays.
+    assert db.execute(text("SELECT piece_id FROM shares")).all() == [(None,)]

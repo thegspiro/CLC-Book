@@ -12,6 +12,8 @@ import re
 import secrets
 import threading
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -35,7 +37,9 @@ TOUCH_AFTER = timedelta(minutes=1)
 
 # Each takes 16 MB and a while, and anybody on the internet can ask for one.
 _scrambling = threading.BoundedSemaphore(2)
-MOST_SECONDS = 5.0  # to wait for a turn
+# Whoever waits for that holds one of the 40 threads that answer everybody. So besides the two only
+# four may, and the next guess is refused before it gets a thread.
+_guesses = threading.BoundedSemaphore(2 + 4)
 
 
 # --- the words
@@ -58,12 +62,8 @@ def scramble(password: str, salt: bytes) -> bytes:
     """Not to be called while holding a lock or a connection, as it can wait for its turn."""
     # "surrogatepass": text from JSON may hold half a character, and must simply not match.
     said = normal(password).encode("utf-8", "surrogatepass")
-    if not _scrambling.acquire(timeout=MOST_SECONDS):
-        raise ApiError(503, "busy")
-    try:
+    with _scrambling:
         return hashlib.scrypt(said, salt=salt, n=2**14, r=8, p=1, dklen=32)
-    finally:
-        _scrambling.release()
 
 
 def suggest() -> str:
@@ -123,6 +123,17 @@ def cancel(db: Session, password_id: int, now: datetime) -> None:
 # --- for guests
 
 
+@contextmanager
+def turn() -> Iterator[None]:
+    """Of one guess. It never waits: ApiError if there are too many."""
+    if not _guesses.acquire(blocking=False):
+        raise ApiError(503, "busy")
+    try:
+        yield
+    finally:
+        _guesses.release()
+
+
 def works(db: Session) -> bool:
     """Whether there is any password that opens something."""
     asked = select(func.count()).where(GuestPassword.canceled_at.is_(None))
@@ -142,7 +153,7 @@ def _use(db: Session, password_id: int, now: datetime, *, entered: int) -> bool:
 
 def enter(db: Session, password: str, token: str | None, ip: str | None, now: datetime) -> str:
     """Lets the device in, and commits. The token for its cookie, which is the one it has if that
-    is known for this password. AuthError if there is no such password."""
+    is known for this password. AuthError if there is no such password. To be called in a turn()."""
     # Before any lock is held. While its cookie may be there, a device is not forgotten.
     sweep(db, GuestDevice.token_hash, GuestDevice.last_seen_at <= now - COOKIE_LIFE)
     salt = _salt(db)

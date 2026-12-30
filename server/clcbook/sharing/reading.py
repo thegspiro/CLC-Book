@@ -6,10 +6,11 @@ there is, or was, such a part.
 """
 
 import re
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -115,7 +116,13 @@ def get_part(slug: str, request: Request, response: Response, db: DbSession) -> 
     return part
 
 
-@router.post("/enter", status_code=204, dependencies=[public()])
+async def _turn() -> AsyncIterator[None]:
+    """Not a plain function: that would need one of the threads that it is to keep free."""
+    with passwords.turn():
+        yield
+
+
+@router.post("/enter", status_code=204, dependencies=[public(), Depends(_turn, scope="function")])
 def enter(body: EnterBody, request: Request, response: Response, db: DbSession) -> None:
     """nginx slows down whoever tries many: ops/nginx/site.conf."""
     known, ip = request.cookies.get(GUEST_COOKIE), client_ip(request)

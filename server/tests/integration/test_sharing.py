@@ -12,11 +12,23 @@ from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
 from clcbook.config import Settings
-from clcbook.models import Audience, AuditEntry, Piece, Place, Role, Share, Source, Subject
+from clcbook.models import (
+    Audience,
+    AuditEntry,
+    MentionRefusal,
+    Piece,
+    Place,
+    Role,
+    Share,
+    Source,
+    Subject,
+)
 from clcbook.sharing import release, store
 from clcbook.sharing.store import readable
 from clcbook.sources import formatter
-from tests.integration.conftest import wait_for_lock_waits
+from clcbook.writing.find import lines
+from clcbook.writing.mentions import Mention
+from tests.integration.conftest import NOW, wait_for_lock_waits
 from tests.integration.test_outline import Json, Writer, item
 from tests.integration.test_release import Desk, said
 from tests.unit.test_document import A, B, C, doc, footnote, h, node, p, source, tag
@@ -112,6 +124,16 @@ def two_sections(author: Author, title: str = "The Mill") -> int:
     return author.chapter(
         title, p("First."), h(1, A, "Rain"), p("It fell."), h(1, B, "Sun"), p("It shone.")
     )
+
+
+def a_no(author: Author, piece_id: int, name: str) -> str:
+    """The key of a no to the first place in this piece where the name is."""
+    author.db.rollback()
+    piece = author.db.get_one(Piece, piece_id)
+    for line in lines({"title": piece.title}, piece.text):
+        if (start := line.words.find(name)) >= 0:
+            return Mention(0, start, start + len(name), (1,), line).key
+    raise AssertionError(name)
 
 
 # --- who, and what is refused
@@ -281,16 +303,23 @@ def test_what_changed_since_he_looked_is_refused(author: Author) -> None:
     author.call("POST", "/publish", order)
 
 
-@pytest.mark.parametrize("what", ["text", "name", "source", "trash"])
+@pytest.mark.parametrize("what", ["text", "name", "source", "trash", "no", "guests"])
 def test_what_changes_while_the_copy_is_made_is_refused(
     author: Author, monkeypatch: pytest.MonkeyPatch, engine: Engine, what: str
 ) -> None:
     tom = author.desk.person("Avery, Thomas", "Hale, Bertram")
     book = author.desk.source("Rivers")
+    passage = tag(ids("1"), tom)
     piece_id = author.chapter(
-        "The Mill", p(words_of("Thomas", tag(ids("1"), tom)), footnote(source(book)))
+        "The Mill",
+        p(words_of("Thomas", passage), footnote(source(book))),
+        h(1, A, "Rain"),
+        p(words_of("It fell.", passage)),
     )
+    section = author.publish(piece_id, A)
+    author.call("POST", f"/{section['id']}/take-down")
     order = author.order(piece_id)
+    key = a_no(author, piece_id, "Thomas")
     make = release.make
 
     def slow(*args: Any) -> release.Release:
@@ -301,6 +330,10 @@ def test_what_changes_while_the_copy_is_made_is_refused(
                 piece.text, piece.revision = doc(p("Thomas")), piece.revision + 1
             elif what == "name":
                 other.get_one(Subject, tom).published = "Hale, Bert"
+            elif what == "no":
+                other.add(MentionRefusal(subject_id=tom, key=key, refused_at=NOW))
+            elif what == "guests":
+                other.get_one(Share, section["id"]).audience = Audience.GUESTS
             elif what == "source":
                 other.get_one(Source, book).fields = {"title": "Streams"}
             else:
@@ -310,7 +343,32 @@ def test_what_changes_while_the_copy_is_made_is_refused(
 
     monkeypatch.setattr(release, "make", slow)
     author.refuse("changed_since", "POST", "/publish", order)
-    assert author.parts() == []
+    assert piece_id not in [one["piece_id"] for one in author.parts() if not one["heading_id"]]
+
+
+@pytest.mark.parametrize("heading_id", [None, A])
+def test_a_no_that_came_later(author: Author, heading_id: str | None) -> None:
+    """In a passage that is tagged with somebody, it leaves the name as it is. The passage can go
+    on outside of the section."""
+    tom = author.desk.person("Avery, Thomas", "Hale, Bertram")
+    passage = tag(ids("1"), tom)
+    piece_id = author.chapter(
+        "The Mill",
+        h(1, A, "Rain"),
+        p(words_of("So Thomas Avery came.", passage)),
+        h(1, B, "Sun"),
+        p(words_of("It shone.", passage)),
+    )
+    author.publish(piece_id, heading_id)
+    assert "Bertram Hale" in said(author.look(piece_id, heading_id)["blocks"])
+    key = a_no(author, piece_id, "Thomas Avery")
+    author.db.add(MentionRefusal(subject_id=tom, key=key, refused_at=NOW))
+    author.db.commit()
+    assert "Thomas Avery" in said(author.look(piece_id, heading_id)["blocks"])
+    part = author.part()
+    assert (part["text_changed"], part["names_changed"]) == (False, True)
+    author.publish(piece_id, heading_id)
+    assert not author.part()["names_changed"]
 
 
 def test_two_publish_at_once(author: Author, engine: Engine, root_engine: Engine) -> None:
@@ -436,12 +494,70 @@ def test_a_heading_is_gone(author: Author) -> None:
     part = author.part()
     assert (part["piece_id"], part["is_there"]) == (piece_id, "gone")
     assert (part["text_changed"], part["names_changed"]) == (False, False)
-    assert author.is_readable(made["id"])
+    assert not author.is_readable(made["id"])
     # The chapter it was in takes it along to the trash.
     author.ask("POST", "/trash", {"item": item(piece_id)})
     assert not author.is_readable(made["id"])
     assert author.part()["is_there"] == "trash"
     assert author.call("POST", f"/{made['id']}/take-down")["parts"] == []
+
+
+def delete_for_good(author: Author, piece_id: int, heading_id: str | None = None) -> None:
+    author.ask("POST", "/trash", {"item": item(piece_id, heading_id)})
+    for each in author.outline()["trash"]:
+        author.ask("DELETE", f"/trash/{each['id']}")
+
+
+def test_a_section_that_was_deleted_for_good_stays_closed(author: Author) -> None:
+    piece_id = two_sections(author)
+    made = author.publish(piece_id, A)
+    delete_for_good(author, piece_id, A)
+    part = author.part()
+    assert (part["piece_id"], part["is_there"]) == (piece_id, "gone")
+    assert not author.is_readable(made["id"])
+    assert author.call("POST", f"/{made['id']}/take-down")["parts"] == []
+
+
+def test_a_section_outlives_the_chapter_it_was_in(author: Author) -> None:
+    piece_id = two_sections(author)
+    made = author.publish(piece_id, A)
+    other = author.chapter("Another", p("Before."))
+    author.move(piece_id, A, piece_id=other)
+    delete_for_good(author, piece_id)
+    assert author.share(made["id"]).piece_id is None
+    part = author.part()
+    assert (part["piece_id"], part["is_there"], part["slug"]) == (other, "yes", made["slug"])
+    assert author.is_readable(made["id"])
+    author.call("POST", f"/{made['id']}/take-down")
+    assert author.share(made["id"]).piece_id == other
+    assert author.publish(other, A)["slug"] == made["slug"]
+
+
+def test_a_chapter_that_was_deleted_for_good(author: Author) -> None:
+    kept = author.publish(two_sections(author, "Kept"))
+    rows = [author.publish(two_sections(author, title)) for title in ("One", "Two")]
+    for row in rows:
+        delete_for_good(author, row["piece_id"])
+        assert not author.is_readable(row["id"])
+    found = author.parts()
+    assert [one["id"] for one in found] == [kept["id"], *(row["id"] for row in rows)]
+    for one in found[1:]:
+        assert (one["piece_id"], one["is_there"]) == (None, "gone")
+        assert (one["text_changed"], one["names_changed"]) == (False, False)
+        author.call("POST", f"/{one['id']}/take-down")
+        # Nothing can ever be published under its link again.
+        author.refuse("not_found", "POST", f"/{one['id']}/take-down")
+    assert author.part()["id"] == kept["id"]
+
+
+def test_taking_down_one_of_two_with_the_same_heading(author: Author) -> None:
+    """An earlier version can bring a section back that has moved. Each chapter has one row."""
+    piece_id, other = two_sections(author), author.chapter("Another", h(1, A, "Rain"), p("So."))
+    one, two = author.publish(piece_id, A), author.publish(other, A)
+    author.write(piece_id, p("First."))
+    assert [part["piece_id"] for part in author.parts()] == [other, other]
+    author.call("POST", f"/{one['id']}/take-down")
+    assert author.part()["id"] == two["id"]
 
 
 def test_the_ids_of_headings_alone_are_read_from_the_texts(author: Author) -> None:

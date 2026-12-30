@@ -51,7 +51,7 @@ def _shares() -> None:
         sa.Column(
             "slug", mysql.VARCHAR(22, charset="ascii", collation="ascii_bin"), nullable=False
         ),
-        sa.Column("piece_id", sa.BigInteger, autoincrement=False, nullable=False),
+        sa.Column("piece_id", sa.BigInteger, autoincrement=False, nullable=True),
         sa.Column("heading_id", sa.String(12), server_default=sa.text("''"), nullable=False),
         sa.Column("audience", sa.Enum("private", "guests", "public"), nullable=False),
         sa.Column("title", sa.String(300), server_default=sa.text("''"), nullable=False),
@@ -66,7 +66,7 @@ def _shares() -> None:
         # It serves the foreign key too.
         sa.UniqueConstraint("piece_id", "heading_id", name="uq_shares_piece_id"),
         sa.ForeignKeyConstraint(
-            ["piece_id"], ["pieces.id"], name="fk_shares_piece_id_pieces", ondelete="CASCADE"
+            ["piece_id"], ["pieces.id"], name="fk_shares_piece_id_pieces", ondelete="SET NULL"
         ),
         **_OPTIONS,
     )

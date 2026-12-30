@@ -619,8 +619,9 @@ def test_the_digests_need_no_formatter(desk: Desk, monkeypatch: pytest.MonkeyPat
 
     def now() -> tuple[bytes, bytes]:
         desk.db.rollback()
-        part = part_of(desk.db.get_one(Piece, piece_id), A)
-        return digests(part, subject_store.every(desk.db), store.for_formatter(desk.db))
+        piece = desk.db.get_one(Piece, piece_id)
+        subjects, library = subject_store.every(desk.db), store.for_formatter(desk.db)
+        return digests(piece, part_of(piece, A), subjects, library, set())
 
     assert now() == (release.text_digest, release.names_digest)
     assert [len(one) for one in now()] == [32, 32]

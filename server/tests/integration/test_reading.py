@@ -1,10 +1,14 @@
 """What anyone on the internet is answered, and guest passwords, through HTTP. Nobody is real."""
 
+import hashlib
 import json
 import logging
+import threading
+from collections import Counter
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from typing import Any
 
 import httpx
@@ -220,9 +224,17 @@ def test_what_is_not_to_be_read_is_answered_alike(author: Owner, reader: Reader)
     author.ask("POST", "/trash", {"item": item(trashed["piece_id"])})
     guests = author.publish(author.chapter("Guests", p("Three.")), audience="guests")
     author.ask("POST", "/trash", {"item": item(guests["piece_id"])})
+    piece_id = two_sections(author)
+    alone, folded = author.publish(piece_id, A), author.publish(piece_id, B, "guests")
+    author.ask("POST", "/trash", {"item": item(piece_id, A)})
+    author.write(piece_id, p("It shone."))
+    deleted = author.publish(two_sections(author, "Deleted"), audience="guests")
+    author.ask("POST", "/trash", {"item": item(deleted["piece_id"])})
+    author.ask("DELETE", f"/trash/{deleted['piece_id']}")
     author.add_password()
     slugs = [
         *(UNKNOWN, down["slug"], trashed["slug"], guests["slug"]),
+        *(alone["slug"], folded["slug"], deleted["slug"]),
         *("x", "x" * 300, "\u00e9" * 22, "%00", down["slug"].swapcase(), "enter", "leave"),
     ]
     for _ in range(2):
@@ -366,6 +378,30 @@ def test_a_device_is_out_after_30_days(author: Owner, reader: Reader) -> None:
     assert reader.reads(slug)
     counts = author.passwords()[1]
     assert (counts["entered"], counts["devices"], len(author.devices())) == (2, 1, 1)
+
+
+def test_more_than_a_few_guesses_at_once(
+    app: FastAPI, author: Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two are looked at and four wait. The others are told so at once, and hold up nobody."""
+    author.add_password()
+    go_on, scrypt = threading.Event(), hashlib.scrypt
+
+    def slow(*args: Any, **more: Any) -> bytes:
+        assert go_on.wait(30)
+        return scrypt(*args, **more)
+
+    monkeypatch.setattr(hashlib, "scrypt", slow)
+    with ThreadPoolExecutor(60) as pool:
+        asked = [pool.submit(Reader(app).enter, OTHER) for _ in range(60)]
+        try:
+            busy = [each.result(timeout=30) for each in islice(as_completed(asked), 54)]
+            assert {(one.status_code, one.text) for one in busy} == {(503, '{"error":"busy"}')}
+            assert Reader(app).http.get("/api/health").status_code == 200
+        finally:
+            go_on.set()
+        assert Counter(each.result(timeout=30).status_code for each in asked) == {503: 54, 400: 6}
+    Reader(app).enters()
 
 
 def test_what_is_counted(app: FastAPI, author: Owner) -> None:

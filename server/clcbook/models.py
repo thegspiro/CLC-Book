@@ -580,7 +580,11 @@ class Share(Base):
     slug: Mapped[str] = mapped_column(
         mysql.VARCHAR(22, charset="ascii", collation="ascii_bin"), unique=True
     )
-    piece_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("pieces.id", ondelete="CASCADE"))
+    # The chapter it was in when it was last published or taken down. A section can be in another
+    # since, so it is looked for by its heading too, and stays when this one is deleted for good.
+    piece_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("pieces.id", ondelete="SET NULL")
+    )
     # Of the section, or "" for the whole chapter.
     heading_id: Mapped[str] = mapped_column(String(12), server_default=text("''"))
     audience: Mapped[Audience] = mapped_column(Enum(Audience, values_callable=_values))
