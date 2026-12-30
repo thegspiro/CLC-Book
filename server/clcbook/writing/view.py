@@ -24,6 +24,7 @@ from clcbook.writing.document import (
     marks,
     needed,
     sections,
+    suggestions,
     tags,
 )
 from clcbook.writing.hidden import is_hidden
@@ -156,11 +157,12 @@ class MarkOut(BaseModel):
 
 
 class PieceMarksOut(BaseModel):
-    """The marks in the order of the text of this revision."""
+    """The marks in the order of the text of this revision, and how many suggestions it has."""
 
     id: int
     revision: int
     marks: list[MarkOut]
+    suggestions: int
 
 
 class MarksOut(BaseModel):
@@ -613,7 +615,8 @@ def _mention(one: mentions.Mention, titles: dict[str, str]) -> MentionOut:
 
 
 def marks_view(db: Session) -> MarksOut:
-    """The private marks of all texts, so that the browser need not read the texts for them."""
+    """The private marks of all texts, and how many suggestions are in each, so that the browser
+    need not read the texts for them."""
     return MarksOut(
         pieces=[
             PieceMarksOut(
@@ -630,6 +633,7 @@ def marks_view(db: Session) -> MarksOut:
                     )
                     for mark in marks(piece.text or EMPTY)
                 ],
+                suggestions=suggestions(piece.text or EMPTY),
             )
             for piece in _in_order(db)
         ]

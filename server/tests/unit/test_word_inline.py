@@ -10,9 +10,13 @@ from clcbook.word.inline import read_lines
 from clcbook.word.model import WordError
 from clcbook.word.package import Package
 from tests.word_files import (
+    ADDED_MARK,
+    DELETED_MARK,
     bookmark,
     field,
+    gone,
     index,
+    ins,
     note_ref,
     par,
     part,
@@ -100,11 +104,9 @@ def test_space_and_breaks_at_the_ends_go() -> None:
 
 
 def test_words_inside_any_wrapping_are_kept() -> None:
-    inside = "".join(
-        f"<w:{name}>{run(name + ' ')}</w:{name}>" for name in ("ins", "moveTo", "smartTag", "new")
-    )
+    inside = "".join(f"<w:{name}>{run(name + ' ')}</w:{name}>" for name in ("smartTag", "new"))
     inside += f"<w:sdt><w:sdtPr/><w:sdtContent>{run('sdt')}</w:sdtContent></w:sdt>"
-    assert nodes(par(inside)) == [text("ins moveTo smartTag new sdt")]
+    assert nodes(par(inside)) == [text("smartTag new sdt")]
 
 
 def test_only_one_of_two_alternatives_is_read() -> None:
@@ -115,9 +117,8 @@ def test_only_one_of_two_alternatives_is_read() -> None:
     assert nodes(body) == [text("new")]
 
 
-def test_deleted_words_are_reported_and_not_kept() -> None:
-    gone = '<w:del><w:r><w:delText xml:space="preserve">old </w:delText></w:r></w:del>'
-    body = par(gone + run("new") + f"<w:moveFrom>{run('moved')}</w:moveFrom>")
+def test_words_that_were_added_and_deleted_again_are_reported_and_not_kept() -> None:
+    body = par(ins(gone("old ")) + run("new") + ins(f"<w:moveFrom>{run('moved')}</w:moveFrom>"))
     assert nodes(body) == [text("new")]
     assert [(f.what.kind, f.what.words) for f in found(body)] == [
         ("deleted", "old"),
@@ -508,9 +509,10 @@ def test_a_note_used_twice_is_read_once() -> None:
 
 
 def test_notes_that_nothing_refers_to_are_handed_over() -> None:
-    gone = f"<w:del>{note_ref(1)}</w:del>"
     notes = {1: par("Roe"), 2: par("Doe"), 3: par(), 4: par("Used")}
-    result = read_lines(Package(word_file(par(run("a") + gone + note_ref(4)), notes)))
+    result = read_lines(
+        Package(word_file(par(run("a") + ins(gone(note_ref(1))) + note_ref(4)), notes))
+    )
     assert result.unused_notes == ["Roe", "Doe"]
 
 
@@ -530,24 +532,26 @@ def test_a_file_without_a_body_is_not_a_word_file() -> None:
 # --- found on the pull request
 
 
-def test_a_deleted_row_is_reported_and_not_brought_along() -> None:
+def test_a_row_that_was_added_and_deleted_is_reported_and_not_brought_along() -> None:
     def row(words: str, properties: str = "") -> str:
         return f"<w:tr>{properties}<w:tc>{par(words)}</w:tc><w:tc>{par('9')}</w:tc></w:tr>"
 
-    deleted = "<w:trPr><w:del w:id='1' w:author='x'/></w:trPr>"
+    deleted = "<w:trPr><w:ins w:id='1'/><w:del w:id='1'/></w:trPr>"
     result = lines(f"<w:tbl>{row('Old', deleted)}{row('New')}</w:tbl>" + par("After"))
     assert [plain(line.atoms) for line in result] == ["New", "9", "After"]
     said = [(each.what.kind, each.what.words) for each in places(result[0])]
-    assert sorted(said) == [("deleted", "Old | 9"), ("table", "New | 9")]
+    assert said == [("table", "New | 9"), ("deleted", "Old | 9")]
 
 
-def test_a_deleted_paragraph_has_no_number() -> None:
-    numbered = '<w:numPr><w:numId w:val="3"/></w:numPr><w:rPr><w:del w:id="1"/></w:rPr>'
-    [gone, kept] = lines(
-        par(f"<w:del>{run('Old')}</w:del>", "Heading1", numbered) + par("New", "", numbered)
+def test_an_empty_paragraph_that_was_added_has_no_number_and_a_deleted_one_keeps_it() -> None:
+    numbered = '<w:numPr><w:numId w:val="3"/></w:numPr>'
+    [added, *others] = lines(
+        par("", "Heading1", numbered + ADDED_MARK)
+        + par(gone("Old"), "Heading1", numbered + DELETED_MARK)
+        + par("New", "", numbered + ADDED_MARK)
     )
-    assert (gone.form, gone.level) == (None, None)
-    assert kept.form == "decimal"
+    assert (added.form, added.level) == (None, None)
+    assert [(line.form, line.level) for line in others] == [("decimal", 0), ("decimal", None)]
 
 
 def test_a_chart_is_reported_with_its_names_and_not_its_numbers() -> None:

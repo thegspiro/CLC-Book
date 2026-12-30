@@ -19,14 +19,22 @@ import {
 } from "./book";
 import { ChooseSource } from "./ChooseSource";
 import type { Desk } from "./desk";
-import { Answered, FormatterFailed, Paged, Printed, typedRuns, type Moves } from "./parts";
+import {
+  Answered,
+  FormatterFailed,
+  Paged,
+  Printed,
+  Suggested,
+  typedRuns,
+  type Moves,
+} from "./parts";
 import type { Answer, Group } from "./types";
 import { usePrinted } from "./usePrinted";
 import { footnotes, groups } from "./words";
 import type { Run } from "../sources/formatter";
 
 const order = Object.keys(groups) as Group[];
-/** What can be right for all of a page: nothing of these would be lost. */
+/** What can be right for all of a page: no words of these would be lost. */
 const inOneGo: readonly Group[] = ["matched", "own_words"];
 
 export function Notes({ desk }: { desk: Desk }) {
@@ -236,6 +244,10 @@ function One(props: {
           </div>
         )}
       </dl>
+      <Suggested
+        words={note.suggested}
+        source={isSource ? (answer === null ? "open" : "confirmed") : null}
+      />
       {isLost && (
         <div className="import-lost">
           <p dir="auto">

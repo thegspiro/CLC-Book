@@ -158,7 +158,7 @@ const markOn = (node: Node, id: string) =>
   node.marks.find((mark) => kindOf(mark) !== null && mark.attrs.id === id);
 
 /** Every node that a mark is on, or is. */
-function spotsOf(doc: Node, id: string): Spot[] {
+export function spotsOf(doc: Node, id: string): Spot[] {
   const found: Spot[] = [];
   doc.descendants((node, pos) => {
     if (node.type.name === "heading" && sectionMarks(node).some((one) => one.id === id))
@@ -260,7 +260,7 @@ const send = (editor: Editor, tr: Transaction) => {
  * their notes. One whose note has no room left there stays by itself. `own` is a mark that was on
  * something else until now. Its id.
  */
-function markWords(
+export function markWords(
   tr: Transaction,
   kind: PrivateKind,
   from: number,
@@ -303,18 +303,27 @@ function markWords(
  */
 export function keepMarks(tr: Transaction, section: Node, pos: number): void {
   const from = pos + 1;
-  const homeless: SectionMark[] = [];
-  const { stop } = section.type.schema.nodes;
   const hasWords = plain(section.children).trim() !== "";
-  for (const mark of sectionMarks(section)) {
-    if (hasWords) markWords(tr, mark.kind, from, from + section.content.size, mark);
-    const isThere = spotsOf(tr.doc, mark.id).length > 0;
-    if (!isThere && (mark.kind === "comeBack" || mark.note !== "")) homeless.push(mark);
-  }
+  const marks = sectionMarks(section);
+  if (hasWords)
+    for (const mark of marks) markWords(tr, mark.kind, from, from + section.content.size, mark);
   // After the others, so that these do not move the words from under them.
+  keepNotes(tr, marks, from);
+}
+
+/**
+ * For marks that may stand on nothing any more: each becomes a place to come back to, here, if it
+ * is one already or has a note, which is never lost.
+ */
+export function keepNotes(tr: Transaction, marks: readonly SectionMark[], at: number): void {
+  const { stop } = tr.doc.type.schema.nodes;
+  const homeless = marks.filter(
+    ({ kind, id, note }) =>
+      (kind === "comeBack" || note !== "") && spotsOf(tr.doc, id).length === 0,
+  );
   if (stop !== undefined)
     tr.insert(
-      from,
+      at,
       homeless.map(({ id, note }) => stop.create({ id, note })),
     );
 }

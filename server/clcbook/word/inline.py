@@ -3,17 +3,21 @@
 Word nests: tables, text boxes, tracked changes, fields inside fields. A field is something
 Word works out for itself, such as a page number or the contents. Its code says what it is, and
 its result is what is shown. A field may run over many paragraphs.
+
+Of what was changed with changes tracked, both versions are read: see atoms.py.
 """
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Literal
+from functools import partial
+from typing import Literal, NamedTuple
 
 from clcbook.word.atoms import (
     Atom,
     Between,
     Bookmark,
+    Coming,
     Counted,
     Doubtful,
     Found,
@@ -22,15 +26,20 @@ from clcbook.word.atoms import (
     LinkEnd,
     Linking,
     Picturing,
+    after_changes,
+    as_before,
+    is_blank,
+    paragraphs_changed,
     plain,
     settle,
     trimmed,
+    with_added,
 )
 from clcbook.word.model import Picture, Spot, WordError
 from clcbook.word.package import Element, Package, child
 from clcbook.word.signs import reminder
 from clcbook.word.styles import Numbering, Styles, indent, number, on, text_left, value
-from clcbook.writing.document import Node, new_id
+from clcbook.writing.document import Node, new_id, typed_in
 
 MAX_CHARACTERS = 2_000_000  # some ten long books
 
@@ -45,7 +54,13 @@ _PATH = re.compile(
     r"[A-Za-z]:\\.*|/.*/.*|\S+\.(?:jpe?g|png|gif|tiff?|bmp)", re.IGNORECASE | re.DOTALL
 )
 
-_GONE = frozenset({"w:del", "w:moveFrom"})
+# What a tracked change did. Words that were moved are gone here and coming there.
+_CHANGES: dict[str, Literal["gone", "coming"]] = {
+    "w:del": "gone",
+    "w:moveFrom": "gone",
+    "w:ins": "coming",
+    "w:moveTo": "coming",
+}
 _NOTHING = frozenset(
     {
         "w:pPr",
@@ -58,6 +73,7 @@ _NOTHING = frozenset(
         "w:tcPr",
         "w:sectPr",
         "w:instrText",
+        "w:delInstrText",
         "w:delText",
         "w:softHyphen",
         "w:footnoteRef",
@@ -83,9 +99,30 @@ _SEE = re.compile(r"^\s*see(\s+also)?\s+", re.IGNORECASE)
 _PASSAGE = re.compile(r"\\r\b", re.IGNORECASE)
 
 
+class _Change(NamedTuple):
+    kind: Literal["gone", "coming"]
+    by: str
+
+
+def _change(element: Element) -> _Change:
+    return _Change(_CHANGES[element.tag], element.get("w:author", ""))
+
+
+def _all_in(properties: Element | None) -> list[Element]:
+    return [] if properties is None else list(properties)
+
+
+def _mark_changes(properties: Element | None) -> dict[str, _Change]:
+    """What was done to a paragraph or a row itself, by kind. Its properties say it."""
+    found = [_change(each) for each in _all_in(properties) if each.tag in _CHANGES]
+    return {each.kind: each for each in found}
+
+
 @dataclass
 class _Field:
-    code: str = ""
+    code: str = ""  # before the changes, unless all of it was added
+    code_after: str = ""
+    change: _Change | None = None  # where it began
     shown: bool = False  # past its code, in its result
     made: Literal["contents", "index"] | None = None
     link: Linking | None = None
@@ -140,18 +177,36 @@ def _index_mark(code: str) -> Indexing | None:
     )
 
 
+def _said_by(code: str) -> str:
+    """What the code of a field says that is a person's own: an index entry, or an address."""
+    if mark := _index_mark(code):
+        return _entry(mark)
+    address = _ADDRESS.match(code)
+    return address[1] if address else ""
+
+
+def _entry(mark: Indexing) -> str:
+    return ", ".join(filter(None, (mark.entry, mark.sub)))
+
+
 def _plain_code(words: str) -> str:
     return re.sub(r"\\(.)", r"\1", words).strip()
 
 
-def _live(element: Element, into_boxes: bool = True) -> Iterator[Element]:
-    """The element and all in it, without what is deleted or a second choice."""
+def _live(
+    element: Element, into_boxes: bool = True, change: str = "", with_gone: bool = True
+) -> Iterator[Element]:
+    """The element and all in it, without what is in neither version or a second choice. Without
+    what is gone it is only what the text has after its changes."""
     yield element
     if element.tag == "w:txbxContent" and not into_boxes:
         return
     for inside in element:
-        if inside.tag not in _GONE and inside.tag != "mc:Fallback":
-            yield from _live(inside, into_boxes)
+        kind = _CHANGES.get(inside.tag, change)
+        if inside.tag == "mc:Fallback" or (kind == "gone" and not with_gone):
+            continue
+        if not change or kind == change:
+            yield from _live(inside, into_boxes, kind, with_gone)
 
 
 class _Reader:
@@ -167,11 +222,13 @@ class _Reader:
         self.whole_fields: set[int] = set()
         self.contents_block = 0
         self.waiting: list[Atom] = []  # what stood between two paragraphs
-        self.boxes: list[Element] = []
-        self.looks: dict[str, tuple[list[str], int]] = {}  # the words with a look, and their place
+        self.boxes: list[tuple[Element, _Change | None]] = []
+        # The words with a look, and their place. Those that were added have looks of their own.
+        self.looks: dict[tuple[str, bool], tuple[list[str], int]] = {}
         self.hidden = False
         self.in_hyperlink = 0
         self.note = False
+        self.change: _Change | None = None  # the one that is being read
 
     def read(self, blocks: Element) -> list[Line]:
         """The lines of an element that holds paragraphs."""
@@ -187,11 +244,11 @@ class _Reader:
         return self.lines
 
     @staticmethod
-    def _whole_fields(blocks: Element) -> set[int]:
+    def _whole_fields(blocks: Element, with_gone: bool = True) -> set[int]:
         """The marks of the fields that both begin and end. Any other hides nothing."""
         whole: set[int] = set()
         started: list[tuple[int, list[int]]] = []
-        for mark in _live(blocks):
+        for mark in _live(blocks, with_gone=with_gone):
             if mark.tag != "w:fldChar":
                 continue
             kind = mark.get("w:fldCharType")
@@ -203,6 +260,37 @@ class _Reader:
                 begin, rest = started.pop()
                 whole |= {begin, *rest, id(mark)}
         return whole
+
+    # --- changes that were tracked
+
+    @property
+    def is_added(self) -> bool:
+        return self.change is not None and self.change.kind == "coming"
+
+    @property
+    def is_gone(self) -> bool:
+        return self.change is not None and self.change.kind == "gone"
+
+    def changed(self, change: _Change, read: Callable[[], None]) -> bool:
+        """Reads what is in a change. False if it is in neither version, as what was added and
+        deleted again."""
+        around = self.change
+        if around is not None and around.kind != change.kind:
+            return False
+        self.change = around or change
+        read()
+        self.change = around
+        return True
+
+    def add(self, atom: Atom, change: _Change | None) -> None:
+        if change is not None and change.kind == "coming":
+            atom = Atom("between", Coming(atom, change.by))
+        self.line.atoms.append(atom)
+
+    def tell(self, words: str) -> None:
+        """That something which is no plain word was added or deleted. Both are in the book."""
+        if self.change is not None:
+            self.between(Doubtful("deleted_kept" if self.is_gone else "added", words))
 
     # --- blocks
 
@@ -221,8 +309,12 @@ class _Reader:
                 self.contents_block -= is_contents
             elif tag == "w:bookmarkStart":
                 self.waiting.append(Atom("between", Bookmark(inside.get("w:name", ""))))
-            elif tag in _GONE:
-                self.waiting.append(Atom("between", Doubtful("deleted", _words(inside))))
+            elif tag in _CHANGES:
+                is_read = self.changed(_change(inside), partial(self.block, inside))
+                if not is_read or all(each.tag != "w:p" for each in inside.iter()):
+                    words = _all_words(inside) or _words(inside)
+                    if words:
+                        self.waiting.append(Atom("between", Doubtful("deleted", words)))
             elif tag == "w:altChunk":
                 self.waiting.append(Atom("between", Doubtful("unreadable", "")))
             elif tag not in _NOTHING:
@@ -232,19 +324,37 @@ class _Reader:
         start = len(self.lines)
         rows = []
         for row in _under(element, "w:tr"):
-            if child(row, "w:trPr", "w:del") is not None:
-                said = " | ".join(filter(None, map(_all_words, _under(row, "w:tc"))))
-                if said:
+            changes = _mark_changes(child(row, "w:trPr"))
+            if len(changes) > 1:  # added and deleted again
+                if said := " | ".join(filter(None, map(_all_words, _under(row, "w:tc")))):
                     self.waiting.append(Atom("between", Doubtful("deleted", said)))
                 continue
             cells = []
             for cell in _under(row, "w:tc"):
                 before = len(self.lines)
-                self.block(cell)
+                if not self.cell(cell, changes):
+                    if said := _all_words(cell):
+                        self.waiting.append(Atom("between", Doubtful("deleted", said)))
+                    continue
                 cells.append(" ".join(plain(line.atoms) for line in self.lines[before:]).strip())
             rows.append(" | ".join(cells))
         if len(self.lines) > start and any(rows):
             self.lines[start].atoms.insert(0, Atom("between", Doubtful("table", "\n".join(rows))))
+
+    def cell(self, element: Element, row: dict[str, _Change]) -> bool:
+        """Reads a cell, unless it is in neither version."""
+        changes = dict(row)
+        for each in _all_in(child(element, "w:tcPr")):
+            if each.tag in ("w:cellIns", "w:cellDel"):
+                kind: Literal["gone", "coming"] = "coming" if each.tag == "w:cellIns" else "gone"
+                changes[kind] = _Change(kind, each.get("w:author", ""))
+        if len(changes) > 1:
+            return False
+        if not changes:
+            self.block(element)
+            return True
+        [change] = changes.values()
+        return self.changed(change, partial(self.block, element))
 
     def paragraph(self, element: Element) -> None:
         properties = child(element, "w:pPr")
@@ -268,30 +378,48 @@ class _Reader:
         )
         line.atoms, self.waiting = self.waiting, []
         self.lines.append(line)
-        links = [each.link for each in self.fields if each.link]
-        for link in links:
-            self.between(link)
+        for each in [each for each in self.fields if each.link]:
+            self.link(each.link, each.change)
         self.inline(element)
         self.set_looks(set(), "")
-        for _ in [each for each in self.fields if each.link]:
-            self.between(LinkEnd())
+        for each in [each for each in self.fields if each.link]:
+            self.link(LinkEnd(), each.change)
         if self.contents_block and line.made is None:
             line.made = "contents"
-        is_deleted = child(properties, "w:rPr", "w:del") is not None
-        if is_deleted and all(atom.what == "between" for atom in line.atoms):
-            line.form = line.level = None  # all of it is gone, its number too
+        self.end_changes(line, _mark_changes(child(properties, "w:rPr")))
         boxes, self.boxes = self.boxes, []
-        for box in boxes:
+        for box, change in boxes:
             start = len(self.lines)
+            around, self.change = self.change, change
             self.block(box)
+            self.change = around
             if any(plain(each.atoms).strip() for each in self.lines[start:]):
                 self.lines[start].atoms.insert(0, Atom("between", Doubtful("text_box", "")))
+
+    def end_changes(self, line: Line, mark: dict[str, _Change]) -> None:
+        """What the changes did to the paragraph as a whole. The mark is what ends it."""
+        had_words = not is_blank(line.atoms)
+        has_words = any(
+            atom.what == "char" and atom.gone is None and not str(atom.value).isspace()
+            for atom in line.atoms
+        )
+        line.atoms = with_added(line.atoms)
+        if ("coming" in mark or self.is_added) and all(a.what == "between" for a in line.atoms):
+            line.form = line.level = None  # it was not there, and nor was its number
+        # Without its own mark, it was one with the paragraph after it, or is to be.
+        if line.made is None and (had_words if "coming" in mark else has_words and "gone" in mark):
+            line.atoms.append(Atom("between", paragraphs_changed(line.atoms)))
 
     # --- inside a paragraph
 
     def between(self, what: Between | Found) -> None:
         if not self.is_made():
             self.line.atoms.append(Atom("between", what))
+
+    def link(self, what: Linking | LinkEnd | Counted | None, change: _Change | None) -> None:
+        """What a line may be taken for something by, so not if it was added."""
+        if what is not None and not self.is_made():
+            self.add(Atom("between", what), change)
 
     def is_made(self) -> bool:
         return self.contents_block > 0 or any(each.made for each in self.fields)
@@ -308,10 +436,11 @@ class _Reader:
             made = [each.made for each in self.fields if each.made]
             self.line.made = made[0] if made else "contents"
             self.line.made_words += char
-        elif char == "\n":
-            self.line.atoms.append(Atom("break", char))
         else:
-            self.line.atoms.append(Atom("char", char, marks))
+            gone = self.change.by if self.change is not None and self.is_gone else None
+            is_break = char == "\n"
+            atom = Atom("break", char) if is_break else Atom("char", char, marks)
+            self.add(atom if gone is None else atom._replace(gone=gone), self.change)
 
     def inline(self, element: Element) -> None:
         for inside in element:
@@ -320,15 +449,17 @@ class _Reader:
                 self.run(inside)
             elif tag in _NOTHING:
                 continue
-            elif tag in _GONE:
-                if words := _words(inside):
+            elif tag in _CHANGES:
+                is_read = self.changed(_change(inside), partial(self.inline, inside))
+                if not is_read and (words := _words(inside)):
                     self.between(Doubtful("deleted", words))
             elif tag == "w:bookmarkStart":
                 self.between(Bookmark(inside.get("w:name", "")))
             elif tag == "w:hyperlink":
                 self.hyperlink(inside)
             elif tag == "w:fldSimple":
-                self.fields.append(_Field(inside.get("w:instr", "")))
+                code = inside.get("w:instr", "")
+                self.fields.append(_Field(code, code, self.change))
                 self.separate()
                 self.inline(inside)
                 self.end_field()
@@ -343,34 +474,38 @@ class _Reader:
     def hyperlink(self, element: Element) -> None:
         link = self.related.get(element.get("r:id", ""))
         if link is not None and link.external:
-            self.between(Linking("web", address=_address(link.target, element.get("w:anchor", ""))))
+            address = _address(link.target, element.get("w:anchor", ""))
+            self.link(Linking("web", address=address), self.change)
         elif anchor := element.get("w:anchor"):
-            self.between(Linking("passage", target=anchor))
+            self.link(Linking("passage", target=anchor), self.change)
         else:
             self.inline(element)
             return
         self.in_hyperlink += 1
         self.inline(element)
         self.in_hyperlink -= 1
-        self.between(LinkEnd())
+        self.link(LinkEnd(), self.change)
 
     def separate(self) -> None:
         if not self.fields:
             return
         self.fields[-1].begin_result()
-        if link := self.fields[-1].link:
-            self.between(link)
+        self.link(self.fields[-1].link, self.fields[-1].change)
 
     def end_field(self) -> None:
         if not self.fields:
             return
         if self.fields[-1].link:
-            self.between(LinkEnd())
+            self.link(LinkEnd(), self.fields[-1].change)
         ended = self.fields.pop()
         if mark := _index_mark(ended.code):
             self.between(mark)
+            self.tell(_entry(mark))
         elif ended.counts():
-            self.between(Counted())
+            self.link(Counted(), ended.change)
+        said = _said_by(ended.code_after)
+        if ended.change is None and said not in ("", _said_by(ended.code)):
+            self.between(Doubtful("change_beside", said))
 
     def run(self, element: Element) -> None:
         properties = child(element, "w:rPr")
@@ -400,18 +535,13 @@ class _Reader:
     def run_content(self, element: Element, marks: tuple[Node, ...], looks: set[str]) -> None:
         for inside in element:
             tag = inside.tag
-            if tag == "w:t":
+            if tag == "w:t" or (tag == "w:delText" and self.is_gone):
                 words = " ".join(re.split(r"[\t\r\n]", inside.text or ""))
                 self.set_looks(looks, words)
                 for char in words:
                     self.char(char, marks)
-            elif tag == "w:instrText":
-                if (
-                    self.fields
-                    and not self.fields[-1].shown
-                    and len(self.fields[-1].code) < _CODE_LENGTH
-                ):
-                    self.fields[-1].code += (inside.text or "")[:_CODE_LENGTH]
+            elif tag == "w:instrText" or (tag == "w:delInstrText" and self.is_gone):
+                self.code(inside.text or "")
             elif tag == "w:fldChar":
                 self.field_mark(inside)
             elif tag in ("w:tab", "w:ptab"):
@@ -433,12 +563,21 @@ class _Reader:
             elif tag not in _NOTHING:
                 self.run_content(inside, marks, looks)
 
+    def code(self, words: str) -> None:
+        if not self.fields or self.fields[-1].shown:
+            return
+        field = self.fields[-1]
+        if (field.change or not self.is_added) and len(field.code) < _CODE_LENGTH:
+            field.code += words[:_CODE_LENGTH]
+        if not self.is_gone and len(field.code_after) < _CODE_LENGTH:
+            field.code_after += words[:_CODE_LENGTH]
+
     def field_mark(self, element: Element) -> None:
         if id(element) not in self.whole_fields:
             return
         kind = element.get("w:fldCharType")
         if kind == "begin":
-            self.fields.append(_Field())
+            self.fields.append(_Field(change=self.change))
         elif kind == "separate":
             self.separate()
         else:
@@ -448,16 +587,20 @@ class _Reader:
         """Gathers words that look alike in a way that a text cannot show."""
         if any(not each.shown for each in self.fields) or self.is_made():
             return
-        for kind in [kind for kind in self.looks if kind not in looks]:
-            self.end_look(kind)
+        for kind, is_added in list(self.looks):
+            if (is_added and not self.is_added) or (
+                is_added == self.is_added and kind not in looks
+            ):
+                self.end_look(kind, is_added)
         for kind in sorted(looks):
-            if kind in self.looks:
-                self.looks[kind][0].append(words)
+            key = kind, self.is_added
+            if key in self.looks:
+                self.looks[key][0].append(words)
             elif words.strip():
-                self.looks[kind] = ([words], len(self.line.atoms))
+                self.looks[key] = ([words], len(self.line.atoms))
 
-    def end_look(self, kind: str) -> None:
-        words, at = self.looks.pop(kind)
+    def end_look(self, kind: str, is_added: bool) -> None:
+        words, at = self.looks.pop((kind, is_added))
         shown = "".join(words).strip()
         if kind == "raised" and shown in ("st", "nd", "rd", "th"):
             return  # the end of a number such as 25th, which a book sets on the line
@@ -476,24 +619,26 @@ class _Reader:
         atoms: list[Atom] = []
         for line in lines:
             if atoms and plain(line.atoms).strip():
-                atoms.append(Atom("char", " "))
-            atoms += [
-                Atom("char", " ", atom.marks) if atom.what == "break" else atom
-                for atom in trimmed(line.atoms)
-            ]
+                atoms.append(Atom("char", " ", (), _all_gone(line.atoms)))
+            atoms += map(_without_break, trimmed(line.atoms))
         content, found = settle(atoms)
         words = "".join(node["text"] for node in content)
         note_id = new_id()
         reminding = reminder(words)
+        if reminding is not None:
+            found = settle(as_before(atoms))[1]
+        if self.is_added:  # that is said of the whole note below
+            found = [each for each in found if not _is_of_kind(each, "added")]
         if reminding is None:
             parts = [{"type": "words", "content": content}]
             attrs = {"id": note_id, "unsure": True, "parts": parts}
-            self.line.atoms.append(Atom("node", {"type": "footnote", "attrs": attrs}))
+            note: Node = {"type": "footnote", "attrs": attrs}
         else:
-            attrs = {"id": note_id, "note": reminding}
-            self.line.atoms.append(Atom("node", {"type": "sourceNeeded", "attrs": attrs}))
+            note = {"type": "sourceNeeded", "attrs": {"id": note_id, "note": reminding}}
+        self.add(Atom("node", note), self.change)
         for each in found:
             self.between(Found(each.what, each.offset, note_id))
+        self.tell(typed_in(note))
 
     def drawing(self, element: Element) -> None:
         inside = list(_live(element, into_boxes=False))
@@ -532,7 +677,7 @@ class _Reader:
         nested = {
             id(each) for box in boxes for each in box.iter("w:txbxContent") if each is not box
         }
-        self.boxes += [box for box in boxes if id(box) not in nested]
+        self.boxes += [(box, self.change) for box in boxes if id(box) not in nested]
         if not pictures and not old and not boxes:
             self.between(Doubtful("drawing", self.words_of_drawing(inside) or description))
 
@@ -575,6 +720,28 @@ class _Reader:
                 )
             )
         )
+        self.tell(description)
+
+
+def _without_break(atom: Atom) -> Atom:
+    """A note has no lines of its own, so a space is in place of each break."""
+    if atom.what == "break":
+        return atom._replace(what="char", value=" ")
+    if isinstance(atom.value, Coming):
+        added = _without_break(atom.value.atom)
+        return atom._replace(value=Coming(added, atom.value.by))
+    return atom
+
+
+def _all_gone(atoms: list[Atom]) -> str | None:
+    """Who deleted the words of a paragraph, if none are left after the changes."""
+    if not is_blank(after_changes(atoms)):
+        return None
+    return next((atom.gone for atom in atoms if atom.gone is not None), None)
+
+
+def _is_of_kind(found: Found, kind: str) -> bool:
+    return isinstance(found.what, Doubtful) and found.what.kind == kind
 
 
 def _under(element: Element, name: str) -> Iterator[Element]:
@@ -582,7 +749,7 @@ def _under(element: Element, name: str) -> Iterator[Element]:
     for inside in element:
         if inside.tag == name:
             yield inside
-        elif inside.tag not in _GONE and inside.tag not in _NOTHING:
+        elif inside.tag not in _NOTHING:
             yield from _under(inside, name)
 
 
@@ -731,10 +898,11 @@ def marks_in(package: Package) -> Iterator[IndexMarkIn]:
 
 
 def _codes(blocks: Element) -> Iterator[tuple[Indexing, Element]]:
-    """The marks in it, each with the element that ends it."""
-    whole = _Reader._whole_fields(blocks)
+    """The marks in it, each with the element that ends it. Not those that a change takes away:
+    older imports do not have them, and moved text would have each of its marks twice."""
+    whole = _Reader._whole_fields(blocks, with_gone=False)
     fields: list[_Field] = []
-    for inside in _live(blocks):
+    for inside in _live(blocks, with_gone=False):
         code = ""
         if inside.tag == "w:fldSimple":
             code = inside.get("w:instr", "")

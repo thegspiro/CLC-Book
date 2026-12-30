@@ -21,7 +21,17 @@ The kinds of doubt:
     drawing         a diagram or chart, which could not be brought along; the words are in it
     equation, symbol    became plain characters
     underline, strike, small_caps, highlight, raised, lowered    a look that was not kept
-    deleted, hidden words that Word did not show either, and that were not brought along
+    deleted         words that were deleted with changes tracked, and that were not brought along:
+                    those that were added so before. An earlier release left all of them out
+    hidden          words that Word did not show either, and that were not brought along
+    added           added with changes tracked, and in the text already: a paragraph or line of
+                    its own, a footnote, a picture, or an index mark
+    change_beside   the words after a change that can be no suggestion where they stand, such as
+                    in a title. The words before it are kept
+    deleted_kept    deleted with changes tracked, and still there: a footnote, a picture, an index
+                    mark, or words that can have no suggestion
+    paragraphs      a paragraph or line was joined to another or divided with changes tracked;
+                    that is as the file has it, and the words are its first
     comment         a comment from Word
     note_missing    a footnote has no text in the file
     note_repeated   a second reference to a footnote, which is only at the first
@@ -33,7 +43,16 @@ The kinds of doubt:
 from dataclasses import replace
 from typing import BinaryIO, Literal
 
-from clcbook.word.atoms import Atom, Doubtful, Line, plain, settle
+from clcbook.word.atoms import (
+    Atom,
+    Coming,
+    Doubtful,
+    Line,
+    as_before,
+    changes_in_notes,
+    plain,
+    settle,
+)
 from clcbook.word.inline import Lines, read_lines, words_around
 from clcbook.word.model import Book, Doubt, Entry, LeftOut, Picture, Spot
 from clcbook.word.package import Package
@@ -109,9 +128,8 @@ def read(file: BinaryIO) -> Book:
 
 def _report(book: Book, atoms: list[Atom]) -> None:
     """The doubts on a line that belongs to no piece."""
-    for each in settle(atoms)[1]:
-        if isinstance(each.what, Doubtful):
-            book.doubts.append(Doubt(each.what.kind, each.what.words))
+    said = [each.what for each in settle(as_before(atoms))[1] if isinstance(each.what, Doubtful)]
+    book.doubts += [Doubt(each.kind, each.words) for each in [*said, *changes_in_notes(atoms)]]
 
 
 def _chapter_numbers(found: Lines, parts: list[Part]) -> dict[int, int]:
@@ -147,7 +165,8 @@ def _topics(book: Book, parts: list[Part]) -> set[tuple[int, int]]:
 
 
 def _all_words(line: Line) -> str:
-    notes = [typed_in(atom.value) for atom in line.atoms if isinstance(atom.value, dict)]
+    there = [atom.value.atom if isinstance(atom.value, Coming) else atom for atom in line.atoms]
+    notes = [typed_in(atom.value) for atom in there if isinstance(atom.value, dict)]
     return " ".join(filter(None, [plain(line.atoms).strip(), *notes]))
 
 
@@ -182,7 +201,7 @@ def _entries(lines: list[Line]) -> list[Entry]:
     result = []
     group = ""
     for line, is_entry in zip(lines, styled, strict=True):
-        nodes = settle(line.atoms)[0]
+        nodes = settle(as_before(line.atoms))[0]
         if is_heading(line) or (any(styled) and not is_entry):
             group = words_in(nodes)
         else:

@@ -19,7 +19,7 @@ import { BeingRead, BeingSent, Begin, ChooseFile, Failed, NotRead } from "../tra
 import { Signs } from "../transfer/Signs";
 import type { Found, Import as Sent, Stayed } from "../transfer/types";
 import { useImport, type Importing } from "../transfer/useImport";
-import { piecesIn, refusedWords } from "../transfer/words";
+import { piecesIn, refusedWords, suggestionsIn } from "../transfer/words";
 import { typedFor } from "../transfer/WorkForm";
 import { Works } from "../transfer/Works";
 import { Button, ButtonLink } from "../ui/Button";
@@ -528,6 +528,7 @@ function Overview(props: {
 }) {
   const { importing, now, book, stayed, answering, children } = props;
   const left = leftIn(book);
+  const suggested = suggestionsIn(book.found);
   const [chosen, setChosen] = useState<File | null>(null);
   const { busy, error, run } = useAction();
   return (
@@ -546,6 +547,7 @@ function Overview(props: {
           </li>
         ))}
       </ol>
+      {suggested !== null && <p>{suggested}</p>}
       <p>
         Nothing goes into your book before you press “Bring it in”. You can do that now, and confirm
         the rest in the chapters later.

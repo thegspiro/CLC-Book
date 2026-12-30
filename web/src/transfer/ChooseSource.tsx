@@ -8,7 +8,7 @@ import { Dialog } from "../ui/Dialog";
 import { counted } from "../writing/words";
 import { AFTER_LENGTH, keepingWords, type SeenNote } from "./book";
 import type { Desk } from "./desk";
-import { typedRuns } from "./parts";
+import { Suggested, typedRuns } from "./parts";
 import { asSource, PickWork, WorkName, type Picked } from "./PickWork";
 import type { Answer } from "./types";
 import { Runs } from "../sources/Runs";
@@ -50,9 +50,12 @@ export function ChooseSource(props: {
     },
   });
   const typed = (
-    <p className="import-before" dir="auto">
-      <Runs runs={typedRuns(seen.note.content)} />
-    </p>
+    <>
+      <p className="import-before" dir="auto">
+        <Runs runs={typedRuns(seen.note.content)} />
+      </p>
+      <Suggested words={seen.note.suggested} source="open" />
+    </>
   );
   return (
     <Dialog title="Which source is meant?" onClose={onClose}>

@@ -5,7 +5,16 @@ from typing import Any
 
 import pytest
 
-from clcbook.writing.document import EMPTY, check, count_words, footnotes, marks, tags, take
+from clcbook.writing.document import (
+    EMPTY,
+    check,
+    count_words,
+    footnotes,
+    marks,
+    suggestions,
+    tags,
+    take,
+)
 from clcbook.writing.headings import (
     DEFAULT_TITLE,
     fold,
@@ -29,6 +38,7 @@ from tests.unit.test_document import (
     section_mark,
     source,
     stop,
+    suggested,
     tag,
     text,
     titled,
@@ -433,3 +443,39 @@ def test_fold_and_a_long_heading_keep_their_tags() -> None:
     made = from_heading([long, p("a")])
     assert check(made.text) == doc(p(*long["content"]), p("a"))
     assert to_heading(made.title, made.status, made.note, made.text, 1, A) == [long, p("a")]
+
+
+def test_suggestions_stay_when_a_section_becomes_a_piece_and_a_section_again() -> None:
+    def teh(number: str) -> dict[str, Any]:
+        return text("teh", suggested("teh", "the", id_=number * 12))
+
+    long = "a long title " * 25
+    note = footnote(words("By ", teh("4")))
+    blocks = check(
+        doc(
+            h(1, A, "Title"),
+            p("x ", teh("1")),
+            h(2, B, "Topic"),
+            p(teh("2"), note),
+        )
+    )["content"]
+    whole = from_heading(blocks)
+    assert suggestions(whole.text) == 3
+    back = to_heading(whole.title, whole.status, whole.note, whole.text, 1, C)
+    assert suggestions(check(doc(*back))) == 3
+    assert suggestions(check(fold(doc(*back), B))) == 3
+
+    heading = h(1, A, "")
+    heading["content"] = [text(long), teh("5")]
+    whole = from_heading([heading, p("x")])
+    assert suggestions(check(whole.text)) == 1
+    assert suggestions(doc(*to_heading(whole.title, "ready", "", whole.text, 1, C))) == 1
+
+
+def test_a_tag_of_a_heading_may_stand_on_a_part_of_suggested_words() -> None:
+    mark = suggested("teh mill", "the mill")
+    made = check(
+        from_heading([titled(1, A, text("mill", ONE)), p("At ", text("teh mill", mark))]).text
+    )
+    assert made == doc(p("At ", text("teh ", mark), text("mill", mark, ONE)))
+    assert suggestions(made) == 1

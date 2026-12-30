@@ -40,7 +40,7 @@ import { WaitingWords } from "../writing/UnsentWords";
 import { useDesks } from "../writing/useDesks";
 import { VersionList, whoOf } from "../writing/VersionList";
 import { fromOf, versionsPath, whenLabel, whyOf } from "../writing/versions";
-import { counted } from "../writing/words";
+import { count, counted } from "../writing/words";
 import { NotFound } from "./NotFound";
 
 const idIn = (words: string | null) =>
@@ -352,7 +352,10 @@ function PieceVersions({ id }: { id: number }) {
     !isPresent &&
     shown.version.from_title === null &&
     shown.other?.is !== "version" &&
-    (compared === null || compared.comparison.changes > 0 || compared.comparison.isOther);
+    (compared === null ||
+      compared.comparison.changes > 0 ||
+      compared.comparison.isOther ||
+      compared.comparison.suggested !== null);
 
   // --- what can be done
 
@@ -785,11 +788,29 @@ const About = ({ version }: { version: Version }) => (
   </div>
 );
 
+/** How many suggested changes each has, if they are not the same ones. */
+function suggestedWords({ suggested }: Comparison, last: Version | null): string | null {
+  if (suggested === null) return null;
+  const { old, now } = suggested;
+  const [one, other] =
+    last === null ? ["This version", "the text now"] : ["The earlier one", "the later one"];
+  if (old === now) return `${one} and ${other} have different suggested changes.`;
+  const first = old === 0 ? "no suggested changes" : counted(old, "suggested change");
+  return `${one} has ${first}, and ${other} has ${now === 0 ? "none" : count(now)}.`;
+}
+
 function Summary(props: { comparison: Comparison; last: Version | null; isPart: boolean }) {
   const { comparison, last, isPart } = props;
   const { added, removed, changes, isOther } = comparison;
+  const suggested = suggestedWords(comparison, last);
   if (isOther)
-    return <p>No words were added or removed. Something in the formatting is different.</p>;
+    return (
+      <>
+        <p>No words were added or removed. Something in the formatting is different.</p>
+        {suggested !== null && <p>{suggested}</p>}
+      </>
+    );
+  if (changes === 0 && suggested !== null) return <p>{`No words are different. ${suggested}`}</p>;
   if (changes === 0)
     return (
       <p>
@@ -807,6 +828,7 @@ function Summary(props: { comparison: Comparison; last: Version | null; isPart: 
           ? `No words were added or removed. Something else changed ${places}`
           : `${counted(added, "word")} added, ${removed} removed, ${places}`}
       </p>
+      {suggested !== null && <p>{suggested}</p>}
       <p className="legend">
         <span className="words-added">
           <span aria-hidden="true">+</span> Added

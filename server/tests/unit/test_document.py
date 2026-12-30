@@ -28,11 +28,13 @@ from clcbook.writing.document import (
     put,
     relevel,
     sections,
+    suggestions,
     tags,
     take,
     typed_in,
     with_new_ids,
     without_private,
+    without_suggestions,
 )
 
 SHARED = [
@@ -42,8 +44,12 @@ SHARED = [
         (Path(__file__).parents[3] / "shared/writing" / name).read_text(encoding="utf-8")
     )
 ]
+SUGGESTED = json.loads(
+    (Path(__file__).parents[3] / "shared/writing/suggestions.json").read_text(encoding="utf-8")
+)
 CASES = [case for case in SHARED if "refused" not in case]
-REFUSED = [case for case in SHARED if "refused" in case]
+REFUSED = [case for case in SHARED + SUGGESTED if "refused" in case]
+SUGGESTIONS = [case for case in SUGGESTED if "refused" not in case]
 A, B, C, D = "a" * 12, "b" * 12, "c" * 12, "d" * 12
 M, N = "m" * 12, "n" * 12
 T, U = "t" * 12, "u" * 12
@@ -92,6 +98,11 @@ def footnote(*parts: Any, unsure: bool = False, note_id: str = "f" * 12) -> dict
 def needs(note_id: str = "e" * 12, note: str = "") -> dict[str, Any]:
     """A place that needs a source."""
     return {"type": "sourceNeeded", "attrs": {"id": note_id, "note": note}}
+
+
+def suggested(was: str, *new: Any, by: str = "Editor", id_: str = "g" * 12) -> dict[str, Any]:
+    made = [text(c) if isinstance(c, str) else c for c in new]
+    return {"type": "suggestion", "attrs": {"id": id_, "by": by, "was": was, "words": made}}
 
 
 def marked(made: dict[str, Any], *with_marks: dict[str, Any]) -> dict[str, Any]:
@@ -149,6 +160,13 @@ def nested_quote(depth: int) -> dict[str, Any]:
     return made
 
 
+def nested_suggestion(depth: int) -> dict[str, Any]:
+    made = suggested("x", "y")
+    for _ in range(depth):
+        made = suggested("x", text("y", made))
+    return made
+
+
 # --- shared cases
 
 
@@ -156,6 +174,8 @@ def test_there_are_enough_cases() -> None:
     assert len(CASES) >= 10
     assert len({case["name"] for case in SHARED}) == len(SHARED)
     assert {case["refused"] for case in REFUSED} == {"shape", "ids"}
+    assert len({case["name"] for case in SUGGESTED}) == len(SUGGESTED)
+    assert {bool(case["live"]) for case in SUGGESTIONS} == {True, False}
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
@@ -373,6 +393,11 @@ BAD: dict[str, Callable[[], object]] = {
     "locator type not a string": lambda: doc(
         p(footnote(source(locator={"type": [], "value": "1"})))
     ),
+    "NUL in who suggested it": lambda: doc(p(text("x", suggested("x", by="\x00")))),
+    "NUL in the words before": lambda: doc(p(text("x", suggested("x\x00")))),
+    "NUL in new words": lambda: doc(p(text("x", suggested("x", "\x00")))),
+    "lone surrogate in new words": lambda: doc(p(text("x", suggested("x", "\ud800")))),
+    "100,000 suggestions deep": lambda: doc(p(text("x", nested_suggestion(100_000)))),
     "one note id in two blocks": lambda: doc(h(1, A, "x"), p(footnote("a")), p(needs("f" * 12))),
 }
 
@@ -1043,6 +1068,249 @@ def test_a_long_text_with_2000_tags_is_quick() -> None:
     assert min(taken) < 0.2 and min(copied) < 0.5
 
 
+# --- suggestions
+
+
+def bare(value: Any) -> Any:
+    """The same with no suggestion anywhere. Texts that then look the same are one."""
+    if isinstance(value, list):
+        made: list[Any] = []
+        for one in map(bare, value):
+            last: Any = made[-1] if made else None
+            if is_text(one) and is_text(last) and one.get("marks") == last.get("marks"):
+                last["text"] += one["text"]
+            else:
+                made.append(one)
+        return made
+    if not isinstance(value, dict):
+        return value
+    result = {key: bare(one) for key, one in value.items() if key != "marks"}
+    kept = [one for one in value.get("marks", []) if not is_suggestion(one)]
+    # In the attributes of a heading an empty list stays.
+    return result | ({"marks": kept} if kept or "level" in value else {})
+
+
+def is_text(value: Any) -> bool:
+    return isinstance(value, dict) and value.get("type") == "text"
+
+
+def is_suggestion(mark: Any) -> bool:
+    return bool(mark.get("type") == "suggestion")
+
+
+@pytest.mark.parametrize("case", SUGGESTIONS, ids=[case["name"] for case in SUGGESTIONS])
+def test_suggestion_case(case: dict[str, Any]) -> None:
+    given = copy.deepcopy(case["text"])
+    made = check(case["text"])
+    assert made == given
+    assert suggestions(made) == case["live"]
+    plain = check(bare(made))
+    assert count_words(made) == count_words(plain)
+    assert marks(made) == marks(plain)
+    assert sections(made) == sections(plain)
+    clean = check(without_private(made))
+    assert clean == without_private(plain)
+    assert "suggestion" not in json.dumps([clean, footnotes(made)])
+    assert made == given
+
+
+def test_a_checked_suggestion_shares_nothing_with_what_was_given() -> None:
+    given = doc(p(text("teh", suggested("teh", text("the", {"type": "bold"})))))
+    kept = copy.deepcopy(given)
+    made = check(given)
+    made["content"][0]["content"][0]["marks"][0]["attrs"]["words"][0]["marks"][0]["type"] = "italic"
+    assert given == kept
+
+
+def test_without_suggestions() -> None:
+    bold, like = {"type": "bold"}, private("like")
+    one, other = suggested("teh", "the", id_="1" * 12), suggested("a", id_="2" * 12)
+    given = [
+        text("On ", like),
+        text("teh", like, one),
+        text("a", bold, other),
+        text("b", bold),
+        marked(stop(), one),
+        text("c"),
+        text("d"),  # what a suggestion did not divide stays as it was
+        text("e", other),
+        marked(node("hardBreak"), bold, one),
+        footnote(words("See ", text("teh", one), " mill"), source()),
+    ]
+    kept = copy.deepcopy(given)
+    clean = without_suggestions(given)
+    assert clean == [
+        text("On teh", like),
+        text("ab", bold),
+        stop(),
+        text("c"),
+        text("de"),
+        marked(node("hardBreak"), bold),
+        footnote(words("See teh mill"), source()),
+    ]
+    clean[0]["marks"][0]["attrs"]["note"] = "changed"
+    assert given == kept
+    assert without_suggestions([]) == []
+
+
+def test_a_suggestion_that_was_live_is_so_again_when_its_words_are() -> None:
+    mark = suggested("two", "too")
+    assert suggestions(doc(p("one ", text("two", mark)))) == 1
+    assert suggestions(doc(p("one ", text("twos", mark)))) == 0
+    assert suggestions(doc(p("one ", text("tw", mark), text("o", {"type": "bold"}, mark)))) == 1
+
+
+def ids_of_suggestions(value: Any) -> list[str]:
+    """Of every place where one stands."""
+    if isinstance(value, list):
+        return [found for one in value for found in ids_of_suggestions(one)]
+    if not isinstance(value, dict):
+        return []
+    own = [value["attrs"]["id"]] if is_suggestion(value) else []
+    return own + [found for one in value.values() for found in ids_of_suggestions(one)]
+
+
+def test_put_gives_a_suggestion_a_new_id_where_its_own_is_taken() -> None:
+    here = suggested("teh", "the", id_=M)
+    there = doc(p("x", footnote(words(text("teh", here)))))
+    bold = {"type": "bold"}
+    other = suggested("mil", "mill", id_=M)
+    incoming = [
+        p(text("mi", other), text("l", bold, other), text("a", suggested("a", "b", id_=N))),
+    ]
+    kept = copy.deepcopy((there, incoming))
+    made = check(put(there, incoming, None))
+    assert (there, incoming) == kept
+    first, second, third, fourth = ids_of_suggestions(made)
+    assert first == M and second == third and second not in (M, N) and fourth == N
+    assert suggestions(made) == 3
+    assert bare(made) == bare(doc(*there["content"], *incoming))
+
+
+def test_put_keeps_both_of_two_suggestions_that_are_alike() -> None:
+    """As after a restore: with one id they would stand in two paragraphs, and so be stale."""
+    here = doc(p(text("teh", suggested("teh", "the"))))
+    made = check(put(here, here["content"], None))
+    assert suggestions(made) == 2
+
+
+def test_new_ids_for_suggestions() -> None:
+    bold = {"type": "bold"}
+    line = suggested("teh mill", "the mill", id_=M)
+    in_note = suggested("it", id_=N)
+    made = check(
+        doc(
+            h(1, A),
+            p(text("teh", line), marked(stop(), line), text(" mill", bold, line)),
+            p("x", footnote(words("So ", text("it", in_note), " was"))),
+        )
+    )
+    fresh = with_new_ids(made["content"])
+    check(doc(*made["content"], *fresh))
+    first, second, third, fourth = ids_of_suggestions(fresh)
+    assert first == second == third != fourth
+    assert {first, fourth}.isdisjoint({M, N})
+    assert suggestions(doc(*fresh)) == suggestions(made) == 2
+
+
+def test_400_suggestions_are_quick() -> None:
+    inline: list[Any] = []
+    for n in range(400):
+        mark = suggested("recieve", "receive", id_=f"s{n:011d}")
+        inline += ["They were to ", text("recieve", mark), " it by the road. "]
+    given = doc(p(*inline))
+    taken = []
+    for _ in range(5):
+        start = time.perf_counter()
+        made = check(given)
+        assert suggestions(made) == 400
+        without_private(made), without_suggestions(made["content"][0]["content"])
+        with_new_ids(made["content"]), put(made, made["content"], None)
+        taken.append(time.perf_counter() - start)
+    assert min(taken) < 0.2
+
+
+# --- tags, private marks, and suggestions on the same words
+
+
+def all_at_once() -> Doc:
+    """One id for all of the suggestion, a tag, and a private mark. That is allowed, and each is
+    still its own."""
+    bold, mark, own = {"type": "bold"}, suggested("teh old mil", "the old mill", id_=M), tag(M)
+    line = [
+        "In ",
+        text("teh ", mark),
+        text("old", bold, private("like", M), mark, own),
+        marked(stop(N), mark, own),
+        text(" mil", mark, own, tag(U, 2)),
+        text(" there", own),
+    ]
+    in_note = suggested("teh mil", "the mill", id_=N)
+    note = words("See ", text("teh ", in_note), text("mil", in_note, tag(T)), text(", 9", tag(T)))
+    return check(doc(p(*line, footnote(note))))
+
+
+def test_all_marks_may_stand_on_the_same_words() -> None:
+    made = all_at_once()
+    assert suggestions(made) == 2
+    assert [(one.id, one.excerpt, one.note_id) for one in tags(made)] == [
+        (M, "old mil there", None),
+        (U, " mil", None),
+        (T, "mil, 9", "f" * 12),
+    ]
+    assert [(one.id, one.excerpt) for one in marks(made)] == [(M, "old"), (N, "In teh old")]
+    assert tags(check(bare(made))) == tags(made)
+
+    looks = [{"type": "bold"}, {"type": "italic"}]
+    most = [tag(f"{n:012d}", n + 1) for n in range(20)]
+    kinds = [private("comeBack", "1" * 12), private("reEdit", "2" * 12), private("like", "3" * 12)]
+    check(doc(p(text("x", *looks, *kinds, suggested("x"), *most))))
+    check(doc(p("x", footnote(words(text("x", *looks, suggested("x"), *most))))))
+    with pytest.raises(DocumentError):
+        check(doc(p(text("x", suggested("x", text("y", tag()))))))
+
+
+def test_new_ids_where_all_marks_stand_on_the_same_words() -> None:
+    made = all_at_once()
+    fresh = check(doc(*with_new_ids(made["content"])))
+    copied = check(put(made, made["content"], None))
+    assert copied["content"][0] == made["content"][0]
+    for other in (fresh, doc(*copied["content"][1:])):
+        assert suggestions(other) == 2
+        assert set(ids_of_suggestions(other)).isdisjoint({M, N})
+        assert [one.excerpt for one in tags(other)] == [one.excerpt for one in tags(made)]
+        assert set(tag_ids(other)).isdisjoint({M, U, T})
+        assert check(without_private(other))["content"][0]["content"][0] == text("In teh ")
+    assert suggestions(copied) == 4 and len(tags(copied)) == 6
+
+
+def test_a_suggestion_and_a_tag_that_runs_on_when_a_section_is_moved_in_its_text() -> None:
+    def teh(id_: str) -> dict[str, Any]:
+        return text("teh", suggested("teh", "the", id_=id_), tag())
+
+    made = check(doc(p(teh(M)), h(1, A), p(teh(N))))
+    rest, blocks = take(made, A)
+    assert put(rest, blocks, None, moved=True) == made
+    # The same suggestion there and here, as after a restore, is one in each paragraph.
+    again = check(put(doc(p(teh(N))), blocks, None, moved=True))
+    assert suggestions(again) == 2 and len(tags(again)) == 1
+
+
+def test_others_see_no_mark_of_any_kind() -> None:
+    made = all_at_once()
+    note = footnote(words("See teh mil, 9"))
+    assert check(without_private(made)) == doc(
+        p("In teh ", text("old", {"type": "bold"}), " mil there", note)
+    )
+    assert footnotes(made) == [note["attrs"]]
+    # Only suggestions go, and the rest is as it was.
+    mark = suggested("a")
+    assert without_suggestions([text("a", tag(), mark), text("b", tag()), text("c")]) == [
+        text("ab", tag()),
+        text("c"),
+    ]
+
+
 # --- random texts
 
 
@@ -1170,3 +1438,53 @@ def test_random_texts_keep_every_word() -> None:
             moved += 1
         assert made == kept
     assert moved > 200
+
+
+def with_suggestions(rng: random.Random, made: Doc) -> Doc:
+    """The text with a suggestion on some of its texts, each on one or two."""
+    result = copy.deepcopy(made)
+
+    def add(line: list[Any]) -> None:
+        texts = [one for one in line if one["type"] == "text"]
+        while texts:
+            some, texts = texts[: (many := rng.randint(1, 2))], texts[many:]
+            if rng.random() < 0.6:
+                was = "".join(one["text"] for one in some)
+                id_ = "s" + "".join(rng.choices("abcdefgh0123456789", k=11))
+                for one in some:
+                    one["marks"] = [*one.get("marks", []), suggested(was, "new", id_=id_)]
+
+    def walk(node: Any) -> None:
+        line = node.get("content", [])
+        if node["type"] in ("paragraph", "heading"):
+            add(line)
+        for child in line:
+            walk(child)
+        if node["type"] == "footnote":
+            for part in node["attrs"]["parts"]:
+                add(part.get("content", []))
+
+    walk(result)
+    return check(result)
+
+
+def test_random_texts_keep_every_suggestion() -> None:
+    rng = random.Random(20261230)
+    moved = 0
+    for _ in range(300):
+        plain = random_text(rng, "x", rng.randrange(1, 12))
+        made = with_suggestions(rng, plain)
+        assert count_words(made) == count_words(plain)
+        assert marks(made) == marks(plain)
+        assert without_private(made) == without_private(plain)
+        many = suggestions(made)
+        assert suggestions(doc(*with_new_ids(made["content"]))) == many
+        headings = [b["attrs"]["id"] for b in made["content"] if b["type"] == "heading"]
+        if headings and many:
+            rest, blocks = take(made, rng.choice(headings))
+            other = with_suggestions(rng, random_text(rng, "y", rng.randrange(1, 6)))
+            joined = check(put(other, blocks, None))
+            assert suggestions(rest) + suggestions(joined) == many + suggestions(other)
+            assert suggestions(check(put(made, blocks, None))) == many + suggestions(doc(*blocks))
+            moved += 1
+    assert moved > 100

@@ -50,6 +50,13 @@ export const importServer = (user: string) => {
       (await own.post<{ stayed: Stayed[] }>(`/imports/${id}/take-out`)).stayed,
     /** The files that have something in the book, the newest first. */
     inTheBook: async () => (await own.get<{ imports: WordFile[] }>("/imports/in-the-book")).imports,
+    /** The pieces in which there are suggested changes. */
+    suggested: async () => {
+      const { pieces } = await own.get<{ pieces: { id: number; suggestions?: number }[] }>(
+        "/outline/marks",
+      );
+      return new Set(pieces.filter(({ suggestions = 0 }) => suggestions > 0).map(({ id }) => id));
+    },
     indexMarks: (id: number) => own.get<IndexMarks>(`/imports/${id}/index-marks`),
   };
 };

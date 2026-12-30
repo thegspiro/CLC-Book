@@ -4,9 +4,11 @@
  */
 
 import { Fragment, Slice, type Node } from "@tiptap/pm/model";
+import { isApple } from "../../keyNames";
 import type { EditorProps } from "@tiptap/pm/view";
 import { newId } from "../ids";
 import { plainPaste } from "../put";
+import { renamedSuggestions, withoutSuggestions } from "../suggestions/clipboard";
 import { tagTaken, take } from "../taken";
 import { attrsOf, partsOf, tagsIn } from "./reading";
 import { KEPT, tagsInParts, withTagsInParts, type TagAttrs } from "./shape";
@@ -72,19 +74,36 @@ export function withTagsAgain(
 /** For the words of a footnote. Whether an id is in the text too, the text itself sees to. */
 export function inWords(): EditorProps {
   const plain = plainPaste();
+  let isCopy = true;
+  const will = (copies: boolean) => () => {
+    isCopy = copies;
+    return false;
+  };
   return {
     ...plain.props,
+    handleDOMEvents: {
+      copy: will(true),
+      cut: will(false),
+      dragstart: will(false),
+      drop: (_, event) => {
+        isCopy = isApple ? event.altKey : event.ctrlKey;
+        return false;
+      },
+    },
     transformCopied: (slice) => {
       const sizes = [...tagsIn(slice.content)].map(([id, { size }]) => [id, size] as const);
       const cut = Object.fromEntries(sizes);
       if (sizes.length > 0) take({ notes: {}, tags: saidByTags(slice), cut, pasted: {} });
-      return onlyIds(slice);
+      return onlyIds(isCopy ? withoutSuggestions(slice) : slice);
     },
-    transformPasted: (slice, { state }) => {
+    transformPasted: (slice, { state, dragging }) => {
       if (plain.isPlain()) return slice;
       const there = tagsIn(state.doc.content);
+      // Dropped, it is still at its old place too, until the next moment.
+      const moved = isCopy ? withoutSuggestions(slice) : slice;
+      const own = dragging === null ? renamedSuggestions(slice, state) : moved;
       return renamedTags(
-        withTagsAgain(slice, there, () => undefined),
+        withTagsAgain(own, there, () => undefined),
         (id) => there.has(id),
       );
     },

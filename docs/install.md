@@ -489,7 +489,7 @@ If a new version does not work for you, you can go back to the one before. `3f9c
 - If you wrote little or nothing since the update, go on.
 - If you wrote much, copy those texts out of the book first, while it is still open, or wait for a repaired version instead.
 
-**If you have tagged people, places, or things in a chapter,** the version before tags cannot save that chapter, even if the list from the first start says `Healthy`. Going back to that version then needs the backup from before the update too: do step 2 as well. Tabs of the book that were open during an update or a way back still have the other version in them. Reload each of them before you write there.
+**If you have tagged people, places, or things in a chapter,** the version before tags cannot save that chapter. **If a chapter has suggested changes,** which come in with a Word file, the version before suggested changes cannot save it either. Both are so even if the list from the first start says `Healthy`. Going back to such a version then needs the backup from before the update too: do step 2 as well. Tabs of the book that were open during an update or a way back still have the other version in them. Reload each of them before you write there.
 
 <a id="the-way-out"></a>**The way out.** If you have begun and would rather not go on, this brings back the newer version, with everything you wrote:
 

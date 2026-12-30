@@ -1,5 +1,6 @@
 /** What a comparison of two texts says of their footnotes, and of the sources that are needed. */
 
+import { withoutSuggestions } from "../suggestions/shape";
 import { withoutTags } from "../tags/shape";
 import type { FootnoteAttrs, NeededAttrs } from "./shape";
 import { told, wordsOf, type NoteRun, type Say, type Told } from "./words";
@@ -37,7 +38,8 @@ export function noteThere(
   if (node.type !== "footnote") return null;
   const { id, parts, unsure } = node.attrs as FootnoteAttrs;
   const runs = say({ parts });
-  const own = { words: wordsOf(runs), runs, content: JSON.stringify(withoutTags(parts)) };
+  const content = JSON.stringify(withoutTags(withoutSuggestions(parts)));
+  const own = { words: wordsOf(runs), runs, content };
   return { ...{ id, number: count(), at, unsure }, ...own };
 }
 

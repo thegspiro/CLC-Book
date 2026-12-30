@@ -46,6 +46,8 @@ FOOTNOTE_LENGTH = 10_000  # all its words together
 BESIDE_LENGTH = 500  # what stands before or after a source in a footnote
 LOCATOR_LENGTH = 100
 LOCATORS = ("page", "time", "chapter", "section", "number", "volume")
+SUGGESTED_LENGTH = 20_000  # the words before, and all the new ones together
+SUGGESTED_BY_LENGTH = 100
 MAX_SOURCE_ID = 2**53 - 1  # the largest whole number that the browser is sure of
 TAG = "tag"  # says which person, place, or thing the words are about
 MAX_TAGS = 20  # on the same words
@@ -70,6 +72,13 @@ _ITEM_REST = _LISTS | _PARAGRAPHS
 _NOTES = frozenset({"footnote", "sourceNeeded"})
 _NO_WORDS = _NOTES | {"stop"}  # what stands in a line without being any of its words
 _INLINE = _NO_WORDS | {"text", "hardBreak"}
+
+# The marks that may stand on what is in a line: on new words, in a footnote, and in the text.
+_LOOKS = ("bold", "italic")
+_IN_NOTE = (*_LOOKS, "suggestion", TAG)
+_IN_LINE = (*_IN_NOTE, *PRIVATE_KINDS)
+_UNSEEN = frozenset(_IN_LINE) - frozenset(_LOOKS)  # but by those who write
+_MOST_MARKS = len(_IN_LINE) - 1 + MAX_TAGS  # each kind once, but for the tags
 
 # Where a sentence may end: the word before it, the sign, and the space after it.
 _SENTENCE_END = re.compile(r"(\w*)([.!?\u2026])[\"'\u2019\u201d)\]]*\s+(?=\S)")
@@ -189,6 +198,7 @@ class _Checker:
         self.nodes = 0
         self.headings: set[str] = set()
         self.marks: dict[str, tuple[str, str]] = {}  # id: kind and note
+        self.suggestions: dict[str, Node] = {}  # id: attributes
         # By its id, what a tag says, and the footnote in whose words it is.
         self.tags: dict[str, tuple[int, str, bool, str | None]] = {}
         self.notes: set[str] = set()  # the ids of footnotes and sources needed
@@ -292,7 +302,7 @@ class _Checker:
             for child in content:
                 if not isinstance(child, dict) or child.get("type") != "text":
                     raise DocumentError
-                words.append(self.text(child, note_id))
+                words.append(self.text(child, note_id, _IN_NOTE))
                 length += len(words[-1]["text"])
                 _require(length <= FOOTNOTE_LENGTH)
             parts.append({"type": "words", "content": words})
@@ -318,20 +328,27 @@ class _Checker:
             "suffix": _string(part["suffix"], BESIDE_LENGTH),
         }
 
-    def text(self, value: Node, note_id: str | None = None) -> Node:
+    def text(
+        self, value: Node, note_id: str | None = None, allowed: tuple[str, ...] = _IN_LINE
+    ) -> Node:
         _object(value, {"type", "text"}, frozenset({"marks"}))
         result: Node = {"type": "text", "text": _string(value["text"])}
         _require(result["text"] != "")
-        return self.marked(result, value, note_id)
+        return self.marked(result, value, note_id, allowed)
 
-    def marked(self, result: Node, value: Node, note_id: str | None = None) -> Node:
+    def marked(
+        self,
+        result: Node,
+        value: Node,
+        note_id: str | None = None,
+        allowed: tuple[str, ...] = _IN_LINE,
+    ) -> Node:
         """Adds to the copy of an inline node the marks it was given. In the words of a footnote,
-        whose id is given then, none is private."""
+        its id is given too."""
         if "marks" not in value:
             return result
         given = value["marks"]
-        # Each of the other five kinds may appear once.
-        if not isinstance(given, list) or not 0 < len(given) <= 5 + MAX_TAGS:
+        if not isinstance(given, list) or not 0 < len(given) <= _MOST_MARKS:
             raise DocumentError
         seen: set[str] = set()
         tags: set[str] = set()
@@ -339,7 +356,6 @@ class _Checker:
         for mark in given:
             if not isinstance(mark, dict):
                 raise DocumentError
-            allowed = ("bold", "italic", TAG, *(PRIVATE_KINDS if note_id is None else ()))
             kind = _one_of(mark.get("type"), allowed)
             if kind == TAG:
                 attrs = self.tag(_object(mark, {"type", "attrs"})["attrs"], note_id)
@@ -349,7 +365,10 @@ class _Checker:
                 continue
             _require(kind not in seen)
             seen.add(kind)
-            if kind in PRIVATE_KINDS:
+            if kind == "suggestion":
+                attrs = self.suggestion(_object(mark, {"type", "attrs"})["attrs"])
+                result["marks"].append({"type": kind, "attrs": attrs})
+            elif kind in PRIVATE_KINDS:
                 attrs = _object(_object(mark, {"type", "attrs"})["attrs"], {"id", "note"})
                 result["marks"].append({"type": kind, "attrs": self.private(kind, attrs)})
             else:
@@ -371,6 +390,28 @@ class _Checker:
         says = (subject_id, sub, listed, note_id)
         _require(self.tags.setdefault(tag_id, says) == says)
         return {"id": tag_id, "subject_id": subject_id, "sub": sub, "listed": listed}
+
+    def suggestion(self, value: object) -> Node:
+        """What is suggested, which must agree wherever the id stands. Whether the words before
+        are still there is not asked, so that no save is refused for it: see suggestions()."""
+        attrs = _object(value, {"id", "by", "was", "words"})
+        was = _string(attrs["was"], SUGGESTED_LENGTH)
+        _require(was != "")
+        if not isinstance(attrs["words"], list):
+            raise DocumentError
+        words: list[Node] = []
+        length = 0
+        for child in attrs["words"]:
+            if not isinstance(child, dict) or child.get("type") != "text":
+                raise DocumentError
+            words.append(self.text(child, allowed=_LOOKS))
+            length += len(words[-1]["text"])
+            _require(length <= SUGGESTED_LENGTH)
+        by = _string(attrs["by"], SUGGESTED_BY_LENGTH)
+        id_ = _id(attrs["id"])
+        result = {"id": id_, "by": by, "was": was, "words": words}
+        _require(self.suggestions.setdefault(id_, result) == result)
+        return result
 
     def private(self, kind: str, attrs: Node) -> Node:
         """The id and note of a private mark, which must agree wherever the id stands."""
@@ -525,15 +566,20 @@ def private_marks(blocks: list[Block]) -> Iterator[tuple[str, Node]]:
 def tag_marks(blocks: list[Block]) -> Iterator[tuple[str | None, Node]]:
     """The object in the text that holds what a tag says, for each place of each tag, and the id
     of the footnote if it is in the words of one."""
+    return _marks_of(TAG, blocks)
+
+
+def _marks_of(kind: str, blocks: list[Block]) -> Iterator[tuple[str | None, Node]]:
+    """The same for the marks of any kind that may stand in the words of a footnote."""
     for node in _walk(blocks):
         for mark in node.get("marks", []):
-            if mark["type"] == TAG:
+            if mark["type"] == kind:
                 yield None, mark["attrs"]
         if node["type"] == "footnote":
             for part in node["attrs"]["parts"]:
                 for child in part.get("content", []):
                     for mark in child.get("marks", []):
-                        if mark["type"] == TAG:
+                        if mark["type"] == kind:
                             yield node["attrs"]["id"], mark["attrs"]
 
 
@@ -545,8 +591,87 @@ def notes(blocks: list[Block]) -> Iterator[Node]:
 def footnotes(doc: Doc) -> list[Node]:
     """The attributes of each footnote in the order of the text, as the formatter takes them."""
     return [
-        copy.deepcopy(node["attrs"]) for node in notes(doc["content"]) if node["type"] == "footnote"
+        node["attrs"]
+        for node in notes(without_private(doc)["content"])
+        if node["type"] == "footnote"
     ]
+
+
+def _stretches(blocks: list[Block]) -> Iterator[list[Node]]:
+    """What is in each paragraph and heading, and in each words part of its footnotes."""
+    for block in blocks:
+        for textblock in textblocks(block):
+            inline = textblock.get("content", [])
+            yield inline
+            for node in inline:
+                if node["type"] == "footnote":
+                    yield from (p["content"] for p in node["attrs"]["parts"] if "content" in p)
+
+
+def _suggestion(node: Node) -> Node | None:
+    """The attributes of the suggestion on it."""
+    for mark in node.get("marks", []):
+        if mark["type"] == "suggestion":
+            attrs: Node = mark["attrs"]
+            return attrs
+    return None
+
+
+def suggestions(doc: Doc) -> int:
+    """How many are live: the words that each is for stand there as they were, in one stretch with
+    no other word and no break between them. Any other is stale, and counts for nothing."""
+    found: dict[str, tuple[str, list[str]]] = {}  # id: the words before, and those there now
+    divided: set[str] = set()
+    for stretch in _stretches(doc["content"]):
+        last: str | None = None  # the id on the text before
+        for node in stretch:
+            if node["type"] in _NO_WORDS:
+                continue
+            attrs = _suggestion(node) if node["type"] == "text" else None
+            if attrs is None:
+                last = None
+                continue
+            id_ = attrs["id"]
+            if id_ in found and id_ != last:
+                divided.add(id_)
+            found.setdefault(id_, (attrs["was"], []))[1].append(node["text"])
+            last = id_
+    return sum(id_ not in divided and "".join(texts) == was for id_, (was, texts) in found.items())
+
+
+def without_suggestions(nodes: list[Node]) -> list[Node]:
+    """A copy of what is in a line without the suggestions, also those in its footnotes. Text that
+    only they had divided is joined again."""
+    kept: list[Node] = []
+    joined: list[list[str]] = []  # for each kept node, the texts it is made of
+    was_suggested = False
+    for given in nodes:
+        is_suggested = _suggestion(given) is not None
+        node = copy.deepcopy(given)
+        if is_suggested:
+            node["marks"] = [mark for mark in node["marks"] if mark["type"] != "suggestion"]
+            if not node["marks"]:
+                del node["marks"]
+        if node["type"] == "footnote":
+            for part in node["attrs"]["parts"]:
+                if part["type"] == "words":
+                    part["content"] = without_suggestions(part["content"])
+        last = kept[-1] if kept else None
+        if (
+            (is_suggested or was_suggested)
+            and last is not None
+            and last["type"] == node["type"] == "text"
+            and last.get("marks") == node.get("marks")
+        ):
+            joined[-1].append(node["text"])
+        else:
+            kept.append(node)
+            joined.append([node.get("text", "")])
+        was_suggested = is_suggested
+    for node, texts in zip(kept, joined, strict=True):
+        if node["type"] == "text":
+            node["text"] = "".join(texts)
+    return kept
 
 
 def _lines(doc: Doc) -> Iterator[tuple[str | None, list[Node]]]:
@@ -819,7 +944,8 @@ def put(doc: Doc, blocks: list[Block], before: str | None, *, moved: bool = Fals
     with another kind or note, the incoming one gets a new id, so that the result is allowed. So
     does an incoming footnote or source needed with an id that one there has, whatever it says,
     and an incoming tag, or two mentions would become one. Only if the blocks were `moved` out of
-    this same text, a tag that runs on in it stays the one tag that it is.
+    this same text, a tag that runs on in it stays the one tag that it is. An incoming suggestion
+    gets a new id even then, as two that agree would both be stale if they shared one.
     """
     content = copy.deepcopy(doc["content"])
     incoming = copy.deepcopy(blocks)
@@ -849,6 +975,12 @@ def put(doc: Doc, blocks: list[Block], before: str | None, *, moved: bool = Fals
     for _, attrs in tag_marks(incoming):
         attrs["id"] = fresh.get(attrs["id"], attrs["id"])
 
+    suggested = {attrs["id"] for _, attrs in _marks_of("suggestion", content)}
+    fresh = {}
+    for _, attrs in _marks_of("suggestion", incoming):
+        if attrs["id"] in suggested:
+            attrs["id"] = fresh.setdefault(attrs["id"], new_id())
+
     noted = {note["attrs"]["id"] for note in notes(content)}
     for note in notes(incoming):
         if note["attrs"]["id"] in noted:
@@ -873,12 +1005,13 @@ def relevel(blocks: list[Block], level: int) -> list[Block]:
 
 
 def new_id() -> str:
-    """An id for a heading, a mark, a tag, or a note."""
+    """An id for a heading, a mark, a tag, a suggestion, or a note."""
     return "".join(secrets.choice(_ID_ALPHABET) for _ in range(_ID_LENGTH))
 
 
 def with_new_ids(blocks: list[Block]) -> list[Block]:
-    """A copy of the blocks with new ids for every heading, mark, tag, and note, for a duplicate.
+    """A copy of the blocks with new ids for every heading, mark, tag, suggestion, and note, for a
+    duplicate.
 
     What shared the id of a mark or a tag before shares the new one.
     """
@@ -886,7 +1019,8 @@ def with_new_ids(blocks: list[Block]) -> list[Block]:
     for block in result:
         if block["type"] == "heading":
             block["attrs"]["id"] = new_id()
-    for marks_there in (private_marks(result), tag_marks(result)):
+    suggested = _marks_of("suggestion", result)
+    for marks_there in (private_marks(result), tag_marks(result), suggested):
         renamed: dict[str, str] = {}
         for _, attrs in marks_there:
             if attrs["id"] not in renamed:
@@ -900,11 +1034,12 @@ def with_new_ids(blocks: list[Block]) -> list[Block]:
 
 
 def without_private(doc: Doc) -> Doc:
-    """The text as others may see it: no marks, stops, statuses, or notes to self, and no tags.
+    """The text as others may see it: no marks, stops, statuses, or notes to self, and no tags or
+    suggestions.
 
-    Footnotes stay as they are but for their tags. Headings, and whatever else has a note, keep
-    their attributes, emptied, so that the result is still an allowed text.
-    Text that only a private mark, a tag, or a stop had divided is joined again.
+    Footnotes stay as they are but for their tags and suggestions. Headings, and whatever else has
+    a note, keep their attributes, emptied, so that the result is still an allowed text.
+    Text that only a private mark, a tag, a suggestion, or a stop had divided is joined again.
     """
     result = copy.deepcopy(doc)
     for node in _walk(result["content"]):
@@ -934,7 +1069,8 @@ def _public(nodes: list[Node]) -> list[Node]:
         if child["type"] == "stop":
             continue
         if "marks" in child:
-            public = [m for m in child["marks"] if m["type"] not in (TAG, *PRIVATE_KINDS)]
+            # The formatter of citations gives more looks than a text can have.
+            public = [m for m in child["marks"] if m["type"] not in _UNSEEN]
             if public:
                 child["marks"] = public
             else:

@@ -468,7 +468,13 @@ def test_everything_else_that_was_found(tmp_path: Path) -> None:
                 "number": 3,
                 "title": "",
                 "words": 2,
-                "counts": {"footnotes": 0, "sources_needed": 0, "signs": 0, "pictures": 0},
+                "counts": {
+                    "footnotes": 0,
+                    "sources_needed": 0,
+                    "signs": 0,
+                    "pictures": 0,
+                    "suggestions": 0,
+                },
                 "first_words": "First words",
             }
         ],

@@ -19,6 +19,7 @@ from tests.unit.test_document import (
     private,
     source,
     stop,
+    suggested,
     tag,
     text,
     words,
@@ -48,6 +49,19 @@ CHINESE = "".join(chr(0x4E00 + (number * 37) % 5000) for number in range(3000))
         (doc(p("x", needs(note="ask Ann"))), doc(p("x")), 22),
         (doc(p("x", footnote(source(prefix="see also")))), doc(p("x", footnote(source()))), 9),
         (doc(p("x", footnote("why"), "y")), doc(p("x"), p("y", footnote("why"))), 0),
+        (doc(p("a ", text("teh", suggested("teh", "the")), " b")), doc(p("a teh b")), 0),
+        (doc(p("a teh b")), doc(p("a ", text("teh", suggested("teh", "the")), " b")), 0),
+        (doc(p(text("teh", suggested("teh", "the")))), doc(p(text("teh", suggested("teh")))), 0),
+        (
+            doc(p("x", footnote(words("a t", text("eh", suggested("eh")))))),
+            doc(p("x", footnote("a teh"))),
+            0,
+        ),
+        (
+            doc(p(text("t", tag()), text("eh", suggested("eh"), tag()))),
+            doc(p(text("teh", suggested("teh", "the")))),
+            0,
+        ),
     ],
 )
 def test_missing(old: dict[str, object], new: dict[str, object], expected: int) -> None:

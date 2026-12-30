@@ -70,6 +70,12 @@ import { SaidAloud, SaveState } from "../writing/SaveState";
 import type { SaveState as State } from "../writing/saving";
 import { SidePanel, useSettled, type About } from "../writing/SidePanel";
 import { FocusBar, TextSize, Toolbar, UndoButtons, ViewSwitch } from "../writing/Toolbar";
+import {
+  FIRST_SUGGESTED,
+  SuggestionBar,
+  useSuggestions,
+} from "../writing/suggestions/SuggestionBar";
+import { suggestionsIn } from "../writing/suggestions/suggestion";
 import { useTags } from "../writing/tags/useTags";
 import { takeFor } from "../writing/taken";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
@@ -319,15 +325,18 @@ function WritePiece({ id }: { id: number }) {
   /** Once, when the text is there: to the place asked for, or where it was left. */
   const arrive = (made: TextEditor) => {
     const { doc, tr } = made.state;
+    const isToFirst = hash === `#${FIRST_SUGGESTED}`;
+    const first = isToFirst ? suggestionsIn(doc)[0]?.to : undefined;
     const asked = hash === "" ? null : positionOf(doc, hash.slice(1));
     const mark = hash === "" || asked !== null ? null : placeOf(doc, hash.slice(1));
     const spot = passage === null ? null : rangeOf(doc, passage);
     const isTitle = passage?.block === null;
     if (passage !== null && !isTitle && spot === null) setNotice(WORDS_GONE);
-    else if (hash !== "" && spot === null && asked === null && mark === null) setNotice(LINK_GONE);
+    else if (hash !== "" && !isToFirst && spot === null && asked === null && mark === null)
+      setNotice(LINK_GONE);
     const { size } = doc.content;
     const last = placeIn(user_key, { piece: id, revision: here.revision(), size });
-    const place = asked === null ? (mark ?? (isTitle ? 0 : last) ?? 0) : asked + 1;
+    const place = asked === null ? (mark ?? first ?? (isTitle ? 0 : last) ?? 0) : asked + 1;
     const at = spot === null ? place : spot.to;
     tr.setSelection(TextSelection.near(doc.resolve(at), spot === null ? 1 : -1));
     made.view.dispatch(spot === null ? tr : showFound(tr, spot));
@@ -699,8 +708,12 @@ function WritePiece({ id }: { id: number }) {
 
   const isListed = sheet === "chapters" || (fits.chapters && panels.chapters && !isFocus);
   const isEditing = view === "editing";
+  const suggestions = useSuggestions(editor, editable && isEditing);
   const book = useBookMarks({
-    ...{ userKey: user_key, outline: now, id, live: marks, all: isEditing, on: isListed },
+    ...{ userKey: user_key, outline: now, id, live: marks, all: isEditing },
+    suggested: useMemo(() => (text === null ? null : suggestionsIn(text).length), [text]),
+    // At the end of them it is said which chapter has some still.
+    on: isListed || suggestions.isDone,
   });
   const list = (
     <>
@@ -708,6 +721,7 @@ function WritePiece({ id }: { id: number }) {
       <MarkList
         book={book}
         editing={isEditing}
+        decides={may(role, "work in a chapter")}
         now={{ piece: id, marks: new Set([...place.marks, place.note ?? ""]) }}
       />
     </>
@@ -826,6 +840,11 @@ function WritePiece({ id }: { id: number }) {
             {fits.details && hasSize && <TextSize />}
             <ViewSwitch view={view} onView={setView} />
             {bringBack("details")}
+          </div>
+        )}
+        {suggestions.isShown && editor !== null && (
+          <div className="contents" {...staying}>
+            <SuggestionBar {...{ editor, of: suggestions, book, onLeave: toText }} />
           </div>
         )}
         <div className="paper" {...staying}>
@@ -1039,7 +1058,8 @@ function WritePiece({ id }: { id: number }) {
           </div>
         )}
         <p className="sr-only" role="status">
-          {isFocus && heard.length === 0 ? "Focus. Press Escape to leave it." : said}
+          {suggestions.said ||
+            (isFocus && heard.length === 0 ? "Focus. Press Escape to leave it." : said)}
         </p>
         <SaidAloud state={saving} />
         <Trouble

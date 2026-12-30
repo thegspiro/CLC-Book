@@ -5,12 +5,22 @@ and goes into the note of the mark. Anything else between them may well be part 
 stays, and is marked. So does what stands between two signs that do not open and close.
 
 A sign in place of words, as in "built in ## and", leaves a blank to be filled in.
+
+What was added with changes tracked is not looked at, and stays where it was among the others.
 """
 
 import re
 from collections import deque
 
-from clcbook.word.atoms import Atom, Signed, plain
+from clcbook.word.atoms import (
+    Atom,
+    Coming,
+    Doubtful,
+    Signed,
+    after_changes,
+    is_changed,
+    plain,
+)
 from clcbook.writing.document import MARK_NOTE_LENGTH, Node, new_id
 
 BLANK = "____"
@@ -39,8 +49,25 @@ def reminder(words: str) -> str | None:
     return words.strip("#()[] \n")
 
 
-def turn_signs(atoms: list[Atom]) -> list[Atom]:
+def turn_signs(given: list[Atom]) -> list[Atom]:
     """The paragraph with every sign turned into a Come back mark."""
+    atoms: list[Atom] = []
+    added: dict[int, list[Atom]] = {}  # by how many of the others stand before
+    for atom in given:
+        if isinstance(atom.value, Coming):
+            added.setdefault(len(atoms), []).append(atom)
+        else:
+            atoms.append(atom)
+
+    def there(start: int, end: int) -> list[Atom]:
+        """These, each with what was added after it."""
+        if not added:
+            return atoms[start:end]
+        return [each for at in range(start, end) for each in (atoms[at], *added.get(at + 1, ()))]
+
+    def added_in(start: int, end: int) -> list[Atom]:
+        return [each for each in there(start, end) if isinstance(each.value, Coming)]
+
     # One character for each atom, so that a place in the words is a place in the atoms.
     words = "".join(
         plain([atom]) if atom.what in ("char", "break") else "\0" if atom.what == "node" else "\1"
@@ -48,13 +75,13 @@ def turn_signs(atoms: list[Atom]) -> list[Atom]:
     )
     signs = deque(_SIGN.finditer(words))
     if not signs:
-        return atoms
-    result: list[Atom] = []
+        return given
+    result = added.get(0, [])
     done = 0
     while signs:
         first = signs.popleft()
         start, end = first.span()
-        result += atoms[done:start]
+        result += there(done, start)
         if signs and _is_pair(words, first, signs[0]):
             second = signs.popleft()
             inside = atoms[end : second.start()]
@@ -66,7 +93,8 @@ def turn_signs(atoms: list[Atom]) -> list[Atom]:
                 or len(note) > MARK_NOTE_LENGTH
                 or any(atom.what == "node" for atom in inside)
             ):
-                result += _marked(inside, was)
+                result += _marked(added_in(start, end) + there(end, second.start()), was)
+                result += added_in(second.start(), done)
                 continue
             # What stood among the words that leave, such as an index mark, stays.
             result += [atom for atom in inside if atom.what == "between"]
@@ -76,11 +104,38 @@ def turn_signs(atoms: list[Atom]) -> list[Atom]:
         attrs = {"id": new_id(), "note": note}
         result.append(Atom("between", Signed(attrs["id"], was)))
         result.append(Atom("node", {"type": "stop", "attrs": attrs}))
+        gone = _gone(atoms[start:done])
         blank = _blank(words, start, done, bool(note))
-        result += [Atom("char", char) for char in blank]
-        if not blank and words[max(0, start - 1) : start] == " " == words[done : done + 1]:
+        result += [Atom("char", char, (), gone) for char in blank]
+        beside = added.get(done, [])
+        if gone is not None:
+            # What was added is in place of the sign. The mark is for its writer to take off.
+            result.append(Atom("between", Doubtful("deleted_kept", was)))
+            result += added_in(start, done)
+        else:
+            whole = [*there(start, done - 1), atoms[done - 1]]
+            if is_changed(whole):
+                result += _changed_note(whole)
+            result += beside
+        is_doubled = words[max(0, start - 1) : start] == " " == words[done : done + 1]
+        if not blank and not beside and is_doubled:
             done += 1  # one space is enough where the sign stood
-    return result + atoms[done:]
+            result += added.get(done, [])
+    return result + there(done, len(atoms))
+
+
+def _gone(atoms: list[Atom]) -> str | None:
+    """Who deleted all of it with changes tracked, if somebody did."""
+    chars = [atom.gone for atom in atoms if atom.what == "char"]
+    return None if None in chars else chars[0]
+
+
+def _changed_note(atoms: list[Atom]) -> list[Atom]:
+    """What was changed in a sign, or in a note to self that leaves the text. It can hold no
+    suggestion, so a doubt has the words after the change."""
+    after = after_changes(atoms)
+    doubt = Atom("between", Doubtful("change_beside", plain(after).strip()))
+    return [doubt, *(atom for atom in after if atom.what == "node")]
 
 
 def _before(words: str, at: int) -> str:
