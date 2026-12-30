@@ -8,13 +8,15 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { ApiError } from "../api";
 import { codeOf, isEnded, useMe, useSession } from "../session";
 import { uploadsFor } from "../uploads/queue";
 import { useOnce } from "../useOnce";
-import type { Filter } from "./search";
+import { photoDrafts } from "./drafts";
 import { PhotosSending } from "./incoming";
+import type { Filter } from "./search";
 import { photosServer, type PhotosServer } from "./server";
 import type { Content, Photo, Short } from "./types";
 import { shortOf } from "./words";
@@ -52,6 +54,8 @@ interface Shared {
   /** What the wall was narrowed to, for whoever comes back to it. */
   narrowed: Narrowed;
   narrow: (to: Narrowed) => void;
+  /** The photos on the wall as it was last seen, for the way from one to the next. */
+  onWall: RefObject<readonly number[] | null>;
   news: News | null;
   tell: (news: News | null) => void;
 }
@@ -60,6 +64,11 @@ const Context = createContext<Shared | null>(null);
 
 const isAlike = (one: object | undefined, other: object) =>
   one !== undefined && JSON.stringify(one) === JSON.stringify(other);
+
+/** Before the window closes over words that are nowhere else, on every page. */
+const askToStay = (event: BeforeUnloadEvent) => {
+  if (photoDrafts.isOnlyHere()) event.preventDefault();
+};
 
 /** Those that are the same stay the same objects, so that the wall draws only what is new. */
 function renewed(before: Short[] | null, now: Short[]): Short[] {
@@ -89,6 +98,7 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [narrowed, narrow] = useState(notNarrowed);
+  const onWall = useRef<readonly number[] | null>(null);
   const [news, tell] = useState<News | null>(null);
   const reading = useRef<Promise<Short[] | null> | null>(null);
   // How many changes were sent or answered. An answer to reading from before one is too old.
@@ -152,6 +162,13 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
         },
       }),
   );
+  useEffect(
+    () => hold(() => photoDrafts.isOnlyHere(user_key), { asksItself: true }),
+    [hold, user_key],
+  );
+  useEffect(() => {
+    window.addEventListener("beforeunload", askToStay); // and it stays there
+  }, []);
   // The files are only in this window. "Sign out" asks about them: Layout.
   useEffect(() => hold(sending.isSending, { asksItself: true }), [hold, sending]);
   useEffect(() => {
@@ -171,7 +188,20 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
   }, [isIn, sending]);
 
   const shared: Shared = {
-    ...{ photos, error, busy, reload, whole, server, sending, narrowed, narrow, news, tell },
+    ...{
+      photos,
+      error,
+      busy,
+      reload,
+      whole,
+      server,
+      sending,
+      narrowed,
+      narrow,
+      onWall,
+      news,
+      tell,
+    },
     open: async (id) => {
       let asked: number;
       let photo: Photo;

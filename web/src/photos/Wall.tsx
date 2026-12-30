@@ -3,6 +3,7 @@
 import {
   memo,
   useDeferredValue,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -15,7 +16,7 @@ import { useNavigate } from "react-router";
 import { messageFor } from "../messages";
 import { useReading } from "../subjects/useReading";
 import { useSubjects } from "../subjects/SubjectsProvider";
-import { Button } from "../ui/Button";
+import { Button, ButtonLink } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Notice } from "../ui/Notice";
 import { count, counted } from "../writing/words";
@@ -30,6 +31,7 @@ import {
   searchPhotos,
   type Filter,
 } from "./search";
+import { toCaptions, withoutCaption } from "./run";
 import { AddPhotos, DropPhotos, Sending } from "./Sending";
 import { placeAfter } from "./tiles";
 import type { Short } from "./types";
@@ -45,6 +47,8 @@ interface Props {
   onChoose?: (photo: Short) => void;
   /** Before the button to add photos, in the same line. */
   head?: ReactNode;
+  /** Before the search. */
+  children?: ReactNode;
 }
 
 /** Goes straight into a dialog, which is then as wide as it needs. */
@@ -57,7 +61,7 @@ export function Wall(props: Props) {
   );
 }
 
-function Library({ onChoose, head }: Props) {
+function Library({ onChoose, head, children }: Props) {
   const isChoosing = onChoose !== undefined;
   const shared = usePhotos();
   const { photos, error, reload, server } = shared;
@@ -84,6 +88,11 @@ function Library({ onChoose, head }: Props) {
     [all, used],
   );
 
+  const { onWall } = shared;
+  useEffect(() => {
+    if (!isChoosing && photos !== null) onWall.current = found.map(({ id }) => id);
+  }, [isChoosing, photos, found, onWall]);
+
   if (photos === null)
     return (
       <>
@@ -106,6 +115,8 @@ function Library({ onChoose, head }: Props) {
     );
 
   const listed = counts.get("all") ?? 0;
+  /** Those of the same words, whatever else is shown. */
+  const left = withoutCaption(searchPhotos(all, words, index)).length;
   const isEmpty = listed === 0 && counts.get("removed") === 0;
   const offered = filters.filter(
     (one) =>
@@ -121,7 +132,16 @@ function Library({ onChoose, head }: Props) {
     <>
       <div className="sources-head">
         {head}
-        {!isEmpty && <AddPhotos />}
+        {!isEmpty && (
+          <div className="photo-ways">
+            <AddPhotos />
+            {!isChoosing && left > 0 && (
+              <ButtonLink kind="main" to={toCaptions(narrowed.words)}>
+                Write captions
+              </ButtonLink>
+            )}
+          </div>
+        )}
       </div>
       <DropPhotos />
       {error !== null && (
@@ -130,6 +150,7 @@ function Library({ onChoose, head }: Props) {
         </Notice>
       )}
       <Sending />
+      {children}
       {isEmpty ? (
         <div className="first-chapter">
           <p className="lead">

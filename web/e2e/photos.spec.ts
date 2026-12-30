@@ -85,3 +85,107 @@ for (const [width, height] of sizes)
     await page.getByLabel("Find a photo").fill("1951");
     await expect(page.getByRole("list", { name: /^Photos/ }).getByRole("link")).toHaveCount(1);
   });
+
+for (const [width, height] of sizes) {
+  test(`one photo, at ${width}`, async ({ page, setupUrl }) => {
+    test.setTimeout(120_000);
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    const isFine = looking(page, width, "one-");
+    const people = await addPeople(page);
+    const ids = await addPhotos(page, [{}, some[4] ?? {}, {}], { width: 1500, height: 1000 });
+    await page.goto(`/photos/${ids[1]}`);
+    await expect(page.getByLabel("Date")).toHaveValue("June 1951");
+    await page.waitForLoadState("networkidle");
+    await isFine("photo");
+    await page.getByRole("button", { name: "Look closer" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("img")).toBeVisible();
+    await isFine("closer");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Add a person" }).click();
+    await dialog.getByRole("combobox").fill("a");
+    await isFine("find");
+    await dialog.getByRole("option").first().click();
+    await page.getByRole("button", { name: "Choose a place" }).click();
+    await dialog.getByRole("option").first().click();
+    await page.getByLabel("Permission").fill("Asked at the fair in 2020");
+    await isFine("changed");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("All changes saved")).toBeVisible();
+    const wait = page.waitForEvent("download");
+    await page
+      .getByRole("button", { name: "Download the original" })
+      .or(page.getByRole("link", { name: "Download the original" }))
+      .click();
+    expect((await wait).suggestedFilename()).toContain("scan-0002");
+    await page.getByRole("button", { name: "Earlier versions" }).click();
+    await page.waitForLoadState("networkidle");
+    await isFine("versions");
+    expect(people.length).toBeGreaterThan(0);
+  });
+
+  test(`captions one after another, at ${width}`, async ({ page, setupUrl }) => {
+    test.setTimeout(120_000);
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    const isFine = looking(page, width, "captions-");
+    const people = await addPeople(page);
+    await addPhotos(page, [{}, {}, {}, { people: people.slice(0, 2) }, {}, some[1] ?? {}], {
+      width: 1500,
+      height: 1000,
+    });
+    await page.goto("/photos");
+    await page.getByRole("link", { name: "Write captions" }).click();
+    const field = page.getByRole("textbox", { name: "Caption" });
+    await expect(field).toBeFocused();
+    await expect(page.getByText("5 left", { exact: true }).filter({ visible: true })).toBeVisible();
+    const picture = page.locator(".captions-photo img");
+    await expect
+      .poll(() => picture.evaluate((one: HTMLImageElement) => one.naturalWidth))
+      .toBeGreaterThan(1000);
+    await isFine("first");
+    // Everything that is needed is on the screen, with no scrolling.
+    for (const one of [picture, field, page.getByRole("button", { name: /^Skip/ })])
+      await expect(one).toBeInViewport({ ratio: 1 });
+    if (width === 390) {
+      // As much as the keys of a phone leave.
+      await page.setViewportSize({ width, height: 470 });
+      await isFine("keys");
+      for (const one of [field, page.getByRole("button", { name: /^Skip/ })])
+        await expect(one).toBeInViewport({ ratio: 1 });
+      expect((await picture.boundingBox())?.height).toBeGreaterThan(100);
+      await page.setViewportSize({ width, height });
+    }
+    const first = await picture.getAttribute("src");
+    await page.keyboard.type("They carry the tables out");
+    await isFine("typed");
+    await page.keyboard.press("Enter");
+    await expect(picture).not.toHaveAttribute("src", first ?? "");
+    await page.keyboard.type("The hills behind the hall");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("3 left", { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(field).toBeFocused();
+    if (width === 390) {
+      await page.setViewportSize({ width, height: 470 });
+      await isFine("offered-keys");
+      await expect(page.getByRole("button", { name: "Both" })).toBeInViewport({ ratio: 1 });
+      await page.setViewportSize({ width, height });
+    }
+    await isFine("offered");
+    await page.getByRole("button", { name: "Both" }).click();
+    await expect(field).toBeFocused();
+    await page.getByRole("button", { name: "Date, place, and credit" }).click();
+    await isFine("more");
+    await page.getByLabel("Date").fill("June 1951");
+    await page.keyboard.press("Enter");
+    // The people are written, and not the caption, so it is still one of those that are left.
+    await expect(page.getByText("3 left", { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByLabel("Date")).toHaveValue("");
+    // Another day it goes on here.
+    const here = await picture.getAttribute("src");
+    await page.goto("/photos");
+    await page.getByRole("link", { name: "Write captions" }).click();
+    await expect(picture).toHaveAttribute("src", here ?? "");
+  });
+}
