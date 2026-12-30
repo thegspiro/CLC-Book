@@ -33,7 +33,7 @@ const only = (isRight: (value: unknown) => boolean) => ({
 function footnoteIn(element: HTMLElement): FootnoteAttrs | false {
   try {
     const given = JSON.parse(element.getAttribute("data-footnote") ?? "") as unknown;
-    return isFootnote(given) ? given : false;
+    return isFootnote(given, true) ? given : false;
   } catch {
     return false; // and what it says for other programs is taken as words
   }
@@ -54,7 +54,8 @@ export const Footnote = Node.create({
   addAttributes: () => ({
     id: only(isId),
     unsure: only((value) => typeof value === "boolean"),
-    parts: only(areParts),
+    // Also as on the clipboard. What is stored is checked before it is shown: see checkNotes.
+    parts: only((value) => areParts(value, true)),
   }),
   parseHTML: () => [
     { tag: FOOTNOTE_TAG, getAttrs: footnoteIn },

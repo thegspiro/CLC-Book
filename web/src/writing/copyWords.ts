@@ -12,6 +12,7 @@ import {
   type NoteRun,
   type Say,
 } from "./notes/words";
+import { withoutTags } from "./tags/shape";
 import { take, takeFor } from "./taken";
 import type { Doc } from "./types";
 
@@ -90,7 +91,10 @@ function written(node: Part, notes: ReturnType<typeof notesOf>, kept: Private): 
     return neededHtml(id, note !== "");
   }
   if (type === "footnote" && isFootnote(attrs))
-    return footnoteHtml(attrs, notes.get(node)?.number ?? "?");
+    return footnoteHtml(
+      { ...attrs, parts: withoutTags(attrs.parts) },
+      notes.get(node)?.number ?? "?",
+    );
   if (type === "hardBreak") return "<br>";
   if (type === "sceneBreak") return "<hr>";
   const tag =

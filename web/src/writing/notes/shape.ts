@@ -5,9 +5,13 @@
 
 import type { Footnote as FootnoteAttrs, Part } from "../../../../citations/src/types.ts";
 import { isId } from "../ids";
+import { isKind } from "../kinds";
 import { MARK_NOTE_LENGTH } from "../notes";
+import { areTags, TAG } from "../tags/shape";
+import { has, isList, isText, lengthOf, type Things } from "../values";
 
 export type { FootnoteAttrs, Part };
+export { isText };
 export interface NeededAttrs {
   id: string;
   note: string;
@@ -21,29 +25,19 @@ const PLACES = ["page", "time", "chapter", "section", "number", "volume"];
 
 // --- what they may hold
 
-type Things = Record<string, unknown>;
-/** Exactly these keys, and no other: one that is not known here would be lost without a word. */
-const has = (value: unknown, ...keys: string[]): value is Things =>
-  typeof value === "object" &&
-  value !== null &&
-  !Array.isArray(value) &&
-  Object.keys(value).length === keys.length &&
-  keys.every((key) => Object.hasOwn(value, key));
-const isList = (value: unknown): value is unknown[] => Array.isArray(value);
-
-/** The server counts characters, of which some are two here. */
-const lengthOf = (words: string) => Array.from(words).length;
-export const isText = (value: unknown, most: number): value is string =>
-  typeof value === "string" && !/[\p{Surrogate}\0]/u.test(value) && lengthOf(value) <= most;
-
-function isWords(value: unknown): value is { text: string } {
+function isWords(value: unknown, isCopied: boolean): value is { text: string } {
   const keys = ["type", "text"];
   if (!has(value, ...keys) && !has(value, ...keys, "marks")) return false;
   const { type, text, marks = [{ type: "bold" }] } = value;
   if (type !== "text" || !isText(text, WORDS_LENGTH) || text === "") return false;
   if (!isList(marks) || marks.length === 0) return false;
-  const names = marks.map((mark) => (has(mark, "type") ? mark.type : null));
-  return new Set(names).size === names.length && names.every((n) => n === "bold" || n === "italic");
+  const looks = marks.filter((mark) => (mark as Things | null)?.type !== TAG);
+  const names = looks.map((mark) => (has(mark, "type") ? mark.type : null));
+  return (
+    new Set(names).size === names.length &&
+    names.every((name) => name === "bold" || name === "italic") &&
+    areTags(marks, isCopied)
+  );
 }
 
 function isPlace(value: unknown): boolean {
@@ -51,13 +45,13 @@ function isPlace(value: unknown): boolean {
   return isText(value.value, PLACE_LENGTH) && !/^\p{White_Space}*$/u.test(value.value);
 }
 
-function isPart(value: unknown): value is Part {
+function isPart(value: unknown, isCopied: boolean): value is Part {
   if (has(value, "type", "content"))
     return (
       value.type === "words" &&
       isList(value.content) &&
       value.content.length > 0 &&
-      value.content.every(isWords)
+      value.content.every((words) => isWords(words, isCopied))
     );
   if (!has(value, "type", "source_id", "locator", "prefix", "suffix")) return false;
   const { type, source_id, locator, prefix, suffix } = value;
@@ -69,27 +63,41 @@ function isPart(value: unknown): value is Part {
   );
 }
 
-export function areParts(value: unknown): value is Part[] {
-  if (!isList(value) || value.length < 1 || value.length > PARTS || !value.every(isPart))
+/** `isCopied`: they come from the clipboard, where a tag has only its id. */
+export function areParts(value: unknown, isCopied = false): value is Part[] {
+  const isOne = (part: unknown): part is Part => isPart(part, isCopied);
+  if (!isList(value) || value.length < 1 || value.length > PARTS || !value.every(isOne))
     return false;
   const words = value.flatMap((part) => (part.type === "words" ? part.content : []));
   return words.reduce((sum, { text }) => sum + lengthOf(text), 0) <= WORDS_LENGTH;
 }
 
-export const isFootnote = (value: unknown): value is FootnoteAttrs =>
+export const isFootnote = (value: unknown, isCopied = false): value is FootnoteAttrs =>
   has(value, "id", "unsure", "parts") &&
   isId(value.id) &&
   typeof value.unsure === "boolean" &&
-  areParts(value.parts);
+  areParts(value.parts, isCopied);
 const isNeeded = (value: unknown): value is NeededAttrs =>
   has(value, "id", "note") && isId(value.id) && isText(value.note, MARK_NOTE_LENGTH);
 
+/** Whether a private mark, on words or on a section, has all that belongs to it and no more. */
+const isMark = (value: unknown, name: "type" | "kind"): boolean => {
+  const kind = (value as Things | null)?.[name];
+  if (name === "kind") return isKind(kind) && has(value, "kind", "id", "note");
+  return !isKind(kind) || (has(value, "type", "attrs") && has(value.attrs, "id", "note"));
+};
+
 /**
- * Throws if a text, as it is stored, has a note with something in it that is not known here. The
- * editor would leave that out in silence, and the next save would lose it.
+ * Throws if a text, as it is stored, has a note, a mark, or a tag with something in it that is not known
+ * here. The editor would leave that out in silence, and the next save would lose it.
  */
 export function checkNotes(node: object): void {
-  const { type, content } = node as { type?: unknown; content?: unknown };
+  const { type, content, marks } = node as { type?: unknown; content?: unknown; marks?: unknown };
+  const ofSection = type === "heading" ? (node as { attrs?: Things }).attrs?.marks : [];
+  const isKnown =
+    (!isList(marks) || (areTags(marks) && marks.every((mark) => isMark(mark, "type")))) &&
+    (!isList(ofSection) || ofSection.every((mark) => isMark(mark, "kind")));
+  if (!isKnown) throw new RangeError("There is a mark that is not known here");
   if (type === "footnote" || type === "sourceNeeded") {
     const isRight =
       (has(node, "type", "attrs") || has(node, "type", "attrs", "marks")) &&

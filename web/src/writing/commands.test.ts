@@ -10,6 +10,9 @@ import { allNotes } from "./notes/numbers";
 import { checkNotes } from "./notes/shape";
 import { headingsOf } from "./reading";
 import { everyKind } from "./sampleText";
+import * as tags from "./tags/commands";
+import { tagsOf } from "./tags/reading";
+import { tagIds } from "./tags/repair";
 
 const parts = (text: string) => [
   { type: "words" as const, content: [{ type: "text" as const, text }] },
@@ -68,11 +71,21 @@ const things: Record<string, (editor: Editor) => boolean> = {
   removed: (editor) => notes.removeNote(editor, oneNote(editor)),
   noteBack: by(notes.deleteNote(-1)),
   noteOn: by(notes.deleteNote(1)),
+  tagged: (editor) =>
+    tags.tagWords(editor, tags.targetOf(editor.state), 1 + (editor.state.selection.from % 3)) !==
+    null,
+  retagged: (editor) => tags.changeTag(editor, oneTag(editor), { sub: "early years" }),
+  listed: (editor) => tags.changeTag(editor, oneTag(editor), { listed: false }, 4),
+  untagged: (editor) => tags.removeTag(editor, oneTag(editor)),
   unmark: (editor) => marking.removeMark(editor, lastMark(editor)),
 };
 const oneNote = (editor: Editor) => {
   const all = allNotes(editor.state.doc);
   return (all[editor.state.selection.from % (all.length || 1)]?.node.attrs.id ?? "") as string;
+};
+const oneTag = (editor: Editor) => {
+  const all = tagsOf(editor.state.doc);
+  return all[editor.state.selection.from % (all.length || 1)]?.id ?? "";
 };
 const lastMark = (editor: Editor) => marking.marksOf(editor.state.doc).at(-1)?.id ?? "";
 
@@ -99,6 +112,9 @@ test("nothing that is done, wherever the cursor is, fails or makes what is not a
       checkNotes(editor.getJSON());
       const ids = allNotes(editor.state.doc).map(({ node }) => node.attrs.id as string);
       if (new Set(ids).size < ids.length) throw new Error("two notes with one id");
+      const { tr } = editor.state;
+      tagIds(tr);
+      if (tr.docChanged) throw new Error("a tag that says two things");
     }, where).not.toThrow();
   }
 }, 30_000);

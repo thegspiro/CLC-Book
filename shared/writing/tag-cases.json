@@ -1,0 +1,2892 @@
+[
+  {
+    "name": "a tag on a name",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Then "
+            },
+            {
+              "type": "text",
+              "text": "Thomas Avery",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "early years",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " came."
+            }
+          ]
+        }
+      ]
+    },
+    "words": 4,
+    "sections": []
+  },
+  {
+    "name": "a passing mention, with a tag on a part of a word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Avery",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": false
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "'s barn"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "two tags on the same words, beside bold and italic",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Avery Mill",
+              "marks": [
+                {
+                  "type": "bold"
+                },
+                {
+                  "type": "italic"
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000001",
+                    "subject_id": 1,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000002",
+                    "subject_id": 2,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "two tags for one record on the same words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Avery Mill",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000001",
+                    "subject_id": 1,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000002",
+                    "subject_id": 1,
+                    "sub": "the mill",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "a name inside a longer passage",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "The mill of ",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000001",
+                    "subject_id": 1,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "Avery",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000001",
+                    "subject_id": 1,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000002",
+                    "subject_id": 2,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " burned",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000001",
+                    "subject_id": 1,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " down"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 6,
+    "sections": []
+  },
+  {
+    "name": "one tag across three paragraphs, a list, and a quotation",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "a "
+            },
+            {
+              "type": "text",
+              "text": "b",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "the fire",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "c",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "the fire",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "bulletList",
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "d",
+                      "marks": [
+                        {
+                          "type": "tag",
+                          "attrs": {
+                            "id": "111111111111",
+                            "subject_id": 12,
+                            "sub": "the fire",
+                            "listed": true
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "blockquote",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "e",
+                  "marks": [
+                    {
+                      "type": "tag",
+                      "attrs": {
+                        "id": "111111111111",
+                        "subject_id": 12,
+                        "sub": "the fire",
+                        "listed": true
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": " f"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 6,
+    "sections": []
+  },
+  {
+    "name": "one tag from a heading into the text under it",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1,
+            "id": "aaaaaaaaaaaa",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "The "
+            },
+            {
+              "type": "text",
+              "text": "Mill",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "It burned",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " down"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 5,
+    "sections": [
+      {
+        "title": "The Mill",
+        "level": 1,
+        "words": 5
+      }
+    ]
+  },
+  {
+    "name": "a tag beside private marks",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Avery",
+              "marks": [
+                {
+                  "type": "comeBack",
+                  "attrs": {
+                    "id": "111111111111",
+                    "note": "why"
+                  }
+                },
+                {
+                  "type": "reEdit",
+                  "attrs": {
+                    "id": "222222222222",
+                    "note": ""
+                  }
+                },
+                {
+                  "type": "like",
+                  "attrs": {
+                    "id": "333333333333",
+                    "note": ""
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "a tag on a line break, a stop, a footnote, and a source needed",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "hardBreak",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "stop",
+              "attrs": {
+                "id": "ssssssssssss",
+                "note": ""
+              },
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "ffffffffffff",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "why"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "sourceNeeded",
+              "attrs": {
+                "id": "eeeeeeeeeeee",
+                "note": ""
+              },
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "a tag on nothing but a stop, alone and before words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "stop",
+              "attrs": {
+                "id": "ssssssssssss",
+                "note": ""
+              },
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "222222222222",
+                    "subject_id": 7,
+                    "sub": "mill",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1,
+            "id": "aaaaaaaaaaaa",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          },
+          "content": [
+            {
+              "type": "stop",
+              "attrs": {
+                "id": "rrrrrrrrrrrr",
+                "note": ""
+              },
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "333333333333",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "One mill"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": [
+      {
+        "title": "One mill",
+        "level": 1,
+        "words": 2
+      }
+    ]
+  },
+  {
+    "name": "a tag in the words of a footnote",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "ffffffffffff",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "See "
+                      },
+                      {
+                        "type": "text",
+                        "text": "Avery",
+                        "marks": [
+                          {
+                            "type": "bold"
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "111111111111",
+                              "subject_id": 12,
+                              "sub": "letters",
+                              "listed": true
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "type": "text",
+                        "text": ", "
+                      },
+                      {
+                        "type": "text",
+                        "text": "Avery",
+                        "marks": [
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "111111111111",
+                              "subject_id": 12,
+                              "sub": "letters",
+                              "listed": true
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "source",
+                    "source_id": 3,
+                    "locator": null,
+                    "prefix": "",
+                    "suffix": ""
+                  },
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Mill",
+                        "marks": [
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "111111111111",
+                              "subject_id": 12,
+                              "sub": "letters",
+                              "listed": true
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "222222222222",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": []
+  },
+  {
+    "name": "as many tags on the same words as there may be",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Avery",
+              "marks": [
+                {
+                  "type": "bold"
+                },
+                {
+                  "type": "italic"
+                },
+                {
+                  "type": "comeBack",
+                  "attrs": {
+                    "id": "mmmmmmmmmmmm",
+                    "note": ""
+                  }
+                },
+                {
+                  "type": "reEdit",
+                  "attrs": {
+                    "id": "nnnnnnnnnnnn",
+                    "note": ""
+                  }
+                },
+                {
+                  "type": "like",
+                  "attrs": {
+                    "id": "oooooooooooo",
+                    "note": ""
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000000",
+                    "subject_id": 1,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000001",
+                    "subject_id": 2,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000002",
+                    "subject_id": 3,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000003",
+                    "subject_id": 4,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000004",
+                    "subject_id": 5,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000005",
+                    "subject_id": 6,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000006",
+                    "subject_id": 7,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000007",
+                    "subject_id": 8,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000008",
+                    "subject_id": 9,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000009",
+                    "subject_id": 10,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000010",
+                    "subject_id": 11,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000011",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000012",
+                    "subject_id": 13,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000013",
+                    "subject_id": 14,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000014",
+                    "subject_id": 15,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000015",
+                    "subject_id": 16,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000016",
+                    "subject_id": 17,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000017",
+                    "subject_id": 18,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000018",
+                    "subject_id": 19,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000019",
+                    "subject_id": 20,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "a tag with as long a subheading as it may have",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Avery",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "a subheading of 200 characters, each two in JavaScript",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Avery",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "a tag for the largest number that a record may have",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Avery",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 9007199254740991,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "words": 1,
+    "sections": []
+  },
+  {
+    "name": "a tag may share its id with a heading, a private mark, or a note",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "heading",
+          "content": [
+            {
+              "type": "text",
+              "text": "One"
+            }
+          ],
+          "attrs": {
+            "level": 1,
+            "id": "aaaaaaaaaaaa",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          }
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "like",
+                  "attrs": {
+                    "id": "aaaaaaaaaaaa",
+                    "note": ""
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "aaaaaaaaaaaa",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "aaaaaaaaaaaa",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "x"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": [
+      {
+        "title": "One",
+        "level": 1,
+        "words": 2
+      }
+    ]
+  },
+  {
+    "name": "refused: a tag without attributes",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag without id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag without subject_id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag without sub",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag without listed",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": ""
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag with an unknown attribute",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true,
+                    "name": "Avery"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag with an unknown key",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  },
+                  "note": ""
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag with a short id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "abc",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag with an id in capitals",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "AAAAAAAAAAAA",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag without a real id",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": null,
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag whose record is 0",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 0,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag whose record is below 0",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": -1,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag whose record is not whole",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 1.5,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag whose record is too large",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 9007199254740992,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag whose record is a word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": "12",
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag whose record is true",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": true,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag whose record is null",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": null,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a subheading of 201 characters",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a subheading of 201 characters, each two in JavaScript",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a subheading that is null",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": null,
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a subheading that is a number",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": 1,
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: listed is a number",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": 1
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: listed is null",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": null
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: listed is a word",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": "true"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: 21 tags on the same words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000000",
+                    "subject_id": 1,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000001",
+                    "subject_id": 2,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000002",
+                    "subject_id": 3,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000003",
+                    "subject_id": 4,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000004",
+                    "subject_id": 5,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000005",
+                    "subject_id": 6,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000006",
+                    "subject_id": 7,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000007",
+                    "subject_id": 8,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000008",
+                    "subject_id": 9,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000009",
+                    "subject_id": 10,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000010",
+                    "subject_id": 11,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000011",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000012",
+                    "subject_id": 13,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000013",
+                    "subject_id": 14,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000014",
+                    "subject_id": 15,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000015",
+                    "subject_id": 16,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000016",
+                    "subject_id": 17,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000017",
+                    "subject_id": 18,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000018",
+                    "subject_id": 19,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000019",
+                    "subject_id": 20,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "000000000020",
+                    "subject_id": 21,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: one tag twice on the same words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a private mark in a tag's place",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "like",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag on a whole section",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "heading",
+          "content": [
+            {
+              "type": "text",
+              "text": "One"
+            }
+          ],
+          "attrs": {
+            "level": 1,
+            "id": "aaaaaaaaaaaa",
+            "status": "drafting",
+            "note": "",
+            "marks": [
+              {
+                "kind": "tag",
+                "id": "111111111111",
+                "note": ""
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: 21 tags on the same words of a footnote",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "ffffffffffff",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Avery",
+                        "marks": [
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000000",
+                              "subject_id": 1,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000001",
+                              "subject_id": 2,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000002",
+                              "subject_id": 3,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000003",
+                              "subject_id": 4,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000004",
+                              "subject_id": 5,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000005",
+                              "subject_id": 6,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000006",
+                              "subject_id": 7,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000007",
+                              "subject_id": 8,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000008",
+                              "subject_id": 9,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000009",
+                              "subject_id": 10,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000010",
+                              "subject_id": 11,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000011",
+                              "subject_id": 12,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000012",
+                              "subject_id": 13,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000013",
+                              "subject_id": 14,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000014",
+                              "subject_id": 15,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000015",
+                              "subject_id": 16,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000016",
+                              "subject_id": 17,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000017",
+                              "subject_id": 18,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000018",
+                              "subject_id": 19,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000019",
+                              "subject_id": 20,
+                              "sub": "",
+                              "listed": true
+                            }
+                          },
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "000000000020",
+                              "subject_id": 21,
+                              "sub": "",
+                              "listed": true
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: a tag in a footnote without sub",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "ffffffffffff",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Avery",
+                        "marks": [
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "111111111111",
+                              "subject_id": 12,
+                              "listed": true
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "shape"
+  },
+  {
+    "name": "refused: one tag for two records",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 13,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "ids"
+  },
+  {
+    "name": "refused: one tag with two subheadings",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "x",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "ids"
+  },
+  {
+    "name": "refused: one tag that is listed and is not",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "text",
+              "text": "two",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": false
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "ids"
+  },
+  {
+    "name": "refused: one tag in the text and in a footnote",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "one",
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "ffffffffffff",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "two",
+                        "marks": [
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "111111111111",
+                              "subject_id": 12,
+                              "sub": "",
+                              "listed": true
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "ids"
+  },
+  {
+    "name": "refused: one tag in two footnotes",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "x"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "111111111111",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "one",
+                        "marks": [
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "111111111111",
+                              "subject_id": 12,
+                              "sub": "",
+                              "listed": true
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "222222222222",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "two",
+                        "marks": [
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "111111111111",
+                              "subject_id": 12,
+                              "sub": "",
+                              "listed": true
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "ids"
+  },
+  {
+    "name": "refused: one tag on a footnote and in it",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "x"
+            },
+            {
+              "type": "footnote",
+              "attrs": {
+                "id": "ffffffffffff",
+                "unsure": false,
+                "parts": [
+                  {
+                    "type": "words",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "one",
+                        "marks": [
+                          {
+                            "type": "tag",
+                            "attrs": {
+                              "id": "111111111111",
+                              "subject_id": 12,
+                              "sub": "",
+                              "listed": true
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refused": "ids"
+  }
+]

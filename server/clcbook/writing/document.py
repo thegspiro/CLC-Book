@@ -49,6 +49,10 @@ LOCATORS = ("page", "time", "chapter", "section", "number", "volume")
 SUGGESTED_LENGTH = 20_000  # the words before, and all the new ones together
 SUGGESTED_BY_LENGTH = 100
 MAX_SOURCE_ID = 2**53 - 1  # the largest whole number that the browser is sure of
+TAG = "tag"  # says which person, place, or thing the words are about
+MAX_TAGS = 20  # on the same words
+SUBHEADING_LENGTH = 200
+MAX_SUBJECT_ID = MAX_SOURCE_ID
 
 _ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 _ID_LENGTH = 12
@@ -71,8 +75,10 @@ _INLINE = _NO_WORDS | {"text", "hardBreak"}
 
 # The marks that may stand on what is in a line: on new words, in a footnote, and in the text.
 _LOOKS = ("bold", "italic")
-_IN_NOTE = (*_LOOKS, "suggestion")
+_IN_NOTE = (*_LOOKS, "suggestion", TAG)
 _IN_LINE = (*_IN_NOTE, *PRIVATE_KINDS)
+_UNSEEN = frozenset(_IN_LINE) - frozenset(_LOOKS)  # but by those who write
+_MOST_MARKS = len(_IN_LINE) - 1 + MAX_TAGS  # each kind once, but for the tags
 
 # Where a sentence may end: the word before it, the sign, and the space after it.
 _SENTENCE_END = re.compile(r"(\w*)([.!?\u2026])[\"'\u2019\u201d)\]]*\s+(?=\S)")
@@ -115,6 +121,20 @@ class Needed:
     note: str
     excerpt: str
     section_id: str | None
+
+
+@dataclass(frozen=True)
+class Tagged:
+    """One tag, however many places its id stands on."""
+
+    id: str
+    subject_id: int
+    sub: str  # the subheading in the index, or ""
+    listed: bool  # not if it is a passing mention, which the index leaves out
+    excerpt: str
+    section_id: str | None  # the heading, section or topic, under which it starts
+    note_id: str | None  # the footnote in whose words it stands
+    blocks: int  # the paragraphs and headings that it stands on
 
 
 @dataclass
@@ -179,6 +199,8 @@ class _Checker:
         self.headings: set[str] = set()
         self.marks: dict[str, tuple[str, str]] = {}  # id: kind and note
         self.suggestions: dict[str, Node] = {}  # id: attributes
+        # By its id, what a tag says, and the footnote in whose words it is.
+        self.tags: dict[str, tuple[int, str, bool, str | None]] = {}
         self.notes: set[str] = set()  # the ids of footnotes and sources needed
         # What is still to be read: a list of children, the list their copies go into,
         # the node types allowed there, and how many lists surround them.
@@ -260,6 +282,7 @@ class _Checker:
 
     def footnote(self, value: object) -> Node:
         attrs = _object(value, {"id", "unsure", "parts"})
+        note_id = self.note_id(attrs["id"])
         given = attrs["parts"]
         _require(isinstance(attrs["unsure"], bool))
         if not isinstance(given, list) or not 0 < len(given) <= MAX_PARTS:
@@ -279,11 +302,11 @@ class _Checker:
             for child in content:
                 if not isinstance(child, dict) or child.get("type") != "text":
                     raise DocumentError
-                words.append(self.text(child, _IN_NOTE))
+                words.append(self.text(child, note_id, _IN_NOTE))
                 length += len(words[-1]["text"])
                 _require(length <= FOOTNOTE_LENGTH)
             parts.append({"type": "words", "content": words})
-        return {"id": self.note_id(attrs["id"]), "unsure": attrs["unsure"], "parts": parts}
+        return {"id": note_id, "unsure": attrs["unsure"], "parts": parts}
 
     def source(self, part: Node) -> Node:
         """Whether there is such a source is not asked, so that no save is refused for it."""
@@ -305,26 +328,42 @@ class _Checker:
             "suffix": _string(part["suffix"], BESIDE_LENGTH),
         }
 
-    def text(self, value: Node, allowed: tuple[str, ...] = _IN_LINE) -> Node:
+    def text(
+        self, value: Node, note_id: str | None = None, allowed: tuple[str, ...] = _IN_LINE
+    ) -> Node:
         _object(value, {"type", "text"}, frozenset({"marks"}))
         result: Node = {"type": "text", "text": _string(value["text"])}
         _require(result["text"] != "")
-        return self.marked(result, value, allowed)
+        return self.marked(result, value, note_id, allowed)
 
-    def marked(self, result: Node, value: Node, allowed: tuple[str, ...] = _IN_LINE) -> Node:
-        """Adds to the copy of an inline node the marks it was given."""
+    def marked(
+        self,
+        result: Node,
+        value: Node,
+        note_id: str | None = None,
+        allowed: tuple[str, ...] = _IN_LINE,
+    ) -> Node:
+        """Adds to the copy of an inline node the marks it was given. In the words of a footnote,
+        its id is given too."""
         if "marks" not in value:
             return result
         given = value["marks"]
-        if not isinstance(given, list) or not given:
+        if not isinstance(given, list) or not 0 < len(given) <= _MOST_MARKS:
             raise DocumentError
         seen: set[str] = set()
+        tags: set[str] = set()
         result["marks"] = []
         for mark in given:
             if not isinstance(mark, dict):
                 raise DocumentError
             kind = _one_of(mark.get("type"), allowed)
-            _require(kind not in seen)  # each kind once
+            if kind == TAG:
+                attrs = self.tag(_object(mark, {"type", "attrs"})["attrs"], note_id)
+                _require(attrs["id"] not in tags)
+                tags.add(attrs["id"])
+                result["marks"].append({"type": kind, "attrs": attrs})
+                continue
+            _require(kind not in seen)
             seen.add(kind)
             if kind == "suggestion":
                 attrs = self.suggestion(_object(mark, {"type", "attrs"})["attrs"])
@@ -335,7 +374,22 @@ class _Checker:
             else:
                 _object(mark, {"type"})
                 result["marks"].append({"type": kind})
+        _require(len(tags) <= MAX_TAGS)
         return result
+
+    def tag(self, value: object, note_id: str | None) -> Node:
+        """What a tag says, which must agree wherever its id stands. That is in the text or in
+        one footnote. Whether there is such a record is not asked, as with a source."""
+        attrs = _object(value, {"id", "subject_id", "sub", "listed"})
+        tag_id, subject_id, listed = _id(attrs["id"]), attrs["subject_id"], attrs["listed"]
+        # type(), because True and 1.0 equal 1.
+        if type(subject_id) is not int or not isinstance(listed, bool):
+            raise DocumentError
+        _require(1 <= subject_id <= MAX_SUBJECT_ID)
+        sub = _string(attrs["sub"], SUBHEADING_LENGTH)
+        says = (subject_id, sub, listed, note_id)
+        _require(self.tags.setdefault(tag_id, says) == says)
+        return {"id": tag_id, "subject_id": subject_id, "sub": sub, "listed": listed}
 
     def suggestion(self, value: object) -> Node:
         """What is suggested, which must agree wherever the id stands. Whether the words before
@@ -350,7 +404,7 @@ class _Checker:
         for child in attrs["words"]:
             if not isinstance(child, dict) or child.get("type") != "text":
                 raise DocumentError
-            words.append(self.text(child, _LOOKS))
+            words.append(self.text(child, allowed=_LOOKS))
             length += len(words[-1]["text"])
             _require(length <= SUGGESTED_LENGTH)
         by = _string(attrs["by"], SUGGESTED_BY_LENGTH)
@@ -483,6 +537,15 @@ def _words(block: Block) -> int:
     )
 
 
+def word_spots(text: str) -> Iterator[tuple[int, int]]:
+    """Where each word begins and ends, of those that are counted."""
+    start = 0
+    for end, after in [*(gap.span() for gap in _BETWEEN_WORDS.finditer(text)), (len(text),) * 2]:
+        if any(unicodedata.category(char)[0] in "LN" for char in text[start:end]):
+            yield start, end
+        start = after
+
+
 def count_words(doc: Doc) -> int:
     return sum(_words(block) for block in doc["content"])
 
@@ -500,6 +563,26 @@ def private_marks(blocks: list[Block]) -> Iterator[tuple[str, Node]]:
                 yield mark["type"], mark["attrs"]
 
 
+def tag_marks(blocks: list[Block]) -> Iterator[tuple[str | None, Node]]:
+    """The object in the text that holds what a tag says, for each place of each tag, and the id
+    of the footnote if it is in the words of one."""
+    return _marks_of(TAG, blocks)
+
+
+def _marks_of(kind: str, blocks: list[Block]) -> Iterator[tuple[str | None, Node]]:
+    """The same for the marks of any kind that may stand in the words of a footnote."""
+    for node in _walk(blocks):
+        for mark in node.get("marks", []):
+            if mark["type"] == kind:
+                yield None, mark["attrs"]
+        if node["type"] == "footnote":
+            for part in node["attrs"]["parts"]:
+                for child in part.get("content", []):
+                    for mark in child.get("marks", []):
+                        if mark["type"] == kind:
+                            yield node["attrs"]["id"], mark["attrs"]
+
+
 def notes(blocks: list[Block]) -> Iterator[Node]:
     """The footnotes and sources needed themselves, not copies, in the order of the text."""
     return (node for node in _walk(blocks) if node["type"] in _NOTES)
@@ -509,7 +592,7 @@ def footnotes(doc: Doc) -> list[Node]:
     """The attributes of each footnote in the order of the text, as the formatter takes them."""
     return [
         node["attrs"]
-        for node in without_suggestions(list(notes(doc["content"])))
+        for node in notes(without_private(doc)["content"])
         if node["type"] == "footnote"
     ]
 
@@ -532,12 +615,6 @@ def _suggestion(node: Node) -> Node | None:
             attrs: Node = mark["attrs"]
             return attrs
     return None
-
-
-def _suggested(blocks: list[Block]) -> Iterator[Node]:
-    """The attributes of every suggestion, at each place where it stands."""
-    found = (_suggestion(node) for stretch in _stretches(blocks) for node in stretch)
-    return (attrs for attrs in found if attrs is not None)
 
 
 def suggestions(doc: Doc) -> int:
@@ -664,13 +741,9 @@ def last_sentence(words: str) -> str:
 
 
 @dataclass
-class _Found:
-    """A mark while its places are being gathered."""
+class _Excerpt:
+    """What a mark or a tag stands on, while its places are being gathered."""
 
-    kind: str
-    note: str
-    section_id: str | None
-    on: On
     words: str = ""  # the marked words, up to the length of an excerpt
     around: str = ""  # for a place with no words: a title, or the words beside it
     end: tuple[int, int] = (-1, -1)  # block and node where the marked words last stood
@@ -680,6 +753,33 @@ class _Found:
             gap = " " if self.words and self.end != (block, position - 1) else ""
             self.words = (self.words + gap + words)[:EXCERPT_LENGTH]
         self.end = (block, position)
+
+    def at(self, node: Node, block: int, position: int, around: str) -> None:
+        """It stands on this node, too."""
+        if node["type"] == "text":
+            self.add(node["text"], block, position)
+            return
+        # A break, a stop, or a note has no words, but a mark on it is still a place.
+        self.around = self.around or around
+        # A stop or a note does not divide the marked words; a break leaves a space.
+        if node["type"] in _NO_WORDS and self.end == (block, position - 1):
+            self.end = (block, position)
+
+
+@dataclass(kw_only=True)
+class _Found(_Excerpt):
+    kind: str
+    note: str
+    section_id: str | None
+    on: On
+
+
+@dataclass(kw_only=True)
+class _FoundTag(_Excerpt):
+    attrs: Node
+    section_id: str | None
+    note_id: str | None
+    blocks: set[int] = field(default_factory=set)
 
 
 def marks(doc: Doc) -> list[MarkPlace]:
@@ -693,7 +793,8 @@ def marks(doc: Doc) -> list[MarkPlace]:
     section_id: str | None = None
 
     def place(kind: str, attrs: Node, on: On) -> _Found:
-        return found.setdefault(attrs["id"], _Found(kind, attrs["note"], section_id, on))
+        new = _Found(kind=kind, note=attrs["note"], section_id=section_id, on=on)
+        return found.setdefault(attrs["id"], new)
 
     number = 0
     for block in doc["content"]:
@@ -715,20 +816,53 @@ def marks(doc: Doc) -> list[MarkPlace]:
                 for mark in node.get("marks", []):
                     if mark["type"] not in PRIVATE_KINDS:
                         continue
-                    found_here = place(mark["type"], mark["attrs"], "words")
-                    if node["type"] == "text":
-                        found_here.add(node["text"], number, position)
-                        continue
-                    # A break, a stop, or a note has no words, but a mark on it is still a place.
                     around = before if before.strip() else opening
-                    found_here.around = found_here.around or around
-                    # A stop or a note does not divide the marked words; a break leaves a space.
-                    if node["type"] in _NO_WORDS and found_here.end == (number, position - 1):
-                        found_here.end = (number, position)
+                    place(mark["type"], mark["attrs"], "words").at(node, number, position, around)
                 before = (before + plain_text([node], " "))[-EXCERPT_LENGTH:]
     return [
         MarkPlace(id_, one.kind, one.note, one.words or one.around, one.section_id, one.on)
         for id_, one in found.items()
+    ]
+
+
+def _spots(line: list[Node]) -> Iterator[tuple[Node, int, str, str | None]]:
+    """Each node that a tag can stand on: where it is in the paragraph, or in the words of a
+    footnote; the words beside it; and the id of that footnote."""
+    opening = plain_text(line, " ")[:EXCERPT_LENGTH]
+    before = ""
+    for position, node in enumerate(line):
+        yield node, position, before if before.strip() else opening, None
+        if node["type"] == "footnote":
+            for at, child in enumerate(typed_words(node["attrs"]["parts"])):
+                yield child, at, "", node["attrs"]["id"]
+        before = (before + plain_text([node], " "))[-EXCERPT_LENGTH:]
+
+
+def tags(doc: Doc) -> list[Tagged]:
+    """The tags, in the order in which they first stand in the text.
+
+    The excerpt is as for the private marks. That of a tag in a footnote is of the words there.
+    """
+    found: dict[str, _FoundTag] = {}
+    for number, (section_id, line) in enumerate(_lines(doc)):
+        for node, position, around, note_id in _spots(line):
+            for mark in node.get("marks", []):
+                if mark["type"] != TAG:
+                    continue
+                attrs = mark["attrs"]
+                new = _FoundTag(attrs=attrs, section_id=section_id, note_id=note_id)
+                one = found.setdefault(attrs["id"], new)
+                one.at(node, number, position, around)
+                one.blocks.add(number)
+    return [
+        Tagged(
+            **one.attrs,
+            excerpt=one.words or one.around,
+            section_id=one.section_id,
+            note_id=one.note_id,
+            blocks=len(one.blocks),
+        )
+        for one in found.values()
     ]
 
 
@@ -794,14 +928,16 @@ def take(doc: Doc, heading_id: str) -> tuple[Doc, list[Block]]:
     return {"type": "doc", "content": rest or copy.deepcopy(EMPTY["content"])}, blocks[start:end]
 
 
-def put(doc: Doc, blocks: list[Block], before: str | None) -> Doc:
+def put(doc: Doc, blocks: list[Block], before: str | None, *, moved: bool = False) -> Doc:
     """The text with these blocks before that heading; None is the end.
 
     A text that is only one empty paragraph is replaced by the blocks. Where an incoming
     heading has the id of one already there, or an incoming mark has the id of a mark there
     with another kind or note, the incoming one gets a new id, so that the result is allowed. So
     does an incoming footnote or source needed with an id that one there has, whatever it says,
-    and an incoming suggestion: two that agree would both be stale if they shared an id.
+    and an incoming tag, or two mentions would become one. Only if the blocks were `moved` out of
+    this same text, a tag that runs on in it stays the one tag that it is. An incoming suggestion
+    gets a new id even then, as two that agree would both be stale if they shared one.
     """
     content = copy.deepcopy(doc["content"])
     incoming = copy.deepcopy(blocks)
@@ -822,10 +958,20 @@ def put(doc: Doc, blocks: list[Block], before: str | None) -> Doc:
     for _, attrs in private_marks(incoming):
         attrs["id"] = renamed.get(attrs["id"], attrs["id"])
 
-    suggested = {attrs["id"] for attrs in _suggested(content)}
-    for attrs in _suggested(incoming):
+    tagged = {attrs["id"]: (note_id, attrs) for note_id, attrs in tag_marks(content)}
+    fresh: dict[str, str] = {}
+    for note_id, attrs in tag_marks(incoming):
+        there_too = tagged.get(attrs["id"])
+        if there_too and not (moved and note_id is None and there_too == (None, attrs)):
+            fresh.setdefault(attrs["id"], new_id())
+    for _, attrs in tag_marks(incoming):
+        attrs["id"] = fresh.get(attrs["id"], attrs["id"])
+
+    suggested = {attrs["id"] for _, attrs in _marks_of("suggestion", content)}
+    fresh = {}
+    for _, attrs in _marks_of("suggestion", incoming):
         if attrs["id"] in suggested:
-            attrs["id"] = renamed.setdefault(attrs["id"], new_id())
+            attrs["id"] = fresh.setdefault(attrs["id"], new_id())
 
     noted = {note["attrs"]["id"] for note in notes(content)}
     for note in notes(incoming):
@@ -851,39 +997,41 @@ def relevel(blocks: list[Block], level: int) -> list[Block]:
 
 
 def new_id() -> str:
-    """An id for a heading, a mark, a suggestion, or a note."""
+    """An id for a heading, a mark, a tag, a suggestion, or a note."""
     return "".join(secrets.choice(_ID_ALPHABET) for _ in range(_ID_LENGTH))
 
 
 def with_new_ids(blocks: list[Block]) -> list[Block]:
-    """A copy of the blocks with new ids for every heading, mark, suggestion, and note, for a
+    """A copy of the blocks with new ids for every heading, mark, tag, suggestion, and note, for a
     duplicate.
 
-    What shared a mark id before shares the new one.
+    What shared the id of a mark or a tag before shares the new one.
     """
     result = copy.deepcopy(blocks)
     for block in result:
         if block["type"] == "heading":
             block["attrs"]["id"] = new_id()
-    renamed: dict[str, str] = {}
-    for attrs in (*(attrs for _, attrs in private_marks(result)), *_suggested(result)):
-        if attrs["id"] not in renamed:
-            fresh = new_id()
-            # The second entry is for one object that stands in two places of the blocks.
-            renamed[attrs["id"]] = renamed[fresh] = fresh
-        attrs["id"] = renamed[attrs["id"]]
+    suggested = _marks_of("suggestion", result)
+    for marks_there in (private_marks(result), tag_marks(result), suggested):
+        renamed: dict[str, str] = {}
+        for _, attrs in marks_there:
+            if attrs["id"] not in renamed:
+                fresh = new_id()
+                # The second entry is for one object that stands in two places of the blocks.
+                renamed[attrs["id"]] = renamed[fresh] = fresh
+            attrs["id"] = renamed[attrs["id"]]
     for note in notes(result):
         note["attrs"]["id"] = new_id()
     return result
 
 
 def without_private(doc: Doc) -> Doc:
-    """The text as others may see it: no marks, stops, suggestions, or statuses, and no
-    notes to self.
+    """The text as others may see it: no marks, stops, statuses, or notes to self, and no tags or
+    suggestions.
 
-    Footnotes stay as they are but for suggestions. Headings, and whatever else has a note, keep
-    their attributes, emptied, so that the result is still an allowed text.
-    Text that only a private mark, a suggestion, or a stop had divided is joined again.
+    Footnotes stay as they are but for their tags and suggestions. Headings, and whatever else has
+    a note, keep their attributes, emptied, so that the result is still an allowed text.
+    Text that only a private mark, a tag, a suggestion, or a stop had divided is joined again.
     """
     result = copy.deepcopy(doc)
     for node in _walk(result["content"]):
@@ -891,35 +1039,44 @@ def without_private(doc: Doc) -> Doc:
             node["attrs"] |= {"status": STATUSES[0], "note": "", "marks": []}
         elif "note" in node.get("attrs", {}):
             node["attrs"]["note"] = ""
+        if node["type"] == "footnote":
+            for part in node["attrs"]["parts"]:
+                if part["type"] == "words":
+                    part["content"] = _public(part["content"])
         if "content" not in node:
             continue
-        kept: list[Node] = []
-        joined: list[list[str]] = []  # for each kept node, the texts it is made of
-        for child in node["content"]:
-            if child["type"] == "stop":
-                continue
-            if "marks" in child:
-                public = [m for m in child["marks"] if m["type"] in _LOOKS]
-                if public:
-                    child["marks"] = public
-                else:
-                    del child["marks"]
-            if child["type"] == "footnote":
-                [child] = without_suggestions([child])
-            last = kept[-1] if kept else None
-            if last and last["type"] == child["type"] == "text" and _style(last) == _style(child):
-                joined[-1].append(child["text"])
-            else:
-                kept.append(child)
-                joined.append([child.get("text", "")])
-        for child, texts in zip(kept, joined, strict=True):
-            if child["type"] == "text":
-                child["text"] = "".join(texts)
+        kept = _public(node["content"])
         if kept:
             node["content"] = kept
         else:
             del node["content"]
     return result
+
+
+def _public(nodes: list[Node]) -> list[Node]:
+    """These without what only their writers may see. This one does change them."""
+    kept: list[Node] = []
+    joined: list[list[str]] = []  # for each kept node, the texts it is made of
+    for child in nodes:
+        if child["type"] == "stop":
+            continue
+        if "marks" in child:
+            # The formatter of citations gives more looks than a text can have.
+            public = [m for m in child["marks"] if m["type"] not in _UNSEEN]
+            if public:
+                child["marks"] = public
+            else:
+                del child["marks"]
+        last = kept[-1] if kept else None
+        if last and last["type"] == child["type"] == "text" and _style(last) == _style(child):
+            joined[-1].append(child["text"])
+        else:
+            kept.append(child)
+            joined.append([child.get("text", "")])
+    for child, texts in zip(kept, joined, strict=True):
+        if child["type"] == "text":
+            child["text"] = "".join(texts)
+    return kept
 
 
 def _style(node: Node) -> set[str]:

@@ -1,7 +1,6 @@
 """From the outline and the texts to the book as the templates take it, and the checks before.
 
-What is printed goes through without_private(), and what the formatter takes is from footnotes().
-Only the checks look at the private marks.
+What is printed goes through without_private(). Only the checks look at the private marks.
 """
 
 import re
@@ -26,7 +25,6 @@ from clcbook.writing.document import (
     EXCERPT_LENGTH,
     Doc,
     Node,
-    footnotes,
     marks,
     plain_text,
     textblocks,
@@ -199,6 +197,15 @@ def to_blocks(text: Doc) -> list[Block]:
     return _blocks(without_private(text)["content"])
 
 
+def _footnotes(text: Doc) -> list[Json]:
+    """What the formatter takes of each, in the order of the text."""
+    return [node["attrs"] for _, line in _lines(text) for node in line if _is_note(node)]
+
+
+def _is_note(node: Node) -> bool:
+    return bool(node["type"] == "footnote")
+
+
 def _cited(notes: Iterable[Json]) -> Iterator[Json]:
     """The parts of these footnotes that cite a source."""
     return (part for note in notes for part in note["parts"] if part["type"] == "source")
@@ -252,17 +259,18 @@ def to_book(
     whole: bool,
     only: Only | None = None,
 ) -> Book:
+    texts = [without_private(_text(entry.piece)) for entry in entries]
     pieces: list[typesetting.Piece] = [
         {
             "kind": entry.piece.kind.value,
             "number": entry.number,
             "title": entry.piece.title,
-            "blocks": to_blocks(_text(entry.piece)),
+            "blocks": _blocks(text["content"]),
         }
-        for entry in entries
+        for entry, text in zip(entries, texts, strict=True)
     ]
     book = _book(layout, day, pieces, whole=whole)
-    _add_citations(book, [footnotes(_text(entry.piece)) for entry in entries], library, whole=whole)
+    _add_citations(book, [_footnotes(text) for text in texts], library, whole=whole)
     book["bibliography_only"] = only == "bibliography"
     return book
 
@@ -273,7 +281,7 @@ def listed(entries: list[Entry], sources: Iterable[Source]) -> list[Source]:
     The formatter leaves out of it what no reader could look up, such as a letter in no archive.
     So there may be no bibliography although this finds something, but never the other way round.
     """
-    notes = (note for entry in entries for note in footnotes(_text(entry.piece)))
+    notes = (note for entry in entries for note in _footnotes(_text(entry.piece)))
     cited = {part["source_id"] for part in _cited(notes)}
     return [
         source
@@ -296,8 +304,8 @@ def to_show(pieces: Iterable[Piece]) -> Entry | None:
 
 
 def shown_pages(entry: Entry, layout: BookLayout, day: date, library: Library) -> Book:
-    text = _text(entry.piece)
-    blocks = first_words(to_blocks(text), SHOWN_WORDS)
+    text = without_private(_text(entry.piece))
+    blocks = first_words(_blocks(text["content"]), SHOWN_WORDS)
     piece: typesetting.Piece = {
         "kind": entry.piece.kind.value,
         "number": entry.number,
@@ -306,7 +314,7 @@ def shown_pages(entry: Entry, layout: BookLayout, day: date, library: Library) -
     }
     book = _book(layout, day, [piece], whole=False)
     # Only the first notes are left. No later one changes what they say.
-    notes = footnotes(text)[: len(list(typesetting.notes_in(blocks)))]
+    notes = _footnotes(text)[: len(list(typesetting.notes_in(blocks)))]
     _add_citations(book, [notes], library, whole=False)
     return book
 
@@ -480,7 +488,7 @@ class _Looking:
                 add("come_back", mark.section_id, mark.excerpt)
             elif mark.kind == "reEdit":
                 add("re_edit", mark.section_id, mark.excerpt)
-        if piece.kind != PieceKind.PART and piece.words == 0 and not footnotes(text):
+        if piece.kind != PieceKind.PART and piece.words == 0 and not _footnotes(text):
             add("nothing_written", None, "")
 
         printed: dict[str | None, list[str]] = {None: [piece.title]}  # by the heading it is under
@@ -490,7 +498,7 @@ class _Looking:
             for position, node in enumerate(line):
                 if node["type"] == "sourceNeeded":
                     add("source_needed", heading_id, _beside(line, position))
-                elif node["type"] == "footnote":
+                elif _is_note(node):
                     note = node["attrs"]
                     words = _words_of(note)
                     said.append(words)

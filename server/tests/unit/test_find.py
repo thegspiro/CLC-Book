@@ -19,6 +19,7 @@ from tests.unit.test_document import (
     source,
     stop,
     suggested,
+    tag,
     text,
     words,
 )
@@ -197,6 +198,15 @@ def test_suggestions_make_no_difference() -> None:
                 _, expected = replace(Query(sought), new, "", plain, chosen)
                 assert expected is not None
                 assert without_private(check(after)) == without_private(expected)
+
+
+def test_words_with_a_tag_and_a_suggestion_keep_the_tag_when_they_are_replaced() -> None:
+    own, mark = tag(), suggested("teh mil", "the mill")
+    before = check(doc(p(text("teh ", mark), text("mil", mark, own), text(" there", own))))
+    assert suggestions(before) == 1
+    _, after = replace(Query("mil there"), "barn", "", before, [0])
+    assert after == doc(p(text("teh ", mark), text("barn", mark, own)))
+    assert suggestions(after) == 0
 
 
 def test_a_suggestion_does_not_hold_for_words_that_were_replaced() -> None:

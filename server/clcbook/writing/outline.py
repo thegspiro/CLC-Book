@@ -268,10 +268,12 @@ def _cut(doc: Doc, heading_id: str) -> tuple[Doc, list[Block], str | None]:
     return rest, blocks, ids[after] if after < len(ids) else None
 
 
-def _insert(doc: Doc, blocks: list[Block], before: str | None) -> tuple[Doc, dict[str, str]]:
+def _insert(
+    doc: Doc, blocks: list[Block], before: str | None, *, moved: bool = False
+) -> tuple[Doc, dict[str, str]]:
     """put(), and the id that each heading of the blocks has now. The first is the first."""
     there = {heading_id for heading_id, _ in headings.levels(doc)}
-    result = put(doc, blocks, before)
+    result = put(doc, blocks, before, moved=moved)
     now = [found for found, _ in headings.levels(result) if found not in there]
     return result, dict(zip(_heading_ids(blocks), now, strict=True))
 
@@ -523,16 +525,24 @@ class Outline:
         return made
 
     def _put_into(
-        self, piece: Piece, target: Piece, before: str | None, level: int = 1, heading_id: str = ""
+        self,
+        piece: Piece,
+        target: Piece,
+        before: str | None,
+        level: int = 1,
+        heading_id: str = "",
+        *,
+        moved: bool = False,
     ) -> None:
-        """A piece becomes a section, or a topic again, of another one."""
+        """A piece becomes a section, or a topic again, of another one. `moved` is for put(): it
+        was in that text before."""
         if piece is target or piece.kind == PieceKind.PART:
             not_possible()
         _spot(text_of(target), level, before)
         blocks = headings.to_heading(
             piece.title, piece.status, piece.note, text_of(piece), level, heading_id or new_id()
         )
-        text, ids = _insert(text_of(target), blocks, before)
+        text, ids = _insert(text_of(target), blocks, before, moved=moved)
         self.write(target, text)
         head, *others = ids
         self._went = {(piece.id, None): (target.id, ids[head])}
@@ -718,7 +728,7 @@ class Outline:
             not_possible()  # into itself
         onto = rest if source is target else text_of(target)
         _spot(onto, level, before)
-        text, ids = _insert(onto, blocks, before)
+        text, ids = _insert(onto, blocks, before, moved=source is target)
         if source is not target:
             self.write(source, rest)
             self._went = {(source.id, old): (target.id, new) for old, new in ids.items()}
@@ -854,12 +864,16 @@ class Outline:
         if target is None or target.place == Place.TRASH or target.text is None:
             return False
         level = came_from["level"]
+        # Restoring an earlier version may have brought it, or a topic of it, back already. Then
+        # this one is another, and so are its tags.
+        own = {came_from["heading_id"], *_heading_ids(text_of(piece)["content"])}
+        moved = own.isdisjoint(_heading_ids(target.text["content"]))
         for before in (came_from["before"], None):
             try:
                 _spot(target.text, level, before)
             except ApiError:
                 continue
-            self._put_into(piece, target, before, level, came_from["heading_id"])
+            self._put_into(piece, target, before, level, came_from["heading_id"], moved=moved)
             return True
         return False
 
@@ -1138,7 +1152,8 @@ class Outline:
             there = {found for found, _ in headings.levels(onto)}
             if any({found, old_ids.get(found)} & there for found in _heading_ids(blocks)):
                 _changed_since()
-        restored, ids = _insert(onto, blocks, how["before"])
+        # They were in that text before, and so was a tag that runs on in it.
+        restored, ids = _insert(onto, blocks, how["before"], moved=True)
         if source is not piece:
             self.write(piece, rest)
             self._carry({(piece.id, old): (source.id, new) for old, new in ids.items()})

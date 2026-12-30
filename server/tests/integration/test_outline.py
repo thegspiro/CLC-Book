@@ -42,6 +42,7 @@ from clcbook.writing.document import (
     new_id,
     notes,
     plain_text,
+    tags,
     textblocks,
     typed_in,
 )
@@ -53,6 +54,8 @@ from tests.unit.test_document import (
     B,
     C,
     D,
+    T,
+    U,
     doc,
     footnote,
     h,
@@ -63,6 +66,8 @@ from tests.unit.test_document import (
     source,
     stop,
     suggested,
+    tag,
+    titled,
 )
 from tests.unit.test_document import text as words_of
 from tests.unit.test_document import words as note_words
@@ -452,6 +457,228 @@ def test_the_notes_of_the_book(admin: Writer) -> None:
         },
         {"id": aside, "revision": revisions[aside], "cited": [], "needed": []},
     ]
+
+
+# --- the tags
+
+
+def tags_of(who: Writer) -> dict[int, list[Json]]:
+    answer = who.http.get("/api/tags")
+    assert answer.status_code == 200, answer.text
+    assert answer.json().keys() == {"pieces"}
+    for piece in answer.json()["pieces"]:
+        assert piece.keys() == {"piece_id", "tags"}
+    return {piece["piece_id"]: piece["tags"] for piece in answer.json()["pieces"]}
+
+
+def test_who_may_read_the_tags(app: FastAPI, db: Session, admin: Writer, helper: Writer) -> None:
+    assert tags_of(admin) == tags_of(helper) == {}
+    for role in set(Role) - {Role.ADMIN, Role.CONTRIBUTOR}:
+        answer = Writer(app, db, role).http.get("/api/tags")
+        assert (answer.status_code, answer.json()) == (403, {"error": "not_allowed"})
+    signed_out = TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+    assert signed_out.get("/api/tags").status_code == 401
+
+
+def test_the_tags_of_the_book(admin: Writer) -> None:
+    fire = tag("1" * 12, 4, "the fire")
+    letter = note_words("See ", words_of("Avery", tag("2" * 12, 7, listed=False)))
+    # There is no record at all, which is for others to notice.
+    one = admin.chapter(
+        "One",
+        p("a ", words_of("mill", fire)),
+        h(1, A, "First"),
+        p(words_of("It burned", fire), footnote(letter)),
+    )
+    preface = admin.chapter("Preface", p("b"), kind="page", place="front")
+    aside = admin.chapter("Aside", p(words_of("Avery", tag())), place="aside")
+    gone = admin.chapter("Gone", p(words_of("z", tag())))
+    admin.ask("POST", "/trash", {"item": item(gone)})
+    found = tags_of(admin)
+    assert list(found) == [entry["id"] for entry in notes_of(admin)] == [preface, one, aside]
+    assert found == {
+        preface: [],
+        one: [
+            {
+                "id": "1" * 12,
+                "subject_id": 4,
+                "sub": "the fire",
+                "listed": True,
+                "excerpt": "mill It burned",
+                "section_id": None,
+                "note_id": None,
+                "blocks": 2,
+            },
+            {
+                "id": "2" * 12,
+                "subject_id": 7,
+                "sub": "",
+                "listed": False,
+                "excerpt": "Avery",
+                "section_id": A,
+                "note_id": "f" * 12,
+                "blocks": 1,
+            },
+        ],
+        aside: [
+            {
+                "id": "t" * 12,
+                "subject_id": 12,
+                "sub": "",
+                "listed": True,
+                "excerpt": "Avery",
+                "section_id": None,
+                "note_id": None,
+                "blocks": 1,
+            }
+        ],
+    }
+
+
+def every_tag(db: Session) -> list[tuple[int, str]]:
+    """What the tags that can be seen say, each as often as there is one."""
+    return sorted(
+        (one.subject_id, one.sub)
+        for piece in everything(db).values()
+        if not hidden(piece)
+        for one in tags(piece.text or EMPTY)
+    )
+
+
+def test_tags_go_through_every_change_of_the_outline(admin: Writer) -> None:
+    def tagged(number: int) -> Json:
+        """Two on the same words, and one in a note there."""
+        first, second = (tag(f"{number + more:012d}", number + more, "sub") for more in (0, 20))
+        inner = note_words(words_of("Avery", tag(f"{number + 40:012d}", number + 40)))
+        return p(words_of("Avery", first, second), footnote(inner, note_id=f"{number:012d}"))
+
+    def on(level: int, heading_id: str, number: int) -> Json:
+        return titled(level, heading_id, *tagged(number)["content"], " mill")
+
+    one = admin.chapter("One", on(1, A, 1), tagged(2), on(2, B, 3), tagged(4), on(1, C, 5), p("c"))
+    two = admin.chapter("Two", tagged(6))
+    kept, start = every_tag(admin.db), texts(admin.db)
+    assert len(kept) == 18
+    changes: list[Callable[[], Any]] = [
+        lambda: admin.move(one, A, piece_id=two),
+        lambda: admin.move(one, A, piece_id=one),
+        lambda: admin.move(one, C, place="loose"),
+        lambda: split(admin, one, C),
+        lambda: reshape(admin, item(one, B), into="chapter"),
+        lambda: reshape(admin, item(one, B), combine_with_previous=True),
+        lambda: reshape(admin, item(two), combine_with_previous=True),
+        lambda: admin.ask("PATCH", "/items", {"item": item(one, A), "title": "New"}),
+        lambda: admin.ask("POST", "/trash", {"item": item(one, B)}),
+    ]
+    for change in changes:
+        change()
+        assert every_tag(admin.db) == kept
+        check_all(admin.db)
+        admin.undo()
+        assert texts(admin.db) == start
+
+
+def test_a_passage_across_sections_that_move(admin: Writer) -> None:
+    fire = tag("1" * 12, 4, "the fire")
+    line = p(words_of("It burned", fire))
+    one = admin.chapter("One", line, h(1, A, "First"), line, h(1, B, "Second"), p("b"))
+    two = admin.chapter("Two", p("x"))
+    # Within its chapter it stays one.
+    admin.move(one, A, piece_id=one)
+    assert [found["blocks"] for found in tags_of(admin)[one]] == [2]
+    # In another chapter it is a tag of its own, and again the same one when that is undone, also
+    # after someone wrote there.
+    admin.move(one, A, piece_id=two)
+    assert [found["blocks"] for found in [*tags_of(admin)[one], *tags_of(admin)[two]]] == [1, 1]
+    admin.write(two, *written(admin.db, two)["content"], p("more"))
+    admin.undo()
+    assert [found["blocks"] for found in tags_of(admin)[one]] == [2]
+    assert tags_of(admin)[two] == []
+
+
+def put_in_trash(admin: Writer, piece_id: int, heading_id: str) -> int:
+    """The piece that the section is while it is in the trash."""
+    before = everything(admin.db).keys()
+    admin.ask("POST", "/trash", {"item": item(piece_id, heading_id)})
+    (cut,) = everything(admin.db).keys() - before
+    return cut
+
+
+def test_tags_on_headings_go_to_the_trash_and_come_back(admin: Writer) -> None:
+    heading = titled(1, A, words_of("Avery", tag(T, 1), tag(U, 2)), " mill")
+    for rest in ([], [p()], [p("So Avery came")], [h(2, B, "Wheel")], [h(2, B, "")]):
+        one = admin.chapter("One", p("x"), heading, *rest)
+        kept, start = every_tag(admin.db), texts(admin.db)
+        cut = put_in_trash(admin, one, A)
+        assert every_tag(admin.db) == kept
+        check_all(admin.db)
+        admin.ask("POST", "/put-back", {"item": item(cut)})
+        assert every_tag(admin.db) == kept
+        check_all(admin.db)
+        admin.undo(), admin.undo()
+        assert texts(admin.db) == start
+
+
+def test_a_passage_into_a_section_that_is_put_back_stays_one(admin: Writer) -> None:
+    line = p(words_of("It burned", tag()))
+    section = [h(1, A, "First"), line, h(2, B, "Topic"), line]
+    one = admin.chapter("One", line, *section, h(1, C, "Second"), p("b"))
+    start = written(admin.db, one)
+    cut = put_in_trash(admin, one, A)
+    admin.ask("POST", "/put-back", {"item": item(cut)})
+    assert written(admin.db, one) == start
+    assert [found["blocks"] for found in tags_of(admin)[one]] == [3]
+
+
+@pytest.mark.parametrize("there", [A, B])
+def test_a_section_that_is_put_back_beside_itself_shares_no_tag(admin: Writer, there: str) -> None:
+    """An earlier version that was restored had brought it, or its topic, back meanwhile."""
+    line = p(words_of("It burned", tag()))
+    section = [h(1, A, "First"), line, h(2, B, "Topic"), line]
+    one = admin.chapter("One", line, *section)
+    cut = put_in_trash(admin, one, A)
+    back = section if there == A else [h(1, C, "Other"), *section[2:]]
+    admin.write(one, line, *back)
+    admin.ask("POST", "/put-back", {"item": item(cut)})
+    check_all(admin.db)
+    assert [found["blocks"] for found in tags_of(admin)[one]] == [3 if there == A else 2, 2]
+
+
+def test_two_mentions_of_joined_chapters_stay_two(admin: Writer) -> None:
+    line = p(words_of("Avery", tag()), footnote(note_words(words_of("Mill", tag("2" * 12)))))
+    one, two = admin.chapter("One", line), admin.chapter("Two", line)
+    reshape(admin, item(two), combine_with_previous=True)
+    check_all(admin.db)
+    found = tags_of(admin)[one]
+    assert [entry["excerpt"] for entry in found] == ["Avery", "Mill"] * 2
+    assert len({entry["id"] for entry in found}) == 4
+
+
+def test_the_tags_of_a_whole_book_are_read_fast(admin: Writer) -> None:
+    now = datetime.now(UTC)
+    line = "x" * 6 + " word" * 80
+    for number in range(25):
+        blocks = [p(line, words_of("Avery", tag(new_id(), n % 90 + 1)), line) for n in range(200)]
+        admin.db.add(
+            Piece(
+                kind=PieceKind.CHAPTER,
+                place=Place.BODY,
+                position=number,
+                title=str(number),
+                text=doc(*blocks),
+                words=1,
+                updated_at=now,
+            )
+        )
+    admin.db.commit()
+    taken = []
+    for _ in range(7):
+        start = time.perf_counter()
+        found = tags_of(admin)
+        taken.append(time.perf_counter() - start)
+    print(f"GET /tags, 25 x 32,000 words and 200 tags: best {min(taken) * 1000:.0f} ms")
+    assert sum(len(entry) for entry in found.values()) == 5_000
+    assert min(taken) < 0.5
 
 
 def test_the_tree(admin: Writer) -> None:
@@ -1658,6 +1885,7 @@ def all_words(db: Session, *only: int) -> Counter[str]:
         parts = [piece.title, piece.note]
         for block in (piece.text or {"content": []})["content"]:
             parts += [plain_text(b.get("content", []), " ") for b in textblocks(block)]
+        found.update(f"tag {one.subject_id}" for one in tags(piece.text or EMPTY))
         if piece.text is not None:
             parts += [typed_in(n) for n in notes(piece.text["content"]) if n["type"] == "footnote"]
         found.update(WORD.findall(" ".join(parts)))
@@ -1735,12 +1963,18 @@ class Words:
 
     def __init__(self, rng: random.Random) -> None:
         self.rng = rng
+        self.for_tags = random.Random(1)
         self.for_notes = random.Random(1)  # its own, so that the changes stay those of each seed
         self.count = 0
 
     def one(self) -> str:
         self.count += 1
         return f"w{self.count}w"
+
+    def tagged(self, word: str) -> Json:
+        """The word, with up to two tags. None is on a heading, where it may have to go."""
+        own = [tag(new_id(), self.count * 10 + at) for at in (0, 1) if self.for_tags.random() < 0.3]
+        return words_of(word, *own)
 
     def text(self) -> list[Json]:
         blocks = [p(self.one())] if self.rng.random() < 0.7 else [p()]
@@ -1764,7 +1998,7 @@ class Words:
             heading["content"] = [words_of(c) if isinstance(c, str) else c for c in inline]
             blocks.append(heading)
             if self.rng.random() < 0.8:
-                blocks.append(p(self.one()))
+                blocks.append(p(self.tagged(self.one())))
         return blocks
 
 

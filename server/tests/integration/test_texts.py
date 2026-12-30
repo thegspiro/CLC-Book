@@ -40,7 +40,10 @@ from tests.unit.test_document import (
     p,
     source,
     stop,
+    tag,
+    words,
 )
+from tests.unit.test_document import text as words_of
 
 STATUS = {
     "not_found": 404,
@@ -1554,6 +1557,48 @@ def test_two_notes_with_one_id_are_not_saved(admin: Author, one: int) -> None:
     body = sent(token, 1, p(footnote("a"), footnote("a")))
     admin.refuse("bad_text", "PUT", f"/pieces/{one}/text", body)
     assert stored(admin.db, one).revision == 1
+
+
+def test_tags_are_saved_kept_and_restored(admin: Author, one: int) -> None:
+    note = footnote(words("See ", words_of("Avery", tag("2" * 12, listed=False))))
+    line = p(words_of("Avery", tag(), tag("1" * 12, 2**53 - 1, "the mill")), " came.", note)
+    plain = p("Avery came.", footnote("See Avery"))
+    token = admin.open(one)
+    admin.save(one, token, 1, plain)
+    # That there is no such record is no reason to refuse it.
+    assert admin.save(one, token, 2, line)["words"] == 2
+    assert admin.read(one)["text"] == doc(line)
+    kept = admin.call("POST", f"/pieces/{one}/versions", {"name": "x"})
+    admin.save(one, token, 3, plain)
+    assert admin.restore(one, kept["id"], token=token)["text"] == doc(line)
+    # Beside the chapter it is a copy, whose tags are its own.
+    made = admin.call("POST", f"/versions/{kept['id']}/as-loose-piece")["piece_id"]
+    found = {each["piece_id"]: each["tags"] for each in admin.call("GET", "/tags")["pieces"]}
+    first, second = found[one], found[made]
+    assert len(first) == len(second) == 3
+    assert {each["id"] for each in first}.isdisjoint(each["id"] for each in second)
+    for tags in (first, second):
+        for each in tags:
+            each["id"] = each["note_id"] = ""
+    assert first == second
+
+
+def test_a_tag_that_says_two_things_is_not_saved(admin: Author, one: int) -> None:
+    token = admin.open(one)
+    for other in (tag(subject_id=13), tag(sub="x"), tag(listed=False)):
+        body = sent(token, 1, p(words_of("a", tag())), p(words_of("b", other)))
+        admin.refuse("bad_text", "PUT", f"/pieces/{one}/text", body)
+    assert stored(admin.db, one).revision == 1
+
+
+def test_only_taking_tags_off_fills_no_list(admin: Author, one: int) -> None:
+    lines = [p(words_of(f"The mill {n}", tag(f"{n:012d}"))) for n in range(200)]
+    token = admin.open(one)
+    admin.save(one, token, 1, p("a"))
+    admin.save(one, token, 2, *lines)
+    before = len(admin.versions(one))
+    admin.save(one, token, 3, *(p(f"The mill {n}") for n in range(200)))
+    assert len(admin.versions(one)) == before
 
 
 def test_restoring_what_is_open_elsewhere(admin: Author, helper: Author, one: int) -> None:

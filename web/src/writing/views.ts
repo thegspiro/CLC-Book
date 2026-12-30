@@ -23,6 +23,8 @@ export const views: { view: View; name: string; keys: string }[] = [
 /** As in Word for a footnote. */
 export const CITE_KEYS = "Ctrl+Alt+F";
 
+export const TAG_KEYS = "Ctrl+Alt+T";
+
 const NAME = "write.view";
 
 /** What the person is looking at: a place on the page, and how far down the window it is. */
@@ -84,11 +86,12 @@ interface Actions {
   leaveFocus: () => void;
   stop: () => void;
   cite: () => void;
+  tag: () => void;
 }
 
 const marks: Record<string, PrivateKind> = { 3: "like", 4: "reEdit", 5: "comeBack" };
 
-/** The keys for the views, anywhere on the page, and for the marks and Cite, in the text. */
+/** The keys for the views, anywhere on the page, and for the marks, Cite, and Tag, in the text. */
 export function useMarkKeys(actions: Actions): void {
   const latest = useRef(actions);
   useLayoutEffect(() => {
@@ -96,7 +99,7 @@ export function useMarkKeys(actions: Actions): void {
   });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { editor, editable, view, setView, leaveFocus, stop, cite } = latest.current;
+      const { editor, editable, view, setView, leaveFocus, stop, cite, tag } = latest.current;
       if (isInWord(event) || document.querySelector("dialog[open]") !== null) return;
       if (event.key === "Escape" && view === "focus") {
         leaveFocus();
@@ -107,16 +110,19 @@ export function useMarkKeys(actions: Actions): void {
       // On a Mac Option makes another letter of it. Elsewhere such a letter is one to be typed.
       const sign = isApple ? event.code.replace(/^(Digit|Key)/, "") : event.key.toUpperCase();
       const isCite = sign === "F";
+      const isTag = sign === "T";
       const to = views.find(({ keys }) => keys.endsWith(`+${sign}`))?.view;
       const kind = marks[sign];
       if (to !== undefined) {
         if (to === "focus" && view === "focus") leaveFocus();
         else setView(to);
-      } else if (sign !== "6" && !isCite && kind === undefined) return;
+      } else if (sign !== "6" && !isCite && !isTag && kind === undefined) return;
       else if (editor !== null && editable && editor.view.hasFocus()) {
-        // The other two could not be seen.
+        // In Focus a tag could not be seen, and the two other marks only in Editing.
         if (isCite) cite();
-        else if (sign === "6") stop();
+        else if (isTag) {
+          if (view !== "focus") tag();
+        } else if (sign === "6") stop();
         else if (kind !== undefined && (kind === "comeBack" || view === "editing"))
           toggleMark(editor, kind);
       }

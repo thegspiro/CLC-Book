@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { listAround, selected } from "./commands";
 import { privateKinds, type PrivateKind } from "./kinds";
 import { canMark, isMarked } from "./marking";
+import { canTag } from "./tags/commands";
 
 /** What the toolbar says about the place where the cursor is. */
 export type Fact =
@@ -17,7 +18,8 @@ export type Fact =
   | "canUndo"
   | "canRedo"
   | PrivateKind
-  | "canMark";
+  | "canMark"
+  | "canTag";
 
 function factsOf(editor: Editor): string {
   const { doc, selection } = editor.state;
@@ -39,6 +41,7 @@ function factsOf(editor: Editor): string {
     reEdit: false,
     like: false,
     canMark: canMark(editor.state, "like"),
+    canTag: canTag(editor.state),
     canUndo: undoDepth(editor.state) > 0,
     canRedo: redoDepth(editor.state) > 0,
   };
