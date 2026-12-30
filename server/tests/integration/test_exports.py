@@ -1,12 +1,15 @@
 """PDFs of the book through HTTP, made by the worker's own loop, against a real database."""
 
 import errno
+import hashlib
 import io
+import json
 import os
 import re
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zipfile
@@ -23,18 +26,23 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from sqlalchemy import Engine, select, text, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
 from clcbook.auth.guard import COOKIE
 from clcbook.config import Settings
-from clcbook.exports import draft, files, pictures, typesetting, worker
-from clcbook.exports.worker import HANDLERS
-from clcbook.models import Export, Job, JobState, Piece, Role
+from clcbook.exports import draft, everything, files, leftovers, pictures, typesetting, worker
+from clcbook.exports.worker import HANDLERS, Running
+from clcbook.models import Export, Import, Job, JobState, Layout, Piece, Role, User
+from clcbook.transfer import files as sent_files
+from clcbook.transfer import saved
+from clcbook.word.model import Book as WordBook
 from clcbook.word.reader import read
 from clcbook.writing.document import count_words, plain_text
-from tests.integration.conftest import wait_for_lock_waits
-from tests.integration.test_outline import Json, Writer, everything, item
+from tests.integration.conftest import NOW, wait_for_lock_waits
+from tests.integration.test_outline import Json, Writer, item
+from tests.integration.test_outline import everything as all_pieces
 from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_worker import Worker
 from tests.pdfs import fonts, page_texts, squash
@@ -43,6 +51,7 @@ from tests.unit.test_document import A, doc, footnote, h, p, private, source, st
 from tests.unit.test_document import text as words_of
 from tests.unit.test_typesetting import is_running
 from tests.unit.test_word_file import footnotes
+from tests.word_files import par, picture, png, run, word_file
 
 FAILS = [sys.executable, "-c", "raise SystemExit(1)"]
 WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -371,6 +380,527 @@ def test_nothing_private_is_in_a_word_file(
     assert str(settings.data_dir) not in inside and A not in inside
 
 
+# --- everything in one file
+
+
+@pytest.fixture
+def memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Stands for /tmp, which is in memory in the containers."""
+    folder = tmp_path / "memory"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+EVERYTHING = {"layout": "everything", "piece_ids": None}
+PARTIAL = "exports/.clcbook-partial/"
+
+
+def sent(
+    who: Maker, settings: Settings, name: str, content: bytes, *images: bytes, **more: Any
+) -> Import:
+    """A Word file that was sent and read, with these pictures in it."""
+    sha256 = hashlib.sha256(content).digest()
+    path = sent_files.path_of(settings.data_dir, sha256)
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(content)
+    names = [sent_files.put_picture(settings.data_dir, image, "image/png") for image in images]
+    found = saved.dump(WordBook([], [], [], []), [], [], names)
+    values = {"sha256": sha256, "bytes": len(content), "found": found, "created_at": NOW}
+    made = Import(file_name=name, **values | more)
+    who.db.add(made)
+    who.db.commit()
+    return made
+
+
+def opened(who: Maker, export_id: int) -> zipfile.ZipFile:
+    answer = who.http.get(f"/api/exports/{export_id}/file")
+    assert answer.status_code == 200, answer.text
+    assert answer.headers["content-type"] == "application/zip"
+    # Or nginx would keep up to a gigabyte of it in its /tmp, which is in memory.
+    assert answer.headers["x-accel-buffering"] == "no"
+    archive = zipfile.ZipFile(io.BytesIO(answer.content))
+    assert archive.testzip() is None
+    return archive
+
+
+def test_everything_in_one_file(
+    admin: Maker, pieces: dict[str, int], make_all: Make, settings: Settings
+) -> None:
+    admin.look(title="The Whole Book")
+    rivers, barns = add_source(admin, "Willow Water", "Marsh"), add_source(admin, "Barns", "Alder")
+    remove_source(admin, barns)
+    for piece_id, words in ((pieces["first"], "wordfirst"), (pieces["aside"], "wordaside")):
+        admin.put_text(piece_id, doc(p(words, footnote(source(rivers)))))
+    content = word_file(par("One", "Heading1") + par(run("Words")) + par(picture())).getvalue()
+    begun = admin.http.post(
+        "/api/imports", json={"file_name": "Old chapters.docx", "bytes": len(content)}
+    )
+    path = f"/api/imports/{begun.json()['id']}"
+    assert admin.http.put(f"{path}/file?at=0", content=content).status_code == 200
+    make_all()
+    assert admin.http.post(f"{path}/discard").status_code == 204  # and it is in it all the same
+    export_id = int(admin.call("POST", "", EVERYTHING, 201)["id"])
+    make_all()
+    archive = opened(admin, export_id)
+    assert archive.namelist() == [
+        "The Whole Book.docx",
+        "Loose and set aside.docx",
+        "Sources for Zotero.json",
+        "Brought in/Old chapters.docx",
+        "Brought in/Old chapters, pictures/01.png",
+        "Read me.txt",
+    ]
+    whole, others = archive.read("The Whole Book.docx"), archive.read("Loose and set aside.docx")
+    assert [word for word in ALL if word in all_in(whole)] == [f"word{n}" for n in IN_THE_BOOK]
+    assert [word for word in ALL if word in all_in(others)] == ["wordloose", "wordaside"]
+    assert "Contents" in all_in(whole) and "Contents" not in all_in(others)
+    assert "Willow Water" in all_in(others)
+    (listed,) = json.loads(archive.read("Sources for Zotero.json"))
+    assert (listed["id"], listed["title"], listed["note"]) == (
+        str(rivers),
+        "Willow Water",
+        "SECRETNOTE",
+    )
+    assert archive.read("Brought in/Old chapters.docx") == content
+    assert archive.read("Brought in/Old chapters, pictures/01.png") == png()
+    size = len(admin.http.get(f"/api/exports/{export_id}/file").content)
+    made = admin.listed()[export_id]
+    assert (made["layout"], made["state"], made["title"]) == (
+        "everything",
+        "done",
+        "The Whole Book",
+    )
+    assert (made["pieces"], made["only"], made["pages"]) == (None, None, None)
+    assert (made["bytes"], made["notices"]) == (size, [])
+    assert re.fullmatch(
+        r"The Whole Book, everything, \d{4}-\d\d-\d\d\.zip", admin.file_name(export_id)
+    )
+    # A Word file that is asked for by itself says the same.
+    alone = admin.order(layout="word")
+    make_all()
+    assert admin.word(alone) == whole
+
+
+def test_everything_of_a_book_with_little_in_it(
+    admin: Maker, make_all: Make, settings: Settings
+) -> None:
+    always = ["Book.docx", "Sources for Zotero.json", "Read me.txt"]
+    empty = int(admin.call("POST", "", EVERYTHING, 201)["id"])
+    make_all()
+    archive = opened(admin, empty)
+    assert archive.namelist() == always
+    assert read(io.BytesIO(archive.read("Book.docx"))).bibliography == []
+    assert json.loads(archive.read("Sources for Zotero.json")) == []
+    # One that is still being sent has no file yet.
+    admin.db.add(Import(file_name="half.docx", bytes=5, created_at=NOW))
+    admin.db.commit()
+    admin.chapter("One", p("words"))
+    some = int(admin.call("POST", "", EVERYTHING, 201)["id"])
+    make_all()
+    assert opened(admin, some).namelist() == always
+
+
+def test_word_files_with_the_same_name_and_the_same_file(
+    admin: Maker, make_all: Make, settings: Settings
+) -> None:
+    """One that was sent again is in it once, with the pictures that were found in it."""
+    sent(admin, settings, "Draft.docx", b"PK one", png(1), discarded_at=NOW)
+    sent(admin, settings, "Draft.docx", b"PK one", found=None)  # it could not be read this time
+    sent(admin, settings, "Draft.docx", b"PK two", png(2), png(1), png(2))
+    sent(admin, settings, "Other.docx", b"PK two", found=None)
+    first, second = (int(admin.call("POST", "", EVERYTHING, 201)["id"]) for _ in range(2))
+    make_all()
+    archive = opened(admin, first)
+    assert [name for name in archive.namelist() if "/" in name] == [
+        "Brought in/Draft.docx",
+        "Brought in/Draft, pictures/01.png",
+        "Brought in/Draft (2).docx",
+        "Brought in/Draft (2), pictures/01.png",
+        "Brought in/Draft (2), pictures/02.png",
+        "Brought in/Other.docx",
+    ]
+    assert archive.read("Brought in/Draft (2).docx") == b"PK two"
+    # The same content is the same file, and the drive has it once.
+    assert len(zips(settings)) == 1
+    admin.call("DELETE", f"/{first}", status=204)
+    opened(admin, second)
+    admin.call("DELETE", f"/{second}", status=204)
+    assert not [path for path in stored(settings) if path.startswith("exports/")]
+
+
+def test_what_is_missing_from_the_drive_is_said(
+    admin: Maker, make_all: Make, settings: Settings
+) -> None:
+    gone = sent(admin, settings, "Gone.docx", b"PK gone", png(1), png(2))
+    assert gone.sha256 is not None
+    sent_files.path_of(settings.data_dir, gone.sha256).unlink()
+    next((settings.data_dir / "pictures").glob("*.png")).unlink()
+    export_id = int(admin.call("POST", "", EVERYTHING, 201)["id"])
+    make_all()
+    made = admin.listed()[export_id]
+    assert (made["state"], made["notices"]) == ("done", ["file_missing:2"])
+    said = opened(admin, export_id).read("Read me.txt").decode()
+    assert "2 files are missing" in said and "Brought in/Gone.docx" in said
+
+
+def test_everything_is_for_admins_only(
+    app: FastAPI, db: Session, admin: Maker, helper: Maker, make_all: Make
+) -> None:
+    helper.refuse("not_allowed", "POST", "", EVERYTHING)
+    Maker(app, db, Role.REVIEWER).refuse("not_allowed", "POST", "", EVERYTHING)
+    export_id = int(admin.call("POST", "", EVERYTHING, 201)["id"])
+    plain = helper.order()
+
+    def is_closed(who: Maker) -> None:
+        assert list(who.listed()) == [plain]
+        who.refuse("not_allowed", "GET", f"/{export_id}/file")
+        who.refuse("not_allowed", "DELETE", f"/{export_id}")
+
+    is_closed(helper)
+    # It is said to be made, also to who does not see it, and so nobody hears that nothing goes on.
+    long_ago = datetime.now(UTC) - timedelta(minutes=5)
+    jobs_of = select(Export.job_id).where(Export.id == export_id).scalar_subquery()
+    db.execute(update(Job).values(created_at=long_ago))
+    db.execute(
+        update(Job)
+        .where(Job.id == jobs_of)
+        .values(state=JobState.RUNNING, seen_at=datetime.now(UTC))
+    )
+    db.commit()
+    assert helper.call("GET")["stalled"] is False
+    db.execute(update(Job).values(state=JobState.WAITING, seen_at=None))
+    db.commit()
+    make_all()
+    is_closed(helper)
+    # Whoever asked for it is no longer an admin.
+    other = Maker(app, db, Role.ADMIN)
+    opened(other, export_id)
+    db.execute(update(User).where(User.id == admin.id).values(role=Role.CONTRIBUTOR))
+    db.commit()
+    is_closed(admin)
+    other.call("DELETE", f"/{export_id}", status=204)
+
+
+def test_everything_has_no_choices(admin: Maker) -> None:
+    piece_id = admin.add("One")
+    choices: list[Json] = [
+        {"piece_ids": [piece_id]},
+        {"only": "bibliography"},
+        {"piece_ids": [piece_id], "only": "bibliography"},
+        {"piece_ids": []},
+    ]
+    for wrong in choices:
+        admin.refuse("invalid_request", "POST", "", EVERYTHING | wrong)
+    admin.refuse("invalid_request", "POST", "", {"layout": "everything"})
+    assert admin.listed() == {}
+
+
+@pytest.fixture
+def packs_slowly(
+    settings: Settings,
+    memory: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[], None]:
+    """Everything is asked for, and takes minutes to pack. Waits until that has begun."""
+    monkeypatch.setattr(everything, "_CHUNK", 1)
+    monkeypatch.setattr(worker, "KEEP_SECONDS", 0.3)
+    go_on = Running.go_on
+
+    def slowly(self: Running) -> None:
+        time.sleep(0.05)
+        go_on(self)
+
+    monkeypatch.setattr(Running, "go_on", slowly)
+
+    return lambda: wait_until(lambda: unfinished(settings) != [])
+
+
+def unfinished(settings: Settings) -> list[Path]:
+    return [settings.data_dir / path for path in stored(settings) if path.startswith(PARTIAL)]
+
+
+def test_the_job_is_kept_while_it_is_packed(
+    admin: Maker,
+    db: Session,
+    start_worker: Work,
+    packs_slowly: Callable[[], None],
+    settings: Settings,
+    memory: Path,
+) -> None:
+    export_id = int(admin.call("POST", "", EVERYTHING, 201)["id"])
+    working = start_worker()
+    packs_slowly()
+    # In the folder that backups leave out, and never in memory.
+    (path,) = unfinished(settings)
+    assert path.suffix == ".zip"
+    assert not list(memory.rglob("*.zip"))
+    long_ago = datetime.now(UTC) - timedelta(minutes=1)
+    db.execute(update(Job).values(seen_at=long_ago))
+    db.commit()
+    os.utime(working.alive, (0, 0))
+
+    def seen() -> bool:
+        db.rollback()
+        found = db.scalar(select(Job.seen_at))
+        return found is not None and found > long_ago
+
+    wait_until(seen)
+    wait_until(lambda: time.time() - working.alive.stat().st_mtime < 5)
+    assert path.exists()
+    # Told to stop, it does so at once, and leaves the job to the next.
+    working.end(seconds=5)
+    assert admin.listed()[export_id]["state"] == "waiting"
+    assert unfinished(settings) == [] and list(memory.iterdir()) == []
+
+
+def test_everything_deleted_while_it_is_packed_leaves_nothing(
+    admin: Maker,
+    start_worker: Work,
+    packs_slowly: Callable[[], None],
+    settings: Settings,
+    memory: Path,
+) -> None:
+    export_id = int(admin.call("POST", "", EVERYTHING, 201)["id"])
+    start_worker()
+    packs_slowly()
+    admin.call("DELETE", f"/{export_id}", status=204)
+    started = time.monotonic()
+    wait_until(lambda: unfinished(settings) == [])
+    assert time.monotonic() - started < 5
+    assert admin.listed() == {}
+    assert not [path for path in stored(settings) if path.startswith("exports/")]
+
+
+@pytest.mark.parametrize("where", ["before", "packing", "naming"])
+def test_no_room_for_everything(
+    admin: Maker,
+    make_all: Make,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    memory: Path,
+    where: str,
+) -> None:
+    sent(admin, settings, "a.docx", b"PK")
+    export_id = int(admin.call("POST", "", EVERYTHING, 201)["id"])
+
+    def full(*_: Any) -> None:
+        raise OSError(errno.ENOSPC, "full")
+
+    with monkeypatch.context() as patch:
+        if where == "before":
+            patch.setattr(everything, "_LEFT_FREE", 2**60)
+        elif where == "packing":
+            patch.setattr(os, "fsync", full)
+        else:
+            patch.setattr(files.Incoming, "put", full)
+        make_all()
+    made = admin.listed()[export_id]
+    assert (made["state"], made["error"]) == ("failed", "no_room")
+    assert not [path for path in stored(settings) if path.startswith("exports/")]
+    assert list(memory.iterdir()) == []
+
+
+def leave(settings: Settings, job_id: int) -> str:
+    """What a worker that was killed was making for this job. Its path under DATA_DIR."""
+    path = settings.data_dir / PARTIAL / f"{job_id}-left.zip"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x")
+    return str(path.relative_to(settings.data_dir))
+
+
+def ordered(who: Maker, **values: Any) -> tuple[int, int]:
+    """An export of everything and its job, which gets these values."""
+    export_id = int(who.call("POST", "", EVERYTHING, 201)["id"])
+    who.db.rollback()
+    job_id = who.db.scalars(select(Export.job_id).where(Export.id == export_id)).one()
+    if values:
+        who.db.execute(update(Job).where(Job.id == job_id).values(**values))
+        who.db.commit()
+    return export_id, job_id
+
+
+def running(**ago: float) -> Json:
+    return {
+        "state": JobState.RUNNING,
+        "claim": os.urandom(16),
+        "seen_at": datetime.now(UTC) - timedelta(**ago),
+        "tries": 1,
+    }
+
+
+def test_what_a_killed_worker_left_goes_at_the_next_start(
+    admin: Maker, start_worker: Work, settings: Settings
+) -> None:
+    """It can be as large as all the pictures. But another worker may be alive, and writing."""
+    _, failed = ordered(admin, state=JobState.FAILED)
+    _, alive = ordered(admin, **running(seconds=1))
+    leave(settings, failed)
+    leave(settings, 10**9)  # its export was deleted
+    kept = leave(settings, alive)
+    start_worker()
+    wait_until(lambda: stored(settings) == [kept])
+    # It goes as soon as that one is no longer at it, without a new start.
+    admin.db.execute(update(Job).where(Job.id == alive).values(state=JobState.FAILED))
+    admin.db.commit()
+    wait_until(lambda: stored(settings) == [])
+
+
+def test_what_is_left_of_a_job_that_is_given_up_goes(
+    admin: Maker, start_worker: Work, settings: Settings
+) -> None:
+    export_id, job_id = ordered(admin, **running(minutes=3) | {"tries": 3})
+    leave(settings, job_id)
+    start_worker()
+    wait_until(lambda: stored(settings) == [])
+    assert admin.listed()[export_id]["error"] == "gave_up"
+
+
+def test_what_is_left_goes_before_the_room_is_looked_at(
+    admin: Maker, make_all: Make, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also what was left since the worker started, and by an earlier try at the same job."""
+    export_id, job_id = ordered(admin)
+    there: list[list[Path]] = []
+    look, typeset = everything.look_for_room, draft.typeset
+
+    def leaves(*given: Any) -> Any:
+        leave(settings, job_id)
+        leave(settings, 10**9)
+        return typeset(*given)
+
+    def looks(*given: Any) -> None:
+        there.append(unfinished(settings))
+        look(*given)
+
+    monkeypatch.setattr(everything, "typeset", leaves)
+    monkeypatch.setattr(everything, "look_for_room", looks)
+    make_all()
+    ((path,),) = there  # its own, which is empty yet
+    assert "left" not in path.name
+    opened(admin, export_id)
+
+
+@pytest.mark.parametrize(
+    ("values", "goes"),
+    [
+        ({"state": JobState.FAILED}, True),
+        ({}, True),
+        (running(minutes=3), True),
+        (running(seconds=5), False),  # its worker will notice, and removes it itself
+    ],
+)
+def test_deleting_an_export_frees_what_its_job_left(
+    admin: Maker, settings: Settings, values: Json, goes: bool
+) -> None:
+    if "seen_at" in values:  # the tests before this one took their time
+        values = values | {"seen_at": datetime.now(UTC) - timedelta(seconds=180 if goes else 5)}
+    export_id, job_id = ordered(admin, **values)
+    left, other = leave(settings, job_id), leave(settings, job_id * 10 + 1)
+    admin.call("DELETE", f"/{export_id}", status=204)
+    assert stored(settings) == sorted([other] if goes else [left, other])
+
+
+def zips(settings: Settings) -> list[str]:
+    return [path for path in stored(settings) if path.endswith(".zip")]
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_zip_that_no_export_got_goes_again(
+    admin: Maker,
+    start_worker: Work,
+    make_all: Make,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    lost: bool,
+) -> None:
+    """It has its name before the export has it. What comes between can fail."""
+    export_id, _ = ordered(admin)
+    put, was_there = files.Incoming.put, []
+
+    def fails(self: files.Incoming) -> None:
+        put(self)
+        was_there.append(zips(settings))
+        if lost:
+            raise OperationalError("COMMIT", {}, Exception(2013), connection_invalidated=True)
+        raise OSError(errno.ENOSPC, "full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files.Incoming, "put", fails)
+        working = start_worker()
+        wait_until(lambda: was_there != [])
+        assert len(was_there[0]) == 1
+        wait_until(lambda: zips(settings) == [])
+        working.end()
+    assert admin.listed()[export_id]["state"] == ("running" if lost else "failed")
+    # But one that another export has too stays.
+    first, _ = ordered(admin)
+    if lost:
+        admin.db.execute(update(Job).values(state=JobState.FAILED).where(Job.state == "running"))
+        admin.db.commit()
+    make_all()
+    kept = zips(settings)
+    ordered(admin)
+    with monkeypatch.context() as patch:
+        patch.setattr(files.Incoming, "put", fails)
+        working = start_worker()
+        wait_until(lambda: len(was_there) == 2)
+        ordered(admin)  # so that it has gone round once more
+        wait_until(lambda: len(was_there) == 3)
+        working.end()
+    assert was_there[1] == zips(settings) == kept
+    opened(admin, first)
+
+
+def test_a_zip_that_is_just_being_stored_is_not_taken_for_a_left_one(
+    admin: Maker, engine: Engine, root_engine: Engine, settings: Settings
+) -> None:
+    export_id, _ = ordered(admin)
+    sha256 = hashlib.sha256(b"a zip").digest()
+    path = files.path_of(settings.data_dir, sha256, ".zip")
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    def clear() -> bool:
+        with Session(engine) as db:
+            found = leftovers.clear(db, settings.data_dir)
+            db.commit()
+            return found
+
+    with ThreadPoolExecutor(1) as pool, Session(engine) as storing:
+        storing.execute(update(Export).where(Export.id == export_id).values(sha256=sha256))
+        path.write_bytes(b"a zip")
+        clearing = pool.submit(clear)
+        wait_for_lock_waits(root_engine, 1)
+        storing.commit()
+        assert clearing.result(timeout=30) is False
+    assert path.exists()
+
+
+def test_what_is_damaged_is_said(admin: Maker, make_all: Make, settings: Settings) -> None:
+    changed, gone = (sent(admin, settings, f"{n}.docx", n.encode()) for n in ("PK a", "PK b"))
+    assert changed.sha256 is not None and gone.sha256 is not None
+    sent_files.path_of(settings.data_dir, changed.sha256).write_bytes(b"PK ?")
+    sent_files.path_of(settings.data_dir, gone.sha256).unlink()
+    export_id, _ = ordered(admin)
+    make_all()
+    assert admin.listed()[export_id]["notices"] == ["file_missing:1", "file_damaged:1"]
+
+
+def test_the_exports_before_it_stay_as_they_were(
+    admin: Maker, pieces: dict[str, int], make_all: Make, settings: Settings
+) -> None:
+    orders = [admin.order(), admin.order(layout="word"), admin.order(pieces["loose"])]
+    make_all()
+    listed = admin.listed()
+    contents = [admin.http.get(f"/api/exports/{key}/file").content for key in orders]
+    admin.call("POST", "", EVERYTHING, 201)
+    make_all()
+    now = admin.listed()
+    assert {key: now[key] for key in orders} == listed
+    assert contents == [admin.http.get(f"/api/exports/{key}/file").content for key in orders]
+    assert set(HANDLERS) >= {layout.value for layout in Layout}
+
+
 # --- citations
 
 
@@ -656,7 +1186,7 @@ def test_who_may(app: FastAPI, db: Session, admin: Maker, helper: Maker, make_al
 def test_what_cannot_be_asked_for(admin: Maker, pieces: dict[str, int]) -> None:
     first, second = pieces["first"], pieces["second"]
     admin.move(second, piece_id=first)  # it is hidden now
-    assert "joined" in (everything(admin.db)[second].came_from or {})
+    assert "joined" in (all_pieces(admin.db)[second].came_from or {})
     for ids in ([pieces["trash"]], [second], [pieces["part"]], [first, first], [first, 10**9]):
         admin.refuse("not_found", "POST", "", {"layout": "draft", "piece_ids": ids})
         admin.refuse("not_found", "POST", "/checks", {"piece_ids": ids})
@@ -961,7 +1491,7 @@ def test_the_checks_answer_and_change_nothing(admin: Maker) -> None:
         "One", h(1, A, "Section"), p("back ", words_of("here", private("comeBack")))
     )
     two = admin.add("Two")
-    before = {key: (e.revision, e.text) for key, e in everything(admin.db).items()}
+    before = {key: (e.revision, e.text) for key, e in all_pieces(admin.db).items()}
     assert admin.call("POST", "/checks", {"piece_ids": None}) == {
         "checks": [
             {
@@ -995,7 +1525,7 @@ def test_the_checks_answer_and_change_nothing(admin: Maker) -> None:
     }
     some = admin.call("POST", "/checks", {"piece_ids": [two]})
     assert [check["code"] for check in some["checks"]] == ["nothing_written"]
-    assert before == {key: (e.revision, e.text) for key, e in everything(admin.db).items()}
+    assert before == {key: (e.revision, e.text) for key, e in all_pieces(admin.db).items()}
     assert admin.listed() == {}
 
 

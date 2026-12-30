@@ -4511,12 +4511,16 @@ dialog .source-save-bar {
   min-width: 0;
 }
 
+.export-part > p {
+  max-width: 42rem;
+}
+
 .export-choice > .button-main {
   justify-self: start;
 }
 
 .look-form > [role="status"]:empty,
-.export-choice > [role="status"]:empty {
+.export-part > [role="status"]:empty {
   display: none;
 }
 

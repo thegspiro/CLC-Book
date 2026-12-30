@@ -403,6 +403,113 @@ test("a book without a bibliography says what would be in it", async () => {
   expect(screen.queryByText(/There is no bibliography yet/)).toBeNull();
 });
 
+// --- everything in one file
+
+const all = { layout: "everything", pages: null } as const;
+const makeAll = "Make one file of everything";
+
+test("only an admin can make one file of everything", async () => {
+  serve({});
+  await open();
+  const part = region("Download everything");
+  expect(part.getByText(/every Word file that was brought in, with its pictures/)).toBeTruthy();
+  expect(part.getByRole("button", { name: makeAll })).toBeTruthy();
+  // It is not one of the choices.
+  expect(screen.queryByRole("radio", { name: /everything/i })).toBeNull();
+  cleanup();
+  serve({ who: contributor });
+  await open();
+  await screen.findByText(/There are none yet/);
+  expect(screen.queryByRole("region", { name: "Download everything" })).toBeNull();
+  expect(screen.queryByRole("button", { name: makeAll })).toBeNull();
+});
+
+test("everything is made whatever is chosen above, and is called that in the list", async () => {
+  const server = serve({
+    pdfs: [pdf(1)],
+    routes: { "POST /exports": () => pdf(9, { ...all, state: "waiting", bytes: null }) },
+  });
+  await open();
+  await region("Your files").findByText("The whole book");
+  fireEvent.click(screen.getByRole("radio", { name: "Only some chapters" }));
+  vi.useFakeTimers();
+  fireEvent.click(button(makeAll));
+  await seconds(0);
+  expect(server.bodies["POST /exports"]).toEqual({ layout: "everything", piece_ids: null });
+  expect(server.names["POST /exports"]).toBe("a");
+  // Beside the button that was pressed, as the other one is far away.
+  const part = region("Download everything");
+  expect(part.getByRole("status").textContent).toBe(
+    "Your file of everything is being made. It comes under Your files, above.",
+  );
+  server.now.exports = [pdf(9, { ...all, bytes: 4_560_000_000 }), pdf(1)];
+  await seconds(2);
+  expect(part.getByRole("status").textContent).toBe(
+    "Your file of everything is ready. It is under Your files, above.",
+  );
+  expect(region("What to include").getByRole("status").textContent).toBe("");
+  const [made] = region("Your files").getAllByRole("listitem");
+  if (made === undefined) throw new Error("none");
+  const row = within(made);
+  expect(row.getByText("Everything")).toBeTruthy();
+  expect(row.getByText(/^Zip file, December 29, 2026/)).toBeTruthy();
+  expect(row.getByText("4.6 GB")).toBeTruthy();
+  expect(made.textContent).not.toMatch(/page|whole book/);
+  const link = row.getByRole("link", { name: /^Download ?Everything, Zip file/ });
+  expect(link.getAttribute("href")).toBe("/api/exports/9/file");
+  fireEvent.click(row.getByRole("button", { name: /^Delete ?Everything/ }));
+  const dialog = screen.getByRole("dialog", { name: "Delete this file of everything?" });
+  expect(dialog.textContent).toContain("you can make another file of everything at any time");
+});
+
+test("words that are not saved are named before everything is made, also loose ones", async () => {
+  const server = serve({});
+  unsavedOf("a").titles.set("30", "Missions abroad");
+  await open();
+  await screen.findByText("Nothing needs another look");
+  fireEvent.click(button(makeAll));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(
+    dialog.getByText(/the title of “Missions” is not saved yet, .* the file of everything/),
+  ).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Not yet" }));
+  expect(server.count("POST /exports")).toBe(0);
+  fireEvent.click(button(makeAll));
+  fireEvent.click(button("Make it without them"));
+  await waitFor(() => {
+    expect(server.bodies["POST /exports"]).toHaveProperty("layout", "everything");
+  });
+});
+
+test("everything that was not begun says so beside its own button", async () => {
+  serve({ routes: { "POST /exports": { error: "too_many_exports", status: 409 } } });
+  await open();
+  await screen.findByText(/There are none yet/);
+  fireEvent.click(button(makeAll));
+  const alert = await region("Download everything").findByRole("alert");
+  expect(alert.textContent).toMatch(/^The file of everything was not begun\. Ten files/);
+  expect(region("What to include").queryByRole("alert")).toBeNull();
+});
+
+test("what is missing in the file of everything is said in its row", async () => {
+  serve({ pdfs: [pdf(1, { ...all, notices: ["file_missing:2"] })] });
+  await open();
+  expect(await region("Your files").findByText(/^2 files are missing from it/)).toBeTruthy();
+});
+
+test.each([
+  ["gave_up", /Make a Word file with only some chapters or loose pieces/],
+  ["took_too_long", /Make it again when the server has less to do/],
+  ["typesetting_failed", /Make a Word file of one chapter or loose piece at a time/],
+  ["no_room", /not enough room .* Delete files/],
+  ["server_error", /Make it again/],
+])("everything that failed is not to be made in parts: %s", async (error, words) => {
+  serve({ pdfs: [pdf(1, { ...all, state: "failed", error, bytes: null })] });
+  await open();
+  const said = await region("Your files").findByText(words);
+  expect(said.textContent).not.toMatch(/two or more parts|PDF|laid out/);
+});
+
 test("nothing is asked for while the page is out of sight", async () => {
   const server = serve({ pdfs: [pdf(1, { state: "running" })] });
   await open();
@@ -497,7 +604,7 @@ test.each([
   ["took_too_long", /two or more parts/],
   ["typesetting_failed", /one chapter at a time/],
   ["server_error", /Make it again/],
-  ["no_room", /Delete PDFs/],
+  ["no_room", /Delete files you no longer need from this list/],
   ["no_bibliography", /those marked to be listed always/],
   ["citations_failed", /look for a source with something unusual/],
   ["pieces_gone", /make it again/],

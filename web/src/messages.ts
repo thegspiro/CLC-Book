@@ -49,7 +49,7 @@ export const messages = {
   too_many_exports:
     "Ten files are not finished yet. Wait until one of them is done, or delete one.",
   file_gone: "This file is no longer on the server. Make it again.",
-  // Why a PDF or a Word file was not made.
+  // Why a PDF, a Word file, or the file of everything was not made.
   gave_up:
     "The server stopped each of the three times it tried. Make one with only some chapters, to find the chapter it stops at.",
   took_too_long:
@@ -57,7 +57,7 @@ export const messages = {
   typesetting_failed:
     "Its pages could not be laid out. Make one chapter at a time to find where it stops, and look there for something unusual.",
   no_room:
-    "There is no room left on the server’s drive. Delete PDFs and Word files you no longer need, or make room on the drive, then make it again.",
+    "There is not enough room on the server’s drive. Delete files you no longer need from this list, or make room on the drive, then make it again.",
   no_bibliography:
     "There is no bibliography yet. It lists the sources that footnotes cite, and those marked to be listed always.",
   citations_failed:
@@ -132,11 +132,16 @@ export function exportMessage(code: string): string {
 export function failureMessage(
   code: string,
   only: "bibliography" | null = null,
-  kind: "draft" | "word" = "draft",
+  kind: "draft" | "word" | "everything" = "draft",
 ): string {
+  // The two Word files in it are of all there is, so the way to the place is a smaller one.
+  if (code === "gave_up" && kind === "everything")
+    return "The server stopped each of the three times it tried. Make a Word file with only some chapters or loose pieces, to find the one it stops at. It can be one that was set aside too.";
+  if (code === "typesetting_failed" && kind === "everything")
+    return "One of the Word files in it could not be made. Make a Word file of one chapter or loose piece at a time to find where it stops, and look there for something unusual. It can be one that was set aside too.";
   // It cannot be made in parts.
-  if (code === "took_too_long" && only !== null)
-    return kind === "word"
+  if (code === "took_too_long" && (only !== null || kind === "everything"))
+    return kind !== "draft"
       ? "It took too long. Make it again when the server has less to do."
       : "It took too long. The whole book is laid out first, to find the page numbers. Make it again when the server has less to do.";
   const isKnown = Object.hasOwn(messages, code) && code !== "server_error";
