@@ -371,7 +371,7 @@ test("a tagged chapter gives an index, which can be made alone", async ({
   ]);
   const inWord = (await readWord(await word.path())).replace(/<[^>]+>/g, "");
   expect(inWord).toContain('XE "Avery, Thomas"');
-  expect(inWord).toContain('XE "Tom" \\t "See Avery, Thomas"');
+  expect(inWord).toContain('XE "Tom" \\t "see Avery, Thomas"');
   expect(inWord).toContain('XE "Ellison, Ruth:her piano"');
   expect(inWord).toContain("INDEX");
 

@@ -64,6 +64,8 @@ export function noticeOf(notice: string): string {
   const [code = "", number] = notice.split(":");
   if (code === "check_pages")
     return "Look over the page numbers in the contents before you rely on them.";
+  if (code === "check_index")
+    return "Look over the page numbers in the index before you rely on them.";
   if (code === "file_missing")
     return Number(number) === 1
       ? "1 file is missing from it, because the server could not find or read it. “Read me” in the zip file says which one. It may still be in the backups."
@@ -141,6 +143,13 @@ function sameName(places: readonly CheckPlace[], kind: Kind): string {
     : `More than one person, place, or thing in the index has the same name: ${which}. Nobody can tell their entries apart.`;
 }
 
+/** Those whose name another has too, letter for letter. Only of these does Word make one entry. */
+function equalNames(places: readonly CheckPlace[]): CheckPlace[] {
+  return places.filter(({ title }, at) =>
+    places.some((other, index) => index !== at && other.title === title),
+  );
+}
+
 /** Not said of a Word file. Word takes a character that its font does not have from another font. */
 const notInWord = "missing_characters";
 
@@ -168,8 +177,13 @@ export function checkLines(all: readonly Check[], kind: Kind = "draft"): CheckLi
       places: [...named(back, "To come back to"), ...named(edit, "To re-edit")],
     });
   }
-  for (const { code, count: all, places } of checks) {
+  for (const check of checks) {
+    const { code } = check;
     if (code === "come_back" || code === "re_edit") continue;
+    const places =
+      code === "same_name" && kind === "word" ? equalNames(check.places) : check.places;
+    const all = places === check.places ? check.count : places.length;
+    if (all === 0) continue;
     const characters =
       code === "missing_characters"
         ? [...new Set(places.flatMap(({ excerpt }) => excerpt.split(" ").filter(Boolean)))]

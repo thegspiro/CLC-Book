@@ -71,6 +71,15 @@ test("every other check has a line of its own", () => {
         "More than one person, place, or thing in the index has the same name: “Hall”; “Mill”; “Oak” and 1 more. Word makes one entry of them.",
     },
   ]);
+  // Word tells names apart that differ in a capital.
+  expect(checkLines([named("Smith, John", "smith, John")], "word")).toEqual([]);
+  expect(checkLines([named("Smith, John", "smith, John", "Hall", "Hall")], "word")).toMatchObject([
+    {
+      count: 2,
+      words:
+        "More than one person, place, or thing in the index has the same name: “Hall”. Word makes one entry of them.",
+    },
+  ]);
   // One that this page does not know yet is still said.
   expect(lines(check("something_new", 4))).toEqual(["4 places to look at"]);
 });
@@ -140,6 +149,7 @@ test("what is missing or damaged in the file of everything is counted, and where
     "1,200 files in it are damaged: they are no longer the same as when they were sent. “Read me” in the zip file says which ones. They may still be whole in the backups.",
   );
   expect(noticeOf("check_pages")).toMatch(/^Look over the page numbers/);
+  expect(noticeOf("check_index")).toMatch(/^Look over the page numbers in the index/);
   expect(noticeOf("something_new")).toMatch(/^Look it over/);
 });
 
