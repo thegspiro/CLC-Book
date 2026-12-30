@@ -340,15 +340,37 @@ test("a reading copy can have a photo list, once a photo is in the book", async 
   expect(server.bodies["POST /exports"]).toEqual({
     ...{ layout: "reading", piece_ids: null, photo_list: true },
   });
-  // It is one, or some chapters have none, or it is not in a Word file.
+  // It is one, or some chapters have none, or the bibliography in Word has no pages of the book.
   for (const name of ["Only the photo list", "Only some chapters"]) {
     fireEvent.click(radio(name));
     expect(list()).toBeNull();
   }
   fireEvent.click(radio("The whole book"));
   fireEvent.click(radio("Word file"));
+  fireEvent.click(radio("Only the bibliography"));
   expect(list()).toBeNull();
+});
+
+test("a Word file has the photos, and a list of them that Word makes", async () => {
+  const server = serve({ hasPhotos: true });
+  await open();
+  const word = screen.getByRole("radio", { name: "Word file" });
+  fireEvent.click(word);
+  const about = () => document.getElementById(word.getAttribute("aria-describedby") ?? "");
+  expect(about()?.textContent).toContain("with its photos");
+  expect(about()?.textContent).not.toContain("when you open the file");
+  const list = await screen.findByRole("checkbox", { name: "With a photo list" });
+  fireEvent.click(list);
+  expect(about()?.textContent).toContain("Word makes the photo list when you open the file");
+  expect(screen.getByText(/A photo without a caption is not in it/)).toBeTruthy();
+  // By itself it would have no pages.
   expect(screen.queryByRole("radio", { name: "Only the photo list" })).toBeNull();
+  fireEvent.click(button("Make Word file"));
+  await waitFor(() => {
+    expect(server.bodies["POST /exports"]).toEqual({
+      ...{ layout: "word", piece_ids: null, photo_list: true },
+    });
+  });
 });
 
 test("a photo without a caption leads to that photo, or to the text that has its own", async () => {

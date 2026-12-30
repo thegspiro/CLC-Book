@@ -204,11 +204,12 @@ function equalNames(places: readonly CheckPlace[]): CheckPlace[] {
   );
 }
 
-const ofPictures = ["photo_faulty", "photo_small"];
-/** What is not said of a file. Word takes a character that its font does not have from another font,
- * and only the reading copy has the pictures themselves. */
+/** What is not said of a file. Word takes a character that its font does not have from another font.
+ * The editing draft has no pictures, and whether one is sharp enough is reckoned for the pages of
+ * the reading copy. */
 const notSaid: Record<Kind, readonly string[]> = {
-  ...{ draft: ofPictures, reading: [], word: ["missing_characters", ...ofPictures] },
+  ...{ draft: ["photo_faulty", "photo_small"], reading: [] },
+  word: ["missing_characters", "photo_small"],
 };
 
 /** The reading copy says nothing where a source is needed. */

@@ -211,7 +211,7 @@ test("so are titles and changes of the outline, but no planning notes, which nev
   expect(unsavedIn(drafts, quiet, book, null)).toEqual(["the title of “One”", "the outline"]);
 });
 
-test("photos have lines of their own, and those about the pictures only for a reading copy", () => {
+test("photos have lines of their own, and those about the pictures only where they print", () => {
   const codes = [
     ...["photo_removed", "photo_faulty", "photo_no_caption", "photo_small", "photo_names_person"],
   ];
@@ -220,7 +220,8 @@ test("photos have lines of their own, and those about the pictures only for a re
     checkLines(checks, kind).map(({ key }) => key);
   expect(keys("reading")).toEqual(codes);
   expect(keys("draft")).toEqual(["photo_removed", "photo_no_caption", "photo_names_person"]);
-  expect(keys("word")).toEqual(keys("draft"));
+  // Whether one is sharp enough is found out for the pages of the reading copy.
+  expect(keys("word")).toEqual(keys("reading").filter((key) => key !== "photo_small"));
   for (const { words } of checkLines(checks, "reading")) expect(words).toMatch(/^2 photos /);
   expect(noticeOf("photo_unread:1")).toContain("1 photo could not be read");
   expect(noticeOf("photo_unread:3")).toContain("3 photos could not be read");

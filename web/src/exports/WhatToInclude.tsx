@@ -69,9 +69,13 @@ export function groupsOf(outline: OutlineData): Group[] {
 export const onlyOf = ({ what }: Choice): Only | null =>
   what === "whole" || what === "some" ? null : what;
 
-/** Whether the server is asked for a photo list. A part by itself has the pages of a book with one. */
-export const hasPhotoList = ({ what, kind, photoList }: Choice): boolean =>
-  photoList && what !== "some" && what !== "photos" && kind !== "word";
+/** A PDF of a part by itself has the pages of a book with a photo list, or without. A Word file of
+ * the bibliography has no such pages. */
+const canHavePhotoList = ({ what, kind }: Choice): boolean =>
+  what === "whole" || (what !== "some" && what !== "photos" && kind !== "word");
+/** Whether the server is asked for one. */
+export const hasPhotoList = (choice: Choice): boolean =>
+  choice.photoList && canHavePhotoList(choice);
 
 /** In the order of the book, and without what is no longer there. The bibliography, the index, and
  * the photo list are those of the whole book. */
@@ -101,7 +105,6 @@ export function WhatToInclude(props: {
   const isThere: Partial<Record<Choice["what"], boolean>> = { index: hasIndex, photos: hasPhotos };
   const isOffered = (one: Choice["what"]) =>
     what === one || !(one in isThere) || (isThere[one] === true && choice.kind !== "word");
-  const canHaveList = !isSome && what !== "photos" && choice.kind !== "word";
   const toggle = (piece: number) => {
     const next = new Set(pieces);
     if (!next.delete(piece)) next.add(piece);
@@ -126,7 +129,7 @@ export function WhatToInclude(props: {
             </label>
           ))}
       </fieldset>
-      {canHaveList && (hasPhotos || choice.photoList) && (
+      {canHavePhotoList(choice) && (hasPhotos || choice.photoList) && (
         <div>
           <label className="tick">
             <input
@@ -141,7 +144,7 @@ export function WhatToInclude(props: {
           </label>
           <p id={`${id}-list`} className="quiet tick-about">
             {what === "whole"
-              ? "It comes after the contents, with the caption and the page of each photo."
+              ? `It comes after the contents, with the caption and the page of each photo.${choice.kind === "word" ? " A photo without a caption is not in it." : ""}`
               : "The page numbers are then those of a book that has one."}
           </p>
         </div>
@@ -191,7 +194,7 @@ const kinds: readonly (readonly [Kind, string, string])[] = [
   [
     "word",
     "Word file",
-    "A copy with the look of your book. What you change in it does not come back here, and its page numbers can differ from those of a PDF.",
+    "A copy with the look of your book, with its photos. What you change in it does not come back here, and its page numbers can differ from those of a PDF.",
   ],
 ];
 
@@ -202,6 +205,10 @@ export function WhatToMake(props: {
 }) {
   const { choice, onChoose, hasIndex } = props;
   const id = useId();
+  const byWord = [
+    ...(hasIndex ? ["the index"] : []),
+    ...(choice.photoList ? ["the photo list"] : []),
+  ].join(" and ");
   return (
     <fieldset className="plain">
       <legend>What to make</legend>
@@ -226,9 +233,9 @@ export function WhatToMake(props: {
             <p id={`${id}-${kind}`} className="quiet tick-about">
               {about}
               {kind === "word" &&
-                hasIndex &&
+                byWord !== "" &&
                 choice.what === "whole" &&
-                " Word makes the index when you open the file. If it asks whether to update the fields, choose Yes."}
+                ` Word makes ${byWord} when you open the file. If it asks whether to update the fields, choose Yes.`}
             </p>
           </div>
         ))}

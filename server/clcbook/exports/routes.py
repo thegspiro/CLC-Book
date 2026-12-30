@@ -122,8 +122,8 @@ class NewExport(WhatToCheck):
     def _the_list_is_of_the_whole_book(self) -> Self:
         if self.photo_list and self.piece_ids is not None:
             raise ValueError("only the whole book has a photo list")
-        if self.layout == "word" and (self.photo_list or self.only == "photos"):
-            raise ValueError("a Word file has no photos yet")
+        if self.layout == "word" and self.only == "photos":
+            raise ValueError("Word makes the photo list from the pages of the whole book")
         return self
 
     @model_validator(mode="after")

@@ -20,6 +20,7 @@ from clcbook.exports.characters import missing
 from clcbook.exports.looks import DEFAULT_LOOK, DEFAULT_PAGE_SIZE
 from clcbook.exports.printed import printed_strings, strings
 from clcbook.exports.typesetting import Block, Book, Json, Kind, Note, Only, Photo, Run, Text
+from clcbook.exports.word_file import layout_of
 from clcbook.models import (
     NAMES_NOTE,
     BookLayout,
@@ -369,15 +370,14 @@ def to_book(
     photo_list: bool = False,
 ) -> Book:
     """Only the whole book has an index, and only if it is given the records of the people, places,
-    and things. A Word file has the marks for it elsewhere, and no photos yet. The
-    `names_note` tells the readers that names were changed, which was done before this: see
-    stand_ins.py."""
-    for_word = kind == "word"
+    and things. A Word file has the marks for it elsewhere. The `names_note` tells
+    the readers that names were changed, which was done before this: see stand_ins.py."""
+    for_word, paper = kind == "word", _paper(kind, layout)
     texts = [_text(entry.piece) for entry in entries]
     if kind == "reading":
         texts = [without_needed(text) for text in texts]
     all_photos = photos.placed([entry.piece for entry in entries], library_of_photos or {})
-    printed = [] if for_word else [one for one in all_photos if one.prints]
+    printed = [one for one in all_photos if one.prints]
     has_index = whole and subjects is not None
     its_index = index.build(
         *(entries if has_index else [], subjects or []),
@@ -390,7 +390,7 @@ def to_book(
             places.setdefault(place.piece, []).append(place)
     pictures: dict[int, dict[str, Photo]] = {}
     for mark, one in enumerate(printed, 1):
-        block = photos.to_block(one, mark, with_picture=kind == "reading")
+        block = photos.to_block(one, mark, paper)
         pictures.setdefault(one.piece, {})[one.id] = block
     pieces = [
         _piece(
@@ -407,9 +407,19 @@ def to_book(
     book["bibliography_only"] = only == "bibliography"
     book["index"], book["index_only"] = index.to_print(its_index), only == "index"
     book["photo_list"], book["photos_only"] = whole and photo_list, only == "photos"
-    if kind == "reading" and only is None:
-        book["originals"] = photos.originals(printed)
+    if paper is not None and only is None:
+        book["originals"] = photos.originals(printed, paper)
     return book
+
+
+def _paper(kind: Kind, layout: BookLayout) -> photos.Paper | None:
+    """What the photos are printed on, if they are."""
+    if kind == "reading":
+        return photos.READING
+    if kind != "word":
+        return None
+    page = layout_of(layout.look, layout.page_size)
+    return photos.in_word(page.text_width / 72, page.text_height / 72)
 
 
 def _piece(entry: Entry, text: Doc, pictures: Mapping[str, Photo]) -> typesetting.Piece:

@@ -303,7 +303,6 @@ def test_what_a_list_of_photos_belongs_to(admin: Maker, pieces: dict[str, int]) 
     for wrong in (
         {**whole, "piece_ids": [pieces["first"]], "photo_list": True},
         {**whole, "piece_ids": [pieces["first"]], "only": "photos"},
-        {**whole, "layout": "word", "photo_list": True},
         {**whole, "layout": "word", "only": "photos"},
         {**whole, "layout": "everything", "photo_list": True},
         {**whole, "photo_list": 1},
@@ -406,6 +405,34 @@ def test_the_photos_of_a_reading_copy(
     assert "Thewell" in squash("".join(page_texts(draft_)))
     # Nothing but the three files is there now: the pictures were made on the drive and are gone.
     assert len(stored(settings)) == len(before) + 3
+
+
+def test_the_photos_of_a_word_file(
+    admin: Maker, photographed: dict[str, int], make_all: Make, settings: Settings
+) -> None:
+    [ann] = [one for one in subjects.every(admin.db) if one.name == "Berg, Ann"]
+    publish(admin, ann.id, "Marsh, Ruth")
+    body = {"layout": "word", "piece_ids": None, "photo_list": True}
+    export_id = int(admin.call("POST", "", body, 201)["id"])
+    make_all()
+    made = admin.listed()[export_id]
+    assert (made["state"], made["photo_list"]) == ("done", True)
+    assert made["notices"] == ["photo_unread:2"]
+    data = admin.word(export_id)
+    back = read(io.BytesIO(data))
+    mill, barn = [shown for piece in back.pieces for shown in piece.pictures]
+    assert (mill.caption, mill.credit) == ([words_of("The mill")], "A. Lens")
+    assert (mill.description, barn.description) == ("The mill", "The barn")
+    for shown, size in ((mill, (600, 400)), (barn, (500, 400))):  # upright, and as they are
+        with Image.open(io.BytesIO(shown.data)) as image:
+            assert (image.format, image.size, image.mode) == ("JPEG", size, "RGB")
+            assert not image.getexif()
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        inside = archive.read("word/document.xml").decode()
+    assert "Photo list" in inside and "The well" in inside
+    assert 'XE "Marsh, Ruth" \\i' in inside
+    assert not re.search("SECRET|The dog|Berg", inside)
+    assert unfinished(settings) == []
 
 
 def test_what_is_checked_of_the_photos(admin: Maker, photographed: dict[str, int]) -> None:

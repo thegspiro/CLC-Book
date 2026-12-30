@@ -5,8 +5,8 @@ of the PDF, the formatter of citations included, and can be ended in the same wa
 
 The process, `python -m clcbook.exports.typesetting FOLDER KIND`, reads FOLDER/book.json and
 writes into FOLDER only: book.pdf, book.docx, or 1.png and 2.png, and last of all done.json. The
-photos of a reading copy are made in FOLDER/photos first: see photos.py. A crash ends that process
-and not the server. The words of the book reach Typst as data, never as code.
+photos of a reading copy or a Word file are made in FOLDER/photos first: see photos.py. A crash ends
+that process and not the server. The words of the book reach Typst as data, never as code.
 
 If the book cites sources, the process first has the formatter of citations put them into words.
 That is Node, in one more process, so whoever ends this one has to use end_group().
@@ -544,10 +544,11 @@ def _compile(folder: Path, kind: Kind) -> Json:
         block["t"] == "photo" for piece in book["pieces"] for block in piece["blocks"]
     ):
         raise _Failed("no_photos", "no photo is in the book")
-    if kind == "word":
-        (folder / "book.docx").write_bytes(word_file.write(book))
-        return {"pages": 0, "warnings": []}
     unread = _make_pictures(folder, book)
+    if kind == "word":
+        with (folder / "book.docx").open("wb") as file:
+            word_file.write_into(file, book, folder)
+        return {"pages": 0, "warnings": [], "unread": unread}
     late: list[int] = []
     if only is not None:
         told = _laid_out(folder, book, kind)

@@ -24,18 +24,39 @@ if TYPE_CHECKING:  # these need this one, or have the database, which its proces
 type Json = dict[str, Any]
 type Size = Literal["text", "half", "page"]
 
-PER_INCH = 300
-# What is between the margins of a letter page: see typeset/book/reading.typ. A photo in the text
-# takes two thirds of the height at most.
-WIDTH, HEIGHT = 5.5, 9.0
-_HIGHEST = {"text": HEIGHT * 2 / 3, "half": HEIGHT * 2 / 3, "page": HEIGHT}
-_WIDEST = {"text": WIDTH, "half": WIDTH / 2, "page": WIDTH}
 LISTED_LENGTH = 140  # characters of a caption in the list of photos
 _COLORS = {"RGB": "DeviceRGB", "L": "DeviceGray"}
 _NO_ROOM = 3  # the code with which the process ends if the drive is full
 
 
 # --- what is printed of them
+
+
+@dataclass(frozen=True)
+class Paper:
+    """What is between the margins of a page, in inches, and what is made for it."""
+
+    width: float
+    height: float
+    per_inch: int
+    suffix: str
+
+    def inches(self, size: Size, shape: float) -> tuple[float, float]:
+        """How large a photo is printed at most, given how much wider than high it is. A long
+        caption can leave it less room."""
+        # One in the text takes two thirds of the height at most.
+        highest = self.height if size == "page" else self.height * 2 / 3
+        width = min(self.width / (2 if size == "half" else 1), highest * shape)
+        return width, width / shape
+
+
+# A letter page: see typeset/book/reading.typ.
+READING = Paper(5.5, 9.0, per_inch=300, suffix=".pdf")
+
+
+def in_word(width: float, height: float) -> Paper:
+    """Sharp on a screen and on most printers, and small enough for a file that is sent."""
+    return Paper(width, height, per_inch=220, suffix=".jpg")
 
 
 @dataclass(frozen=True)
@@ -92,7 +113,8 @@ class Placed:
         its = self.record
         if its is None or not its.width or not its.height:
             return False
-        return its.width < math.floor(_inches(self.size, its.width / its.height)[0] * PER_INCH)
+        width, _ = READING.inches(self.size, its.width / its.height)
+        return its.width < math.floor(width * READING.per_inch)
 
 
 def placed(pieces: Iterable[Piece], library: Library) -> list[Placed]:
@@ -125,20 +147,20 @@ def in_index(printed: Sequence[Placed]) -> list[OfPhoto]:
     ]
 
 
-def path_in_book(photo_id: int) -> str:
-    return f"/{PHOTOS}/{photo_id}.pdf"
+def path_in_book(photo_id: int, paper: Paper) -> str:
+    return f"/{PHOTOS}/{photo_id}{paper.suffix}"
 
 
-def to_block(one: Placed, mark: int, *, with_picture: bool) -> Photo:
-    """`with_picture` or as the box that the editing draft has."""
+def to_block(one: Placed, mark: int, paper: Paper | None) -> Photo:
+    """As the box that the editing draft has, if there is no paper to print it on."""
     record = one.record
     assert record is not None
     runs = _runs(one.caption)
-    has_picture = with_picture and record.original is not None and not record.is_faulty
+    has_picture = paper is not None and record.original is not None and not record.is_faulty
     return {
         "t": "photo",
         "id": one.id,
-        "path": path_in_book(one.photo_id) if has_picture else None,
+        "path": path_in_book(one.photo_id, paper) if paper and has_picture else None,
         "size": one.size,
         "width": record.width or 1,
         "height": record.height or 1,
@@ -158,14 +180,7 @@ def _runs(caption: list[Json]) -> list[Run]:
     return runs
 
 
-def _inches(size: Size, shape: float) -> tuple[float, float]:
-    """How large it is printed at most, given how much wider than high it is. A long caption can
-    leave it less room."""
-    width = min(_WIDEST[size], _HIGHEST[size] * shape)
-    return width, width / shape
-
-
-def originals(printed: Iterable[Placed]) -> dict[str, Json]:
+def originals(printed: Iterable[Placed], paper: Paper) -> dict[str, Json]:
     """By the path in the book: the file, and how many pixels the largest place of it takes."""
     found: dict[str, Json] = {}
     for one in printed:
@@ -173,11 +188,11 @@ def originals(printed: Iterable[Placed]) -> dict[str, Json]:
         if record is None or record.original is None or record.is_faulty:
             continue
         # As long as nobody knows its shape, as many as any could take.
-        longest = HEIGHT
+        longest = paper.height
         if record.width and record.height:
-            longest = max(_inches(one.size, record.width / record.height))
-        path = path_in_book(one.photo_id)
-        pixels = max(math.ceil(longest * PER_INCH), found.get(path, {}).get("longest", 0))
+            longest = max(paper.inches(one.size, record.width / record.height))
+        path = path_in_book(one.photo_id, paper)
+        pixels = max(math.ceil(longest * paper.per_inch), found.get(path, {}).get("longest", 0))
         found[path] = {"file": str(record.original), "longest": pixels}
     return found
 
@@ -301,11 +316,16 @@ def main(folder: Path) -> int:
     for path, its in json.loads((folder / "originals.json").read_text(encoding="utf-8")).items():
         target = _in(folder, path)
         try:
-            made = making.printable(Path(its["file"]), target.with_suffix(".jpg"), its["longest"])
             part = target.with_suffix(".part")
-            size = as_pdf(made, part)
+            if target.suffix == ".pdf":
+                made = making.printable(
+                    Path(its["file"]), target.with_suffix(".jpg"), its["longest"]
+                )
+                size = as_pdf(made, part)
+                made.unlink()
+            else:
+                size = making.make(Path(its["file"]), part, its["longest"])
             target.with_suffix(".size").write_text(f"{size[0]} {size[1]}")
-            made.unlink()
             part.replace(target)  # last, as this says that it is done
         except PhotoError:
             _sign(folder, path).touch()

@@ -891,7 +891,11 @@ def test_a_photo_in_a_text_is_a_block_of_the_book() -> None:
     draft = with_photos(library, *blocks)
     assert [block.get("path") for block in draft["pieces"][0]["blocks"]] == [None] * 4
     assert "originals" not in draft and not draft["photo_list"]
-    assert len(with_photos(library, *blocks, kind="word")["pieces"][0]["blocks"]) == 2
+    word = with_photos(library, *blocks, kind="word", photo_list=True)
+    [_, its, _, _] = word["pieces"][0]["blocks"]
+    assert its == one | {"path": "/photos/1.jpg"} and word["photo_list"]
+    # The text is 4.5 inches wide there, at 220 dots per inch.
+    assert word["originals"] == {"/photos/1.jpg": {"file": "/data/one", "longest": 990}}
     alone = with_photos(library, *blocks, kind="reading", only="photos")
     assert alone["photos_only"] and "originals" not in alone
 
@@ -933,7 +937,7 @@ def test_who_is_in_a_photo_is_in_the_index() -> None:
         {"mark": 1, "end": None, "note": None, "photo": True},
     ]
     [word] = book.to_book(entries, layout(), DAY, NONE, **given_, kind="word")["index"]
-    assert word["places"] == [{"mark": 1, "end": None, "note": None}]
+    assert word["places"] == avery["places"]
     only_seen = chosen([piece(1, text=doc(in_text("a", 1)))], None)
     assert has_index(only_seen, subjects, library) and not has_index(only_seen, subjects)
 
