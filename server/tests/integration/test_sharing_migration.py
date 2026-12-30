@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -129,6 +129,17 @@ def test_one_that_stops_partway_can_be_run_again(
     assert schema_differences(engine) == []
 
 
+@pytest.mark.parametrize("made_before", [0, 1])
+def test_one_that_stops_before_an_index_makes_it_later(
+    book: Session, alembic: Alembic, engine: Engine, made_before: int
+) -> None:
+    with stops_after(made_before, "CREATE INDEX"), pytest.raises(ConnectionError):
+        alembic.upgrade(THIS)
+    assert (made(engine), version_number(engine)) == (set(SHARING_TABLES), BEFORE)
+    alembic.upgrade("head")
+    assert schema_differences(engine) == []
+
+
 @pytest.mark.parametrize("table", ["shares", "guest_passwords"])
 @pytest.mark.parametrize("value", [None, "", "no", "YES"])
 def test_the_downgrade_refuses_to_discard_what_is_shared(
@@ -139,6 +150,7 @@ def test_the_downgrade_refuses_to_discard_what_is_shared(
     table: str,
     value: str | None,
 ) -> None:
+    monkeypatch.delenv("ALLOW_DATA_LOSS", raising=False)
     if value is not None:
         monkeypatch.setenv("ALLOW_DATA_LOSS", value)
     db.add(share(chapter(db)) if table == "shares" else password())
@@ -176,6 +188,13 @@ def test_a_part_has_one_row_and_a_link_of_its_own(db: Session) -> None:
     db.add(share(one, slug="b" * 22, heading_id="h" * 12))
     db.commit()
     assert count(db, "shares") == 2
+
+
+def test_a_link_counts_its_capitals(db: Session) -> None:
+    db.add(share(chapter(db), slug="a" * 22))
+    db.commit()
+    assert db.scalar(select(Share).where(Share.slug == "a" * 22)) is not None
+    assert db.scalar(select(Share).where(Share.slug == "A" * 22)) is None
 
 
 def test_what_goes_with_a_piece_a_password_and_a_user(db: Session, admin: User) -> None:

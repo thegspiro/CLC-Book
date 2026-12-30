@@ -576,7 +576,10 @@ class Share(Base):
     __table_args__ = (UniqueConstraint("piece_id", "heading_id"), _TABLE)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    slug: Mapped[str] = mapped_column(String(22), unique=True)  # its link
+    # Its link. In other capitals it is another one.
+    slug: Mapped[str] = mapped_column(
+        mysql.VARCHAR(22, charset="ascii", collation="ascii_bin"), unique=True
+    )
     piece_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("pieces.id", ondelete="CASCADE"))
     # Of the section, or "" for the whole chapter.
     heading_id: Mapped[str] = mapped_column(String(12), server_default=text("''"))

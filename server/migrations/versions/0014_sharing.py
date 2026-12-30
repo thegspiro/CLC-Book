@@ -1,7 +1,7 @@
 """Sharing: the parts of the book that were published, and the guest passwords.
 
-As in 0002, each table is made only if it is missing, so a run that stopped partway can simply be
-run again. Nothing that was there before is changed.
+As in 0002, every table and index is made only if it is missing, so a run that stopped partway can
+simply be run again. Nothing that was there before is changed.
 """
 
 import os
@@ -18,6 +18,7 @@ depends_on = None
 
 # In the order they are made. Downgrades drop them in the other one.
 TABLES = ("shares", "guest_passwords", "guest_devices")
+INDEXES = (("guest_passwords", "hash"), ("guest_devices", "password_id"))
 _OPTIONS = {
     "mysql_engine": "InnoDB",
     "mysql_charset": "utf8mb4",
@@ -46,7 +47,10 @@ def _shares() -> None:
     op.create_table(
         "shares",
         _id(),
-        sa.Column("slug", sa.String(22), nullable=False),
+        # A link in other capitals is another link.
+        sa.Column(
+            "slug", mysql.VARCHAR(22, charset="ascii", collation="ascii_bin"), nullable=False
+        ),
         sa.Column("piece_id", sa.BigInteger, autoincrement=False, nullable=False),
         sa.Column("heading_id", sa.String(12), server_default=sa.text("''"), nullable=False),
         sa.Column("audience", sa.Enum("private", "guests", "public"), nullable=False),
@@ -82,8 +86,6 @@ def _guest_passwords() -> None:
         sa.Column("devices", sa.Integer, server_default="0", nullable=False),
         _time("last_used_at", null=True),
         sa.PrimaryKeyConstraint("id", name="pk_guest_passwords"),
-        # In the same statement, so that the table is never there without it.
-        sa.Index("ix_guest_passwords_hash", "hash"),
         **_OPTIONS,
     )
 
@@ -103,7 +105,6 @@ def _guest_devices() -> None:
             name="fk_guest_devices_password_id_guest_passwords",
             ondelete="CASCADE",
         ),
-        sa.Index("ix_guest_devices_password_id", "password_id"),
         **_OPTIONS,
     )
 
@@ -113,6 +114,11 @@ def upgrade() -> None:
     for table, make in zip(TABLES, (_shares, _guest_passwords, _guest_devices), strict=True):
         if table not in there:
             make()
+    inspector = sa.inspect(op.get_bind())  # a new one: it caches what it has seen
+    for table, column in INDEXES:
+        name = f"ix_{table}_{column}"
+        if name not in {index["name"] for index in inspector.get_indexes(table)}:
+            op.create_index(name, table, [column])
 
 
 def downgrade() -> None:

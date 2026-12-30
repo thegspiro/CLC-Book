@@ -440,11 +440,14 @@ fi
 if has_line subject_versions "$work/now"; then
     ask "SET @fresh = $fresh; $(cat "$AFTER_RESTORE_SUBJECTS")" || give_up "$why"
 fi
-# Nothing stays shared. The devices have the last of those tables, so without it there was never
-# anything in the others.
-if has_line guest_devices "$work/now"; then
-    ask "$(cat "$AFTER_RESTORE_SHARING")" || give_up "$why"
-fi
+# Nothing stays shared. Each of the statements there is for one table, and is run if that table is
+# there: an update or a downgrade that was cut off leaves only some of them.
+for table in shares guest_passwords guest_devices; do
+    if has_line "$table" "$work/now"; then
+        ask "$(grep -E "^(UPDATE|DELETE FROM) $table( |;)" "$AFTER_RESTORE_SHARING")" ||
+            give_up "$why"
+    fi
+done
 # MySQL itself sees to it that an id is above all that are there.
 ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),
             '\` AUTO_INCREMENT = $fresh;')
