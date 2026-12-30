@@ -2,7 +2,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-27-clc-book-platform-design.md`
 
-Stage 1 has four parts that can each be built, tried, and judged alone, so it gets four plans. Part 1 is written in full in `2026-12-27-stage-1-part-1-foundation.md`. Parts 2 to 4 get their own full plan just before each starts, because they depend on the result of the typesetting trial, on interfaces that part 1 creates, and (part 4) on the real Word file.
+Stage 1 has four parts that can each be built, tried, and judged alone, so it gets four plans. Part 1 is written in full in `2026-12-27-stage-1-part-1-foundation.md`. Parts 2 to 4 get their own full plan just before each starts, because they depend on the result of the typesetting trial, on interfaces that part 1 creates, and (part 4) on the real Word file. Part 4 is built in two steps: Word files that come in and go out (`2026-12-29-stage-1-word-engine.md` and `2026-12-29-stage-1-part-4a-word-screens.md`), and then Zotero and the full download (`2026-12-29-stage-1-part-4c-zotero-and-download.md`), which are the last of stage 1.
 
 | Part | What Gabriel can do at the end | Needs first |
 | --- | --- | --- |
