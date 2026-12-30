@@ -22,6 +22,7 @@ set -eu
 MIGRATIONS=/usr/local/share/clcbook/migrations
 AFTER_RESTORE=/usr/local/share/clcbook/after-restore.sql
 AFTER_RESTORE_SOURCES=/usr/local/share/clcbook/after-restore-sources.sql
+AFTER_RESTORE_SUBJECTS=/usr/local/share/clcbook/after-restore-subjects.sql
 RUN="docker compose run --rm restore"
 SAVED=before-restore
 # Holds one number: no restore of this book has given out a higher one. It is outside the
@@ -229,13 +230,14 @@ elif [ -e "$BACKUPS/$HIGHEST" ]; then
 fi
 
 # new_number SQL: puts in $fresh a number that is at least this, and a leap above every id and
-# every number of a text, a source or an earlier version in the database, and keeps it for the next
-# restore before it is used. If it cannot be kept, that is said, and the book comes back all the
-# same. The tables may be of any version, half there, or gone.
+# every number of a text, a source, a record or an earlier version in the database, and keeps it
+# for the next restore before it is used. If it cannot be kept, that is said, and the book comes
+# back all the same. The tables may be of any version, half there, or gone.
 new_number() {
     ask "SELECT table_name FROM information_schema.columns WHERE table_schema = DATABASE()
         AND column_name = 'revision'
-        AND table_name IN ('pieces', 'piece_versions', 'sources', 'source_versions')" || return 1
+        AND table_name IN ('pieces', 'piece_versions', 'sources', 'source_versions',
+            'subjects', 'subject_versions')" || return 1
     revisions=0
     for table in $answer; do
         revisions="GREATEST($revisions, (SELECT COALESCE(MAX(revision), 0) FROM $table))"
@@ -432,6 +434,10 @@ fi
 # so there are no sources yet, and the next start makes the rest.
 if has_line source_versions "$work/now"; then
     ask "SET @fresh = $fresh; $(cat "$AFTER_RESTORE_SOURCES")" || give_up "$why"
+fi
+# The same for the records of people, places and things.
+if has_line subject_versions "$work/now"; then
+    ask "SET @fresh = $fresh; $(cat "$AFTER_RESTORE_SUBJECTS")" || give_up "$why"
 fi
 # MySQL itself sees to it that an id is above all that are there.
 ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),

@@ -6305,3 +6305,181 @@ dialog:has(> .import-form) {
   justify-items: start;
   overflow-wrap: anywhere;
 }
+
+/* People and places. The list, the form, and its bar are those of the sources. */
+.people-table tr {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 9rem;
+}
+
+/* Nothing comes after what was removed, so it can be scrolled out from under what floats. */
+.people:has(~ .float) {
+  padding-bottom: 14rem;
+}
+
+.subject-done {
+  max-width: 42rem;
+  border-radius: 0.75rem;
+  scroll-margin-top: 1rem;
+}
+
+.subject-turn {
+  margin-top: 0.25rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.subject-merge {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+}
+
+.subject-merge h2 {
+  font-size: 1.0625rem;
+}
+
+.subject-merged {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+/* Finding the other one, and both side by side */
+dialog:has(> .subject-sides) {
+  width: min(56rem, calc(100vw - 2.5rem));
+}
+
+.subject-found {
+  max-height: min(22rem, 45vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: var(--hairline);
+  border-radius: 0.5rem;
+  list-style: none;
+}
+
+.subject-found li + li {
+  border-top: var(--hairline);
+}
+
+.subject-found button {
+  display: grid;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  background: none;
+  border: 0;
+  color: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.subject-found button:hover {
+  background: var(--sel);
+}
+
+.subject-found button:focus-visible {
+  outline-offset: -3px;
+}
+
+.subject-found span {
+  font-size: 0.9375rem;
+  color: var(--mut);
+}
+
+.subject-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.subject-sides section {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: var(--hairline);
+  border-radius: 0.75rem;
+}
+
+.subject-sides h3 {
+  margin: 0;
+  font-size: 1.0625rem;
+}
+
+@media (width < 48rem) {
+  .subject-sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The other links and the name need the room. It is still read aloud. */
+@media (width < 60rem) {
+  .menu-rest {
+    position: absolute;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* The heading says where the person is, as on a phone. */
+@media (width < 48rem) {
+  .brand:has(+ .menu) {
+    display: none;
+  }
+}
+
+/* In the bar of a chapter the longest that is said of saving has to have room too. */
+@media (width < 60rem) {
+  .bar:has(> .save-state) {
+    column-gap: 0.75rem;
+  }
+
+  .bar:has(> .save-state) .menu {
+    flex: none;
+    flex-wrap: nowrap;
+    column-gap: 0;
+  }
+
+  .bar:has(> .save-state) .menu a {
+    padding-inline: 0.375rem;
+  }
+
+  .save-state + .account {
+    flex: none;
+  }
+
+  /* A long name would take the way out to a second line. */
+  .menu ~ .account .account-name {
+    display: none;
+  }
+}
+
+/* Five links in one line beside the account, also on the narrowest of the phones in use. */
+@media (width < 40rem) {
+  .bar:has(> .menu) {
+    column-gap: 0;
+  }
+
+  .menu {
+    column-gap: 0;
+  }
+
+  .menu a {
+    padding-inline: 0.375rem;
+  }
+}
+
+@media (width < 24.25rem) {
+  .bar:has(> .menu) {
+    padding-inline: 0.75rem;
+  }
+
+  .menu a {
+    padding-inline: 0.25rem;
+  }
+}

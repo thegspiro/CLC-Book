@@ -150,7 +150,7 @@ contents() {
         WHERE table_schema = DATABASE() ORDER BY 1"); do
         case $table in login_sessions | challenges | setup_links) continue ;; esac
         sum=$(sql "CHECKSUM TABLE $table")
-        if [ "$table" = pieces ] || [ "$table" = sources ]; then
+        if [ "$table" = pieces ] || [ "$table" = sources ] || [ "$table" = subjects ]; then
             columns=$(sql "SET SESSION group_concat_max_len = 10000;
                 SELECT GROUP_CONCAT('QUOTE(\`', column_name, '\`)' ORDER BY ordinal_position)
                 FROM information_schema.columns WHERE table_schema = DATABASE()
@@ -166,6 +166,7 @@ numbers() {
     sql "SELECT id, revision, HEX(editor_hash), editor_id, editor_device, editor_saved
         FROM pieces ORDER BY id"
     sql "SELECT id, revision FROM sources ORDER BY id"
+    sql "SELECT id, revision FROM subjects ORDER BY id"
 }
 next_id() {
     sql "SHOW CREATE TABLE $1" | sed -n 's/.* AUTO_INCREMENT=\([0-9]*\) .*/\1/p'
@@ -176,9 +177,13 @@ no_page_goes_on() {
         OR editor_id IS NOT NULL OR editor_saved")" = 0 ] || fail "a piece is still open"
     number=$(sql "SELECT DISTINCT revision FROM pieces")
     [ "$number" -gt "$1" ] || fail "the numbers: $number, after $1"
-    saves_with=$(sql "SELECT DISTINCT revision FROM sources")
-    [ "$saves_with" = "$number" ] || fail "the numbers of the sources: $saves_with, and not $number"
-    for table in pieces piece_versions outline_steps sources source_versions users; do
+    for table in sources subjects; do
+        saves_with=$(sql "SELECT DISTINCT revision FROM $table")
+        [ "$saves_with" = "$number" ] ||
+            fail "the numbers of the $table: $saves_with, and not $number"
+    done
+    for table in pieces piece_versions outline_steps sources source_versions subjects \
+        subject_versions users; do
         [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
     done
 }
@@ -191,7 +196,7 @@ ids_go_on() { # TABLE...
 # The bytes of every text in the book, as MySQL gives them out.
 texts() {
     for column in pieces.text piece_versions.text outline_steps.undo \
-        sources.fields source_versions.fields; do
+        sources.fields source_versions.fields subjects.others subject_versions.others; do
         echo "$column"
         sql "SELECT id, HEX(CAST(\`${column#*.}\` AS CHAR CHARACTER SET utf8mb4))
             FROM ${column%.*} ORDER BY id"
@@ -319,6 +324,18 @@ sql "SET NAMES utf8mb4;
     INSERT INTO source_versions (source_id, revision, kind, fields, note, always_listed, created_at,
         created_by) SELECT id, 1, 'other', fields, note, 0, created_at, 1 FROM sources;
     INSERT INTO citation_settings VALUES (1, '17', NOW(6), 1)"
+# Two records, one of them merged into the other, which has an earlier version.
+sql "SET NAMES utf8mb4;
+    INSERT INTO subjects (id, made_key, kind, name, others, note, facts, revision, created_at,
+        updated_at, updated_by) VALUES (2, 'aaaaaaaaaaaa', 'person', 'Ἀθηνᾶ 😀',
+        JSON_ARRAY(JSON_OBJECT('name', 'שָׁלוֹם', 'points', TRUE)),
+        CONCAT('a note 😀', CHAR(13, 10), 'λόγος'), '{}', 2, NOW(6), NOW(6), 1);
+    INSERT INTO subjects (id, made_key, kind, name, others, note, facts, revision, created_at,
+        updated_at, merged_into) VALUES (1, 'bbbbbbbbbbbb', 'person', 'Tom', '[]', '', '{}', 1,
+        NOW(6), NOW(6), 2);
+    INSERT INTO subject_versions (subject_id, revision, kind, name, others, note, facts, created_at,
+        created_by) SELECT id, 1, kind, 'Avery', others, note, facts, created_at, 1 FROM subjects
+        WHERE id = 2"
 person pdf 2 || fail "no PDF is made"
 person pdfs >"$tmp/pdfs"
 must_back_up
@@ -636,8 +653,8 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
-    DROP TABLE import_answers, imports, exports, jobs, book_layout, citation_settings,
-        source_versions, sources;
+    DROP TABLE subject_versions, subjects, import_answers, imports, exports, jobs, book_layout,
+        citation_settings, source_versions, sources;
     UPDATE alembic_version SET version_num = '0002'"
 # A day long past here and in 12: on the day of $good, this backup would take its place.
 clock "2001-02-03 12:00"
@@ -649,7 +666,7 @@ up api web
 dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration did not run"
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after"
 [ "$(sql 'SELECT COUNT(*) FROM sources')" = 0 ] || fail "the tables made since"
-ids_go_on sources source_versions jobs exports imports
+ids_go_on sources source_versions jobs exports imports subjects subject_versions
 [ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
     "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
 [ "$(sql "SELECT \`undo\`->'\$.went' FROM outline_steps WHERE id = 99")" = "[]" ] || fail "the step"
@@ -660,30 +677,31 @@ up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From before there were any texts. A page of those that were written since is still open.
-sql "DROP TABLE import_answers, imports, exports, jobs, book_layout, citation_settings,
-        source_versions, sources, outline_steps, piece_versions, pieces;
+sql "DROP TABLE subject_versions, subjects, import_answers, imports, exports, jobs, book_layout,
+        citation_settings, source_versions, sources, outline_steps, piece_versions, pieces;
     UPDATE alembic_version SET version_num = '0001'"
 must_back_up
 dc stop api >/dev/null 2>&1
 must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0001"
-ids_go_on pieces piece_versions outline_steps sources source_versions jobs exports imports
+ids_go_on pieces piece_versions outline_steps sources source_versions jobs exports imports \
+    subjects subject_versions
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
 sql "DELETE FROM source_versions; DELETE FROM sources;
-    DROP TABLE import_answers, imports, exports, jobs, book_layout, citation_settings,
-        source_versions;
+    DROP TABLE subject_versions, subjects, import_answers, imports, exports, jobs, book_layout,
+        citation_settings, source_versions;
     UPDATE alembic_version SET version_num = '0003'"
 must_back_up
 dc stop api >/dev/null 2>&1
 must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0003"
-ids_go_on sources source_versions jobs exports imports
+ids_go_on sources source_versions jobs exports imports subjects subject_versions
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
@@ -1085,14 +1103,15 @@ contents >"$tmp/book"
 stand_at() {
     echo $((1735689600 + $1)) >"$tmp/say/mysql-now"
 }
-# Saves every text and every source a few times and makes a new text. Sets $used, the highest number
-# given out, which is that of a source.
+# Saves every text, source and record a few times and makes a new text. Sets $used, the highest
+# number given out, which is that of a record.
 go_on_writing() {
     sql "UPDATE pieces SET revision = revision + 3;
         UPDATE sources SET revision = revision + 5;
+        UPDATE subjects SET revision = revision + 7;
         INSERT INTO pieces (kind, place, position, title, note, updated_at)
             VALUES ('chapter', 'loose', 9, 'New', '', NOW(6))"
-    used=$(sql "SELECT GREATEST(MAX(revision), MAX(id), (SELECT MAX(revision) FROM sources))
+    used=$(sql "SELECT GREATEST(MAX(revision), MAX(id), (SELECT MAX(revision) FROM subjects))
         FROM pieces")
 }
 restored_anew() {
@@ -1122,6 +1141,9 @@ sql "DROP TABLE outline_steps, piece_versions, pieces"
 restored_anew
 go_on_writing
 sql "DROP TABLE source_versions, sources"
+restored_anew
+go_on_writing
+sql "DROP TABLE subject_versions, subjects"
 restored_anew
 ok "a second restore gives new numbers and ids, also if the clock stands still or goes back"
 
@@ -1214,8 +1236,8 @@ refused "$good" "highest-number is a folder"
 as_root 'rmdir /t/backup/highest-number'
 # A backup from before there were any texts, on a new server whose clock is at its beginning.
 # Nothing there tells of a high number, but the update has to see that this was a restore.
-sql "DROP TABLE import_answers, imports, exports, jobs, book_layout, citation_settings,
-        source_versions, sources, outline_steps, piece_versions, pieces;
+sql "DROP TABLE subject_versions, subjects, import_answers, imports, exports, jobs, book_layout,
+        citation_settings, source_versions, sources, outline_steps, piece_versions, pieces;
     UPDATE alembic_version SET version_num = '0001'"
 clock "2026-04-12 12:00 UTC"
 must_back_up
@@ -1229,7 +1251,8 @@ must_restore db-2026-04-12.sql.gz
 number=$(next_id users)
 [ "$number" -ge 1000000 ] || fail "the next user: $number"
 dc run --rm -T migrate >"$tmp/migrate.out" 2>&1 || fail "migrate: $(cat "$tmp/migrate.out")"
-for table in pieces piece_versions outline_steps sources source_versions jobs exports imports; do
+for table in pieces piece_versions outline_steps sources source_versions jobs exports imports \
+    subjects subject_versions; do
     [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
 done
 rm "$tmp/say/mysql-now"

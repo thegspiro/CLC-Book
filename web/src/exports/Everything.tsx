@@ -50,7 +50,8 @@ export function Everything(props: {
       </p>
       <p>
         It is no backup: your notes in the outline, the status of each piece, marks, comments,
-        earlier versions, the trash, and sources that were removed are not in it.
+        earlier versions, the trash, your people, places, and things, and sources that were removed
+        are not in it.
       </p>
       <div className="actions">
         <Button busy={making.busy} onClick={start}>

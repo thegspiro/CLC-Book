@@ -351,8 +351,9 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
         )
     parts.append(
         "What is not in it\nYour notes on chapters, sections, and topics in the outline, and their "
-        "status; the private marks in the text, and their notes; comments; earlier versions of "
-        "texts and sources; and what is in the trash. All of these are only on the site and in its "
+        "status; the private marks in the text, and their notes; comments; the people, "
+        "places, and things, with your private notes about them; earlier versions of texts and "
+        "sources; and what is in the trash. All of these are only on the site and in its "
         "backups."
     )
     return "\n\n".join(parts) + "\n"

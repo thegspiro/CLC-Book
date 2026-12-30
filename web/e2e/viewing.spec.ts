@@ -1,3 +1,4 @@
+import { writeBook, writtenBook } from "./books";
 import type { Page } from "@playwright/test";
 import { axeViolations, expect, overflow, setUp, setUpAndSignOut, test } from "./fixtures";
 import { pressSignOut } from "./screen";
@@ -122,20 +123,71 @@ for (const width of [390, 1280])
       .locator(".bar a, .bar button")
       .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.left]));
     const sorted = places.toSorted(([a = 0, b = 0], [c = 0, d = 0]) => a - c || b - d);
-    expect(places).toHaveLength(5); // Write, Sources, Export, Settings, and the way out
+    expect(places).toHaveLength(6); // Write, Sources, People, Export, Settings, and the way out
     expect(places).toEqual(sorted);
   });
+
+test("the bar is one line between a phone and a desk, with nothing of it cut off", async ({
+  page,
+  setupUrl,
+  stack,
+}) => {
+  test.setTimeout(60_000);
+  await setUp(page, setupUrl);
+  await writeBook(stack.database, writtenBook);
+  const isWhole = async (what: string) => {
+    const bar = await page.locator(".bar").boundingBox();
+    expect(bar?.height, what).toBeLessThan(64);
+    const out = await page.locator(".bar :is(a, button, .save-state)").evaluateAll((all) =>
+      all
+        .map((one) => ({ name: one.textContent, box: one.getBoundingClientRect() }))
+        .filter(({ box }) => box.top < 0 || box.bottom > 62 || box.right > innerWidth)
+        .map(({ name }) => name),
+    );
+    expect(out, what).toEqual([]);
+    const lines = await page
+      .locator(".bar .button")
+      .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().height));
+    for (const height of lines) expect(height, what).toBeLessThan(46);
+  };
+  for (const path of ["/settings", "/write/3"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+    // Somebody may have a longer name than the one here.
+    await page.locator(".account-name").evaluate((name) => {
+      name.textContent = "Margaret Annabelle Worthington";
+    });
+    for (const width of [576, 640, 768, 820, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.waitForTimeout(100);
+      await isWhole(`${path} at ${width}`);
+    }
+  }
+  // The longest that it says of saving.
+  await page.route("**/api/**", (route) =>
+    route.fulfill({ status: 503, json: { error: "unavailable" } }),
+  );
+  await page.getByRole("textbox", { name: /^Text of/ }).click();
+  await page.keyboard.type("Mud ");
+  await expect(page.getByText("Not saved yet: the server is not ready")).toBeVisible();
+  for (const width of [768, 820, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(100);
+    await isWhole(`not saved at ${width}`);
+  }
+});
 
 test("the bar of a phone is one line, with the account in a list behind a button", async ({
   page,
   setupUrl,
 }) => {
   await setUp(page, setupUrl);
-  for (const path of ["/outline", "/sources", "/export", "/settings"]) {
-    await openAt(page, path, 390);
-    const bar = await page.locator(".bar").boundingBox();
-    expect(bar?.height, path).toBeLessThan(64);
-  }
+  for (const width of [390, 360])
+    for (const path of ["/outline", "/sources", "/people", "/export", "/settings"]) {
+      await openAt(page, path, width);
+      const bar = await page.locator(".bar").boundingBox();
+      expect(bar?.height, `${path} at ${width}`).toBeLessThan(64);
+    }
   for (const width of [390, 320]) {
     await openAt(page, "/settings", width);
     await page.getByRole("button", { name: "Account" }).click();
