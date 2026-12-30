@@ -489,7 +489,9 @@ def test_how_a_kept_file_is_served(app: FastAPI, admin: Sender, db: Session) -> 
     @app.get("/test/kept", dependencies=[public()], response_class=FileResponse)
     def serve() -> FileResponse:
         path = files.path_of(app.state.settings.data_dir, taken.sha256, taken.extension)
-        return FileResponse(path, media_type="image/png", filename=taken.file_name)
+        # nginx would otherwise keep a large file for a slow visitor in its /tmp, which is memory.
+        slowly = {"X-Accel-Buffering": "no"}
+        return FileResponse(path, headers=slowly, media_type="image/png", filename=taken.file_name)
 
     whole = admin.http.get("/test/kept")
     assert (whole.status_code, whole.content) == (200, content)

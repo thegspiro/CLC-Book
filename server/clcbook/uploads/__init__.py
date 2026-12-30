@@ -7,6 +7,7 @@ What uses such files says once, where its module is loaded, what it takes:
 
 The browser names the purpose when it begins. Whoever makes a row for a file that is whole calls
 store.take() in the same transaction, and serves it from files.path_of() with FileResponse.
+test_how_a_kept_file_is_served in tests/integration/test_uploads.py shows how.
 """
 
 from collections.abc import Callable
