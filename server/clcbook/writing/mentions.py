@@ -19,6 +19,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import pairwise, zip_longest
+from types import MappingProxyType
 
 from sqlalchemy import delete, select, tuple_
 from sqlalchemy.dialects.mysql import insert
@@ -113,10 +114,17 @@ class _Name:
 
 class Names:
     """All that is looked for: the names of each record in use, as they are and as they are said.
-    `ends` tells which record a tag of a merged one stands for now."""
+    `ends` tells which record a tag of a merged one stands for now, and `in_use` for which records
+    a tag says something: one for a record that was removed does not. Without it all do."""
 
-    def __init__(self, names: Mapping[int, Iterable[str]], ends: Mapping[int, int]) -> None:
+    def __init__(
+        self,
+        names: Mapping[int, Iterable[str]],
+        ends: Mapping[int, int],
+        in_use: Collection[int] | None = None,
+    ) -> None:
         self.ends = ends
+        self._in_use = in_use
         known: dict[str, _Name] = {}
         # By its first two words, or by its only one, so that few are tried at each word.
         self._by_words: dict[tuple[str, ...], list[_Name]] = {}
@@ -134,6 +142,9 @@ class Names:
                     begins = tuple(word.group() for word in words)
                     self._by_words.setdefault(begins, []).append(known[even])
                 known[even].subject_ids.add(subject_id)
+
+    def is_in_use(self, subject_id: int) -> bool:
+        return self._in_use is None or subject_id in self._in_use
 
     def places(self, line: str) -> list[tuple[tuple[int, ...], list[tuple[int, int]]]]:
         """For the records that are named in it, where. Those with the same names in it are
@@ -240,7 +251,8 @@ def look(names: Names, title: str, doc: Doc | None) -> list[Mention]:
     for number, line in every:
         if number not in tagged:
             continue
-        tags = tagged[number]
+        every_tag = tagged[number]
+        tags = {tag_id: tag for tag_id, tag in every_tag.items() if names.is_in_use(tag.subject_id)}
         whose: dict[tuple[int, int], tuple[int, ...]] = {}
         for subject_ids, spots in names.places(line.words):
             for spot in spots:
@@ -256,7 +268,7 @@ def look(names: Names, title: str, doc: Doc | None) -> list[Mention]:
             Mention(number, *spot, tuple(sorted(subject_ids)), line)
             for spot, subject_ids in sorted(whose.items())
             if not any(tag.is_around(*spot) for tag in named)
-            and sum(tag.is_on(*spot) for tag in tags.values()) < MAX_TAGS
+            and sum(tag.is_on(*spot) for tag in every_tag.values()) < MAX_TAGS
         ]
     return found
 
@@ -332,6 +344,23 @@ def put_tags(doc: Doc, places: Iterable[Tagging]) -> Doc:
     return result
 
 
+def tags_on(doc: Doc, places: Sequence[Tagging]) -> dict[Tagging, list[Node]]:
+    """What the tags say that stand on just the words of each place."""
+    every = list(lines({"title": ""}, doc))
+    on_lines = Counter(tag_id for line in every for tag_id in _tags_in(line))
+    said = {attrs["id"]: attrs for _, attrs in tag_marks(doc["content"])}
+    tagged = {place.line: _tags_in(every[place.line]) for place in places}
+    return {
+        place: [
+            said[tag_id]
+            for tag_id, tag in tagged[place.line].items()
+            if on_lines[tag_id] == 1
+            and (tag.spots[0][0], tag.spots[-1][1]) == (place.start, place.end)
+        ]
+        for place in places
+    }
+
+
 def counted_here(doc: Doc, places: Iterable[Tagging]) -> list[Tagging]:
     """These, as the browser counts them, as they count here. IndexError if one is not there."""
     every = [line.words for line in lines({"title": ""}, doc)]
@@ -389,17 +418,23 @@ def _tagged(content: list[Node], spots: list[tuple[int, int, Node]]) -> list[Nod
     return result
 
 
-def without_tags(doc: Doc, tag_ids: Collection[str]) -> Doc:
-    """The text without these tags, and with what they had divided in one again."""
+def without_tags(
+    doc: Doc, tag_ids: Collection[str], instead: Mapping[str, Sequence[Node]] = MappingProxyType({})
+) -> Doc:
+    """The text without these tags, and with what they had divided in one again. `instead` has
+    what others say that come in the place of some."""
     result = copy.deepcopy(doc)
     for holder in list(_with_words(result)):
         if not any(attrs["id"] in tag_ids for _, attrs in tag_marks([holder])):
             continue
         for node in holder["content"]:
-            marks = [
-                mark for mark in node.get("marks", [])
-                if mark["type"] != TAG or mark["attrs"]["id"] not in tag_ids
-            ]  # fmt: skip
+            marks: list[Node] = []
+            for mark in node.get("marks", []):
+                if mark["type"] != TAG or mark["attrs"]["id"] not in tag_ids:
+                    marks.append(mark)
+                else:
+                    others = instead.get(mark["attrs"]["id"], ())
+                    marks += [{"type": TAG, "attrs": dict(attrs)} for attrs in others]
             if marks:
                 node["marks"] = marks
             else:
@@ -426,7 +461,7 @@ def names_in_use(db: Session) -> Names:
         for one in store.every(db)
         if one.removed_at is None and one.merged_into is None
     }
-    return Names(names, store.ends(db))
+    return Names(names, store.ends(db), in_use(db))
 
 
 def refusals(db: Session, ends: Mapping[int, int]) -> set[tuple[int, str]]:

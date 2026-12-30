@@ -204,6 +204,26 @@ def test_what_has_places_of_its_own_or_says_see_also_is_no_other_name() -> None:
     ]
 
 
+def test_a_see_with_several_names_leads_to_each() -> None:
+    at = At(0, 1)
+    marks = [
+        IndexMark(at, "Avery, Thomas"),
+        IndexMark(at, "Tom", see="Avery, Thomas; Mill, the"),
+        IndexMark(at, "Weirs; dams"),
+        IndexMark(at, "locks", see="Weirs; dams"),
+        IndexMark(at, "psalms", see="hymns; songs;", also=True),
+        IndexMark(at, "boats", see="Rafts; sleds"),
+    ]
+    found = {one.name: (one.sees, one.also) for one in names_in(book(*marks), {"Rafts; sleds"})}
+    assert found == {
+        "Avery, Thomas": (["Tom"], []),
+        "Mill, the": (["Tom"], []),
+        "Weirs; dams": (["locks"], []),
+        "psalms": ([], ["hymns", "songs"]),
+        "Rafts; sleds": (["boats"], []),
+    }
+
+
 def test_another_name_gets_its_pointer() -> None:
     def content(name: str, *others: tuple[str, bool]) -> Content:
         given: list[Any] = [{"name": other, "points": points} for other, points in others]

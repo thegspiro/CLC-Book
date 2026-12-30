@@ -113,5 +113,8 @@ def test_a_book_from_before_all_was_kept_of_an_index_mark() -> None:
     whole = json.loads(gzip.decompress(saved.dump(full_book(), [], [], [])))
     for mark in whole["book"]["pieces"][0]["index_marks"]:
         del mark["also"], mark["is_passage"]
-    old = saved.load(gzip.compress(json.dumps(whole).encode())).book.pieces[0].index_marks
+    found = saved.load(gzip.compress(json.dumps(whole).encode()))
+    assert not found.knows_passages
+    assert saved.load(saved.dump(full_book(), [], [], [])).knows_passages
+    old = found.book.pieces[0].index_marks
     assert old == [IndexMark(Spot(0, 4), "Doe, Jane", "youth", "Roe"), IndexMark(Spot(-1), "x")]
