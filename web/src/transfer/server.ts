@@ -1,4 +1,5 @@
 import { api, apiFor } from "../api";
+import type { IndexMarks, WordFile } from "./indexMarks";
 import type { Answer, BroughtIn, Found, Import, Stayed } from "./types";
 
 /** No piece of the file takes longer, unless the connection hangs. */
@@ -47,6 +48,9 @@ export const importServer = (user: string) => {
       (await own.post<{ pieces: BroughtIn[] }>(`/imports/${id}/bring-in`)).pieces,
     takeOut: async (id: number) =>
       (await own.post<{ stayed: Stayed[] }>(`/imports/${id}/take-out`)).stayed,
+    /** The files that have something in the book, the newest first. */
+    inTheBook: async () => (await own.get<{ imports: WordFile[] }>("/imports/in-the-book")).imports,
+    indexMarks: (id: number) => own.get<IndexMarks>(`/imports/${id}/index-marks`),
   };
 };
 export type ImportServer = ReturnType<typeof importServer>;

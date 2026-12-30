@@ -6492,6 +6492,51 @@ dialog:has(> .import-form) {
   min-width: 4.5rem;
 }
 
+/* What the marks for the index in a Word file become */
+.index-marks > .source-back {
+  justify-self: start;
+}
+
+.index-marks > .field,
+.index-row > .field {
+  width: 100%;
+  max-width: 28rem;
+}
+
+.index-about {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.index-row > :last-child {
+  width: 100%;
+}
+
+.index-places {
+  padding: 0;
+  border: var(--hairline);
+  border-radius: 0.75rem;
+  list-style: none;
+}
+
+.index-places li:first-child {
+  border-top: 0;
+}
+
+.index-lost {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.6875rem 1.125rem;
+}
+
+.index-marks .actions {
+  align-items: center;
+}
+
+.index-marks:has(~ .float) {
+  padding-bottom: 14rem;
+}
+
 .subject-done {
   max-width: 42rem;
   border-radius: 0.75rem;

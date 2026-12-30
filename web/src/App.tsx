@@ -52,6 +52,9 @@ const ExportLook = lazy(() =>
 const Import = lazy(() =>
   import("./screens/Import").then(({ Import }) => ({ default: Import }), outdated),
 );
+const IndexMarks = lazy(() =>
+  import("./screens/IndexMarks").then(({ IndexMarks }) => ({ default: IndexMarks }), outdated),
+);
 const Zotero = lazy(() =>
   import("./screens/Zotero").then(({ Zotero }) => ({ default: Zotero }), outdated),
 );
@@ -190,6 +193,16 @@ function Pages() {
                         <Route index element={<People />} />
                         <Route path="new" element={<AddPerson />} />
                         <Route path="mentions" element={<Mentions />} />
+                        {state.me.role === "admin" && (
+                          <Route
+                            path="index-marks"
+                            element={
+                              <Suspense fallback={<Loading />}>
+                                <IndexMarks />
+                              </Suspense>
+                            }
+                          />
+                        )}
                         <Route path=":subjectId" element={<PersonPage />} />
                       </Route>
                     )}

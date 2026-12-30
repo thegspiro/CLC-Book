@@ -213,7 +213,7 @@ class Name:
 
 
 def _one_line(words: str) -> str:
-    kept = "".join(" " if unicodedata.category(one)[0] in "CZ" else one for one in words)
+    kept = "".join(" " if unicodedata.category(one) in ("Cc", "Cs", "Zl", "Zp") else one for one in words)
     return " ".join(kept.split())
 
 

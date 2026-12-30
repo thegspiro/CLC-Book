@@ -1,6 +1,7 @@
 /** The changes to the outline: what is sent, what it shows meanwhile, and what is said if it fails. */
 
 import type { Api } from "../api";
+import type { NameChoice } from "../transfer/indexMarks";
 import {
   changed,
   changesKind,
@@ -234,6 +235,43 @@ export function tag(places: Yes[]): Change {
     key: `tag ${JSON.stringify(body)}`,
     send: (api) => api.post<OutlineData>("/mentions/tag", body),
     failed: (was) => `${places.length === 1 ? "The tag" : "The tags"} ${was} put on.`,
+    made: (before, now) => isNewStep(before, now, "tag"),
+    why: (code) => whys[code],
+  };
+}
+
+/** What came of names that were marked for the index in a Word file. */
+export interface TakenOver {
+  records: number;
+  pointers: number;
+  tags: number;
+  /** Places that can have no more tags. */
+  full: number;
+}
+
+/** Makes records and tags of these names. All of it or nothing. */
+export function takeOver(
+  file: number,
+  names: NameChoice[],
+  onDone: (done: TakenOver) => void,
+): Change {
+  const whys: Record<string, string> = {
+    changed_since:
+      "Nothing was done, because your list was changed in the meantime. Look at the names again.",
+    subject_removed:
+      "Nothing was done, because a person, place, or thing was removed in the meantime. Look at the names again.",
+  };
+  return {
+    key: `index marks ${file} ${JSON.stringify(names)}`,
+    send: async (api) => {
+      const { outline, ...done } = await api.post<TakenOver & { outline: OutlineData }>(
+        `/imports/${file}/index-marks`,
+        { names },
+      );
+      onDone(done);
+      return outline;
+    },
+    failed: (was) => `The people, places, and things ${was} made.`,
     made: (before, now) => isNewStep(before, now, "tag"),
     why: (code) => whys[code],
   };
