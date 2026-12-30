@@ -289,6 +289,7 @@ for (const [width, height] of sizes)
 test("two windows on one record, and signing out with something that is not saved", async ({
   page,
   setupUrl,
+  passkeys,
 }) => {
   await setUp(page, setupUrl);
   const [id] = await addPeople(page);
@@ -308,6 +309,8 @@ test("two windows on one record, and signing out with something that is not save
   await pressSignOut(page);
   await expect(page.getByRole("dialog")).toContainText("What you typed under People and places");
   await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  if (!passkeys) return; // WebKit has none to sign in with here
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("link", { name: "People and places" })).toBeVisible();
   await page.goto(`/people/${id}`);
