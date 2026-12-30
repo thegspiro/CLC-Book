@@ -144,11 +144,11 @@ up() {
 }
 
 # Every table with its number of rows and a checksum of them all, but for what a restore ends or
-# gives anew: see numbers.
+# gives anew: see numbers and sharing_is_closed.
 contents() {
     for table in $(sql "SELECT table_name FROM information_schema.tables
         WHERE table_schema = DATABASE() ORDER BY 1"); do
-        case $table in login_sessions | challenges | setup_links) continue ;; esac
+        case $table in login_sessions | challenges | setup_links | guest_devices) continue ;; esac
         sum=$(sql "CHECKSUM TABLE $table")
         if [ "$table" = pieces ] || [ "$table" = sources ] || [ "$table" = subjects ]; then
             columns=$(sql "SET SESSION group_concat_max_len = 10000;
@@ -158,6 +158,15 @@ contents() {
                 AND column_name NOT LIKE 'editor%'")
             sum=$(sql "SELECT BIT_XOR(CRC32(CONCAT_WS(',', $columns))) FROM $table")
         fi
+        # What a restore takes away from these: see sharing_is_closed.
+        case $table in
+        shares) sum=$(sql "SELECT BIT_XOR(CRC32(CONCAT_WS(',', QUOTE(id), QUOTE(slug),
+            QUOTE(piece_id), QUOTE(heading_id), QUOTE(title), QUOTE(fine), QUOTE(text_digest),
+            QUOTE(names_digest), QUOTE(published_at), QUOTE(published_by)))) FROM shares") ;;
+        guest_passwords) sum=$(sql "SELECT BIT_XOR(CRC32(CONCAT_WS(',', QUOTE(id), QUOTE(label),
+            QUOTE(salt), QUOTE(hash), QUOTE(created_at), QUOTE(created_by), QUOTE(entered),
+            QUOTE(devices), QUOTE(last_used_at)))) FROM guest_passwords") ;;
+        esac
         echo "$table $(sql "SELECT COUNT(*) FROM $table") $sum"
     done
 }
@@ -167,6 +176,14 @@ numbers() {
         FROM pieces ORDER BY id"
     sql "SELECT id, revision FROM sources ORDER BY id"
     sql "SELECT id, revision FROM subjects ORDER BY id"
+}
+# After a restore no part is shared, no guest password works, and no device stays in.
+sharing_is_closed() {
+    [ "$(sql "SELECT audience, body IS NULL FROM shares")" = "private	1" ] ||
+        fail "a part is still shared"
+    [ "$(sql "SELECT COUNT(*) FROM guest_passwords WHERE canceled_at IS NULL")" = 0 ] ||
+        fail "a guest password still works"
+    [ "$(sql "SELECT COUNT(*) FROM guest_devices")" = 0 ] || fail "a guest's device stays in"
 }
 next_id() {
     sql "SHOW CREATE TABLE $1" | sed -n 's/.* AUTO_INCREMENT=\([0-9]*\) .*/\1/p'
@@ -183,7 +200,7 @@ no_page_goes_on() {
             fail "the numbers of the $table: $saves_with, and not $number"
     done
     for table in pieces piece_versions outline_steps sources source_versions subjects \
-        subject_versions subject_links uploads users; do
+        subject_versions subject_links uploads shares guest_passwords users; do
         [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
     done
 }
@@ -197,7 +214,7 @@ ids_go_on() { # TABLE...
 texts() {
     for column in pieces.text piece_versions.text outline_steps.undo \
         sources.fields source_versions.fields subjects.others subject_versions.others \
-        subject_links.words uploads.file_name; do
+        subject_links.words uploads.file_name shares.title guest_passwords.label; do
         echo "$column"
         sql "SELECT id, HEX(CAST(\`${column#*.}\` AS CHAR CHARACTER SET utf8mb4))
             FROM ${column%.*} ORDER BY id"
@@ -347,6 +364,16 @@ sql "SET NAMES utf8mb4;
     INSERT INTO uploads (\`key\`, purpose, file_name, bytes, sha256, extension, created_at,
         created_by, done_at, taken_at) VALUES ('aaaaaaaaaaaa', 'photo', 'façade 😀.jpg', 13,
         UNHEX('$photo'), 'jpg', NOW(6), 1, NOW(6), NOW(6))"
+# A published part, and a guest password that a device stays in with.
+sql "SET NAMES utf8mb4;
+    INSERT INTO shares (id, slug, piece_id, audience, title, body, fine, text_digest,
+        names_digest, published_at, published_by) VALUES (1, REPEAT('a', 22), 2, 'public',
+        'Ἐν ἀρχῇ 😀', JSON_OBJECT('blocks', JSON_ARRAY('λόγος')), '[]', RANDOM_BYTES(32),
+        RANDOM_BYTES(32), NOW(6), 1);
+    INSERT INTO guest_passwords (id, label, salt, hash, created_at, created_by) VALUES
+        (1, 'Φίλοι 😀', RANDOM_BYTES(16), RANDOM_BYTES(32), NOW(6), 1);
+    INSERT INTO guest_devices (token_hash, password_id, created_at, last_seen_at, expires_at)
+        VALUES (RANDOM_BYTES(32), 1, NOW(6), NOW(6), NOW(6) + INTERVAL 30 DAY)"
 person pdf 2 || fail "no PDF is made"
 person pdfs >"$tmp/pdfs"
 must_back_up
@@ -403,6 +430,7 @@ end_restore
 dropped() { dc exec -T worker sh -c '[ -z "$(find /tmp -maxdepth 1 -name "clcbook-*")" ]'; }
 wait_for 120 dropped || fail "the worker goes on with a PDF that is gone"
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
+sharing_is_closed
 up api web
 person sign-in >/dev/null || fail "the passkey does not sign in"
 person pdfs | diff "$tmp/pdfs" - >&2 || fail "not the PDFs of the day of the backup"
@@ -673,7 +701,8 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
-    DROP TABLE uploads, mention_refusals, subject_links, subject_versions, subjects, import_answers,
+    DROP TABLE guest_devices, guest_passwords, shares, uploads, mention_refusals, subject_links,
+        subject_versions, subjects, import_answers,
         imports, exports, jobs, book_layout, citation_settings, source_versions, sources;
     UPDATE alembic_version SET version_num = '0002'"
 # A day long past here and in 12: on the day of $good, this backup would take its place.
@@ -687,7 +716,7 @@ dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after"
 [ "$(sql 'SELECT COUNT(*) FROM sources')" = 0 ] || fail "the tables made since"
 ids_go_on sources source_versions jobs exports imports subjects subject_versions \
-    subject_links uploads
+    subject_links uploads shares guest_passwords
 [ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
     "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
 [ "$(sql "SELECT \`undo\`->'\$.went' FROM outline_steps WHERE id = 99")" = "[]" ] || fail "the step"
@@ -698,7 +727,8 @@ up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From before there were any texts. A page of those that were written since is still open.
-sql "DROP TABLE uploads, mention_refusals, subject_links, subject_versions, subjects, import_answers,
+sql "DROP TABLE guest_devices, guest_passwords, shares, uploads, mention_refusals, subject_links,
+        subject_versions, subjects, import_answers,
         imports, exports, jobs, book_layout, citation_settings, source_versions, sources,
         outline_steps, piece_versions, pieces;
     UPDATE alembic_version SET version_num = '0001'"
@@ -708,14 +738,15 @@ must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0001"
 ids_go_on pieces piece_versions outline_steps sources source_versions jobs exports imports \
-    subjects subject_versions subject_links uploads
+    subjects subject_versions subject_links uploads shares guest_passwords
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
 sql "DELETE FROM source_versions; DELETE FROM sources;
-    DROP TABLE uploads, mention_refusals, subject_links, subject_versions, subjects, import_answers,
+    DROP TABLE guest_devices, guest_passwords, shares, uploads, mention_refusals, subject_links,
+        subject_versions, subjects, import_answers,
         imports, exports, jobs, book_layout, citation_settings, source_versions;
     UPDATE alembic_version SET version_num = '0003'"
 must_back_up
@@ -724,7 +755,7 @@ must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0003"
 ids_go_on sources source_versions jobs exports imports subjects subject_versions \
-    subject_links uploads
+    subject_links uploads shares guest_passwords
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
@@ -1174,7 +1205,7 @@ go_on_writing
 sql "DELETE FROM pieces"
 restored_anew
 go_on_writing
-sql "DROP TABLE outline_steps, piece_versions, pieces"
+sql "DROP TABLE shares, outline_steps, piece_versions, pieces"
 restored_anew
 go_on_writing
 sql "DROP TABLE source_versions, sources"
@@ -1273,7 +1304,8 @@ refused "$good" "highest-number is a folder"
 as_root 'rmdir /t/backup/highest-number'
 # A backup from before there were any texts, on a new server whose clock is at its beginning.
 # Nothing there tells of a high number, but the update has to see that this was a restore.
-sql "DROP TABLE uploads, mention_refusals, subject_links, subject_versions, subjects, import_answers,
+sql "DROP TABLE guest_devices, guest_passwords, shares, uploads, mention_refusals, subject_links,
+        subject_versions, subjects, import_answers,
         imports, exports, jobs, book_layout, citation_settings, source_versions, sources,
         outline_steps, piece_versions, pieces;
     UPDATE alembic_version SET version_num = '0001'"
@@ -1290,7 +1322,7 @@ number=$(next_id users)
 [ "$number" -ge 1000000 ] || fail "the next user: $number"
 dc run --rm -T migrate >"$tmp/migrate.out" 2>&1 || fail "migrate: $(cat "$tmp/migrate.out")"
 for table in pieces piece_versions outline_steps sources source_versions jobs exports imports \
-    subjects subject_versions subject_links uploads; do
+    subjects subject_versions subject_links uploads shares guest_passwords; do
     [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
 done
 rm "$tmp/say/mysql-now"

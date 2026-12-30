@@ -76,6 +76,8 @@ You should see: lines that end in `Healthy` or `Started`, and one for `migrate` 
 
 Passkeys and the recovery code are now those from the day of the backup. If you made a new recovery code after that day, the printed code from before is the one that works. A passkey that you removed after that day, for a lost device perhaps, is back too: remove it again in **Settings**, **Passkeys**. If you cannot sign in at all, see [If you cannot sign in](#if-you-cannot-sign-in).
 
+**Nothing is shared any more.** After a restore every chapter and section is **Private**, every guest password is canceled, and no guest stays in. This is on purpose: the backup may be from before you took a part down or canceled a password, and neither may open again by itself. Links to shared parts show nothing for now. When you are ready, open **Sharing**, look at each part and publish it again. If you share with guests, make a new guest password there and send it to the people who should have it.
+
 ## Part 2: on a new server
 
 You need two things from the old one:

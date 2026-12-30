@@ -43,6 +43,7 @@ _MADE_LATER = (
     "imports",
     *("subjects", "subject_versions", "subject_links"),
     "uploads",
+    *("shares", "guest_passwords"),
 )
 
 OTHER_VERSION = (

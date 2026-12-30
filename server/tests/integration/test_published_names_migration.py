@@ -13,6 +13,7 @@ from tests.integration.test_exports_migration import add_layout, write_a_book
 from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
     EXPECTED_TABLES,
+    SHARING_TABLES,
     UPLOAD_TABLES,
     schema_differences,
     version_number,
@@ -44,7 +45,7 @@ def book(alembic: Alembic, engine: Engine) -> Iterator[Session]:
 def everything(db: Session) -> Any:
     """Every row of every table and how they are made, without the new columns."""
     found = {}
-    for table in sorted(EXPECTED_TABLES - set(UPLOAD_TABLES)):
+    for table in sorted(EXPECTED_TABLES - {*UPLOAD_TABLES, *SHARING_TABLES}):
         order = ", ".join(f"`{column.name}`" for column in Base.metadata.tables[table].primary_key)
         rows = db.execute(text(f"SELECT * FROM {table} ORDER BY {order}")).mappings()
         new = {column for of, column in COLUMNS if of == table}

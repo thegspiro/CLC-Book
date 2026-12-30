@@ -23,6 +23,7 @@ MIGRATIONS=/usr/local/share/clcbook/migrations
 AFTER_RESTORE=/usr/local/share/clcbook/after-restore.sql
 AFTER_RESTORE_SOURCES=/usr/local/share/clcbook/after-restore-sources.sql
 AFTER_RESTORE_SUBJECTS=/usr/local/share/clcbook/after-restore-subjects.sql
+AFTER_RESTORE_SHARING=/usr/local/share/clcbook/after-restore-sharing.sql
 RUN="docker compose run --rm restore"
 SAVED=before-restore
 # Holds one number: no restore of this book has given out a higher one. It is outside the
@@ -438,6 +439,11 @@ fi
 # The same for the records of people, places and things.
 if has_line subject_versions "$work/now"; then
     ask "SET @fresh = $fresh; $(cat "$AFTER_RESTORE_SUBJECTS")" || give_up "$why"
+fi
+# Nothing stays shared. The devices have the last of those tables, so without it there was never
+# anything in the others.
+if has_line guest_devices "$work/now"; then
+    ask "$(cat "$AFTER_RESTORE_SHARING")" || give_up "$why"
 fi
 # MySQL itself sees to it that an id is above all that are there.
 ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),

@@ -15,6 +15,7 @@ from tests.integration.test_migrations import (
     EXPECTED_TABLES,
     LINK_TABLES,
     MENTION_TABLES,
+    SHARING_TABLES,
     UPLOAD_TABLES,
     schema_differences,
     tables,
@@ -23,7 +24,12 @@ from tests.integration.test_migrations import (
 from tests.integration.test_subjects_migration import CONTENT, subject
 
 THIS, BEFORE = "0010", "0009"
-EARLIER_TABLES = EXPECTED_TABLES - {*MENTION_TABLES, *LINK_TABLES, *UPLOAD_TABLES}
+EARLIER_TABLES = EXPECTED_TABLES - {
+    *MENTION_TABLES,
+    *LINK_TABLES,
+    *UPLOAD_TABLES,
+    *SHARING_TABLES,
+}
 
 
 @pytest.fixture
