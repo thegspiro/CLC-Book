@@ -26,6 +26,7 @@ export default defineConfig<object, { passkeys: boolean }>({
       "people",
       "mentions",
       "index-marks",
+      "attached",
     ],
   ].map((name) => `${name}.spec.ts`),
   globalSetup: "./e2e/mysql.ts",
@@ -50,6 +51,8 @@ export default defineConfig<object, { passkeys: boolean }>({
     { name: "iphone", use: devices["iPhone 15"] },
   ].map(({ name, use }) => ({
     name,
+    // It sets the width of its windows itself, so one of these is enough.
+    testIgnore: name === "iphone" ? [] : ["attached.spec.ts"],
     use: { ...use, browserName: isChromium ? "chromium" : "webkit" },
   })),
 });

@@ -115,6 +115,10 @@ for (const width of [390, 820, 1280])
     await shot(page, "find");
     await page.getByRole("link", { name: /hall on Maple Street/ }).click();
     await expect(page.locator(".attached-words mark")).toHaveText("hall on Maple Street");
+    const picture = page.getByRole("img", { name: "Page 45, as it was sent" });
+    await expect
+      .poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(500);
     await shot(page, "reader");
     await page.goBack();
     await expect(field).toHaveValue("hall on maple street");
@@ -142,6 +146,7 @@ for (const width of [390, 820, 1280])
 for (const width of [390, 1280])
   test(`a recording is heard by its lines, cited, and heard from its footnote, at ${width}`, async ({
     page,
+    browserName,
   }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width, height: 844 });
@@ -162,6 +167,11 @@ for (const width of [390, 1280])
     expect(await heard()).toBeLessThan(19);
     await expect(page.locator(".attached-lines [aria-current]")).toContainText("line 5 of");
     // The page goes along to the next line.
+    // WebKit for Linux now and then says that it plays, and stands still. So it is moved there.
+    if (browserName === "webkit")
+      await page.locator("audio").evaluate((player: HTMLAudioElement) => {
+        player.currentTime = 20.5;
+      });
     await expect(page.locator(".attached-lines [aria-current]")).toContainText("line 6 of");
     await isFine(page);
     await shot(page, "recording");

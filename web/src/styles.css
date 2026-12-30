@@ -7145,7 +7145,7 @@ dialog:has(> .subject-sides) {
   min-width: 0;
 }
 
-.attached-picture img {
+.attached-picture :is(img, .attached-coming) {
   display: block;
   width: 100%;
   height: auto;

@@ -1,6 +1,6 @@
 # Stage 3: Source Texts and Recordings Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Gabriel keeps the full text of a source, or a recording with its transcript, with the source. He searches all of them at once, reads or hears the passage, and cites it with the page or the time filled in.
 
@@ -59,7 +59,7 @@ pages.draw(path: Path, n: int, width: int) -> bytes    # a JPEG, in a process of
 scans.words_on(path: Path, n: int) -> str
 ```
 
-- [ ] Failing tests, implementation, `ruff`, `mypy`. Commit.
+- [x] Failing tests, implementation, `ruff`, `mypy`. Commit.
 
 ### Task 2: Keeping, finding, and correcting
 
@@ -82,20 +82,20 @@ scans.words_on(path: Path, n: int) -> str
 | `PUT /{id}/parts/{n} {before, words}` | corrects them; 409 `words_changed` |
 | `POST /find {words, source_id, file_id}` | places, at most 200, with how many there are in each file |
 
-- [ ] Failing tests, implementation, the migration both ways and cut off half way. Commit.
+- [x] Failing tests, implementation, the migration both ways and cut off half way. Commit.
 
 ### Task 3: The screens
 
 **Files:** Create `web/src/attached/` (`types`, `server`, `AttachedProvider`, `words`, `carried`, `Attached`, `AttachFile`, `Reader`, `Recording`, `useFoundIn`), `web/src/screens/{SourceText,SourceFind}.tsx`, tests, `web/e2e/attached.spec.ts`. Modify `App.tsx`, `Source.tsx`, `Sources.tsx`, `messages.ts`, `styles.css`, `csp.ts`.
 
-- [ ] Texts and recordings on the page of a source; `/sources/:sourceId/files/:fileId` to read or hear; `/sources/find` to search all. Commit.
+- [x] Texts and recordings on the page of a source; `/sources/:sourceId/files/:fileId` to read or hear; `/sources/find` to search all. Commit.
 
 ### Task 4: Citing and hearing in a chapter
 
 **Files:** Modify `web/src/writing/notes/{CiteMenu,CiteDialog,SourcePicker,NotePanel}.tsx`; create `web/src/writing/notes/{InItsText,Hear}.tsx`.
 
-- [ ] The carried citation first in the Cite menu; "Find the page in its text" beside the page field; Play and "Read page 12" in a footnote. Commit.
+- [x] The carried citation first in the Cite menu; "Find the page in its text" beside the page field; Play and "Read page 12" in a footnote. Commit.
 
 ### Task 5: Everything around it
 
-- [ ] The file of everything, `docs/install.md`, `docs/restore.md`, nginx, the image with `tesseract`, `ops/test/stack.sh`, the restore test. Then every suite, a review, pictures, and the pull request.
+- [x] The file of everything, `docs/install.md`, `docs/restore.md`, nginx, the image with `tesseract`, `ops/test/stack.sh`, the restore test. Then every suite, a review, pictures, and the pull request.

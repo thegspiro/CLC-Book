@@ -388,11 +388,13 @@ function Picture({ file, n, name }: { file: SourceFile; n: number; name: string 
             Try again
           </Button>
         </Notice>
+      ) : !isDue ? (
+        <div className="attached-coming" />
       ) : (
         <img
           key={turn}
           className={state === "coming" ? "attached-coming" : undefined}
-          src={isDue ? pictureOf(file.id, n) : undefined}
+          src={pictureOf(file.id, n)}
           alt={`${name}, as it was sent`}
           onLoad={() => {
             setState("here");
