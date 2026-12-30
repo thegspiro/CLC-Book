@@ -28,6 +28,7 @@ from clcbook.locks import WORKER_LOCK
 from clcbook.models import Layout
 from clcbook.startup import schema_problem_on
 from clcbook.transfer import WORD_IMPORT
+from clcbook.uploads import store as uploads
 
 # Touched for as long as the worker goes round, also while it stands aside. In memory.
 ALIVE = Path("/tmp/alive")
@@ -37,6 +38,8 @@ LOOK_SECONDS = 2.0
 KEEP_SECONDS = 15.0
 # How long MySQL may take for each answer. One that is stuck must not hold up the worker.
 ANSWER_SECONDS = 10.0
+# How often it gives up the large files that nobody went on with.
+CLEAR_UPLOADS_SECONDS = 3600.0
 # How soon it notices that a process has ended, or that it was told to stop.
 _POLL_SECONDS = 0.5
 # MySQL's numbers for what may go well the next time: it is shutting down, a lock was not had in
@@ -353,6 +356,19 @@ def _clear_leftovers(database: _Database, data_dir: Path) -> bool:
         return False
 
 
+def _clear_uploads(database: _Database, data_dir: Path) -> bool:
+    """Done here and not by the server, because this also happens when nobody sends anything, keeps
+    nobody waiting, and stands aside for a restore. Whether it is done."""
+    try:
+        with database.session() as db:
+            uploads.clear(db, data_dir, datetime.now(UTC))
+    except _NotNow, SQLAlchemyError:
+        return False
+    except OSError as error:
+        _log.warning("The worker could not clear the uploads: %s", _named(error))
+    return True
+
+
 def work(settings: Settings, handlers: Handlers, stop: threading.Event, alive: Path) -> None:
     """Does the jobs until told to stop."""
     database = _Database(settings, stop, alive)
@@ -360,11 +376,14 @@ def work(settings: Settings, handlers: Handlers, stop: threading.Event, alive: P
     # As long as something of a running job is there, it is looked at again, so that it also goes
     # when that job is given up or deleted.
     may_be_left = True
+    clear_uploads_at = time.monotonic()
     while not stop.is_set():
         database.touch()
         taken = _take(database, stop, settings.data_dir)
         if taken is None:
             may_be_left = may_be_left and _clear_leftovers(database, settings.data_dir)
+            if time.monotonic() >= clear_uploads_at and _clear_uploads(database, settings.data_dir):
+                clear_uploads_at = time.monotonic() + CLEAR_UPLOADS_SECONDS
             stop.wait(LOOK_SECONDS)
             continue
         running, kind = taken
