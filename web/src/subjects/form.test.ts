@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "vitest";
 import { draftsOf, forgetHere, keepDraft } from "./drafts";
-import { contentOf, emptyForm, formOf, problemsOf, type Form } from "./form";
+import { alike, contentOf, emptyForm, formOf, problemsOf, type Form } from "./form";
 import { lantern, thomas } from "./sample";
 
 afterEach(forgetHere);
@@ -52,4 +52,16 @@ test("only what the form wrote is taken for unsaved words", () => {
   put("four", { ...draft.form, kind: "thing", thing: null });
   put("five", { ...draft.form, thing: "event" });
   expect(draftsOf("a")).toEqual([draft]);
+});
+
+test.each([
+  ["Weiß", "WEISS", true],
+  ["Weiẞ", "weiss", true],
+  ["Σίσυφος", "ΣΊΣΥΦΟΣ", true],
+  ["Zoë", "ZOE\u0308", true],
+  ["ﬁeld", "Field", true],
+  ["Işık", "işik", false],
+  ["Zoë", "Zoe", false],
+])("for “%s” and “%s”, being alike is %s, as for the server", (one, other, are) => {
+  expect(alike(one) === alike(other)).toBe(are);
 });

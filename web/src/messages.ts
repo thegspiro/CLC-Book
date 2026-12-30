@@ -55,7 +55,7 @@ export const messages = {
   subject_removed:
     "This was removed or merged into another, so it was not saved. What you typed is still here. Put it back or take it apart again first.",
   cannot_merge:
-    "These two cannot be merged as they are now. One of them may have been removed, or merged into another, in another place. Close this and look at both of them again.",
+    "These two cannot be merged as they are now. One of them may have been removed or merged in another place, or together they would have more than 50 other names. Look at both of them again.",
   note_too_long:
     "Together, their private notes are longer than there is room for. Shorten the notes of one of them first.",
   too_many_exports:

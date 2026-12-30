@@ -1,6 +1,6 @@
 /** Two records of the same person, place, or thing are made one. */
 
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { useAction } from "../action";
 import { messageFor, messages } from "../messages";
 import { Button } from "../ui/Button";
@@ -34,18 +34,36 @@ interface Props {
 }
 
 export function Merge({ subject, onMerged, onClose }: Props) {
-  const { subjects, reload } = useSubjects();
+  const { subjects, reload, merge } = useSubjects();
   useOnce(reload); // so that both are shown as they are now
   const [picked, setPicked] = useState<number | null>(null);
   const others = useMemo(
     () => subjects?.filter((one) => isListed(one) && one.id !== subject.id) ?? [],
     [subjects, subject.id],
   );
-  const other = others.find(({ id }) => id === picked);
+  const { busy, error, run, clear } = useAction();
+  // While they are merged they stay as they were, although one of them is already out of the list.
+  const [sent, setSent] = useState<{ subject: Subject; other: Subject } | null>(null);
+  const other = sent?.other ?? others.find(({ id }) => id === picked);
+  const refusal = error !== null && (
+    <Notice tone="error">
+      <p>
+        {/* That code is about saving elsewhere. */}
+        {error === "subject_removed" ? messages.cannot_merge : messageFor(error)}
+      </p>
+    </Notice>
+  );
   if (other === undefined)
     return (
       <Dialog title={`Merge “${subject.name}” with another`} onClose={onClose}>
-        <Find others={others} onPick={setPicked} />
+        {refusal}
+        <Find
+          others={others}
+          onPick={(id) => {
+            clear();
+            setPicked(id);
+          }}
+        />
         <div className="actions">
           <Button onClick={onClose}>Cancel</Button>
         </div>
@@ -53,10 +71,23 @@ export function Merge({ subject, onMerged, onClose }: Props) {
     );
   return (
     <Compare
-      {...{ subject, other, onMerged, onClose }}
+      subject={sent?.subject ?? subject}
+      {...{ other, busy, refusal, clear, onClose }}
       onBack={() => {
+        clear();
         setPicked(null);
       }}
+      onMerge={(goes, stays) =>
+        void run(async () => {
+          setSent({ subject, other });
+          try {
+            await merge(goes.id, stays.id);
+            onMerged(goes, stays);
+          } finally {
+            setSent(null);
+          }
+        })
+      }
     />
   );
 }
@@ -108,10 +139,18 @@ function Find({ others, onPick }: { others: Subject[]; onPick: (id: number) => v
   );
 }
 
-function Compare(props: Props & { other: Subject; onBack: () => void }) {
-  const { subject, other, onMerged, onClose, onBack } = props;
-  const { merge } = useSubjects();
-  const { busy, error, run, clear } = useAction();
+function Compare(props: {
+  subject: Subject;
+  other: Subject;
+  busy: boolean;
+  /** Why they were not merged, if they were not. */
+  refusal: ReactNode;
+  clear: () => void;
+  onMerge: (goes: Subject, stays: Subject) => void;
+  onClose: () => void;
+  onBack: () => void;
+}) {
+  const { subject, other, busy, refusal, clear, onMerge, onClose, onBack } = props;
   const [isTurned, setTurned] = useState(false);
   const id = useId();
   const [stays, goes] = isTurned ? [other, subject] : [subject, other];
@@ -146,14 +185,7 @@ function Compare(props: Props & { other: Subject; onBack: () => void }) {
           can take them apart again later.
         </p>
       )}
-      {error !== null && (
-        <Notice tone="error">
-          <p>
-            {/* That code is about saving elsewhere. */}
-            {error === "subject_removed" ? messages.cannot_merge : messageFor(error)}
-          </p>
-        </Notice>
-      )}
+      {refusal}
       <div className="actions">
         <Button onClick={onClose}>Cancel</Button>
         <Button busy={busy} onClick={onBack}>
@@ -172,12 +204,9 @@ function Compare(props: Props & { other: Subject; onBack: () => void }) {
           <Button
             kind="main"
             busy={busy}
-            onClick={() =>
-              void run(async () => {
-                await merge(goes.id, stays.id);
-                onMerged(goes, stays);
-              })
-            }
+            onClick={() => {
+              onMerge(goes, stays);
+            }}
           >
             Merge
           </Button>

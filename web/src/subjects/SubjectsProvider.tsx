@@ -1,6 +1,7 @@
 /** The records of people, places, and things, shared by the screens that show them. */
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { ApiError } from "../api";
 import { codeOf, isEnded, useMe, useSession } from "../session";
 import { useOnce } from "../useOnce";
 import { isOnlyHere } from "./drafts";
@@ -110,15 +111,25 @@ export function SubjectsProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  /** For what a page offers by what it knows: if that is refused, it knows too little. */
+  const orReload = async <T,>(work: Promise<T>): Promise<T> => {
+    try {
+      return await work;
+    } catch (cause) {
+      if (cause instanceof ApiError && [404, 409].includes(cause.status)) await reload();
+      throw cause;
+    }
+  };
+
   const shared: Shared = {
     ...{ subjects, error, busy, reload, narrowed, narrow, news, tell },
     endOf: (id) => endIn(subjects ?? [], id),
     add: (key, content) => change(server.make(key, content)),
     save: (id, revision, content) => change(server.save(id, revision, content)),
-    remove: (id) => change(server.remove(id)),
+    remove: (id) => orReload(change(server.remove(id))),
     putBack: (id) => change(server.putBack(id)),
     merge: async (id, into) => {
-      await change(server.merge(id, into));
+      await orReload(change(server.merge(id, into)));
       await reload(); // the other one has more names now
     },
     unmerge: (id) => change(server.unmerge(id)),

@@ -37,8 +37,16 @@ export const contentOf = ({ kind, thing, name, others, note }: Form): Content =>
 const NAME_LENGTH = 300;
 export const MOST_OTHERS = 50;
 
-/** The same for two names that differ in letter case only, or in how an accent is stored. */
-export const alike = (name: string) => name.normalize("NFC").toLowerCase();
+/**
+ * The same for two names that differ in letter case only, or in how an accent is stored. It takes
+ * the same ones together as casefold() on the server, which toLowerCase() alone does not: "ß" is
+ * "ss" there, both small sigmas are one letter, and the "ı" without a dot is not an "i".
+ */
+export const alike = (name: string) =>
+  name
+    .normalize("NFC")
+    .replace(/[^ı]/gu, (letter) => letter.toLowerCase().toUpperCase().toLowerCase())
+    .replaceAll("ς", "σ");
 
 /** As the server counts, for which a letter outside the common ones is one and not two. */
 const lengthOf = (words: string) => Array.from(words).length;

@@ -6316,8 +6316,10 @@ dialog:has(> .import-form) {
   padding-bottom: 14rem;
 }
 
-.source > [role="status"] > .notice {
+.subject-done {
   max-width: 42rem;
+  border-radius: 0.75rem;
+  scroll-margin-top: 1rem;
 }
 
 .subject-turn {
@@ -6431,8 +6433,33 @@ dialog:has(> .subject-sides) {
   }
 }
 
+/* In the bar of a chapter the longest that is said of saving has to have room too. */
+@media (width < 60rem) {
+  .bar:has(> .save-state) {
+    column-gap: 0.75rem;
+  }
+
+  .bar:has(> .save-state) .menu {
+    flex: none;
+    flex-wrap: nowrap;
+    column-gap: 0;
+  }
+
+  .bar:has(> .save-state) .menu a {
+    padding-inline: 0.375rem;
+  }
+
+  .save-state + .account {
+    flex: none;
+  }
+
+  .save-state + .account .account-name {
+    display: none;
+  }
+}
+
 /* Five links in one line beside the account, also on the narrowest of the phones in use. */
-@media (width < 36rem) {
+@media (width < 40rem) {
   .bar:has(> .menu) {
     column-gap: 0;
   }
