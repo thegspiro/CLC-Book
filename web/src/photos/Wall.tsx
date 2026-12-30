@@ -1,0 +1,319 @@
+/** The photos of the library, to look for one, and to open or choose it. */
+
+import {
+  memo,
+  useDeferredValue,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { useNavigate } from "react-router";
+import { messageFor } from "../messages";
+import { useReading } from "../subjects/useReading";
+import { useSubjects } from "../subjects/SubjectsProvider";
+import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import { Notice } from "../ui/Notice";
+import { count, counted } from "../writing/words";
+import { Picture } from "./Picture";
+import { notNarrowed, usePhotos, usePreparing, type Narrowed } from "./PhotosProvider";
+import {
+  filtered,
+  filterLabels,
+  filters,
+  indexed,
+  namesOf,
+  searchPhotos,
+  type Filter,
+} from "./search";
+import { AddPhotos, DropPhotos, Sending } from "./Sending";
+import { placeAfter } from "./tiles";
+import type { Short } from "./types";
+import { hasCaption } from "./words";
+
+const none: Short[] = [];
+
+interface Props {
+  /**
+   * In a dialog: pressing a photo chooses it, and does not open it. Then what the page of the
+   * library was narrowed to stays as it is, and those that cannot be shown are left out.
+   */
+  onChoose?: (photo: Short) => void;
+  /** Before the button to add photos, in the same line. */
+  head?: ReactNode;
+}
+
+/** Goes straight into a dialog, which is then as wide as it needs. */
+export function Wall(props: Props) {
+  if (props.onChoose === undefined) return <Library {...props} />;
+  return (
+    <div className="photo-chooser">
+      <Library {...props} />
+    </div>
+  );
+}
+
+function Library({ onChoose, head }: Props) {
+  const isChoosing = onChoose !== undefined;
+  const shared = usePhotos();
+  const { photos, error, reload, server } = shared;
+  const { subjects } = useSubjects();
+  const { data: used } = useReading(server.used);
+  usePreparing();
+  const own = useState(notNarrowed);
+  const [narrowed, narrow] = isChoosing ? own : [shared.narrowed, shared.narrow];
+  const id = useId();
+
+  const all = useMemo(
+    () => (isChoosing ? photos?.filter(({ state }) => state !== "faulty") : photos) ?? none,
+    [photos, isChoosing],
+  );
+  const index = useMemo(() => indexed(all, namesOf(subjects)), [all, subjects]);
+  const words = useDeferredValue(narrowed.words);
+  const { filter } = narrowed;
+  const found = useMemo(
+    () => searchPhotos(filtered(all, filter, used), words, index),
+    [all, filter, used, words, index],
+  );
+  const counts = useMemo(
+    () => new Map(filters.map((one) => [one, filtered(all, one, used).length])),
+    [all, used],
+  );
+
+  if (photos === null)
+    return (
+      <>
+        {head}
+        {error === null ? (
+          <p className="loading" role="status">
+            Opening your photos
+          </p>
+        ) : (
+          <>
+            <Notice tone="error">
+              <p>{messageFor(error)}</p>
+            </Notice>
+            <div className="actions">
+              <Button onClick={() => void reload()}>Try again</Button>
+            </div>
+          </>
+        )}
+      </>
+    );
+
+  const listed = counts.get("all") ?? 0;
+  const isEmpty = listed === 0 && counts.get("removed") === 0;
+  const offered = filters.filter(
+    (one) =>
+      one === "all" ||
+      one === filter ||
+      // Only what it can help to look for.
+      (one === "removed" && isChoosing ? false : (counts.get(one) ?? 0) > 0),
+  );
+  const change = (to: Partial<Narrowed>) => {
+    narrow({ ...narrowed, ...to });
+  };
+  return (
+    <>
+      <div className="sources-head">
+        {head}
+        {!isEmpty && <AddPhotos />}
+      </div>
+      <DropPhotos />
+      {error !== null && (
+        <Notice tone="attention">
+          <p>These may be out of date. {messageFor(error)}</p>
+        </Notice>
+      )}
+      <Sending />
+      {isEmpty ? (
+        <div className="first-chapter">
+          <p className="lead">
+            This is the place for the photos of your book. Add all of them at once, and write a
+            caption under each when you have the time. Your originals are kept exactly as they are.
+          </p>
+          <div className="actions">
+            <AddPhotos kind="main" />
+          </div>
+          <p className="quiet">You can also drag them, or a whole folder, onto this page.</p>
+        </div>
+      ) : (
+        <>
+          <div className="source-narrow" role="search">
+            <div className="field">
+              <label htmlFor={`${id}-words`}>Find a photo</label>
+              <input
+                id={`${id}-words`}
+                type="search"
+                autoComplete="off"
+                spellCheck={false}
+                dir="auto"
+                aria-describedby={`${id}-words-help`}
+                data-focus={isChoosing ? "" : undefined}
+                value={narrowed.words}
+                onChange={(event) => {
+                  change({ words: event.target.value });
+                }}
+              />
+              <p id={`${id}-words-help`} className="quiet">
+                Words from its caption or credit, a year, a person, a place, or the name of its file
+              </p>
+            </div>
+            <div className="field">
+              <label htmlFor={`${id}-filter`}>Show</label>
+              <span className="source-select">
+                <select
+                  id={`${id}-filter`}
+                  value={filter}
+                  onChange={(event) => {
+                    change({ filter: event.target.value as Filter });
+                  }}
+                >
+                  {offered.map((one) => (
+                    <option key={one} value={one}>
+                      {`${filterLabels[one]} (${count(counts.get(one) ?? 0)})`}
+                    </option>
+                  ))}
+                </select>
+                <Icon name="down" />
+              </span>
+            </div>
+          </div>
+          <p className="sources-count" role="status">
+            {found.length < listed && filter !== "removed" && `${count(found.length)} of `}
+            {counted(filter === "removed" ? found.length : listed, "photo")}
+            {filter === "removed" && " removed, but kept"}
+          </p>
+          {found.length === 0 ? (
+            <div className="source-none-found">
+              <p>
+                {words.trim() === ""
+                  ? "There is no such photo just now."
+                  : "No photo has all of these words."}
+              </p>
+              <Button
+                onClick={() => {
+                  narrow(notNarrowed);
+                  document.getElementById(`${id}-words`)?.focus();
+                }}
+              >
+                Show all
+              </Button>
+            </div>
+          ) : (
+            <Tiles photos={found} {...(onChoose && { onChoose })} />
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+/** Drawn at once. The rest follows a moment later, so that a phone shows the first ones soon. */
+const FIRST = 60;
+
+function Tiles({ photos, onChoose }: { photos: Short[]; onChoose?: (photo: Short) => void }) {
+  const navigate = useNavigate();
+  const list = useRef<HTMLUListElement>(null);
+  /** The one that Tab leads to. */
+  const [at, setAt] = useState<number | null>(null);
+  const most = useDeferredValue(Infinity, FIRST);
+  const shown = useMemo(() => photos.slice(0, most), [photos, most]);
+  const stop = shown.find(({ id }) => id === at)?.id ?? shown[0]?.id;
+
+  const photoOf = (event: { target: EventTarget }) => {
+    const tile = (event.target as Element).closest<HTMLElement>("[data-photo]");
+    return photos.find(({ id }) => `${id}` === tile?.dataset.photo);
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    const photo = photoOf(event);
+    if (photo === undefined || list.current === null || event.ctrlKey || event.metaKey) return;
+    if (event.altKey) return; // Back and forward, in most browsers
+    const columns = getComputedStyle(list.current).gridTemplateColumns.split(" ").length;
+    const to = placeAfter(event.key, shown.indexOf(photo), shown.length, columns);
+    const next = to === null ? undefined : shown[to];
+    if (next === undefined) return;
+    event.preventDefault();
+    list.current.querySelector<HTMLElement>(`[data-photo="${next.id}"]`)?.focus();
+  };
+  const onClick = (event: MouseEvent) => {
+    const photo = photoOf(event);
+    if (photo === undefined) return;
+    if (onChoose !== undefined) onChoose(photo);
+    else if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      event.preventDefault();
+      void navigate(`/photos/${photo.id}`);
+    }
+  };
+  return (
+    <ul
+      ref={list}
+      className="photo-wall"
+      aria-label="Photos. The arrow keys move over them."
+      onKeyDown={onKeyDown}
+      onClick={onClick}
+      onFocus={(event) => {
+        setAt(photoOf(event)?.id ?? null);
+      }}
+    >
+      {shown.map((photo) => (
+        <Tile
+          key={photo.id}
+          photo={photo}
+          how={onChoose === undefined ? "opens" : "chooses"}
+          isStop={photo.id === stop}
+        />
+      ))}
+    </ul>
+  );
+}
+
+/** What it does is known to the list only, so that two thousand of them stay as they are. */
+const Tile = memo(function Tile(props: {
+  photo: Short;
+  how: "opens" | "chooses";
+  isStop: boolean;
+}) {
+  const { photo, how, isStop } = props;
+  const { id, words, file_name } = photo;
+  const rest = {
+    "data-photo": id,
+    id: how === "opens" ? `photo-${id}` : undefined,
+    className: "photo-tile",
+    tabIndex: isStop ? 0 : -1,
+  };
+  const inside = (
+    <>
+      <span className="photo-frame">
+        <Picture photo={photo} size="small" alt="" lazy />
+      </span>
+      <span className="photo-tile-words" dir="auto">
+        {hasCaption(photo) ? (
+          words
+        ) : (
+          <span className="quiet">
+            <span className="sr-only">No caption yet: </span>
+            {file_name}
+          </span>
+        )}
+      </span>
+    </>
+  );
+  return (
+    <li>
+      {how === "opens" ? (
+        <a {...rest} href={`/photos/${id}`}>
+          {inside}
+        </a>
+      ) : (
+        <button {...rest} type="button">
+          {inside}
+        </button>
+      )}
+    </li>
+  );
+});

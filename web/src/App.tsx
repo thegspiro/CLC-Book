@@ -13,6 +13,7 @@ import { Outdated } from "./screens/Outdated";
 import { Outline } from "./screens/Outline";
 import { People } from "./screens/People";
 import { AddPerson, PersonPage } from "./screens/Person";
+import { Photos } from "./screens/Photos";
 import { Problem } from "./screens/Problem";
 import { RecoveryCode } from "./screens/RecoveryCode";
 import { AddSource, SourcePage } from "./screens/Source";
@@ -26,6 +27,7 @@ import { Setup } from "./screens/Setup";
 import { SignIn } from "./screens/SignIn";
 import { SignInAgain, WordsOfSomeoneElse } from "./screens/SignInAgain";
 import { WrongAddress } from "./screens/WrongAddress";
+import { PhotosProvider } from "./photos/PhotosProvider";
 import { codeOf, SessionProvider, useSession, type Me } from "./session";
 import { SourcesProvider } from "./sources/SourcesProvider";
 import { SubjectsProvider } from "./subjects/SubjectsProvider";
@@ -155,7 +157,7 @@ function Pages() {
             <DesksProvider>
               <SourcesProvider>
                 <SubjectsProvider>
-                  <Attachments role={state.me.role}>
+                  <ForWriters role={state.me.role}>
                     <Routes>
                       <Route path="/" element={<LastPiece />} />
                       <Route path="/outline" element={<Outline />} />
@@ -220,6 +222,11 @@ function Pages() {
                         </Route>
                       )}
                       {may(state.me.role, "work in a chapter") && (
+                        <Route path="/photos">
+                          <Route index element={<Photos />} />
+                        </Route>
+                      )}
+                      {may(state.me.role, "work in a chapter") && (
                         <Route
                           path="/export"
                           element={
@@ -260,7 +267,7 @@ function Pages() {
                       </Route>
                       <Route path="*" element={<NotFound />} />
                     </Routes>
-                  </Attachments>
+                  </ForWriters>
                 </SubjectsProvider>
               </SourcesProvider>
               <SignInAgain />
@@ -272,10 +279,14 @@ function Pages() {
   }
 }
 
-/** No reviewer is told that there are any. */
-function Attachments({ role, children }: { role: Me["role"]; children: ReactNode }) {
+/** The files of sources and the photos. No reviewer is told that there are any. */
+function ForWriters({ role, children }: { role: Me["role"]; children: ReactNode }) {
   if (!may(role, "work in a chapter")) return children;
-  return <AttachedProvider>{children}</AttachedProvider>;
+  return (
+    <AttachedProvider>
+      <PhotosProvider>{children}</PhotosProvider>
+    </AttachedProvider>
+  );
 }
 
 function Loading() {

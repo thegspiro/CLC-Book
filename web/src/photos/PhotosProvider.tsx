@@ -1,0 +1,244 @@
+/** The library of photos, and those that are on their way into it. */
+
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { ApiError } from "../api";
+import { codeOf, isEnded, useMe, useSession } from "../session";
+import { uploadsFor } from "../uploads/queue";
+import { useOnce } from "../useOnce";
+import type { Filter } from "./search";
+import { PhotosSending } from "./incoming";
+import { photosServer, type PhotosServer } from "./server";
+import type { Content, Photo, Short } from "./types";
+import { shortOf } from "./words";
+
+export interface Narrowed {
+  words: string;
+  filter: Filter;
+}
+export const notNarrowed: Narrowed = { words: "", filter: "all" };
+
+/** What was done last, and the photo with which it can be undone. */
+interface News {
+  words: string;
+  undo?: number;
+}
+
+interface Shared {
+  /** All of them, also those that were removed, the newest first. Null until they are read. */
+  photos: Short[] | null;
+  /** The code of what went wrong with reading them. */
+  error: string | null;
+  busy: boolean;
+  /** Answers with them as they are now, or with null if they cannot be read. */
+  reload: () => Promise<Short[] | null>;
+  /** All that is known of those that were opened. */
+  whole: ReadonlyMap<number, Photo>;
+  /** Reads all of one. Throws an ApiError if it cannot be read. */
+  open: (id: number) => Promise<Photo>;
+  // Each of these throws an ApiError if it is not done.
+  save: (id: number, revision: number, content: Content) => Promise<Photo>;
+  remove: (id: number) => Promise<Photo>;
+  putBack: (id: number) => Promise<Photo>;
+  server: PhotosServer;
+  sending: PhotosSending;
+  /** What the wall was narrowed to, for whoever comes back to it. */
+  narrowed: Narrowed;
+  narrow: (to: Narrowed) => void;
+  news: News | null;
+  tell: (news: News | null) => void;
+}
+
+const Context = createContext<Shared | null>(null);
+
+const isAlike = (one: object | undefined, other: object) =>
+  one !== undefined && JSON.stringify(one) === JSON.stringify(other);
+
+/** Those that are the same stay the same objects, so that the wall draws only what is new. */
+function renewed(before: Short[] | null, now: Short[]): Short[] {
+  const known = new Map(before?.map((one) => [one.id, one]));
+  const next = now.map((one) => {
+    const old = known.get(one.id);
+    return old !== undefined && isAlike(old, one) ? old : one;
+  });
+  const isAll = before?.length === next.length && next.every((one, at) => one === before[at]);
+  return isAll ? before : next;
+}
+
+/** With this photo as it is now, at its place: the newest first. */
+function withOne(all: Short[] | null, photo: Photo): Short[] | null {
+  if (all === null) return null;
+  const row = shortOf(photo);
+  if (all.some(({ id }) => id === row.id)) return all.map((one) => (one.id === row.id ? row : one));
+  return [...all, row].sort((a, b) => b.id - a.id);
+}
+
+export function PhotosProvider({ children }: { children: ReactNode }) {
+  const { user_key } = useMe();
+  const { state: session, ended, hold } = useSession();
+  const [server] = useState(() => photosServer(user_key));
+  const [photos, setPhotos] = useState<Short[] | null>(null);
+  const [whole, setWhole] = useState<ReadonlyMap<number, Photo>>(new Map());
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [narrowed, narrow] = useState(notNarrowed);
+  const [news, tell] = useState<News | null>(null);
+  const reading = useRef<Promise<Short[] | null> | null>(null);
+  // How many changes were sent or answered. An answer to reading from before one is too old.
+  const changes = useRef(0);
+
+  const put = (photo: Photo) => {
+    setPhotos((all) => withOne(all, photo));
+    setWhole((all) =>
+      isAlike(all.get(photo.id), photo) ? all : new Map(all).set(photo.id, photo),
+    );
+  };
+  const read = async (): Promise<Short[] | null> => {
+    setBusy(true);
+    try {
+      let asked: number;
+      let now: Short[];
+      do {
+        asked = changes.current;
+        ({ photos: now } = await server.list());
+      } while (asked !== changes.current);
+      const latest = now;
+      setPhotos((before) => renewed(before, latest));
+      setError(null);
+      return latest;
+    } catch (cause) {
+      const code = codeOf(cause);
+      if (isEnded(code)) ended(code);
+      else setError(code);
+      return null;
+    } finally {
+      setBusy(false);
+      reading.current = null;
+    }
+  };
+  const reload = () => (reading.current ??= read());
+  const change = async (work: Promise<Photo>): Promise<Photo> => {
+    changes.current += 1;
+    try {
+      const answer = await work;
+      put(answer);
+      return answer;
+    } finally {
+      changes.current += 1;
+    }
+  };
+
+  const latest = useRef({ put, ended });
+  useEffect(() => {
+    latest.current = { put, ended };
+  });
+  const [sending] = useState(
+    () =>
+      new PhotosSending(uploadsFor(user_key), {
+        make: server.add,
+        onAdded: ({ photo }) => {
+          changes.current += 1;
+          latest.current.put(photo);
+        },
+        onEnded: (code) => {
+          latest.current.ended(code);
+        },
+      }),
+  );
+  // The files are only in this window. "Sign out" asks about them: Layout.
+  useEffect(() => hold(sending.isSending, { asksItself: true }), [hold, sending]);
+  useEffect(() => {
+    sending.start();
+    const ask = (event: BeforeUnloadEvent) => {
+      if (sending.isSending()) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      window.removeEventListener("beforeunload", ask);
+      sending.end();
+    };
+  }, [sending]);
+  const isIn = session.status === "in" && session.expired === undefined;
+  useEffect(() => {
+    if (isIn) sending.goOn();
+  }, [isIn, sending]);
+
+  const shared: Shared = {
+    ...{ photos, error, busy, reload, whole, server, sending, narrowed, narrow, news, tell },
+    open: async (id) => {
+      let asked: number;
+      let photo: Photo;
+      do {
+        asked = changes.current;
+        photo = await server.read(id);
+      } while (asked !== changes.current);
+      put(photo);
+      return photo;
+    },
+    save: (id, revision, content) => change(server.save(id, revision, content)),
+    remove: async (id) => {
+      try {
+        return await change(server.remove(id));
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status === 404) await reload();
+        throw cause;
+      }
+    },
+    putBack: (id) => change(server.putBack(id)),
+  };
+  return <Context value={shared}>{children}</Context>;
+}
+
+/**
+ * The library, asked for anew whenever a screen that uses it opens. What is inside such a screen
+ * asks for nothing: usePhotos(false). The server gives it only to those who may work in a chapter.
+ */
+export function usePhotos(isWanted = true): Shared {
+  const shared = useContext(Context);
+  if (shared === null) throw new Error("usePhotos needs a PhotosProvider");
+  useOnce(shared.reload, isWanted);
+  return shared;
+}
+
+/** What is on its way, also as it goes on. */
+export function useSendingNow() {
+  const { sending } = usePhotos(false);
+  return useSyncExternalStore(sending.subscribe, sending.now);
+}
+
+const never = () => false;
+
+/** Whether photos are on their way that signing out would throw away. */
+export const useSendingPhotos = (): (() => boolean) =>
+  useContext(Context)?.sending.isSending ?? never;
+
+/** Soon enough to wait for, and seldom enough for a list of thousands. */
+const LOOK_MS = { few: 4_000, many: 15_000 };
+const FEW = 40;
+
+/** Looks now and then whether those that wait have their pictures, for as long as it is shown. */
+export function usePreparing(): void {
+  const { photos, reload } = usePhotos(false);
+  const waiting = photos?.filter(({ state, removed }) => state === "waits" && !removed).length ?? 0;
+  const look = useRef(reload);
+  useEffect(() => {
+    look.current = reload;
+  });
+  const every = waiting === 0 ? null : waiting <= FEW ? LOOK_MS.few : LOOK_MS.many;
+  useEffect(() => {
+    if (every === null) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) void look.current();
+    }, every);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [every]);
+}

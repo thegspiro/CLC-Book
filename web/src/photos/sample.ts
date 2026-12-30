@@ -1,0 +1,110 @@
+/** Made-up photos for the tests, and a stand-in for the part of the server that keeps them. */
+
+import { hill, thomas, zoe } from "../subjects/sample";
+import type { Content, Photo, Used, Version } from "./types";
+import { shortOf } from "./words";
+
+export const said = (
+  text: string,
+  ...marks: ("bold" | "italic")[]
+): Content["caption"][number] => ({
+  ...{ type: "text", text },
+  ...(marks.length > 0 && { marks: marks.map((type) => ({ type })) }),
+});
+
+export const photo = (id: number, more: Partial<Photo> = {}): Photo => ({
+  ...{ id, revision: 1, file_name: `scan ${id}.jpg`, width: 1200, height: 800 },
+  ...{ state: "ready", problem: null, removed: false, updated_at: "2026-12-30T10:00:00Z" },
+  ...{ caption: [], credit: "", taken: null, place_id: null, people: [], permission: "", note: "" },
+  ...more,
+});
+
+/** The newest first, as the server sends them. */
+export const some: Photo[] = [
+  photo(17),
+  photo(16, { state: "waits", width: null, height: null }),
+  photo(15, {
+    caption: [said("The choir in front of "), said("the old hall", "italic")],
+    ...{ credit: "Émile Example", taken: { "date-parts": [[1951, 6]] } },
+    ...{ people: [thomas.id, zoe.id], place_id: hill.id, revision: 3 },
+  }),
+  photo(14),
+  photo(13, { state: "faulty", problem: "photo_damaged", width: null, height: null }),
+  photo(12, { caption: [said("A picnic by the river")] }),
+  photo(11, { caption: [said("Taken out")], removed: true }),
+];
+
+/** Photo 15 stands in one chapter. */
+export const usedOnce: Used = {
+  15: [{ piece_id: 3, block_id: "a1b2c3d4e5f6", section_id: null }],
+};
+
+const refusal = (status: number, error: string) => ({ status, error });
+const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
+
+const contentOf = ({ caption, credit, taken, place_id, people, permission, note }: Content) => ({
+  ...{ caption, credit, taken, place_id, people, permission, note },
+});
+
+/** Answers as the server does, for fakeServer. */
+export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
+  const now = { photos: start, used };
+  const before = new Map<number, Version[]>();
+  /** By the number of the upload, for a file that is there already. */
+  const twice = new Map<number, number>();
+  const made = new Map<string, number>();
+  const find = (id: number) => {
+    const one = now.photos.find((one) => one.id === id);
+    if (one === undefined) throw new Error(`no photo ${id}`);
+    return one;
+  };
+  const put = (id: number, change: Partial<Photo>) => {
+    const one = { ...find(id), ...change };
+    now.photos = now.photos.map((other) => (other.id === id ? one : other));
+    return one;
+  };
+  /** As someone else would, in another window. */
+  const save = (id: number, change: Partial<Content>) => {
+    const one = find(id);
+    const { revision } = one;
+    before.set(id, [
+      { ...contentOf(one), revision, created_at: "2026-12-30T10:00:00Z", by: "Test Admin" },
+      ...(before.get(id) ?? []),
+    ]);
+    return put(id, { ...change, revision: revision + 1 });
+  };
+  const routes: Record<string, object | ((body: unknown) => object | Promise<object>)> = {
+    "GET /photos": () => ({ photos: now.photos.map(shortOf) }),
+    "GET /photos/used": () => now.used,
+    "POST /photos": (body) => {
+      const { key, upload_id } = body as { key: string; upload_id: number };
+      const there = twice.get(upload_id);
+      if (there !== undefined) return { photo: find(there), was_there: true };
+      const known = made.get(key);
+      if (known !== undefined) return { photo: find(known), was_there: false };
+      const id = Math.max(0, ...now.photos.map((one) => one.id)) + 1;
+      const one = photo(id, { state: "waits", width: null, height: null });
+      made.set(key, id);
+      now.photos = [one, ...now.photos];
+      return { photo: one, was_there: false };
+    },
+  };
+  const addRoutes = (id: number) => {
+    routes[`GET /photos/${id}`] = () =>
+      now.photos.find((one) => one.id === id) ?? refusal(404, "not_found");
+    routes[`PUT /photos/${id}`] = (body) => {
+      const { revision, ...content } = body as Content & { revision: number };
+      const one = find(id);
+      if (one.removed) return refusal(409, "photo_removed");
+      if (same(contentOf(one), contentOf(content))) return one;
+      if (one.revision !== revision) return refusal(409, "photo_changed");
+      return save(id, content);
+    };
+    routes[`GET /photos/${id}/versions`] = () => before.get(id) ?? [];
+    routes[`POST /photos/${id}/remove`] = () => put(id, { removed: true });
+    routes[`POST /photos/${id}/put-back`] = () => put(id, { removed: false });
+  };
+  // Also of those that are added later, as fakeServer copies the routes at the beginning.
+  for (let id = 1; id <= Math.max(0, ...start.map((one) => one.id)) + 5; id += 1) addRoutes(id);
+  return { now, find, save, put, twice, routes };
+}
