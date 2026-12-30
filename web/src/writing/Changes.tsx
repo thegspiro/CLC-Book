@@ -243,14 +243,18 @@ function useSteps(changes: number) {
       // Up to the end of that is a little less than the room that is kept for it.
       return top >= parseFloat(getComputedStyle(own).scrollMarginTop) - 12 && top < innerHeight;
     };
-    let wasClear = isClear();
+    // It has just been brought there, also where what stands above it is not measured yet.
+    let wasClear = true;
+    let broughtTo = scrollY;
     let frame = 0;
     const sizeNow = () => `${innerWidth} ${innerHeight}`;
     let size = sizeNow();
     const onScroll = () => {
       // Safari may tell of a scroll in the new size before it tells of the size. That is not
-      // somebody who goes elsewhere.
-      if (frame === 0 && size === sizeNow()) wasClear = isClear();
+      // somebody who goes elsewhere, and nor is what was scrolled here.
+      if (frame !== 0 || size !== sizeNow() || scrollY === broughtTo) return;
+      broughtTo = -1;
+      wasClear = isClear();
     };
     const settle = () => {
       cancelAnimationFrame(frame);
@@ -258,14 +262,19 @@ function useSteps(changes: number) {
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
           frame = 0;
-          if (wasClear && !isClear()) own.scrollIntoView({ block: "start" });
-          wasClear = isClear();
+          if (wasClear && !isClear()) {
+            own.scrollIntoView({ block: "start" });
+            broughtTo = scrollY;
+          } else wasClear = isClear();
           size = sizeNow();
         });
       });
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", settle);
+    // How high the notices are is written there, in Safari sometimes later than in those frames.
+    const notices = new MutationObserver(settle);
+    notices.observe(document.documentElement, { attributeFilter: ["style"] });
     // Whoever went on just as it was turned was brought to where the change is clear of the
     // notices as they were before.
     settle();
@@ -273,6 +282,7 @@ function useSteps(changes: number) {
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", settle);
+      notices.disconnect();
     };
   }, [now]);
   useEffect(() => {

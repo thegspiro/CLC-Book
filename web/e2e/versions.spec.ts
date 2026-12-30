@@ -513,6 +513,19 @@ test("opened in a second tab while it is restored: that one reads, and then goes
 test("left while it is restored: what came of it is said on the page that is there", async ({
   page,
 }) => {
+  // Safari may measure the notice later than other browsers. Here that can be put off.
+  await page.addInitScript(() => {
+    const Real = window.ResizeObserver;
+    window.ResizeObserver = class extends Real {
+      constructor(told: ResizeObserverCallback) {
+        super((entries, observer) => {
+          const late = Number(document.documentElement.dataset.late ?? 0);
+          if (late === 0) told(entries, observer);
+          else setTimeout(told, late, entries, observer);
+        });
+      }
+    };
+  });
   await page.goto("/write/3/versions?version=70");
   const restore = await heldRestore(page);
   await restore.start();
@@ -567,6 +580,13 @@ test("left while it is restored: what came of it is said on the page that is the
       }
   };
   await turn("as it comes");
+  await page.evaluate(() => {
+    document.documentElement.dataset.late = "100";
+  });
+  await turn("the notice measured late");
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.late;
+  });
   // In Safari a scroll in the new size can come before the word that it is new.
   await page.evaluate(() => {
     window.addEventListener("resize", () => window.dispatchEvent(new Event("scroll")));
