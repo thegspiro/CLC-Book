@@ -109,13 +109,104 @@ Select words, press Tag (Ctrl+Alt+T, Cmd+Option+T): a dialog with the records wh
 
 - [ ] Tests first: Review Focus 2 and 3 in the browser, phone and tablet widths, WebKit. Commit.
 
-### Tasks 5 to 10
+### Task 5: Find mentions
 
-Their full text is added to this plan when Tasks 1 to 4 are reviewed, as it depends on what they show:
+**Files:**
+- Create: `server/clcbook/writing/mentions.py`, `server/migrations/versions/0010_mentions.py`, `web/src/mentions/*`, `web/src/screens/Mentions.tsx`
+- Modify: `server/clcbook/models.py`, `writing/{outline,routes,view}.py`, `web/src/App.tsx`, `screens/{People,Person}.tsx` (one link each), `messages.ts`
+- Test: `server/tests/unit/test_mentions.py`, `server/tests/integration/{test_mentions,test_mentions_migration}.py`, beside each web file, `web/e2e/mentions.spec.ts`
 
-- **5. Find mentions:** every place where a record's names stand untagged, in the whole book, with a yes or a no for each; "no" is remembered for that place.
-- **6. Index marks from the Word file become records and tags**, from their places in the named version "From the Word file", shown first and brought in with one press.
-- **7. The index in the PDF:** two columns, letters, subheadings, ranges, pointers, note numbers (45n3), the same look as the book; also exported alone with the pages of the whole book; in the checks: records without a name that sorts, tags of removed records.
-- **8. The index in the Word file**, as one that Word can update.
-- **9. Facts of a record:** what the table under "Research pages" names, each with a source and approximate dates.
-- **10. Family links**, both ways, and the page of a record with every passage that mentions it.
+**Interfaces:**
+- Consumes: `find.lines`, its folding of letters, `find.state_of` (find and replace, pull request 21); `subjects.store.ends`; `document.tags`; `Outline` with its undo.
+- Produces: `mentions.look(subjects, title, doc) -> list[Mention]`, a `Mention` with `line`, `start`, `end` (as `find` counts lines and characters), `subject_ids`, `before`, `words`, `after`, `key`; `mentions.put_tags(doc, places) -> Doc`; `POST /api/mentions/find {"subject_id": int|null, "refused": bool}`, `POST /api/mentions/tag {"pieces": [{"piece_id", "state", "places": [{"line", "start", "end", "subject_id"}]}]}`, `POST /api/mentions/refuse` and `/unrefuse {"places": [{"key", "subject_id"}]}`. All for admins and contributors.
+
+What is looked for: the name of each record in use, its other names, and for "Avery, Thomas" also "Thomas Avery", wherever they stand as whole words. A name with a capital is found only with it; accents and the style of quotation marks make no difference. "Smith's" is found for "Smith" and the tag takes "Smith" only. Of several names of one record at one place the longest counts. Where a name fits several records, it is one place with a choice among them.
+
+Left out: titles of chapters and the words before and after a citation, as no tag can stand there; words that have a tag of the same record; words inside a tagged name (a tag on one line, of at most 60 characters) of any record; and what somebody said no to. A name inside a longer passage about somebody else is still offered.
+
+A no is a row in `mention_refusals`: the record, and `key`, the SHA-256 of the folded words with 60 characters on each side. So it holds when the text is moved, and is asked again when the words around change. Refusals follow a merge as tags do. "Show those I said no to" brings them back.
+
+A yes goes through `Outline`, all or none, refused with `changed_since` if a piece was changed after it was looked through, and can be undone in one step like a replacement. Each place gets a tag of its own, listed, without a subheading.
+
+The screen, at `/people/mentions` and from a record's page for that record alone: by chapter, each place with its sentence, the names it could be, "Yes" and "No"; a place leads into the text. For one record and one of its names, "Yes to all N places" after they were shown and once more confirmed. Focus goes on to the next place. A piece with words that are not saved in this browser says so, as on the page of find and replace.
+
+- [ ] Tests first: Review Focus 5; a name in bold and across a line break; two people with the same surname; a no that survives a move and a merge; two people at work at once; a book of 150,000 words with 500 records within two seconds on the server. Commit.
+
+### Task 6: Index marks from the Word file
+
+**Files:**
+- Create: `server/clcbook/transfer/index_marks.py`, `web/src/import/IndexMarks.tsx` or the place that fits the folder
+- Modify: `server/clcbook/transfer/routes.py`, the page of an import, `web/src/screens/People.tsx` (one link)
+- Test: unit, integration, `web/e2e/index-marks.spec.ts`
+
+**Interfaces:**
+- Consumes: `transfer/saved.py` (`index_marks` with `at`, `entry`, `sub`, `see`), the version named "From the Word file" of each piece, `mentions.put_tags`, `subjects.store.add`.
+- Produces: `GET /api/imports/{id}/index-marks`, `POST` of the same with what each name becomes.
+
+Shown first, one row for each name in Word: how many places, its subheadings, and what it becomes: a record that has this name already, or a new person, place, or thing, or nothing. A name with a comma is proposed as a person; all others have to be chosen. "See" marks become another name of the record they lead to, with its pointer in the index switched on.
+
+A mark stands after the words it is about. Its tag goes on the entry's name, turned either way, or its last word, if that ends within 60 characters before the mark in the same line; else on the one word before the mark. The place in the text of today is the line whose words are still the same, or the only one that still has the 40 characters on each side; if there is none, the row says so, and nothing is guessed. Doing it twice makes nothing twice: a place that has a tag of that record with that subheading is done.
+
+- [ ] Tests first, with made-up Word files of the present fixtures. One step back undoes the tags; records stay. Commit.
+
+### Task 7: The index in the PDF
+
+**Files:**
+- Create: `server/clcbook/exports/index.py`, `typeset/book/index.typ`
+- Modify: `server/clcbook/exports/{book,typesetting,routes,worker}.py`, `typeset/book/{draft,text,looks}.typ`, `web/src/exports/*`
+- Test: `server/tests/unit/test_index.py`, `test_exports.py`, `ops/test/book.sh` if it checks the parts of a book, `web/e2e/export.spec.ts`
+
+**Interfaces:**
+- Consumes: `document.tags`, `tag_marks`, `subjects.store.ends`; the approach of `typeset/trial/index.typ`.
+- Produces: `index.build(entries, subjects) -> Index` for Task 8, sorted and ready: for each entry its name, letter, pointers, and subheadings, each with its places; `Only` takes `"index"`; `Book["index"]`.
+
+Python decides what is in the index and in which order; Typst adds the page numbers of the layout. A mark in the text only carries the number of its tag. Tags are read before private marks are taken out, since a tag can stand on a stop, which never prints; what private marks say never reaches the typesetter.
+
+- A tag on one line is the page where it begins. A tag over several paragraphs is a range, or one page if it begins and ends on it. In a footnote it is 45n3. The same page twice prints once, and a page inside a range of the same entry and subheading is covered by it; a note is not.
+- An entry has its own pages first, then the subheadings by the alphabet, each on a line of its own. Unlisted tags count for nothing. Records that are merged count as the one at the end; those of removed records are left out, and the checks before an export name them and lead to the places.
+- Order: by letters, without regard to capitals, accents, spaces, and signs, up to a comma, then what follows it (as the Chicago Manual advises). Numbers stand first. A space between letters.
+- An other name with its pointer switched on prints as "Tom, *see* Avery, Thomas", only if the entry prints. If there is an entry of that very name, it says "*see also*" there.
+- Two columns, in the look of the book, at the very end after the bibliography, opened like it and in the contents. A long entry that runs over a column goes on indented. No index if nothing is tagged, and none when only some chapters are exported.
+- By itself it has the pages of the whole book, as the bibliography has. The page for exports offers it when there is something in it.
+
+- [ ] Tests first: Review Focus 2 and 4; page numbers read back from the finished PDF; a passage over three pages; a tag inside a footnote that runs over to the next page counts where the note begins; no page number changes by the tags themselves, so that the pages before the index are the same with tags as without; 2,000 tags within the time an export has. Commit.
+
+### Task 8: The index in the Word file
+
+**Files:**
+- Modify: `server/clcbook/exports/word_file.py`, `server/clcbook/word/{model,writer}.py`
+- Test: `server/tests/unit/test_word_writer.py` and what tests the export
+
+Every tag that the index prints becomes an index mark (XE) with its subheading, a passage one with a bookmark for its range, and pointers "See". At the end stands an index field in two columns that Word builds and updates, in the same way in which the contents do now. What Word cannot do is said in the guide: it prints the page of a footnote without the number of the note, and orders the names by its own rules. Bringing that file in again finds the same marks.
+
+- [ ] Tests first; opened with LibreOffice if the present tests do so. Commit.
+
+### Task 9: Facts of a record
+
+**Files:**
+- Modify: `server/clcbook/subjects/{store,routes}.py`, `server/clcbook/exports/everything.py`, `web/src/screens/Person.tsx`, `web/src/subjects/*`
+- Create: `web/src/subjects/Facts.tsx`
+- Test: beside each, `web/e2e/people.spec.ts`
+
+**Interfaces:**
+- Produces: `facts` of a record: `{"story": str, "rows": [{"id", "kind", "words", "from", "to", "source_id", "pages"}]}`, `{}` when there is nothing. `story` at most 100,000 characters, at most 200 rows, `words` at most 500, `pages` at most 100. `from` and `to` are dates in the form that sources use, approximate ones too, or null.
+
+Kinds, each as often as wanted, none required. A person: born, died, role, other. A place: address, in use, used for, other. A thing: date, where it is now, other. The long text is called "Biography", "History", or "Description". A row can name its source, chosen from the library, and the pages; the source is shown as in the library and leads there. They belong to the record as its name does: the same save, versions, drafts, and conflicts. Merging puts the rows of both together and the texts one below the other. The file of everything gets `People and places.txt`, readable without the platform, and no longer says that they are missing.
+
+- [ ] Tests first. An older release that saves such a record would drop nothing it does not know: check what the release with Task 1 does, and say it in the report. Commit.
+
+### Task 10: Family links and mentions on a record's page
+
+**Files:**
+- Create: `server/migrations/versions/0011_subject_links.py`, `server/clcbook/subjects/links.py`, `web/src/subjects/{Family,Places}.tsx`
+- Modify: `models.py`, `subjects/routes.py`, `Person.tsx`, `everything.py`, `ops/backup/*` if restoring needs it
+- Test: beside each
+
+**Interfaces:**
+- Produces: table `subject_links` (`from_id`, `to_id`, `kind` in parent, spouse, sibling, other; `words` at most 200; once for each pair and kind); `GET /api/subjects/links`, `POST`, `DELETE`.
+
+A link is stored once and read from both sides: "Parent of" on one page is "Child of" on the other. Only between people. A person cannot be their own parent, directly or over others. "Other" has its own words, such as "godmother of". A relative can be made on the spot. Links follow a merge when read; one that then leads to the same person is not shown. Removing a record leaves its links, which show it as removed. Only what the author writes is stored: nothing is concluded from it.
+
+Below, "Where the book names them": every place by chapter with its words, from `GET /api/tags`, with passing mentions told apart, each leading into the text.
+
+- [ ] Tests first. Commit.
