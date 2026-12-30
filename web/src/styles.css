@@ -3192,6 +3192,20 @@ a.chapter-title:hover {
   .tools .toolbar ~ .views .tool {
     padding: 0 0.375rem;
   }
+
+  /* With six to press and the views, all of it is one row still. */
+  .tools:has(.toolbar-marks) {
+    gap: 0 0.375rem;
+    padding-inline: 0.375rem;
+  }
+
+  .toolbar-marks {
+    gap: 0.25rem;
+  }
+
+  .toolbar-marks .tool-mark {
+    padding: 0 0.5rem;
+  }
 }
 
 /* Undo has room beside the others on a tablet that is held upright if they stand close. */

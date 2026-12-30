@@ -1,16 +1,18 @@
 import type { Editor } from "@tiptap/core";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { block, heading, line, photo, words } from "../src/writing/sampleText";
 import { smallBook, writeBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
 import { addPhotos } from "./photos";
-import { intoText, pressForApp, toVersions, without } from "./screen";
+import { sql } from "./run";
+import { intoText, pressForApp, without } from "./screen";
 
 /** Photos in the text: how they look and are selected, the keys, moving them, and their caption. */
 
 /** Where to put pictures of it, to be looked at by hand. */
 const folder = process.env.SHOTS_DIR ?? "";
 
+const quoted = (words: string) => `'${words.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
 type Dom = HTMLElement & { editor: Editor };
 const text = (page: Page) => page.getByRole("textbox", { name: /^Text of/ });
 const saved = (page: Page) => expect(page.getByText("All changes saved")).toBeVisible();
@@ -308,15 +310,70 @@ test("one that is prepared says so, and comes by itself", async ({ page, stack }
 test("versions show their photos, and a comparison shows them small", async ({
   page,
   isMobile,
+  stack,
 }) => {
-  await saved(page).catch(() => undefined);
+  await sql(
+    `USE ${stack.database}; INSERT INTO piece_versions (id, piece_id, revision, title, text, words, created_at, created_by, reason) VALUES (70, 3, 1, 'A rented hall', ${quoted(JSON.stringify(chapter()))}, 40, UTC_TIMESTAMP(6) - INTERVAL 90 MINUTE, (SELECT id FROM users LIMIT 1), 'writing');`,
+  );
   await intoText(page, isMobile);
   await figures(page).first().click();
   await panel(page).getByRole("button", { name: "Take out of the text" }).click();
+  await expect(figures(page)).toHaveCount(1);
   await saved(page);
-  await toVersions(page);
-  await page.locator("a[href*='versions?']").first().click();
-  await expect(page.locator(".paper figure, .compared").first()).toBeVisible();
+  const isDrawn = (one: Locator) =>
+    expect
+      .poll(() => one.evaluate((dom) => (dom as HTMLImageElement).naturalWidth))
+      .toBeGreaterThan(0);
+  await page.goto("/write/3/versions?version=70");
+  await expect(page.locator(".paper figure img")).toHaveCount(2);
+  await isDrawn(page.locator(".paper figure img").first());
+  await page.goto("/write/3/versions?version=70&with=now");
+  const small = page.locator(".compared-photo", { hasText: "with the caption of the library" });
+  await small.first().scrollIntoViewIfNeeded();
+  await isDrawn(small.locator("img").first());
+  expect((await small.locator("img").first().boundingBox())?.height).toBeLessThan(150);
+  expect(await overflow(page)).toBe(0);
+  expect(await axeViolations(page)).toEqual([]);
+  if (folder !== "")
+    await page.screenshot({ path: `${folder}/compare-${isMobile ? "phone" : "1280"}.png` });
+});
+
+test("the tools stay in one row with Photo among them", async ({ page, browser }) => {
+  test.skip(page.viewportSize()?.width !== 1280, "the widths are chosen here");
+  await page.goto("/outline");
+  for (const [hasTouch, widths] of [
+    [false, [820, 1280, 1440]],
+    [true, [820, 1280, 1366]],
+  ] as const) {
+    const context = await browser.newContext({
+      ...{ hasTouch, storageState: await page.context().storageState() },
+    });
+    const own = await context.newPage();
+    await own.goto(new URL("/write/3", page.url()).href);
+    for (const width of widths)
+      for (const view of ["Editing", "Writing"]) {
+        await own.setViewportSize({ width, height: 900 });
+        await own.getByRole("button", { name: view, exact: true }).click();
+        const button = own.getByRole("button", { name: "Photo", exact: true });
+        await expect(button).toBeVisible({ visible: width >= 1088 });
+
+        const middles = await own.locator(".tools button:visible").evaluateAll((all) =>
+          all.map((one) => {
+            const { top, bottom } = one.getBoundingClientRect();
+            return (top + bottom) / 2;
+          }),
+        );
+        const apart = Math.max(...middles) - Math.min(...middles);
+        expect.soft(apart, `${view} at ${width}, touch: ${hasTouch}`).toBeLessThan(12);
+        expect(await overflow(own)).toBe(0);
+        if (folder !== "")
+          await own.screenshot({
+            path: `${folder}/tools-${width}-${view}${hasTouch ? "-touch" : ""}.png`,
+            clip: { x: 0, y: 0, width, height: 130 },
+          });
+      }
+    await context.close();
+  }
 });
 
 test("opening a chapter with 60 photos moves nothing, and a key stays under 50 ms", async ({
