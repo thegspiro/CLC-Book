@@ -330,3 +330,32 @@ test("the words that were looked for are this window's when they become a new so
   await dialog.findByLabelText("Find a source");
   expect(stored()).toEqual([]);
 });
+
+test("what was changed back while it was saved is kept, also if the form was left by then", async () => {
+  const { slow, now } = open(`/sources/${rivers.id}`);
+  const answer = slow(`PUT /sources/${rivers.id}`);
+  await type(title, "Mud");
+  click("Save");
+  await type(title, "A History of Rivers");
+  expect(stored()).toEqual([]); // so far it is what is saved
+  await goTo("All sources");
+  await answer();
+  expect(now.sources.find(({ id }) => id === rivers.id)?.fields.title).toBe("Mud");
+  expect(stored()).toEqual([["A History of Rivers", rivers.id]]);
+  await goTo("Mud");
+  await isShown("A History of Rivers");
+});
+
+test("something new that was emptied while it was saved is kept so, also if the form was left", async () => {
+  const { slow, now } = open("/sources/new", []);
+  const answer = slow("POST /sources");
+  await type(title, "Mud");
+  click("Save");
+  await settle();
+  await type(title, "");
+  expect(stored()).toEqual([]);
+  await goTo("All sources");
+  await answer();
+  expect(now.sources.map(({ fields }) => fields.title)).toEqual(["Mud"]);
+  expect(stored()).toEqual([["", now.sources[0]?.id]]);
+});

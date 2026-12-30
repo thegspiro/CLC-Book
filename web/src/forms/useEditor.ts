@@ -113,11 +113,14 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft exte
       isGone.current = true;
     };
   }, []);
-  /** Not if another form has these words by now, and has gone on with them or thrown them away. */
-  const mayTouch = ({ key, at }: Typed<Form>) =>
-    !isGone.current || store.draftBy(user_key, key)?.at === at;
-  const drop = (typed: Typed<Form>) => {
-    if (mayTouch(typed)) store.dropDraft(user_key, typed.key);
+  /**
+   * Whether what is stored is as this form left it, which stores nothing for what is no change.
+   * If not, another form has gone on with these words by now, or thrown them away.
+   */
+  const mayTouch = ({ key, at, same }: Typed<Form>) => {
+    if (!isGone.current) return true;
+    const stored = store.draftBy(user_key, key);
+    return stored === null ? same : stored.at === at;
   };
 
   // The key that the page knows of. At first it may know one that is gone, or none.
@@ -138,14 +141,17 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft exte
     store.keepDraft(user_key, way.draft(id, { key, form, revision, at }));
   const put = (next: Typed<Form> | null) => {
     const before = latest.current.typed;
+    const last = before ?? next;
+    const isOurs = last === null || mayTouch(last);
     latest.current.typed = next;
     setTyped(next);
-    if (before !== null && before.key !== next?.key) drop(before);
+    if (isOurs && before !== null && before.key !== next?.key)
+      store.dropDraft(user_key, before.key);
     if (next === null || next.same) {
-      if (next !== null) drop(next);
+      if (isOurs && next !== null) store.dropDraft(user_key, next.key);
       setIsKept(true);
       tell(null);
-    } else if (mayTouch(next)) {
+    } else if (isOurs) {
       setIsKept(keep(keptFor, next));
       tell(next.key);
     }
