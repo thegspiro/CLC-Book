@@ -114,6 +114,7 @@ form-action 'self'
 frame-ancestors 'none'
 img-src 'self'
 manifest-src 'self'
+media-src 'self'
 script-src 'self' 'sha256-$hash'
 style-src 'self'"
 # One directive to a line, its sources in order, and the lines in order.
@@ -293,6 +294,22 @@ END
 [ "$(cat "$tmp/formatted")" = "'Ann Doe, Stone River (n.d.), 6\\u20137.'" ] ||
     fail "what the formatter says: $(cat "$tmp/formatted")"
 ok "the formatter runs in the server image"
+
+# 13a, the same for what reads scans
+dc exec -T worker python - >"$tmp/scanned" <<'END' || fail "scans cannot be read"
+import pathlib, tempfile
+from PIL import Image, ImageDraw, ImageFont
+from clcbook.attached import outside
+
+page = Image.new("L", (1240, 600), 255)
+ImageDraw.Draw(page).text((80, 200), "Stone River Hall", 0, ImageFont.load_default(90))
+with tempfile.TemporaryDirectory() as folder:
+    path = pathlib.Path(folder) / "scan.pdf"
+    page.save(path, resolution=150)
+    print(outside.scanned(path, 0, lambda process, seconds: process.wait(seconds)))
+END
+grep -q "Stone River Hall" "$tmp/scanned" || fail "what a scan says: $(cat "$tmp/scanned")"
+ok "scans are read in the server image"
 
 # 14
 db_address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \

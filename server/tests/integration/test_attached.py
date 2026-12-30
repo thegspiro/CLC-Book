@@ -4,6 +4,7 @@ import io
 import math
 import struct
 import wave
+import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
-from clcbook.attached import READ_SCANS, READ_TEXT, find, outside, reading_job
+from clcbook.attached import READ_SCANS, READ_TEXT, find, outside, reading_job, transcripts
 from clcbook.attached.folding import sought
 from clcbook.attached.purposes import PURPOSES
 from clcbook.attached.words import ReadingError
@@ -91,7 +92,7 @@ def read_all(begin: Begin, db: Session) -> Callable[[], None]:
         return db.scalar(waiting.limit(1)) is None
 
     def read_all() -> None:
-        worker = begin(**{kind: HANDLERS[kind] for kind in (READ_TEXT, READ_SCANS)})
+        worker = begin(**{kind: HANDLERS[kind] for kind in (READ_TEXT, READ_SCANS, "everything")})
         wait_until(done)
         worker.end()
 
@@ -588,3 +589,43 @@ def test_each_kind_has_its_purpose() -> None:
         "recording": "recording",
         "transcript": "transcript",
     }
+
+
+def test_the_file_of_everything_has_what_was_sent_and_what_was_corrected(
+    ann: Attacher, read_all: Callable[[], None], db: Session
+) -> None:
+    pages = pdf(("words", "A cover"), ("scan", "Blue river"), ("words", "The end"))
+    scans = ann.attach("text", pages, "Scans.pdf")
+    ann.attach("text", b"Plain words", "Notes.txt")
+    sound = ann.attach("recording", recording(), "Talk.wav")
+    talk = ann.attach("transcript", SRT.encode(), "Talk.srt")
+    ann.attach("text", b"Taken out", "Gone.txt")
+    ann.ask("POST", f"/{ann.files()[-1]['id']}/remove")
+    ann.ask("PUT", f"/{scans['id']}", {"first_page": 0, "recording_id": None})
+    second = {"before": "Maple Street, and Zoë", "words": "Maple Street, and Zoe"}
+    ann.ask("PUT", f"/{talk['id']}/parts/1", second)
+    read_all()
+    made = ann.http.post("/api/exports", json={"layout": "everything", "piece_ids": None})
+    assert made.status_code == 201, made.text
+    read_all()
+    sent = ann.http.get(f"/api/exports/{made.json()['id']}/file")
+    archive = zipfile.ZipFile(io.BytesIO(sent.content))
+    folder = "Texts and recordings/River News"
+    assert [name for name in archive.namelist() if name.startswith("Texts")] == [
+        f"{folder}/Scans.pdf",
+        f"{folder}/Scans, its words.txt",
+        f"{folder}/Notes.txt",
+        f"{folder}/Talk.wav",
+        f"{folder}/Talk.srt",
+        f"{folder}/Talk, corrected.vtt",
+    ]
+    assert archive.read(f"{folder}/Scans.pdf") == pages
+    assert archive.read(f"{folder}/Scans, its words.txt").decode() == (
+        "--- Sheet 1 ---\n\nA cover\n\n--- Page 1 ---\n\nBlue river\n\n--- Page 2 ---\n\nThe end\n"
+    )
+    assert archive.read(f"{folder}/Talk.srt") == SRT.encode()
+    corrected = transcripts.read(archive.read(f"{folder}/Talk, corrected.vtt"))
+    was = transcripts.read(SRT.encode())
+    assert [line.starts_ms for line in corrected] == [line.starts_ms for line in was]
+    assert corrected[1].words == "Maple Street, and Zoe"
+    assert sound["extension"] == "wav"
