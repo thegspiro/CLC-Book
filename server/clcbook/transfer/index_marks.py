@@ -17,6 +17,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -26,7 +27,7 @@ from clcbook.errors import ApiError
 from clcbook.models import Import, Piece, PieceVersion, Place, Subject, VersionReason
 from clcbook.subjects import store as subjects
 from clcbook.subjects.names import spoken, turned
-from clcbook.transfer import store
+from clcbook.transfer import marks_again, store
 from clcbook.word.model import Book, IndexMark
 from clcbook.word.model import Piece as Found
 from clcbook.writing import find
@@ -283,8 +284,8 @@ def _alike(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
-def names_in(book: Book) -> list[Name]:
-    """By the alphabet."""
+def names_in(book: Book, known: Collection[str] = ()) -> list[Name]:
+    """By the alphabet. `known` are the names of the records, as _key() has them."""
     found: dict[str, Name] = {}
     ways: dict[str, Counter[str]] = {}
     sees: list[tuple[str, IndexMark]] = []
@@ -306,7 +307,7 @@ def names_in(book: Book) -> list[Name]:
             else:
                 named(entry).marks.append((index, clean))
     own = set(found)
-    for entry, mark in sees:
+    for entry, mark in _each_see(sees, {*own, *known}):
         if not mark.sub and (mark.also or _key(entry) in own):
             # A name of its own is no other name of what it leads to.
             here = named(entry)
@@ -325,6 +326,19 @@ def names_in(book: Book) -> list[Name]:
         # As an index has it, if it stands there so anywhere.
         one.name = max(ways[key], key=lambda name: (spoken(name) != name, ways[key][name]))
     return sorted(found.values(), key=lambda one: fold(one.name, False)[0])
+
+
+def _each_see(
+    sees: Sequence[tuple[str, IndexMark]], known: Collection[str]
+) -> Iterator[tuple[str, IndexMark]]:
+    """One for each name of "See Avery, Thomas; Mill", unless that is one name."""
+    for entry, mark in sees:
+        # The last can end with the sign too.
+        parts = [part.strip() for part in mark.see.removesuffix(";").split("; ")]
+        if _key(mark.see) in known:
+            parts = [mark.see]
+        for part in filter(None, parts):
+            yield entry, replace(mark, see=part)
 
 
 def pointed(content: subjects.Content, sees: Sequence[str]) -> tuple[subjects.Content, list[str]]:
@@ -645,11 +659,21 @@ def _each_once(places: list[PlaceNow]) -> list[PlaceNow]:
     return list(kept.values())
 
 
-def read(db: Session, held: Import, pieces: Mapping[int, Piece]) -> list[NameNow]:
+@dataclass(frozen=True)
+class NamesNow:
+    names: list[NameNow]
+    # Whether it is known which marks are for a passage: not if the file was read before that was
+    # kept, and cannot be read again.
+    tells_passages: bool
+
+
+def read(db: Session, held: Import, pieces: Mapping[int, Piece], data_dir: Path) -> NamesNow:
     """Every name with its places, in the texts as these pieces have them."""
-    book = store.read(db, held).book
+    found = store.read(db, held)
+    book = found.book
     if held.pieces is None:
         raise ApiError(409, "not_brought_in")
+    tells = found.knows_passages or marks_again.tell(book, data_dir, held.sha256)
     texts = _Outline(db, pieces, held, book)
     ends = in_use(db)
     exact: dict[str, set[int]] = {}
@@ -664,7 +688,7 @@ def read(db: Session, held: Import, pieces: Mapping[int, Piece]) -> list[NameNow
                 roughly.setdefault(_key(name).lower(), set()).add(one.id)
                 if one.kind == "person" and "," in turned(spoken(name)):
                     families.setdefault(_key(_family(name)).lower(), set()).add(one.id)
-    names = names_in(book)
+    names = names_in(book, exact)
     others = _Others(names, records)
     numbers = {_key(each.name): -at for at, each in enumerate(names, start=1)}
     result = []
@@ -700,7 +724,7 @@ def read(db: Session, held: Import, pieces: Mapping[int, Piece]) -> list[NameNow
                 kin=sorted(kin),
             )
         )
-    return result
+    return NamesNow(result, tells)
 
 
 # --- making records and tags of them
@@ -728,11 +752,16 @@ class Done:
 
 
 def take_over(
-    db: Session, outline: Outline, import_id: int, chosen: Sequence[Chosen], now: datetime
+    db: Session,
+    outline: Outline,
+    import_id: int,
+    chosen: Sequence[Chosen],
+    now: datetime,
+    data_dir: Path,
 ) -> Done:
     """Does all of it or nothing. The tags are one step of the outline, which can be undone."""
     held = store.hold(db, import_id)
-    names = {one.name: one for one in read(db, held, outline.pieces)}
+    names = {one.name: one for one in read(db, held, outline.pieces, data_dir).names}
     ends = in_use(db)
     done = Done()
     wanted: dict[int, set[Tagging]] = {}

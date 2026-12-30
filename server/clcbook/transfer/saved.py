@@ -32,6 +32,9 @@ class Saved:
     works: list[Json]
     proposals: list[Json]
     pictures: list[str]
+    # Imports from before that was kept do not say which index marks are for a passage, nor which
+    # say "See also": transfer/marks_again.py reads it from the file.
+    knows_passages: bool = True
 
 
 def dump(book: Book, works: list[Json], proposals: list[Json], pictures: list[str]) -> bytes:
@@ -46,7 +49,14 @@ def dump(book: Book, works: list[Json], proposals: list[Json], pictures: list[st
 
 def load(blob: bytes) -> Saved:
     whole = json.loads(gzip.decompress(blob))
-    return Saved(_book(whole["book"]), whole["works"], whole["proposals"], whole["pictures"])
+    marks = [mark for piece in whole["book"]["pieces"] for mark in piece["index_marks"]]
+    return Saved(
+        _book(whole["book"]),
+        whole["works"],
+        whole["proposals"],
+        whole["pictures"],
+        knows_passages=all("is_passage" in mark for mark in marks),
+    )
 
 
 def picture_names(blob: bytes) -> list[str]:

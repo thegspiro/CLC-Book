@@ -29,7 +29,10 @@ const name = (called: string, more: Partial<MarkedName> = {}): MarkedName => ({
   ...{ subject_ids: [], is_sure: false, kin: [] },
   ...more,
 });
-const marks = (...names: MarkedName[]): IndexMarks => ({ ...file, names, open: [] });
+const marks = (...names: MarkedName[]): IndexMarks => ({
+  ...file,
+  ...{ names, open: [], tells_passages: true },
+});
 const ruth = name("Avery, Ruth", {
   places: [place("Ruth Avery"), place("Ruth", { sub: "youth" }), lost("gone")],
   sees: ["Ruthie"],
@@ -399,6 +402,18 @@ test("what is not as one may expect it is said in the row", async () => {
   said(about, /A passage begins here/);
   said(about, /If it had its tag before that, it still has it\./);
   expect(about.getAllByRole("link")).toHaveLength(3);
+});
+
+test("a file that was read before passages were told apart says so", async () => {
+  const words = /^This file was read before marks for a passage were told from marks for one place/;
+  const server = await open({ ...marks(ruth), tells_passages: false }, [file, { ...file, id: 3 }]);
+  await screen.findByText(words);
+  server.routes["GET /imports/3/index-marks"] = { ...marks(ruth), id: 3 };
+  fireEvent.change(screen.getByLabelText("Word file"), { target: { value: "3" } });
+  await waitFor(() => {
+    expect(screen.queryByText(words)).toBeNull();
+  });
+  await row("Avery, Ruth");
 });
 
 test("a pointer that does not fit is told", async () => {

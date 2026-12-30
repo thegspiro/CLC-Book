@@ -718,23 +718,38 @@ class Outline:
         """The same for places in the texts as they are now, counted as they count here."""
         made: dict[str, dict[str, int]] = {}
         subs: dict[str, str] = {}
+        instead: dict[str, list[dict[str, Any]]] = {}
+        ends = mentions.in_use(self.db)
         for piece_id, places in chosen.items():
             piece = self._open(piece_id)
             self._free(piece)
             text = text_of(piece)
             there = {attrs["id"] for _, attrs in tag_marks(text["content"])}
             try:
+                # One for a record that was removed makes way, if it is on just these words.
+                old = {
+                    place: [attrs for attrs in tags if attrs["subject_id"] not in ends]
+                    for place, tags in mentions.tags_on(text, places).items()
+                }
+                gone = {attrs["id"] for tags in old.values() for attrs in tags}
+                if gone:
+                    text = mentions.without_tags(text, gone)
                 tagged = mentions.put_tags(text, places)
             except IndexError:
                 not_possible()
             self.write(piece, tagged, words_change=False)
+            if gone:
+                for place, tags in mentions.tags_on(tagged, places).items():
+                    made_id = next(attrs["id"] for attrs in tags if attrs["id"] not in there)
+                    if old[place] and old[place] not in instead.values():
+                        instead[made_id] = old[place]
             new = [
                 attrs for _, attrs in tag_marks(tagged["content"])
                 if attrs["id"] not in there
             ]  # fmt: skip
             made[str(piece_id)] = {attrs["id"]: attrs["subject_id"] for attrs in new}
             subs |= {attrs["id"]: attrs["sub"] for attrs in new if attrs["sub"]}
-        self._by_ids = {"way": "untag", "tags": made, "subs": subs}
+        self._by_ids = {"way": "untag", "tags": made, "subs": subs, "instead": instead}
         self._finish("tag")
 
     def move(
@@ -1066,7 +1081,7 @@ class Outline:
     def _undo(self, code: str, undo: Undo) -> None:
         how = undo["by_ids"]
         if how is not None and how["way"] == "untag":
-            self._untag(how["tags"], how.get("subs", {}))
+            self._untag(how["tags"], how.get("subs", {}), how.get("instead", {}))
             return
         self._check_undo(undo)
         made = [self.pieces[int(key)] for key in undo["made"]]
@@ -1228,10 +1243,16 @@ class Outline:
             self._hang_back(changed, source, ids)
         self.write(source, restored)
 
-    def _untag(self, tags: dict[str, dict[str, int]], subs: dict[str, str]) -> None:
+    def _untag(
+        self,
+        tags: dict[str, dict[str, int]],
+        subs: dict[str, str],
+        instead: dict[str, list[dict[str, Any]]],
+    ) -> None:
         """Takes off the tags of a step, wherever they are now: they may have been cut and pasted
         into another piece, or be in the trash. One that was taken off since is gone already. What
-        somebody has made of one is theirs, and not of the step, so that one stays."""
+        somebody has made of one is theirs, and not of the step, so that one stays. `instead` are
+        those that made way for one, and come back."""
         made = {tag_id: subject_id for each in tags.values() for tag_id, subject_id in each.items()}
         found = [
             (piece, attrs)
@@ -1248,7 +1269,9 @@ class Outline:
         gone = made.keys() - changed
         for piece in {piece.id: piece for piece, attrs in found if attrs["id"] in gone}.values():
             self._free(piece)
-            self.write(piece, mentions.without_tags(text_of(piece), gone), words_change=False)
+            self.write(
+                piece, mentions.without_tags(text_of(piece), gone, instead), words_change=False
+            )
         self.tags_left = len(changed)
 
 

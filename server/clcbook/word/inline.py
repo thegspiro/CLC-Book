@@ -704,3 +704,50 @@ def words_around(package: Package) -> list[str]:
     }
     words = {_words(package.xml(name)): None for name in names}
     return [each for each in words if any(char.isalpha() for char in each)]
+
+
+@dataclass(frozen=True)
+class IndexMarkIn:
+    """A mark for the index, and what it stands in."""
+
+    mark: Indexing
+    where: Literal["text", "box", "note"]
+
+
+def marks_in(package: Package) -> Iterator[IndexMarkIn]:
+    """All marks for the index and nothing else, which is much quicker than all of the file. Also
+    those that read_lines() leaves out, as in the contents. The footnotes come after the text, in
+    the order in which they stand in the file."""
+    body = child(package.xml(package.main), "w:body")
+    if body is None:
+        raise WordError("not_word")
+    boxed = {id(each) for box in body.iter("w:txbxContent") for each in box.iter()}
+    for mark, place in _codes(body):
+        yield IndexMarkIn(mark, "box" if id(place) in boxed else "text")
+    for link in package.related(package.main).values():
+        if link.kind in ("footnotes", "endnotes") and not link.external and link.target in package:
+            for note in package.xml(link.target):
+                yield from (IndexMarkIn(mark, "note") for mark, _ in _codes(note))
+
+
+def _codes(blocks: Element) -> Iterator[tuple[Indexing, Element]]:
+    """The marks in it, each with the element that ends it."""
+    whole = _Reader._whole_fields(blocks)
+    fields: list[_Field] = []
+    for inside in _live(blocks):
+        code = ""
+        if inside.tag == "w:fldSimple":
+            code = inside.get("w:instr", "")
+        elif inside.tag == "w:instrText" and fields and not fields[-1].shown:
+            if len(fields[-1].code) < _CODE_LENGTH:
+                fields[-1].code += (inside.text or "")[:_CODE_LENGTH]
+        elif inside.tag == "w:fldChar" and id(inside) in whole:
+            kind = inside.get("w:fldCharType")
+            if kind == "begin":
+                fields.append(_Field())
+            elif fields and kind == "separate":
+                fields[-1].shown = True
+            elif fields:
+                code = fields.pop().code
+        if code and (mark := _index_mark(code)):
+            yield mark, inside

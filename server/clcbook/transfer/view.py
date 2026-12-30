@@ -15,7 +15,7 @@ from clcbook.models import Import
 from clcbook.models import Piece as InBook
 from clcbook.transfer import files
 from clcbook.transfer.answers import Answers
-from clcbook.transfer.index_marks import NameNow, PlaceNow, Why
+from clcbook.transfer.index_marks import NamesNow, PlaceNow, Why
 from clcbook.transfer.saved import Saved
 from clcbook.word.model import Picture, Piece
 from clcbook.word.pieces import words_in
@@ -356,17 +356,19 @@ class MarkedNameOut(BaseModel):
 
 
 class IndexMarksOut(BaseModel):
-    """`open` are those of the pieces with places that are open for writing."""
+    """`open` are those of the pieces with places that are open for writing. Without
+    `tells_passages`, a mark for a passage looks like any other."""
 
     id: int
     file_name: str
+    tells_passages: bool
     names: list[MarkedNameOut]
     open: list[OpenPieceOut]
 
 
 def index_marks_view(
     held: Import,
-    names: list[NameNow],
+    found: NamesNow,
     pieces: Mapping[int, InBook],
     person: Person,
     now: datetime,
@@ -402,6 +404,7 @@ def index_marks_view(
             differs=sorted(place.differs),
         )
 
+    names = found.names
     having = {place.piece_id for one in names for place in one.places if place.why is None}
     return IndexMarksOut(
         open=open_view(
@@ -409,6 +412,7 @@ def index_marks_view(
         ),
         id=held.id,
         file_name=held.file_name,
+        tells_passages=found.tells_passages,
         names=[
             MarkedNameOut(
                 name=one.name,
