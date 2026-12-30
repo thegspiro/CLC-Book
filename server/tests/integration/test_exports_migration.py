@@ -24,6 +24,7 @@ from tests.integration.test_migrations import (
     EXPORT_TABLES,
     IMPORT_TABLES,
     SOURCE_TABLES,
+    SUBJECT_TABLES,
     WRITING_TABLES,
     hard_text,
     index_names,
@@ -101,7 +102,7 @@ def test_the_book_is_the_same_after_the_upgrade_and_the_way_back(
     assert all(before.values())
     alembic.upgrade("head")
     assert dump(engine) == before
-    assert tables(engine) == BEFORE | set(EXPORT_TABLES) | set(IMPORT_TABLES)
+    assert tables(engine) == BEFORE | set(EXPORT_TABLES) | set(IMPORT_TABLES) | set(SUBJECT_TABLES)
     assert schema_differences(engine) == []
     alembic.downgrade("0004")  # nothing is in the new tables
     assert dump(engine) == before

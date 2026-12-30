@@ -41,6 +41,7 @@ _MADE_LATER = (
     *("sources", "source_versions"),
     *("jobs", "exports"),
     "imports",
+    *("subjects", "subject_versions"),
 )
 
 OTHER_VERSION = (
@@ -171,7 +172,7 @@ def _ids_after_restore(engine: Engine) -> None:
     """After a restore of an older backup, the tables made since do not count from 1.
 
     The book may have been worked in since that backup. A page that is still open there must not
-    find another piece, or another source, under the id of its own. ops/backup/restore.sh sees to
+    find another piece, source or record under the id of its own. ops/backup/restore.sh sees to
     that for the tables that the backup has: it gives each a high next id. So a high one of the
     users, and a table that has never given one out, are how such a book is known. It is not asked
     which migrations this run applied: the one that made the tables may have been cut off here.

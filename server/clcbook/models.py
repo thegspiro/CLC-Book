@@ -334,6 +334,54 @@ class SourceVersion(Base):
     created_by: Mapped[int | None] = _user_or_null()
 
 
+class Subject(Base):
+    """The record of a person, a place, or a thing. Nothing deletes one for good."""
+
+    __tablename__ = "subjects"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Made by the browser, as that of a source.
+    made_key: Mapped[str] = mapped_column(String(12), unique=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    thing: Mapped[str | None] = mapped_column(String(20))  # what kind of thing, if it is one
+    name: Mapped[str] = mapped_column(String(300))  # as the index prints it
+    others: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
+    facts: Mapped[dict[str, Any]] = mapped_column(JSON)  # nothing writes any yet
+    revision: Mapped[int]
+    created_at: Mapped[datetime]
+    # When and by whom what it says was written. Removing and merging it leave these.
+    updated_at: Mapped[datetime]
+    updated_by: Mapped[int | None] = _user_or_null()
+    removed_at: Mapped[datetime | None]
+    # The one that took it up. That one may be merged itself: see ends() in subjects/store.py.
+    merged_into: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("subjects.id", ondelete="RESTRICT")
+    )
+
+
+class SubjectVersion(Base):
+    """An earlier state of a record, with when and by whom that state was written."""
+
+    __tablename__ = "subject_versions"
+    __table_args__ = (UniqueConstraint("subject_id", "revision"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    subject_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("subjects.id", ondelete="CASCADE")
+    )
+    revision: Mapped[int]
+    kind: Mapped[str] = mapped_column(String(20))
+    thing: Mapped[str | None] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(300))
+    others: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
+    facts: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+
+
 class CitationSettings(Base):
     """At most one row, whose id is 1. Without it the edition is the 18th."""
 

@@ -1,0 +1,255 @@
+"""The records of people, places, and things. Every change holds the row that it changes."""
+
+import unicodedata
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, NoReturn
+
+from sqlalchemy import select
+from sqlalchemy.dialects.mysql import insert
+from sqlalchemy.orm import Session
+
+from clcbook.audit import record
+from clcbook.errors import ApiError
+from clcbook.models import Subject, SubjectVersion, User
+from clcbook.sources.fields import NOTE_LENGTH, check_note
+
+Json = dict[str, Any]
+
+KINDS = ("person", "place", "thing")
+THINGS = ("organization", "event", "ministry", "publication", "subject", "other")
+NAME_LENGTH = 300
+MOST_OTHERS = 50
+
+
+@dataclass(frozen=True)
+class Content:
+    """What a record says."""
+
+    kind: str
+    thing: str | None  # what kind of thing, and null for a person or a place
+    name: str
+    others: list[Json]  # each a name, and whether the index prints a pointer from it
+    note: str
+
+
+def clean(kind: str, thing: str | None, name: str, others: list[Json], note: str) -> Content:
+    """The record as it is stored, with its names trimmed. A ValueError if it cannot be one."""
+    if kind not in KINDS or (thing not in THINGS if kind == "thing" else thing is not None):
+        raise ValueError("not a kind of record")
+    kept = [{"name": _name(other["name"]), "points": other["points"]} for other in others]
+    if len(kept) > MOST_OTHERS:
+        raise ValueError(f"at most {MOST_OTHERS} other names")
+    if len({_alike(other["name"]) for other in kept}) < len(kept):
+        raise ValueError("a name that comes twice")
+    check_note(note)
+    return Content(kind, thing, _name(name), kept, note)
+
+
+def _name(value: str) -> str:
+    value = value.strip()
+    if not 1 <= len(value) <= NAME_LENGTH:
+        raise ValueError(f"1 to {NAME_LENGTH} characters")
+    # The ends of lines, and half a character, which the database cannot take.
+    if any(unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp") for char in value):
+        raise ValueError("not one line of text")
+    return value
+
+
+def _alike(name: str) -> str:
+    """The same for two names that differ in letter case only. A letter with an accent can be
+    written as one character or as two, which nobody can see."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def both(stays: Content, goes: Content) -> Content:
+    """What the one that stays says once the other is merged into it."""
+    others = list(stays.others)
+    there = {_alike(name) for name in (stays.name, *(other["name"] for other in others))}
+    for other in ({"name": goes.name, "points": False}, *goes.others):
+        if _alike(other["name"]) not in there:
+            there.add(_alike(other["name"]))
+            others.append(other)
+    if len(others) > MOST_OTHERS:
+        raise ApiError(409, "cannot_merge")
+    note, added = stays.note, f"{goes.name}\n{goes.note}"
+    # It is there already if the two were merged before, and taken apart again.
+    if goes.note.strip() and f"\n\n{added}\n\n" not in f"\n\n{note}\n\n":
+        note = f"{note}\n\n{added}" if note.strip() else added
+        if len(note) > NOTE_LENGTH:
+            raise ApiError(409, "note_too_long")
+    return Content(stays.kind, stays.thing, stays.name, others, note)
+
+
+def follow(merged: dict[int, int]) -> dict[int, int]:
+    """For each that was merged into another, the one at the end of its chain."""
+    ends: dict[int, int] = {}
+    for subject_id in merged:
+        passed = []
+        while subject_id in merged and subject_id not in ends:
+            passed.append(subject_id)
+            subject_id = merged[subject_id]
+        ends |= dict.fromkeys(passed, ends.get(subject_id, subject_id))
+    return ends
+
+
+def _content(subject: Subject) -> Content:
+    return Content(subject.kind, subject.thing, subject.name, subject.others, subject.note)
+
+
+def _not_found() -> NoReturn:
+    raise ApiError(404, "not_found")
+
+
+def _hold(db: Session, subject_id: int) -> Subject:
+    row = select(Subject).where(Subject.id == subject_id).with_for_update()
+    subject = db.scalars(row.execution_options(populate_existing=True)).one_or_none()
+    if subject is None:
+        _not_found()
+    return subject
+
+
+def every(db: Session) -> list[Subject]:
+    return list(db.scalars(select(Subject).order_by(Subject.id)))
+
+
+def ends(db: Session) -> dict[int, int]:
+    """For each merged record, the one that its tags stand for now."""
+    rows = select(Subject.id, Subject.merged_into).where(Subject.merged_into.is_not(None))
+    return follow({row.id: row.merged_into for row in db.execute(rows)})
+
+
+def add(db: Session, key: str, content: Content, user_id: int, now: datetime) -> Subject:
+    """Makes it, or finds the one that was made with this key, as it is now."""
+    made = select(Subject).where(Subject.made_key == key)
+    subject = db.scalars(made).one_or_none()
+    if subject is not None:
+        return subject
+    # Another request may be adding it at this moment. This waits for that one, and then leaves
+    # its row as it is.
+    db.execute(
+        insert(Subject)
+        .values(
+            made_key=key,
+            kind=content.kind,
+            thing=content.thing,
+            name=content.name,
+            others=content.others,
+            note=content.note,
+            facts={},
+            revision=1,
+            created_at=now,
+            updated_at=now,
+            updated_by=user_id,
+        )
+        .on_duplicate_key_update(made_key=key)
+    )
+    # A plain read would show the rows as they were when this request began.
+    return db.scalars(made.with_for_update()).one()
+
+
+def save(
+    db: Session, subject_id: int, revision: int, content: Content, user_id: int, now: datetime
+) -> Subject:
+    subject = _hold(db, subject_id)
+    # One that is merged stays as it is, so that taking it apart gives it back so.
+    if subject.removed_at is not None or subject.merged_into is not None:
+        raise ApiError(409, "subject_removed")
+    if _content(subject) == content:
+        return subject  # also when the answer to the first try was lost
+    if subject.revision != revision:
+        raise ApiError(409, "subject_changed")
+    _change(db, subject, content, user_id, now)
+    return subject
+
+
+def _change(db: Session, subject: Subject, content: Content, user_id: int, now: datetime) -> None:
+    """Keeps what it says as an earlier version, and gives it the new words."""
+    db.add(
+        SubjectVersion(
+            subject_id=subject.id,
+            revision=subject.revision,
+            kind=subject.kind,
+            thing=subject.thing,
+            name=subject.name,
+            others=subject.others,
+            note=subject.note,
+            facts=subject.facts,
+            created_at=subject.updated_at,
+            created_by=subject.updated_by,
+        )
+    )
+    subject.kind, subject.thing, subject.name = content.kind, content.thing, content.name
+    subject.others, subject.note = content.others, content.note
+    subject.revision += 1
+    subject.updated_at, subject.updated_by = now, user_id
+
+
+def set_removed(
+    db: Session, subject_id: int, removed: bool, user_id: int, ip: str | None, now: datetime
+) -> Subject:
+    """Hides it from the list, or puts it back. What it says, and its revision, stay the same."""
+    subject = _hold(db, subject_id)
+    if (subject.removed_at is not None) != removed:
+        if subject.merged_into is not None:
+            raise ApiError(409, "subject_removed")
+        subject.removed_at = now if removed else None
+        action = "subject_removed" if removed else "subject_put_back"
+        record(db, action, user_id, ip, {"subject_id": str(subject.id)})
+    return subject
+
+
+def merge(
+    db: Session, subject_id: int, into: int, user_id: int, ip: str | None, now: datetime
+) -> Subject:
+    """Merges it into the other, or into the one that the other was merged into."""
+    # Holds every record, always in this order. So no two merges make a circle, and none waits
+    # for one that waits for it.
+    rows = db.execute(
+        select(Subject.id, Subject.merged_into).order_by(Subject.id).with_for_update()
+    ).all()
+    if not {subject_id, into} <= {row.id for row in rows}:
+        _not_found()
+    last = follow({row.id: row.merged_into for row in rows if row.merged_into is not None})
+    end = last.get(into, into)
+    if into == subject_id or end == subject_id:
+        raise ApiError(409, "cannot_merge")
+    goes, stays = _hold(db, subject_id), _hold(db, end)
+    if goes.merged_into is not None:
+        if last[subject_id] == end:
+            return goes  # the answer to the first try was lost
+        raise ApiError(409, "cannot_merge")
+    if goes.removed_at is not None:
+        raise ApiError(409, "subject_removed")
+    if stays.removed_at is not None:
+        raise ApiError(409, "cannot_merge")
+    content = both(_content(stays), _content(goes))
+    if content != _content(stays):
+        _change(db, stays, content, user_id, now)
+    goes.merged_into = stays.id
+    detail = {"subject_id": str(goes.id), "into": str(stays.id)}
+    record(db, "subject_merged", user_id, ip, detail)
+    return goes
+
+
+def unmerge(db: Session, subject_id: int, user_id: int, ip: str | None) -> Subject:
+    """Gives it back as it was. What the other took from it stays there."""
+    subject = _hold(db, subject_id)
+    if subject.merged_into is not None:
+        detail = {"subject_id": str(subject.id), "from": str(subject.merged_into)}
+        subject.merged_into = None
+        record(db, "subject_unmerged", user_id, ip, detail)
+    return subject
+
+
+def versions(db: Session, subject_id: int) -> list[tuple[SubjectVersion, str | None]]:
+    """The earlier ones, newest first, each with the name of who wrote it."""
+    if db.get(Subject, subject_id) is None:
+        _not_found()
+    rows = (
+        select(SubjectVersion, User.display_name)
+        .outerjoin(User, User.id == SubjectVersion.created_by)
+        .where(SubjectVersion.subject_id == subject_id)
+        .order_by(SubjectVersion.revision.desc())
+    )
+    return [(version, by) for version, by in db.execute(rows)]

@@ -1,8 +1,8 @@
 """Pages and drafts from before a restore, when the book has gone on without them.
 
 A restore is done here as ops/backup/restore.sh does it: a number above all that are there, the
-rows of the backup, and then after-restore.sql and after-restore-sources.sql, which are read from
-there. ops/test/restore.sh tests the script itself, and with it how the number is found.
+rows of the backup, and then the files after-restore*.sql, which are read from there.
+ops/test/restore.sh tests the script itself, and with it how the number is found.
 """
 
 import random
@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from clcbook.app import create_app
 from clcbook.config import Settings
 from clcbook.models import Base, Piece, PieceVersion, Role
+from tests.integration import test_subjects
 from tests.integration.conftest import Alembic, make_user
 from tests.integration.test_cli import finish, start
 from tests.integration.test_outline import Json, book_text
@@ -29,9 +30,11 @@ from tests.integration.test_texts import Author, stored
 from tests.unit.test_document import doc, p
 
 OPS = Path(__file__).parents[3] / "ops" / "backup"
-AFTER = (OPS / "after-restore.sql", OPS / "after-restore-sources.sql")
+AFTER = [OPS / f"after-restore{of}.sql" for of in ("", "-sources", "-subjects")]
 SOURCE_TABLES = ("sources", "source_versions")
-TABLES = ("pieces", "piece_versions", "outline_steps", *SOURCE_TABLES)
+SUBJECT_TABLES = ("subjects", "subject_versions")
+WRITING_TABLES = ("pieces", "piece_versions", "outline_steps")
+TABLES = (*WRITING_TABLES, *SOURCE_TABLES, *SUBJECT_TABLES)
 # Those whose ids a page that is still open may name.
 COUNTED = (*TABLES, "jobs", "exports", "imports")
 LEAP = 1_000_000  # as in restore.sh
@@ -261,6 +264,38 @@ def test_a_clock_that_is_behind_for_sources(app: FastAPI, db: Session, table: st
     assert admin.save(admin.sources()[0], note="newer")["id"] == made["id"]
 
 
+# --- people, places, and things
+
+
+def test_a_record_changed_since_the_backup_is_not_written_over(app: FastAPI, db: Session) -> None:
+    laptop, tablet = (test_subjects.Person(app, db, role) for role in (Role.ADMIN, Role.ADMIN))
+    made, other = laptop.named("Avery", "Tom")
+    laptop.merge(other, made)
+    made = laptop.now(made)
+    backup = back_up(db)
+    seen = laptop.save(made, note="after the backup")
+    restore(db, backup)
+    back = tablet.now(made)
+    assert back == made | {"revision": back["revision"]}
+    assert tablet.now(other)["merged_into"] == made["id"]
+    now = tablet.save(back, note="from the tablet")
+    for old in (made, seen):
+        body = test_subjects.change(old, note="from the laptop")
+        laptop.refused("subject_changed", "PUT", f"/{made['id']}", body)
+    assert laptop.now(made) == now
+    assert [version["note"] for version in laptop.versions(made)] == ["", ""]
+
+
+def test_another_record_never_gets_the_number_of_one_that_is_gone(
+    app: FastAPI, db: Session
+) -> None:
+    admin = test_subjects.Person(app, db, Role.ADMIN)
+    backup = back_up(db)
+    gone = admin.add()
+    restore(db, backup)
+    assert admin.add(OTHER_KEY)["id"] > gone["id"]
+
+
 # --- what the update makes after the restore
 
 
@@ -332,12 +367,12 @@ def test_a_backup_from_before_the_sources(
     for _ in range(2):  # once is enough
         assert finish(start("migrate")).returncode == 0
         ids = next_ids(engine)
-        assert {name: ids[name] for name in TABLES if name not in SOURCE_TABLES} == {
+        assert {name: ids[name] for name in WRITING_TABLES} == {
             "pieces": 60_000_000,
             "piece_versions": 60_000_000,
             "outline_steps": 60_000_000,
         }
-        assert min(ids[name] for name in SOURCE_TABLES) >= 60_000_000
+        assert min(ids[name] for name in (*SOURCE_TABLES, *SUBJECT_TABLES)) >= 60_000_000
         if cut_off_at == "raised":
             assert ids["sources"] == 60_000_005
 
@@ -357,11 +392,11 @@ def test_a_backup_from_before_the_exports(alembic: Alembic, engine: Engine) -> N
     alembic.upgrade("0004")
     with Session(engine) as session:
         assert add_piece(session) == 1
-        for name in ("users", *TABLES):
+        for name in ("users", *WRITING_TABLES, *SOURCE_TABLES):
             session.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = 60000000"))
     assert finish(start("migrate")).returncode == 0
     ids = next_ids(engine)
-    assert {ids[name] for name in TABLES} == {60_000_000}
+    assert {ids[name] for name in (*WRITING_TABLES, *SOURCE_TABLES)} == {60_000_000}
     assert min(ids["jobs"], ids["exports"], ids["imports"]) >= 60_000_000
 
 
