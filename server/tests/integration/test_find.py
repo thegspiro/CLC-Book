@@ -20,7 +20,7 @@ from tests.integration.test_outline import (
     timeless,
     written,
 )
-from tests.unit.test_document import A, doc, footnote, h, p
+from tests.unit.test_document import A, M, T, doc, footnote, h, p, private, tag, text, words
 
 __all__ = ["admin", "app", "helper"]  # fixtures
 
@@ -74,6 +74,8 @@ def test_it_finds_in_the_order_of_the_outline_and_not_in_the_trash(admin: Writer
         "words": "Hall",
         "after": " here",
         "becomes": "Room",
+        "tags": [],
+        "marks": [],
     }
 
 
@@ -107,6 +109,31 @@ def test_replacing_is_one_step_that_can_be_undone(admin: Writer, db: Session) ->
     }
     assert timeless(admin.undo()) == timeless(outline | {"made": None})
     assert texts(db) == before
+
+
+def test_tags_come_off_the_words_that_go_and_undo_brings_them_back(
+    admin: Writer, db: Session
+) -> None:
+    one = admin.chapter(
+        "One",
+        p("Then ", text("Avery", tag()), " came"),
+        p(text("Thomas Avery", tag("u" * 12)), " and ", text("Mr.", private("like")), " Avery"),
+        p("x", footnote(words("So ", text("Avery", tag("v" * 12))))),
+    )
+    before = texts(db)
+    found = look(admin, "Avery", new="Baker")
+    said = [(match["tags"], match["marks"]) for match in found["pieces"][0]["matches"]]
+    assert said == [([T], []), ([], []), ([], []), (["v" * 12], [])]
+    admin.ask("POST", "/replace", body("Avery", "Baker", every(found)))
+    assert written(db, one) == doc(
+        p("Then Baker came"),
+        p(text("Thomas Baker", tag("u" * 12)), " and ", text("Mr.", private("like")), " Baker"),
+        p("x", footnote("So Baker")),
+    )
+    admin.undo()
+    assert texts(db) == before
+    crossing = look(admin, "Mr. Avery", new="Dr. Baker")["pieces"][0]["matches"][0]
+    assert (crossing["tags"], crossing["marks"]) == ([], [M])
 
 
 def test_it_is_refused_whole_if_one_chapter_was_written_in(admin: Writer, db: Session) -> None:
