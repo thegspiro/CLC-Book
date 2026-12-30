@@ -23,6 +23,7 @@ from tests.unit.test_document import (
     p,
     private,
     stop,
+    suggested,
     tag,
     text,
     titled,
@@ -438,6 +439,42 @@ def test_a_mark_for_word_on_a_long_passage_stands_after_its_first_word() -> None
         ("Tom", 3, False),
         ("left", 4, True),
     ]
+
+
+@pytest.mark.parametrize("look", [suggested("om", "im"), {"type": "bold"}])
+def test_the_first_word_of_a_long_passage_can_be_divided(look: dict[str, Any]) -> None:
+    rest = " came to the hall in the rain, and nobody there knew him at all."
+
+    def before(*content: Any) -> str:
+        """The words of the line up to the mark."""
+        given = doc(p("Then ", *content, "z"))
+        [entry] = built(subject(12), texts=[given]).entries
+        [line] = with_marks(given, entry.places, after_words=True)["content"]
+        assert all(one.get("text") != "" for one in line["content"])
+        kinds = [(one["type"], one.get("end")) for one in line["content"]]
+        found = line["content"][: kinds.index(("indexMark", False))]
+        return "".join(one.get("text", "") for one in found)
+
+    divided = text("om", look, tag())
+    assert before(text("T", tag()), divided, text(rest, tag())) == "Then Tom"
+    assert before(text("T", tag()), divided, text(f"my{rest}", tag())) == "Then Tommy"
+    assert before(text(" ", tag()), divided, text(rest, tag())) == "Then  om"
+    # A stop divides no word, but the end of a line does.
+    stopped = marked(stop(), tag())
+    assert before(stopped, text("T", tag()), stop(), divided, text(rest, tag())) == "Then Tom"
+    broken = marked(node("hardBreak"), tag())
+    assert before(text("T", tag()), broken, divided, text(rest, tag())) == "Then T"
+
+
+def test_two_long_passages_can_begin_in_one_word() -> None:
+    a, b = tag(ids("a")), tag(ids("b"), 13)
+    rest = "my came to the hall in the rain, and nobody there knew him at all."
+    given = doc(p(text("T", a), text("om", {"type": "bold"}, a, b), text(rest, a, b)))
+    entries = built(subject(12), subject(13, "Roe"), texts=[given]).entries
+    places = [place for entry in entries for place in entry.places]
+    [line] = with_marks(given, places, after_words=True)["content"]
+    kinds = [one.get("text", one["type"]) for one in line["content"]]
+    assert kinds == ["T", "om", "my", "indexMark", "indexMark", rest[2:]]
 
 
 def test_nothing_private_goes_with_the_marks() -> None:

@@ -9,12 +9,12 @@ from typing import Any
 
 import pytest
 
-from clcbook.transfer import files
+from clcbook.transfer import files, saved
 from clcbook.transfer.marks_again import tell
 from clcbook.word import reader
-from clcbook.word.model import Book, IndexMark
+from clcbook.word.model import Book, IndexMark, Spot
 from clcbook.word.package import Package
-from tests.word_files import field, index, note_ref, par, picture, run, word_file
+from tests.word_files import field, gone, index, note_ref, par, picture, run, word_file
 
 PASSAGE = field(' XE "Mill" \\r "_a" ')
 SEE = field(' XE "Tom" \\t "See also Avery" ')
@@ -50,6 +50,26 @@ def test_what_was_not_kept_is_told_and_nothing_else_changes(tmp_path: Path) -> N
         *(("Mill", False, False), ("Mill", False, True)),
     ]
     assert [one.at for piece in book.pieces for one in piece.index_marks] == places
+
+
+def test_only_the_text_after_the_changes_is_looked_at(tmp_path: Path) -> None:
+    """That is what an older import read. Moved text stands in the file twice."""
+    moved = run("b") + PASSAGE
+    body = par(run("a") + index("Mill") + f'<w:moveFrom w:id="1">{moved}</w:moveFrom>')
+    body += par(gone(field(' XE "Mill" \\r "_b" ')) + run("c"))
+    body += par(f'<w:moveTo w:id="2">{moved}</w:moveTo>' + run("d") + index("Mill"))
+    book, sha256 = kept(tmp_path, body)
+    [piece] = book.pieces
+    piece.index_marks = [IndexMark(Spot(n), "Mill") for n in range(3)]
+    assert tell(book, tmp_path, sha256)
+    assert said(book) == [("Mill", False, False), ("Mill", False, True), ("Mill", False, False)]
+
+
+def test_an_import_of_today_does_not_ask(tmp_path: Path) -> None:
+    """It has also the marks that a change takes away, which are not looked at here."""
+    body = par(run("a") + gone(PASSAGE) + f'<w:moveFrom w:id="1">{PASSAGE}</w:moveFrom>')
+    book = reader.read(word_file(body + par(run("b") + index("Mill"))))
+    assert saved.load(saved.dump(book, [], [], [])).knows_passages
 
 
 def test_it_says_so_if_it_cannot_tell(tmp_path: Path) -> None:

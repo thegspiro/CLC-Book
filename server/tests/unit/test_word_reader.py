@@ -319,6 +319,7 @@ def test_what_an_index_mark_says_besides_its_entry(code: str, read: IndexMark) -
 def test_the_index_marks_alone() -> None:
     simple = '<w:fldSimple w:instr=" XE &quot;Mill&quot; \\r mill "/>'
     deleted = f'<w:del w:id="1">{index("Gone")}</w:del>'
+    deleted += f'<w:moveFrom w:id="2">{index("Moved")}</w:moveFrom>'
     cut_off = '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
     box = f"<w:r><w:pict><w:txbxContent>{par(index('Box'))}</w:txbxContent></w:pict></w:r>"
     within = field(" TOC ", index("Within"))

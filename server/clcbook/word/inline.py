@@ -193,15 +193,20 @@ def _plain_code(words: str) -> str:
     return re.sub(r"\\(.)", r"\1", words).strip()
 
 
-def _live(element: Element, into_boxes: bool = True, change: str = "") -> Iterator[Element]:
-    """The element and all in it, without what is in neither version or a second choice."""
+def _live(
+    element: Element, into_boxes: bool = True, change: str = "", with_gone: bool = True
+) -> Iterator[Element]:
+    """The element and all in it, without what is in neither version or a second choice. Without
+    what is gone it is only what the text has after its changes."""
     yield element
     if element.tag == "w:txbxContent" and not into_boxes:
         return
     for inside in element:
         kind = _CHANGES.get(inside.tag, change)
-        if (not change or kind == change) and inside.tag != "mc:Fallback":
-            yield from _live(inside, into_boxes, kind)
+        if inside.tag == "mc:Fallback" or (kind == "gone" and not with_gone):
+            continue
+        if not change or kind == change:
+            yield from _live(inside, into_boxes, kind, with_gone)
 
 
 class _Reader:
@@ -239,11 +244,11 @@ class _Reader:
         return self.lines
 
     @staticmethod
-    def _whole_fields(blocks: Element) -> set[int]:
+    def _whole_fields(blocks: Element, with_gone: bool = True) -> set[int]:
         """The marks of the fields that both begin and end. Any other hides nothing."""
         whole: set[int] = set()
         started: list[tuple[int, list[int]]] = []
-        for mark in _live(blocks):
+        for mark in _live(blocks, with_gone=with_gone):
             if mark.tag != "w:fldChar":
                 continue
             kind = mark.get("w:fldCharType")
@@ -893,10 +898,11 @@ def marks_in(package: Package) -> Iterator[IndexMarkIn]:
 
 
 def _codes(blocks: Element) -> Iterator[tuple[Indexing, Element]]:
-    """The marks in it, each with the element that ends it."""
-    whole = _Reader._whole_fields(blocks)
+    """The marks in it, each with the element that ends it. Not those that a change takes away:
+    older imports do not have them, and moved text would have each of its marks twice."""
+    whole = _Reader._whole_fields(blocks, with_gone=False)
     fields: list[_Field] = []
-    for inside in _live(blocks):
+    for inside in _live(blocks, with_gone=False):
         code = ""
         if inside.tag == "w:fldSimple":
             code = inside.get("w:instr", "")
