@@ -158,11 +158,18 @@ test("one file of everything, and what is missing from it", async ({
   ]);
   const make = async () => {
     await page.goto("/export");
-    await makeAll(page).click();
     const [part, row] = [
       page.getByRole("region", { name: "Download everything" }),
       pdfs(page).getByRole("listitem").first(),
     ];
+    // Without words it is there for a screen reader, and takes no room.
+    await expect(part.getByRole("status")).toBeAttached();
+    const room = await part.evaluate((one) => {
+      const button = one.querySelector("button");
+      return one.getBoundingClientRect().bottom - (button?.getBoundingClientRect().bottom ?? 0);
+    });
+    expect(room).toBeLessThan(1);
+    await makeAll(page).click();
     await expect(part.getByText(/^Your file of everything is being made/)).toBeVisible();
     await expect(part.getByText(/^Your file of everything is ready/)).toBeVisible({
       timeout: 60_000,
@@ -224,7 +231,7 @@ const cited = (source_id: number, pages: string) => ({
   },
 });
 
-// The page for writing cannot show a footnote yet, so nothing here opens the chapter.
+// The footnote goes straight into the table, so nothing here opens the chapter.
 test("a cited source is in its footnote and in the bibliography, which can be made alone", async ({
   page,
   setupUrl,
@@ -377,9 +384,7 @@ test("without what makes them, it says so and what to do", async ({ page, setupU
   await page.goto("/export");
   await page.getByRole("button", { name: "Make PDF" }).click();
   await expect(pdfs(page).getByText("Being made")).toBeVisible();
-  const words = page.getByText(
-    /The part of the server that makes PDFs and Word files is not running/,
-  );
+  const words = page.getByText(/The part of the server that makes your files is not running/);
   await expect(words).toHaveCount(0);
   await sql(`USE ${stack.database}; UPDATE jobs SET created_at = created_at - INTERVAL 2 MINUTE;`);
   await expect(words).toBeVisible();

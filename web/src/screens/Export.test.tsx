@@ -412,7 +412,12 @@ test("only an admin can make one file of everything", async () => {
   serve({});
   await open();
   const part = region("Download everything");
-  expect(part.getByText(/every Word file that was brought in, with its pictures/)).toBeTruthy();
+  const about = part.getByText(/every Word file that was brought in, with its pictures/);
+  expect(about.textContent).toContain("those set aside, if there are any");
+  expect(part.getByText(/^It is no backup/).textContent).toContain(
+    "your notes in the outline, the status of each piece, marks, comments, earlier versions, and the trash are not in it",
+  );
+  expect(part.getByText(/very large, so it is best downloaded on a computer/)).toBeTruthy();
   expect(part.getByRole("button", { name: makeAll })).toBeTruthy();
   // It is not one of the choices.
   expect(screen.queryByRole("radio", { name: /everything/i })).toBeNull();
@@ -490,6 +495,47 @@ test("everything that was not begun says so beside its own button", async () => 
   expect(alert.textContent).toMatch(/^The file of everything was not begun\. Ten files/);
   expect(region("What to include").queryByRole("alert")).toBeNull();
 });
+
+test("two files that end in one answer are told beside the button pressed last", async () => {
+  const [file, both] = [pdf(8, { state: "waiting" }), pdf(9, { ...all, state: "waiting" })];
+  const server = serve({ routes: { "POST /exports": () => file } });
+  await open();
+  await screen.findByText(/There are none yet/);
+  vi.useFakeTimers();
+  fireEvent.click(button("Make PDF"));
+  await seconds(0);
+  server.routes["POST /exports"] = both;
+  fireEvent.click(button(makeAll));
+  await seconds(0);
+  server.now.exports = [pdf(9, all), pdf(8)];
+  await seconds(2);
+  expect(region("Download everything").getByRole("status").textContent).toBe(
+    "Your files are ready. They are under Your files, above.",
+  );
+  expect(region("What to include").getByRole("status").textContent).toBe("");
+});
+
+test.each([
+  ["Make PDF", "What to include", "PDF"],
+  [makeAll, "Download everything", "file of everything"],
+])(
+  "after a lost connection it is not known whether it was begun: %s",
+  async (press, part, name) => {
+    const server = serve({
+      routes: { "POST /exports": () => Promise.reject(new TypeError("no connection")) },
+    });
+    await open();
+    await screen.findByText(/There are none yet/);
+    server.now.exports = [pdf(9, { state: "waiting", pages: null, bytes: null })];
+    fireEvent.click(button(press));
+    const alert = await region(part).findByRole("alert");
+    expect(alert.textContent).toBe(
+      `The connection was lost, so it is not known whether the ${name} was begun. Look under Your files first. If it is not there, make it again.`,
+    );
+    // The list is asked for anew, as it would not show it otherwise.
+    expect(await region("Your files").findByText("Being made")).toBeTruthy();
+  },
+);
 
 test("what is missing in the file of everything is said in its row", async () => {
   serve({ pdfs: [pdf(1, { ...all, notices: ["file_missing:2"] })] });
@@ -624,7 +670,7 @@ test("only two answers in a row say that nothing makes PDFs", async () => {
   await open();
   await screen.findByText("Being made");
   vi.useFakeTimers();
-  const words = /The part of the server that makes PDFs and Word files is not running/;
+  const words = /The part of the server that makes your files is not running/;
   expect(screen.queryByText(words)).toBeNull();
   server.now.stalled = false;
   see(false); // the timer that runs now is a real one
@@ -789,6 +835,18 @@ test("a file that is gone is said in its row", async () => {
   await waitFor(() => {
     expect(region("Your files").queryByText(/no longer on the server/)).toBeNull();
   });
+});
+
+test("a download while someone else is signed in leads to their page", async () => {
+  const server = serve({
+    pdfs: [pdf(1)],
+    routes: { "GET /exports/1/file": { error: "other_person", status: 401 } },
+  });
+  await open();
+  const link = await region("Your files").findByRole("link", { name: /^Download/ });
+  server.routes["GET /me"] = contributor;
+  fireEvent.click(link);
+  expect(await screen.findByText("Test Contributor")).toBeTruthy();
 });
 
 test("the app on an iPhone hands a file to the system, and says in its row why it cannot", async () => {

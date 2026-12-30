@@ -1,12 +1,12 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { api, apiFor } from "../api";
+import { useId, useRef, useState } from "react";
+import { apiFor } from "../api";
 import { exportMessage, failureMessage } from "../messages";
 import { codeOf, isEnded, useMe, useSession } from "../session";
 import { Button } from "../ui/Button";
 import { Command } from "../ui/Command";
 import { Dialog } from "../ui/Dialog";
 import { Notice } from "../ui/Notice";
-import { isHomeScreenApp, ShareFile } from "../ui/ShareFile";
+import { useDownload } from "../ui/useDownload";
 import { counted } from "../writing/words";
 import type { Pdf } from "./types";
 import { isUnfinished, type useExports } from "./useExports";
@@ -58,7 +58,7 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
       {isStalled && (
         <Notice
           tone="attention"
-          title="The part of the server that makes PDFs and Word files is not running"
+          title="The part of the server that makes your files is not running"
         >
           <p>
             What you asked for is made as soon as it runs again. To start it, the person who runs
@@ -140,47 +140,9 @@ export function Past({ list }: { list: ReturnType<typeof useExports> }) {
   );
 }
 
-/**
- * Why a download fails, which the browser does not tell. The link does the work by itself, and
- * this looks at the same time whether the file is there.
- */
-function useRefused(pdf: number) {
-  const { signedOut } = useSession();
-  const [why, setWhy] = useState<string | null>(null);
-  const looking = useRef<AbortController>(undefined);
-  useEffect(
-    () => () => {
-      looking.current?.abort();
-    },
-    [],
-  );
-  const refused = (cause: unknown) => {
-    const code = codeOf(cause);
-    if (code === "not_signed_in") signedOut(true);
-    // Of one file, and not of what was chosen.
-    else setWhy(code === "not_found" ? "file_gone" : code);
-  };
-  const look = () => {
-    looking.current?.abort();
-    const { signal } = (looking.current = new AbortController());
-    api.find(`/exports/${pdf}/file`, signal).then(
-      () => {
-        if (!signal.aborted) setWhy(null);
-      },
-      (cause: unknown) => {
-        if (!signal.aborted) refused(cause);
-      },
-    );
-  };
-  const forget = () => {
-    setWhy(null);
-  };
-  return { why, look, refused, forget };
-}
-
 function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () => void }) {
   const { display_name } = useMe();
-  const { why, look, refused, forget } = useRefused(pdf.id);
+  const { why, look, link } = useDownload(`/exports/${pdf.id}/file`);
   const { layout, state, error, only, created_at, by, pages, bytes, notices } = pdf;
   const what = contentsOf(pdf);
   const when = `${formatName(layout)}, ${local(created_at)}`;
@@ -208,28 +170,16 @@ function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () =>
             ].join(", ")}
           </p>
         )}
-        {why !== null && <p role="alert">{`It was not downloaded. ${exportMessage(why)}`}</p>}
+        {why !== null && (
+          // What is not found is this one file, and nothing that was chosen.
+          <p role="alert">{`It was not downloaded. ${exportMessage(why === "not_found" ? "file_gone" : why)}`}</p>
+        )}
         {notices.map((notice) => (
           <p key={notice}>{noticeOf(notice)}</p>
         ))}
       </div>
       <div className="actions">
-        {state === "done" && isHomeScreenApp() && (
-          <ShareFile path={`/exports/${pdf.id}/file`} onStart={forget} onFailed={refused}>
-            Download{which}
-          </ShareFile>
-        )}
-        {state === "done" && !isHomeScreenApp() && (
-          // `download` keeps this page if the server has to refuse.
-          <a
-            className="button button-plain"
-            href={`/api/exports/${pdf.id}/file`}
-            download=""
-            onClick={look}
-          >
-            Download{which}
-          </a>
-        )}
+        {state === "done" && link(<>Download{which}</>, look)}
         {pdf.may_delete && (
           <Button busy={busy} onClick={onDelete}>
             Delete{which}

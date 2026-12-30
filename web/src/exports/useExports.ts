@@ -14,7 +14,7 @@ export const isUnfinished = ({ state }: Pdf) => state === "waiting" || state ===
 
 const nothing = { words: "", of: null };
 /** The words for the file of everything stand under the list, and those for the others above it. */
-const placeOf = (layout: Pdf["layout"]) => (layout === "everything" ? "above" : "below");
+const placeOf = (layout: Pdf["layout"] | null) => (layout === "everything" ? "above" : "below");
 
 export function useExports() {
   const { state: session, signedOut } = useSession();
@@ -31,6 +31,8 @@ export function useExports() {
   const latest = useRef<readonly Pdf[]>([]);
   /** Those asked for on this page. Of the others only the name of the person is known. */
   const own = useRef(new Set<number>());
+  /** What was asked for last on this page. */
+  const last = useRef<Pdf["layout"] | null>(null);
 
   const show = (now: readonly Pdf[]) => {
     latest.current = now;
@@ -42,18 +44,20 @@ export function useExports() {
     const ended = now.filter((one) => waited.has(one.id) && !isUnfinished(one) && isMine(one));
     const failed = ended.find(({ state }) => state === "failed");
     const [first] = ended;
+    const isMixed = ended.some(({ layout }) => layout !== first?.layout);
+    const of = isMixed ? last.current : (first?.layout ?? null);
     if (failed !== undefined)
       setSaid({
         words: `A ${kindName(failed.layout)} could not be made. Under Your files it says why.`,
-        of: failed.layout,
+        of,
       });
-    else if (first !== undefined && ended.every(({ layout }) => layout === first.layout))
+    else if (first !== undefined && !isMixed)
       setSaid({
-        words: `Your ${kindName(first.layout)} is ready. It is under Your files, ${placeOf(first.layout)}.`,
-        of: first.layout,
+        words: `Your ${kindName(first.layout)} is ready. It is under Your files, ${placeOf(of)}.`,
+        of,
       });
     else if (first !== undefined)
-      setSaid({ words: "Your files are ready. They are under Your files, below.", of: null });
+      setSaid({ words: `Your files are ready. They are under Your files, ${placeOf(of)}.`, of });
   };
   const ask = async () => {
     const mine = ++turn.current;
@@ -113,6 +117,7 @@ export function useExports() {
     add: (made: Pdf) => {
       turn.current += 1;
       own.current.add(made.id);
+      last.current = made.layout;
       setSaid({
         words: `Your ${kindName(made.layout)} is being made. It comes under Your files, ${placeOf(made.layout)}.`,
         of: made.layout,
