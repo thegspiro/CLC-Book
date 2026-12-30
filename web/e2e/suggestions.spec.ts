@@ -159,8 +159,8 @@ const isClear = (page: Page) =>
   });
 
 test("what goes and what comes is seen in Editing, and in no other view", async ({ page }) => {
-  await expect(gone(page).first()).toHaveText("ie");
-  await expect(coming(page).first()).toHaveText("ei");
+  await expect(gone(page).first()).toHaveText("recieve");
+  await expect(coming(page).first()).toHaveText("receive");
   await expect(coming(page).first()).toBeVisible();
   await expect(gone(page).first()).toHaveCSS("text-decoration-line", "line-through");
   await expect(coming(page).first()).toHaveCSS("text-decoration-line", "underline");
@@ -377,7 +377,7 @@ test("copied words have none, and cut and pasted ones keep theirs", async ({
   await go(page, "The end.", "before");
   await page.keyboard.press("ControlOrMeta+v");
   expect(await inText(page)).toHaveLength(5);
-  await expect(coming(page).last()).toHaveText("ei");
+  await expect(coming(page).last()).toHaveText("receive");
   await saved(page);
   expect(await counted(page)).toBe(5);
 });

@@ -166,12 +166,31 @@ function around(line: string, [from, to]: Range, gone: string, words: string): [
   return [(starts && before) || "", (ends && after) || ""];
 }
 
+/**
+ * The same without a part of a word at its end, where other letters take the place of some: a word
+ * is easier to read whole than put together from both.
+ */
+function toWholeWords([same, more]: Range, old: readonly Letter[], now: readonly Letter[]): Range {
+  if (same + more >= Math.min(old.length, now.length)) return [same, more];
+  const back = (
+    count: number,
+    at: (all: readonly Letter[], index: number) => Letter | undefined,
+  ) => {
+    const isIn = (all: readonly Letter[], index: number) =>
+      IN_WORD.test(at(all, index)?.char ?? "");
+    let rest = count;
+    if (isIn(old, count) || isIn(now, count)) while (rest > 0 && isIn(old, rest - 1)) rest -= 1;
+    return rest;
+  };
+  return [back(same, (all, index) => all[index]), back(more, (all, index) => all.at(-1 - index))];
+}
+
 function liveOf(attrs: SuggestionAttrs, words: Letter[], on: Range, line: string): Live {
   const now = newLetters(attrs);
   const [first, last] = [words[0]?.at ?? 0, words.at(-1)];
   const end = last === undefined ? first : last.at + last.char.length;
   const [isAhead, isBehind] = [on[0] < first, on[1] > end];
-  const [same, more] = inCommon(words, now, isAhead && !isBehind);
+  const [same, more] = toWholeWords(inCommon(words, now, isAhead && !isBehind), words, now);
   const gone = words.slice(same, words.length - more);
   const coming = now.slice(same, now.length - more);
   const going: Range[] = [];

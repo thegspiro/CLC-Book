@@ -184,7 +184,10 @@ describe("as the server sees them", () => {
 // --- what is different
 
 test.each<[string, (string | object)[], [string, string]]>([
-  ["only letters that differ", [for_("recieve", "receive")], ["ie", "ei"]],
+  ["the whole word", ["I ", for_("did recieve", "did receive")], ["recieve", "receive"]],
+  ["whole words at both ends", [for_("begun at", "began it")], ["begun at", "began it"]],
+  ["letters that are only added to a word", [for_("the mill", "the mills")], ["", "s"]],
+  ["signs beside a word without it", [for_("mill, so", "mill; so")], [",", ";"]],
   [
     "an insertion, without the letter it stands on",
     ["the", for_(" ", " old "), "mill"],
@@ -224,7 +227,7 @@ test("the rest of a word is known if only a part of it is different", () => {
     p("so", for_("o", "o,", "four")),
   );
   expect(suggestionsIn(doc()).map(({ before, after }) => [before, after])).toEqual([
-    ["rec", "ve"],
+    ["re", "ve"],
     ["mill", ""],
     ["", ""],
     ["", ""],
@@ -674,7 +677,7 @@ test("typing beside the words is not in them", () => {
   select(at("teh", true));
   type("s");
   expect(reads()).toEqual(["So tehs mill"]);
-  expect(seen()).toEqual([["eh", "he"]]);
+  expect(seen()).toEqual([["teh", "the"]]);
   accept(editor, the("one"));
   expect(reads()).toEqual(["So thes mill"]);
 });
@@ -840,7 +843,7 @@ test("what any page says of one is checked as the server does", () => {
     expect(hasMark()).toBe(false);
   }
   paste(good);
-  expect(seen()).toEqual([["eh", "he"]]);
+  expect(seen()).toEqual([["teh", "the"]]);
 });
 
 test("read as from another page, words from here keep theirs", () => {
@@ -887,8 +890,8 @@ test("the words that go are marked, and the new ones stand after them, and are n
     p("They ", for_("recieve", "receive"), " it", for_("s", "s,", "two")),
     p("a", for_("b", "", "three")),
   );
-  expect(dom(".suggested-gone")).toEqual(["ie", "b"]);
-  expect(dom("ins")).toEqual(["ei", ","]);
+  expect(dom(".suggested-gone")).toEqual(["recieve", "b"]);
+  expect(dom("ins")).toEqual(["receive", ","]);
   expect(dom(".suggested-small")).toEqual([","]);
   expect(dom(".suggested .sr-only")).toEqual([
     ...[" suggested to go, suggested: ", " suggested: ", " suggested to go "],
