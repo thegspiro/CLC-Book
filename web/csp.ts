@@ -14,6 +14,7 @@ export function contentSecurityPolicy(page: string): string {
     "style-src 'self'",
     "font-src 'self'",
     "img-src 'self'",
+    "media-src 'self'",
     "connect-src 'self'",
     "manifest-src 'self'",
     "base-uri 'none'",

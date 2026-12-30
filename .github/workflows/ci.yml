@@ -34,6 +34,7 @@ jobs:
       - run: uv run --no-sync ruff check
       - run: uv run --no-sync ruff format --check
       - run: uv run --no-sync mypy
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr  # as in the server image
       - run: uv run --no-sync pytest tests/unit -v
 
   server-integration:
@@ -57,6 +58,7 @@ jobs:
       - run: npm ci --omit=dev  # a PDF with citations is made with it
         working-directory: citations
       - run: uv sync --locked --extra dev
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr  # as in the server image
       - run: uv run --no-sync pytest tests/integration -v
 
   citations:

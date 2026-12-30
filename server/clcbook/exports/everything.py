@@ -1,5 +1,6 @@
 """One zip file with everything in it: the book, what is beside it, its sources, its people and
-places, and the Word files that were brought in, with their pictures.
+places, the texts and recordings of its sources, and the Word files that were brought in, with
+their pictures.
 
 It can be larger than the memory. So it is made in the folder for unfinished files on the drive,
 and what goes into it is read from the drive bit by bit. Only the Word files that are made for it
@@ -15,14 +16,16 @@ import tempfile
 import unicodedata
 import zipfile
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import BinaryIO
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from clcbook.attached import packing
+from clcbook.attached.packing import Attached
 from clcbook.exports import files, leftovers
 from clcbook.exports.book import chosen, read_layout, read_pieces, to_book
 from clcbook.exports.draft import failures, finish, read_book, typeset
@@ -40,6 +43,7 @@ SOURCES = "Sources for Zotero.json"
 PEOPLE = "People and places.txt"
 READ_ME = "Read me.txt"
 BROUGHT_IN = "Brought in"
+ATTACHED = "Texts and recordings"
 _UNNAMED = "Word file"
 
 _CHUNK = 1024 * 1024
@@ -75,6 +79,7 @@ class Contents:
     sources: bytes
     brought: list[Brought]
     people: bytes | None = None  # None if there are no records
+    attached: list[Attached] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -100,6 +105,7 @@ def make(running: Running) -> None:
         with running.reading() as db:
             book, loose = read_book(db, running.job_id, "word"), _read_loose(db)
             sources, brought, people = _read_sources(db), _read_brought(db), _read_people(db)
+            attached = packing.every(db, data_dir, running.reading)
 
         def word_file(what: str, its_book: Book) -> Path:
             folder = Path(name) / what
@@ -114,6 +120,7 @@ def make(running: Running) -> None:
             sources,
             brought,
             people,
+            attached,
         )
         with files.making(data_dir, running.job_id, ".zip") as path:
             with running.reading() as db:
@@ -181,16 +188,16 @@ class _Names:
     def __init__(self, taken: Iterable[str] = ()) -> None:
         self._taken = {name.casefold() for name in taken}
 
-    def give(self, wanted: str, unnamed: str) -> str:
-        """For a Word file, but without the .docx."""
+    def give(self, wanted: str, unnamed: str, *endings: str) -> str:
+        """Without the endings, which there will be with this name: two may differ by those."""
         plain = files.plain_name(unicodedata.normalize("NFC", wanted), _NAME_BYTES) or unnamed
         if plain.partition(".")[0].rstrip().upper() in _DEVICES:
             plain = f"_{plain}"
         name, number = plain, 1
-        while f"{name}.docx".casefold() in self._taken:
+        while any(f"{name}{ending}".casefold() in self._taken for ending in endings):
             number += 1
             name = f"{plain} ({number})"
-        self._taken.add(f"{name}.docx".casefold())
+        self._taken.update(f"{name}{ending}".casefold() for ending in endings)
         return name
 
 
@@ -198,24 +205,40 @@ def _without_ending(file_name: str) -> str:
     return file_name[:-5] if file_name.lower().endswith(".docx") else file_name
 
 
+def _in_folders(attached: list[Attached]) -> Iterable[tuple[str, Attached]]:
+    """Each with its name in the zip, but without its ending. Each source has a folder."""
+    folders, names = _Names(), dict[int, tuple[str, _Names]]()
+    for each in attached:
+        if each.source_id not in names:
+            names[each.source_id] = (folders.give(each.source, "Source", ""), _Names())
+        folder, inside = names[each.source_id]
+        endings = [f".{each.extension}", *([each.words_ending] if each.words else [])]
+        name = inside.give(PurePath(each.file_name).stem, "File", *endings)
+        yield f"{ATTACHED}/{folder}/{name}", each
+
+
 # --- packing
 
 
 def look_for_room(data_dir: Path, contents: Contents) -> None:
     """Fails before the drive is full, and not after: whatever else is on it needs room too."""
-    needed = _LEFT_FREE
+    needed = _LEFT_FREE + sum(_size(each.path) for each in contents.attached)
     for each in contents.brought:
         paths = [sent.path_of(data_dir, each.sha256)]
         paths += [sent.picture_path(data_dir, name) for name in each.pictures]
-        needed += sum(path.stat().st_size for path in paths if path.is_file())
+        needed += sum(map(_size, paths))
     if shutil.disk_usage(data_dir).free < needed:
         raise JobFailed("no_room")
+
+
+def _size(path: Path) -> int:
+    return path.stat().st_size if path.is_file() else 0
 
 
 def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> Faults:
     """Writes the zip. Whatever go_on() raises ends it."""
     faults = Faults([], [])
-    title = _Names([LOOSE]).give(contents.title, files.UNTITLED)
+    title = _Names([LOOSE]).give(contents.title, files.UNTITLED, ".docx")
     with zipfile.ZipFile(file, "w") as archive:
         into = _Zip(file, archive, go_on)
         into.copy(f"{title}.docx", contents.book)
@@ -224,9 +247,13 @@ def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> Fau
         into.write(SOURCES, contents.sources)
         if contents.people is not None:
             into.write(PEOPLE, contents.people)
+        for name, one in _in_folders(contents.attached):
+            into.copy_sent(f"{name}.{one.extension}", one.path, one.sha256, faults)
+            if one.words is not None:
+                into.write(f"{name}{one.words_ending}", one.words())
         names = _Names()
         for each in contents.brought:
-            name = f"{BROUGHT_IN}/{names.give(_without_ending(each.file_name), _UNNAMED)}"
+            name = f"{BROUGHT_IN}/{names.give(_without_ending(each.file_name), _UNNAMED, '.docx')}"
             into.copy_sent(f"{name}.docx", sent.path_of(data_dir, each.sha256), each.sha256, faults)
             digits = max(2, len(str(len(each.pictures))))
             for number, picture in enumerate(each.pictures, 1):
@@ -326,8 +353,9 @@ def _sum(path: Path, go_on: GoOn) -> bytes:
 
 def _read_me(title: str, contents: Contents, faults: Faults) -> str:
     parts = [
-        "This file holds the book, what is beside it, its sources, its people and places, and the "
-        "Word files that were sent to the site, as all of it was when the file was made.",
+        "This file holds the book, what is beside it, its sources, its people and places, "
+        + ("the texts and recordings of its sources, " if contents.attached else "")
+        + "and the Word files that were sent to the site, as all of it was when the file was made.",
         f"{title}.docx\nThe book, with its footnotes, bibliography, and index, to open in Word. "
         "When Word asks whether to update the fields, choose Yes. Then the contents and the index "
         "get their page numbers.",
@@ -347,6 +375,19 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
             "and with your private notes about them. Any program that shows text can open it. One "
             "that was merged into another is not in it by itself. Those that were removed are only "
             "named where they are the family of another."
+        )
+    if contents.attached:
+        parts.append(
+            f"{ATTACHED}\nWhat was attached to the sources, in a folder for each source, just as "
+            "it was sent."
+            + (
+                " Where the site has other words than the file itself, because a scan was read or "
+                "somebody corrected something, they are in a text beside it."
+                if any(each.words is not None for each in contents.attached)
+                else ""
+            )
+            + " Any program that plays recordings can open those. Files that were removed are not "
+            "in it."
         )
     if contents.brought:
         parts.append(
