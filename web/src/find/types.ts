@@ -18,6 +18,12 @@ export interface Match {
   after: string;
   /** What it would be, if other words were asked for. */
   becomes: string | null;
+  /**
+   * The tags and private marks that come off if this place is replaced, by their ids. One that
+   * other places have here too comes off only with all of these.
+   */
+  tags: string[];
+  marks: string[];
 }
 
 export interface PieceFound {

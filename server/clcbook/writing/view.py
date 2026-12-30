@@ -229,7 +229,8 @@ class TagsOut(BaseModel):
 class MatchOut(BaseModel):
     """`number` counts the matches of the piece. In a paragraph or heading, `block` is which one
     of the text it is, and `start` and `end` are places in its words as the browser counts them.
-    `becomes` is null unless new words were asked about."""
+    `becomes` is null unless new words were asked about. `tags` and `marks` are the ids of those
+    that come off if this place is replaced, and every other one with the same id here."""
 
     number: int
     where: find.Where
@@ -243,6 +244,8 @@ class MatchOut(BaseModel):
     words: str
     after: str
     becomes: str | None
+    tags: list[str]
+    marks: list[str]
 
 
 class PieceFoundOut(BaseModel):
@@ -406,6 +409,7 @@ def found_view(db: Session, query: find.Query, new: str | None) -> FoundOut:
         if not some:
             continue
         shown += len(some)
+        off = find.comes_off(piece.text, matches, "" if new == "" else "new")
         titles = {
             one.id: one.title
             for section in sections(piece.text or EMPTY)
@@ -420,14 +424,19 @@ def found_view(db: Session, query: find.Query, new: str | None) -> FoundOut:
                 chapter=numbers.get(piece.id),
                 state=find.state_of(piece.title, piece.revision),
                 count=len(matches),
-                matches=[_match(n, one, titles, query, new) for n, one in enumerate(some)],
+                matches=[_match(n, one, titles, query, new, off[n]) for n, one in enumerate(some)],
             )
         )
     return FoundOut(total=total, shown=shown, pieces=found)
 
 
 def _match(
-    number: int, match: find.Match, titles: dict[str, str], query: find.Query, new: str | None
+    number: int,
+    match: find.Match,
+    titles: dict[str, str],
+    query: find.Query,
+    new: str | None,
+    off: find.ComesOff,
 ) -> MatchOut:
     line = match.line
     start, end = match.place()
@@ -444,6 +453,8 @@ def _match(
         words=match.words,
         after=match.after,
         becomes=None if new is None else find.becomes(query, match.words, new),
+        tags=off.tags,
+        marks=off.marks,
     )
 
 

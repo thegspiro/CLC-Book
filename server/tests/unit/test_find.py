@@ -1,14 +1,18 @@
 """Finding words in a text, and replacing them."""
 
+import random
 import time
 from typing import Any
 
 import pytest
 
-from clcbook.writing.document import check
-from clcbook.writing.find import NothingLeftError, Query, becomes, find, replace
+from clcbook.writing.document import check, tags
+from clcbook.writing.find import NothingLeftError, Query, becomes, comes_off, find, replace
 from tests.unit.test_document import (
     A,
+    M,
+    T,
+    U,
     doc,
     footnote,
     h,
@@ -18,7 +22,9 @@ from tests.unit.test_document import (
     private,
     source,
     stop,
+    tag,
     text,
+    words,
 )
 
 BOLD = {"type": "bold"}
@@ -142,6 +148,131 @@ def test_neighbors_that_look_the_same_become_one() -> None:
     line = p("a ", text("b", BOLD), " c")
     _, after = replace(Query("b "), "", "", check(doc(line)), [0])
     assert after == doc(p("a  c"))
+
+
+AVERY = tag(T)
+TOM = tag(U, 13)
+
+
+def swapped(sought: str, new: str, *blocks: Any, chosen: list[int] | None = None) -> Any:
+    """After replacing the chosen ones, or all. What was said to come off has to be what did."""
+    before = check(doc(*blocks))
+    query = Query(sought)
+    found = find(query, "", before)
+    picked = [*range(len(found))] if chosen is None else chosen
+    _, after = replace(query, new, "", before, picked)
+    assert after is not None and check(after) == after
+    said_ = comes_off(before, found, new)
+    for kind, read in (("tag", tag_ids), ("private", private_ids)):
+        where: dict[str, set[int]] = {}
+        for number, one in enumerate(said_):
+            for mark_id in getattr(one, "tags" if kind == "tag" else "marks"):
+                where.setdefault(mark_id, set()).add(number)
+        off = {mark_id for mark_id, numbers in where.items() if numbers <= set(picked)}
+        assert read(before) - read(after) == off
+    return after
+
+
+def tag_ids(made: Any) -> set[str]:
+    return {one.id for one in tags(made)}
+
+
+def private_ids(made: Any) -> set[str]:
+    return {
+        mark["attrs"]["id"]
+        for block in made["content"]
+        for child in block.get("content", [])
+        for mark in child.get("marks", [])
+        if mark["type"] in ("comeBack", "reEdit", "like")
+    }
+
+
+@pytest.mark.parametrize(
+    ("sought", "new", "line", "after"),
+    [
+        # All of its words: the tag goes. So it does for another spelling, as nobody can tell.
+        ("Avery", "Baker", ["Then ", text("Avery", AVERY), " came"], ["Then Baker came"]),
+        ("Avery", "", ["Then ", text("Avery", AVERY), " came"], ["Then  came"]),
+        ("Avery", "Baker", [text("Avery\u2019s", AVERY), " piano"], ["Baker\u2019s piano"]),
+        ("Avery", "Baker", [text("(Avery),", AVERY), " he"], ["(Baker), he"]),
+        ("Avery", "Baker", [text("Av", AVERY, BOLD), text("ery", AVERY)], [text("Baker", BOLD)]),
+        # Together they are all of it.
+        ("Avery", "Baker", [text("Avery Avery", AVERY)], ["Baker Baker"]),
+        # A part of its words: it stays, on the new ones too.
+        ("Thomas", "Tom", [text("Thomas Avery", AVERY)], [text("Tom Avery", AVERY)]),
+        ("Avery", "Baker", [text("Averyville", AVERY)], [text("Bakerville", AVERY)]),
+        ("mas Av", "m O", [text("Thomas Avery", AVERY)], [text("Thom Oery", AVERY)]),
+        # Across its edge the new words are outside.
+        ("Mr. Avery", "Dr. Baker", ["Then Mr. ", text("Avery", AVERY), " came"],
+         ["Then Dr. Baker came"]),
+        ("Avery came", "Baker went away", [text("Avery", AVERY), " came home"],
+         ["Baker went away home"]),
+        ("Avery came", "He left", [text("Thomas Avery", AVERY), " came home"],
+         [text("Thomas ", AVERY), "He left home"]),
+        ("Mr. Thomas", "Dr. T.", ["Mr. ", text("Thomas Avery", AVERY)],
+         ["Dr. T.", text(" Avery", AVERY)]),
+        ("Ruth and Tom", "They", [text("Ruth", AVERY), " and ", text("Tom", TOM), " sang"],
+         ["They sang"]),
+        # Of two on the same words each goes by itself.
+        ("Avery", "Baker", [text("Thomas ", TOM), text("Avery", TOM, AVERY)],
+         [text("Thomas Baker", TOM)]),
+    ],
+)  # fmt: skip
+def test_tags_when_words_are_replaced(
+    sought: str, new: str, line: list[Any], after: list[Any]
+) -> None:
+    assert swapped(sought, new, p(*line)) == doc(p(*after))
+    # The same in a footnote.
+    note = footnote(words(*after))
+    assert swapped(sought, new, p("x", footnote(words(*line)))) == doc(p("x", note))
+
+
+def test_a_tag_stays_until_all_of_its_words_are_replaced() -> None:
+    line = p(text("Avery, Avery", AVERY))
+    assert swapped("Avery", "Baker", line, chosen=[1]) == doc(p(text("Avery, Baker", AVERY)))
+
+
+def test_a_tag_on_a_passage_stays_when_one_paragraph_of_it_is_replaced() -> None:
+    before = [p("Then ", text("Avery", AVERY)), p(text("came home", AVERY), " late")]
+    assert swapped("Avery", "Baker", *before) == doc(p("Then ", text("Baker", AVERY)), before[1])
+    assert swapped("then avery", "Baker", *before) == doc(p("Baker"), before[1])
+
+
+def test_a_tag_goes_from_what_is_not_a_word_too() -> None:
+    note = footnote("n") | {"marks": [AVERY]}
+    line = p(text("Thomas", AVERY), note, text(" Avery", AVERY), " came")
+    assert swapped("Thomas Avery", "He", line) == doc(p("He", footnote("n"), " came"))
+    within = p("x", footnote(words(text("Avery", AVERY)), source(), words(text(" came", AVERY))))
+    after = p("x", footnote(words(text("Baker", AVERY)), source(), words(text(" came", AVERY))))
+    assert swapped("Avery", "Baker", within) == doc(after)
+
+
+def test_a_private_mark_does_not_grow_over_words_that_had_none() -> None:
+    mark = private("reEdit", note="who?")
+    whole = p("Then ", text("Avery", mark), " came")
+    assert swapped("Avery", "Baker", whole) == doc(p("Then ", text("Baker", mark), " came"))
+    assert swapped("Avery came", "He left", whole) == doc(p("Then He left"))
+    part = p(text("Then Avery", mark), " came")
+    assert swapped("Avery came", "he left", part) == doc(p(text("Then ", mark), "he left"))
+    assert private_ids(swapped("Avery", "", whole)) == set()
+    assert private_ids(doc(whole)) == {M}
+
+
+def test_marks_and_tags_at_random_come_off_as_it_was_said() -> None:
+    rng = random.Random(5)
+    for _ in range(400):
+        blocks = []
+        for _ in range(2):
+            line = []
+            for _ in range(rng.randint(1, 5)):
+                on = [one for one in (AVERY, TOM, private("reEdit"), BOLD) if rng.random() < 0.3]
+                line.append(text(rng.choice(["a b", "a", " b", "b\u2019s ", ", a"]), *on))
+            blocks.append(p(*line))
+        blocks = check(doc(*blocks))["content"]
+        for sought in ("a", "b", "a b", "b, a"):
+            many = len(find(Query(sought), "", doc(*blocks)))
+            swapped(sought, rng.choice(["", "x", "x y"]), *blocks,
+                    chosen=[n for n in range(many) if rng.random() < 0.7])  # fmt: skip
 
 
 def test_in_a_footnote() -> None:

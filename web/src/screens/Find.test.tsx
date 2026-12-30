@@ -15,7 +15,7 @@ beforeEach(forgetSearches);
 const match = (number: number, more: Partial<Match> = {}): Match => ({
   ...{ number, where: "text", heading_id: "gathering000", heading: "The first gathering" },
   ...{ note_id: null, block: 2, start: 4, end: 8, before: "the ", words: "hall", after: " was" },
-  ...{ becomes: null, ...more },
+  ...{ becomes: null, tags: [], marks: [], ...more },
 });
 const inPiece = (id: number, title: string, matches: Match[], more: Partial<PieceFound> = {}) => ({
   ...{ id, kind: "chapter" as const, place: "body" as const, title, chapter: id - 10 },
@@ -181,6 +181,40 @@ test("what is ticked is replaced after it was shown, and can be undone", async (
   await screen.findByText("The words are back as they were.");
   expect(server.bodies["POST /outline/undo"]).toEqual({ step_id: 9 });
   await screen.findByText("3 places in 2 chapters");
+});
+
+test("tags and private marks that come off are counted before, as the places are ticked", async () => {
+  await open(
+    found(
+      inPiece(11, "A rented hall", [
+        match(0, { becomes: "room", tags: ["one"] }),
+        match(1, { becomes: "room", tags: ["both", "more"], marks: ["mark"] }),
+        match(2, { becomes: "room", tags: ["both"] }),
+        match(3, { becomes: "room" }),
+      ]),
+    ),
+  );
+  type("hall");
+  await screen.findByText("4 places in 1 chapter");
+  expect(screen.queryByText(/tagged/)).toBeNull();
+  click("Replace these words");
+  await screen.findByText(
+    "3 of these places are tagged for the index. The tags come off, because all the words they were on are replaced. If this only corrects the spelling, tag the places again afterward.",
+  );
+  screen.getByText("1 of these places has a private mark that comes off, with its note.");
+  screen.getByText("Undo brings back what comes off.");
+  const untick = (index: number) => {
+    const box = screen.getAllByRole("checkbox", { name: "Replace here" })[index];
+    if (box !== undefined) fireEvent.click(box);
+  };
+  // One of the two words of a tag stays, and so does the tag. The other tag there goes.
+  untick(2);
+  await screen.findByText(/^2 of these places are tagged/);
+  untick(1);
+  await screen.findByText(/^1 of these places is tagged for the index\. The tag comes off/);
+  expect(screen.queryByText(/private mark/)).toBeNull();
+  untick(0);
+  expect(screen.queryByText(/tagged|Undo brings/)).toBeNull();
 });
 
 test("a whole chapter can be left as it is, and with none ticked nothing is sent", async () => {
