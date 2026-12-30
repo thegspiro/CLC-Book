@@ -142,7 +142,7 @@ def test_every_time_keeps_microseconds(alembic: Alembic, engine: Engine) -> None
                 "WHERE table_schema = DATABASE() AND data_type = 'datetime'"
             )
         ).all()
-    assert precisions == [6] * 43
+    assert precisions == [6] * 47
 
 
 def test_downgrade_refuses_to_discard_accounts(

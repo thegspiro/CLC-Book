@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { expect, test, vi } from "vitest";
@@ -6,6 +6,7 @@ import { AttachedProvider } from "../../attached/AttachedProvider";
 import type { Match, SourceFile } from "../../attached/types";
 import { SessionProvider, useSession } from "../../session";
 import { fakeServer, me } from "../../testing";
+import { useOnce } from "../../useOnce";
 import { InItsText } from "./InItsText";
 
 const pages: SourceFile = {
@@ -20,11 +21,13 @@ const match = (n: number): Match => ({
 });
 
 function SignedIn({ children }: { children: ReactNode }) {
-  return useSession().state.status === "in" ? children : null;
+  const { state, load } = useSession();
+  useOnce(() => void load());
+  return state.status === "in" ? children : null;
 }
 
 function show(files: SourceFile[], found: object) {
-  fakeServer({
+  const server = fakeServer({
     ...{ "GET /me": me, "GET /source-files": { files }, "POST /source-files/find": found },
   });
   const onPlace = vi.fn();
@@ -39,11 +42,11 @@ function show(files: SourceFile[], found: object) {
       </SessionProvider>
     </MemoryRouter>,
   );
-  return onPlace;
+  return { server, onPlace };
 }
 
 test("a place without a printed number cannot empty the page of a footnote", async () => {
-  const onPlace = show([pages, word], {
+  const { onPlace } = show([pages, word], {
     total: 40,
     files: [
       { file_id: 5, count: 30, matches: [match(0), match(2)] },
@@ -61,7 +64,10 @@ test("a place without a printed number cannot empty the page of a footnote", asy
 });
 
 test("nothing is offered for a text that has no pages", async () => {
-  show([word], { total: 0, files: [] });
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  const { server } = show([word], { total: 0, files: [] });
+  await waitFor(() => {
+    expect(server.count("GET /source-files")).toBe(1);
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
   expect(screen.queryByRole("button")).toBeNull();
 });
