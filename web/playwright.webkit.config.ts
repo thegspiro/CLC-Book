@@ -21,6 +21,7 @@ export default defineConfig<object, { passkeys: boolean }>({
       "notes",
       "cite",
       "claims",
+      "tags",
       "find",
     ],
   ].map((name) => `${name}.spec.ts`),

@@ -15,7 +15,17 @@ from sqlalchemy.orm import Session
 
 from clcbook.models import Piece, PieceKind, PieceStatus, Place
 from clcbook.writing import find
-from clcbook.writing.document import EMPTY, MarkPlace, On, Section, cited, marks, needed, sections
+from clcbook.writing.document import (
+    EMPTY,
+    MarkPlace,
+    On,
+    Section,
+    cited,
+    marks,
+    needed,
+    sections,
+    tags,
+)
 from clcbook.writing.hidden import is_hidden
 from clcbook.writing.outline import (
     TRASH_LIFE,
@@ -188,10 +198,39 @@ class NotesOut(BaseModel):
     pieces: list[PieceNotesOut]
 
 
+class TagOut(BaseModel):
+    """`excerpt` is the tagged words, or for a place without any the words beside it, and
+    `section_id` the section or topic in which it starts. `note_id` is of the footnote in whose
+    words it stands. `blocks` is how many paragraphs it stands on."""
+
+    id: str
+    subject_id: int
+    sub: str
+    listed: bool
+    excerpt: str
+    section_id: str | None
+    note_id: str | None
+    blocks: int
+
+
+class PieceTagsOut(BaseModel):
+    """The tags in the order of the text."""
+
+    piece_id: int
+    tags: list[TagOut]
+
+
+class TagsOut(BaseModel):
+    """Every chapter and page outside the trash, in the order of the outline."""
+
+    pieces: list[PieceTagsOut]
+
+
 class MatchOut(BaseModel):
     """`number` counts the matches of the piece. In a paragraph or heading, `block` is which one
     of the text it is, and `start` and `end` are places in its words as the browser counts them.
-    `becomes` is null unless new words were asked about."""
+    `becomes` is null unless new words were asked about. `tags` and `marks` are the ids of those
+    that come off if this place is replaced, and every other one with the same id here."""
 
     number: int
     where: find.Where
@@ -205,6 +244,8 @@ class MatchOut(BaseModel):
     words: str
     after: str
     becomes: str | None
+    tags: list[str]
+    marks: list[str]
 
 
 class PieceFoundOut(BaseModel):
@@ -368,6 +409,7 @@ def found_view(db: Session, query: find.Query, new: str | None) -> FoundOut:
         if not some:
             continue
         shown += len(some)
+        off = find.comes_off(piece.text, matches, "" if new == "" else "new")
         titles = {
             one.id: one.title
             for section in sections(piece.text or EMPTY)
@@ -382,14 +424,19 @@ def found_view(db: Session, query: find.Query, new: str | None) -> FoundOut:
                 chapter=numbers.get(piece.id),
                 state=find.state_of(piece.title, piece.revision),
                 count=len(matches),
-                matches=[_match(n, one, titles, query, new) for n, one in enumerate(some)],
+                matches=[_match(n, one, titles, query, new, off[n]) for n, one in enumerate(some)],
             )
         )
     return FoundOut(total=total, shown=shown, pieces=found)
 
 
 def _match(
-    number: int, match: find.Match, titles: dict[str, str], query: find.Query, new: str | None
+    number: int,
+    match: find.Match,
+    titles: dict[str, str],
+    query: find.Query,
+    new: str | None,
+    off: find.ComesOff,
 ) -> MatchOut:
     line = match.line
     start, end = match.place()
@@ -406,6 +453,8 @@ def _match(
         words=match.words,
         after=match.after,
         becomes=None if new is None else find.becomes(query, match.words, new),
+        tags=off.tags,
+        marks=off.marks,
     )
 
 
@@ -456,6 +505,20 @@ def notes_view(db: Session) -> NotesOut:
             )
         )
     return NotesOut(pieces=found)
+
+
+def tags_view(db: Session) -> TagsOut:
+    """The tags of all texts. They name the record that was chosen, also if that was merged into
+    another one since."""
+    return TagsOut(
+        pieces=[
+            PieceTagsOut(
+                piece_id=piece.id,
+                tags=[TagOut(**vars(tag)) for tag in tags(piece.text or EMPTY)],
+            )
+            for piece in _in_order(db)
+        ]
+    )
 
 
 def read(db: Session, now: datetime) -> list[Piece] | None:

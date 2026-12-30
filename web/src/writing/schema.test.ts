@@ -11,6 +11,7 @@ import { allNotes } from "./notes/numbers";
 import { countWords, headingsOf } from "./reading";
 import { schema } from "./schema";
 import * as sample from "./sampleText";
+import type { TagAttrs } from "./tags/shape";
 import type { Heading } from "./types";
 
 interface Case {
@@ -22,10 +23,13 @@ interface Case {
 interface Refused {
   name: string;
   text: object;
-  /** "ids" where only two notes have one id, which the editor puts right by itself. */
+  /** "ids" where only two notes or tags have one id, which the editor puts right by itself. */
   refused: "shape" | "ids";
 }
-const all = JSON.parse(readFileSync("../shared/writing/cases.json", "utf8")) as (Case | Refused)[];
+const read = (name: string) =>
+  JSON.parse(readFileSync(`../shared/writing/${name}.json`, "utf8")) as (Case | Refused)[];
+const ofTags = read("tag-cases");
+const all = [...read("cases"), ...ofTags];
 const cases = all.filter((one): one is Case => !("refused" in one));
 const refused = all.filter((one): one is Refused => "refused" in one);
 
@@ -95,7 +99,8 @@ test.each(refused.filter((one) => one.refused === "shape"))("is not shown: $name
   expect(() => makeEditor({ element: document.body, text })).toThrow();
 });
 
-test.each(refused.filter((one) => one.refused === "ids"))(
+const twice = refused.filter((one) => one.refused === "ids");
+test.each(twice.filter((one) => !ofTags.includes(one)))(
   "gets two ids with the first change: $name",
   ({ text }) => {
     editor = makeEditor({ element: document.body, text });
@@ -104,6 +109,24 @@ test.each(refused.filter((one) => one.refused === "ids"))(
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
     expect(ids[1]).toMatch(/^[a-z0-9]{12}$/);
+  },
+);
+
+test.each(twice.filter((one) => ofTags.includes(one)))(
+  "its tags get two ids with the first change, and say the same: $name",
+  ({ text }) => {
+    editor = makeEditor({ element: document.body, text });
+    const tags = () =>
+      [...JSON.stringify(editor.getJSON()).matchAll(/"type":"tag","attrs":({.*?})/g)].map(
+        ([, attrs = ""]) => JSON.parse(attrs) as TagAttrs,
+      );
+    const before = tags();
+    editor.view.dispatch(editor.state.tr.insertText("a", 1));
+    const now = tags();
+    const without = (all: TagAttrs[]) => all.map((tag) => ({ ...tag, id: "" }));
+    expect(without(now)).toEqual(without(before));
+    expect(new Set(now.map(({ id }) => id)).size).toBe(2);
+    for (const { id } of now) expect(id).toMatch(/^[a-z0-9]{12}$/);
   },
 );
 

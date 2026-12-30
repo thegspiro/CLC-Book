@@ -26,7 +26,7 @@ import { allNotes, isNote, names } from "./numbers";
  * A step of its own to undo, and not one with the typing before or after it. Or one with all else
  * that is written in the same visit.
  */
-function send(editor: Editor, tr: Transaction, visit?: number): void {
+export function send(editor: Editor, tr: Transaction, visit?: number): void {
   if (visit !== undefined) {
     inVisit(editor, tr, visit);
     editor.view.dispatch(tr);

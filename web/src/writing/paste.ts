@@ -3,13 +3,20 @@
  * words, bold, italic, headings, lists, quotes, line breaks, and scene breaks.
  */
 
+import { isId } from "./ids";
 import { FOOTNOTE_TAG, LINES_TAG, NEEDED_TAG } from "./notes/nodes";
 import { neededHtml } from "./notes/words";
 
 interface Look {
   bold: boolean;
   italic: boolean;
+  /**
+   * The ids of the tags on it, with spaces between them. Of one that this browser knows nothing of
+   * they are left out when it is pasted: see tags/clipboard.ts.
+   */
+  tags: string;
 }
+const PLAIN: Look = { bold: false, italic: false, tags: "" };
 /** Some words that look the same, a line break, or what a text from here has in its place for a
  * footnote or a source that is needed. */
 type Part = (Look & { text: string }) | "br" | { sign: string };
@@ -41,7 +48,9 @@ const lineOf = (parts: Part[]) =>
       if (part === "br") return "<br>";
       if ("sign" in part) return part.sign;
       const words = part.italic ? `<em>${escaped(part.text)}</em>` : escaped(part.text);
-      return part.bold ? `<strong>${words}</strong>` : words;
+      const styled = part.bold ? `<strong>${words}</strong>` : words;
+      const tags = part.tags === "" ? [] : part.tags.split(" ");
+      return tags.reduce((html, id) => `<span data-tag="${id}">${html}</span>`, styled);
     })
     .join("");
 
@@ -89,12 +98,14 @@ function lookOf(element: Element, around: Look): Look {
   const tag = element.localName;
   const weight = styled(element, "font-weight");
   const slant = styled(element, "font-style");
-  let { bold, italic } = around;
+  let { bold, italic, tags } = around;
+  const id = element.getAttribute("data-tag");
+  if (isId(id) && !tags.includes(id)) tags = `${tags} ${id}`.trim();
   if (tag === "b" || tag === "strong") bold = true;
   if (tag === "i" || tag === "em") italic = true;
   if (weight !== "") bold = /^bold/.test(weight) || Number(weight) >= 600;
   if (slant !== "") italic = /^(italic|oblique)/.test(slant);
-  return { bold, italic };
+  return { bold, italic, tags };
 }
 
 /** Which list a paragraph from Word belongs to, and how deep in it. Word has no other sign. */
@@ -224,31 +235,37 @@ class Reader {
   }
 
   private sign(html: string): void {
-    if (this.space && this.line.length > 0) this.addSpace({ bold: false, italic: false });
+    if (this.space && this.line.length > 0) this.addSpace(PLAIN);
     this.line.push({ sign: html });
     this.space = false;
   }
 
-  /** As bold or italic as what is on both sides of it. */
+  /** As bold or italic, and with the tags, as what is on both sides of it. */
   private addSpace(look: Look): void {
     const last = this.line.at(-1);
     if (last === undefined || last === "br") return;
     if ("sign" in last) {
-      this.words(" ", { bold: false, italic: false });
+      this.words(" ", PLAIN);
       return;
     }
     const [bold, italic] = [last.bold && look.bold, last.italic && look.italic];
-    this.words(" ", { bold, italic });
+    const both = last.tags.split(" ").filter((id) => look.tags.split(" ").includes(id));
+    this.words(" ", { bold, italic, tags: both.join(" ") });
   }
 
   private words(text: string, look: Look): void {
     if (text === "") return;
-    const { italic } = look;
+    const { italic, tags } = look;
     const bold = look.bold && this.heading === null; // a heading is bold already
     const last = this.line.at(-1);
-    if (typeof last === "object" && "text" in last && last.bold === bold && last.italic === italic)
-      last.text += text;
-    else this.line.push({ text, bold, italic });
+    const isSame =
+      typeof last === "object" &&
+      "text" in last &&
+      last.bold === bold &&
+      last.italic === italic &&
+      last.tags === tags;
+    if (isSame) last.text += text;
+    else this.line.push({ text, bold, italic, tags });
   }
 
   private break(): void {
@@ -362,8 +379,7 @@ export function cleanHtml(html: string): string {
   // Then what looked like a tag was words.
   if (page.body.textContent.includes(STYLE)) page = parse(html);
   const reader = new Reader();
-  const plain: Look = { bold: false, italic: false };
-  reader.read(page.body, plain);
+  reader.read(page.body, PLAIN);
   if (!reader.hasBlocks) return reader.inline();
   reader.end();
   const levels = reader.blocks.flatMap((block) => (block.type === "h" ? [block.level] : []));

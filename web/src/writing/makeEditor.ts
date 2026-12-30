@@ -1,4 +1,5 @@
 import { Editor } from "@tiptap/core";
+import { startBeside } from "./markLook";
 import { copied, pasteSection } from "./moving";
 import { checkNotes } from "./notes/shape";
 import { cleanHtml, isOwn } from "./paste";
@@ -27,7 +28,7 @@ export function makeEditor(options: Options): Editor {
       return margin?.top ?? 0;
     },
   };
-  return new Editor({
+  const editor = new Editor({
     element,
     content: doc.toJSON() as object,
     extensions,
@@ -50,4 +51,6 @@ export function makeEditor(options: Options): Editor {
       scrollThreshold: edges,
     },
   });
+  startBeside(editor);
+  return editor;
 }

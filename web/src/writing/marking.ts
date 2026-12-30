@@ -13,6 +13,7 @@ import { isKind, type PrivateKind } from "./kinds";
 import { MARK_NOTE_LENGTH, noteOf } from "./notes";
 import { allNotes, isNote } from "./notes/numbers";
 import { positionOf } from "./reading";
+import { tagSpots } from "./tags/reading";
 import { inVisit } from "./visits";
 
 /** What a mark stands on: words, a place with no words selected, or a whole section. */
@@ -152,6 +153,10 @@ interface Spot {
   on: On;
 }
 
+/** Not a tag, which is no private mark, and may have the same id. */
+const markOn = (node: Node, id: string) =>
+  node.marks.find((mark) => kindOf(mark) !== null && mark.attrs.id === id);
+
 /** Every node that a mark is on, or is. */
 function spotsOf(doc: Node, id: string): Spot[] {
   const found: Spot[] = [];
@@ -159,17 +164,20 @@ function spotsOf(doc: Node, id: string): Spot[] {
     if (node.type.name === "heading" && sectionMarks(node).some((one) => one.id === id))
       found.push({ pos, node, on: "section" });
     if (isStop(node) && node.attrs.id === id) found.push({ pos, node, on: "place" });
-    if (node.marks.some((mark) => mark.attrs.id === id)) found.push({ pos, node, on: "words" });
+    if (markOn(node, id) !== undefined) found.push({ pos, node, on: "words" });
   });
   return found;
 }
 
-/** Where the cursor goes to be at a mark, or after a note, or null if it is not there. */
+/** Where the cursor goes to be at a mark or tag, or after a note, or null if it is not there. */
 export function placeOf(doc: Node, id: string): number | null {
   const [first] = spotsOf(doc, id);
   if (first === undefined) {
     const note = allNotes(doc).find(({ node }) => node.attrs.id === id);
-    return note === undefined ? null : note.pos + 1;
+    if (note !== undefined) return note.pos + 1;
+    // One in the words of a footnote is where that is.
+    const [tag] = tagSpots(doc, id);
+    return tag === undefined ? null : tag.isIn ? tag.pos + 1 : tag.pos;
   }
   return first.on === "words" ? first.pos : first.pos + 1;
 }
@@ -177,7 +185,10 @@ export function placeOf(doc: Node, id: string): number | null {
 // --- where the cursor is
 
 /** What is selected, without spaces at its ends. Null if there are no words in it. */
-function selectedWords({ doc, selection }: EditorState): { from: number; to: number } | null {
+export function selectedWords({
+  doc,
+  selection,
+}: EditorState): { from: number; to: number } | null {
   let from = -1;
   let to = -1;
   doc.nodesBetween(selection.from, selection.to, (node, pos) => {
@@ -373,9 +384,9 @@ export function setNote(editor: Editor, id: string, words: string, visit?: numbe
       const marks = sectionMarks(node).map((one) => (one.id === id ? { ...one, note } : one));
       tr.setNodeAttribute(pos, "marks", marks);
     } else if (on === "place") tr.setNodeAttribute(pos, "note", note);
-    for (const mark of on === "words" ? node.marks : [])
-      if (mark.attrs.id === id)
-        tr.addMark(pos, pos + node.nodeSize, schema.mark(mark.type, { id, note }));
+    const mark = on === "words" ? markOn(node, id) : undefined;
+    if (mark !== undefined)
+      tr.addMark(pos, pos + node.nodeSize, schema.mark(mark.type, { id, note }));
   }
   inVisit(editor, tr, visit);
   editor.view.dispatch(tr);
@@ -394,9 +405,7 @@ export function removeMark(editor: Editor, id: string): boolean {
         sectionMarks(node).filter((one) => one.id !== id),
       );
     else if (on === "place") tr.delete(pos, pos + 1);
-    else
-      for (const mark of node.marks)
-        if (mark.attrs.id === id) tr.removeMark(pos, pos + node.nodeSize, mark);
+    else tr.removeMark(pos, pos + node.nodeSize, markOn(node, id));
   }
   return send(editor, tr);
 }

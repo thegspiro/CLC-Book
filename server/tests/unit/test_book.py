@@ -31,7 +31,9 @@ from tests.unit.test_document import (
     section_mark,
     source,
     stop,
+    tag,
     text,
+    titled,
     words,
 )
 from tests.word_files import ADDED_WORDS
@@ -212,6 +214,33 @@ def test_taking_out_what_is_private_leaves_footnotes_as_they_are() -> None:
         p("a", note, "b", needed, needed, "cd"), p(note | {"marks": [BOLD]})
     )
     assert given == before
+
+
+def test_a_tag_on_nothing_but_a_stop_prints_nothing() -> None:
+    lone = stop() | {"marks": [tag()]}
+    assert one(p(lone), p(lone, "words")) == one(p(), p("words"))
+
+
+def test_a_book_with_tags_is_the_same_as_without() -> None:
+    def written(*first: Any, second: Any = (), third: Any = ()) -> Doc:
+        cites = footnote(words("See ", text("Av", *second), text("ery", *third)), source(1))
+        return doc(
+            titled(1, A, text("Th", *first), text("e Mill", *second)),
+            p(text("Thomas ", *first), text("Avery", *first, *second), " came.", cites),
+            p("word " * 60, footnote(words(text("Avery", *third), text("'s", *second)), note_id=B)),
+        )
+
+    plain = without_private(written())
+    with_tags = written(tag("1" * 12, 1), second=[tag("2" * 12, 2, "SUB")], third=[tag(F, 3)])
+    library = ("18", [given(1)])
+    made, expected = (book.Entry(piece(1, text=text_), 1) for text_ in (with_tags, plain))
+    assert book.to_book([made], layout(), DAY, library, whole=True) == book.to_book(
+        [expected], layout(), DAY, library, whole=True
+    )
+    assert book.shown_pages(made, layout(), DAY, library) == book.shown_pages(
+        expected, layout(), DAY, library
+    )
+    assert checks([made], layout(), [], whole=True) == checks([expected], layout(), [], whole=True)
 
 
 # --- which pieces

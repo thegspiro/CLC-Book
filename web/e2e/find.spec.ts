@@ -2,7 +2,11 @@ import type { Page } from "@playwright/test";
 import { block, footnote, heading, line, said, words } from "../src/writing/sampleText";
 import { writeBook, type Piece } from "./books";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
+import { addPeople } from "./people";
 import { intoText, isPhone, toOutline } from "./screen";
+
+/** Where to put pictures of it, to be looked at by hand. */
+const folder = process.env.SHOTS_DIR ?? "";
 
 const filler = (count: number) =>
   Array.from({ length: count }, () => line(words("Nothing of note was written here. ".repeat(12))));
@@ -152,6 +156,56 @@ for (const width of [390, 1280])
     await page.getByRole("link", { name: "Find in the book" }).click();
     await field(page).fill("harbor");
     await expect(count(page)).toHaveText("4 places in 3 pieces");
+  });
+
+for (const width of [390, 820, 1280])
+  test(`tags on words that go are said before, come off, and are put back, at ${width}`, async ({
+    page,
+    setupUrl,
+    stack,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await setUp(page, setupUrl);
+    const [avery = 0] = await addPeople(page, [{ kind: "person", name: "Avery, Thomas" }]);
+    const tagged = (text: string, id: string) => ({
+      ...{ type: "text", text },
+      marks: [
+        {
+          type: "tag",
+          attrs: { id: id.padEnd(12, "0"), subject_id: avery, sub: "", listed: true },
+        },
+      ],
+    });
+    const lines = block(
+      "doc",
+      line(words("Then "), tagged("Avery", "one"), words(" came with the piano.")),
+      line(tagged("Thomas Avery", "two"), words(" played it.")),
+    );
+    await writeBook(stack.database, [
+      { ...{ id: 1, kind: "chapter", title: "The piano", words: 9 }, text: lines },
+    ]);
+    await page.goto("/find");
+    await field(page).fill("Avery");
+    await page.getByRole("button", { name: "Replace these words" }).click();
+    await page.getByLabel("Replace with").fill("Baker");
+    await expect(page.getByText(/^1 of these places is tagged for the index/)).toBeVisible();
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    for (const scheme of ["light", "dark", "contrast"]) {
+      await page.evaluate((one) => (document.documentElement.dataset.scheme = one), scheme);
+      expect(await axeViolations(page), scheme).toEqual([]);
+      if (folder)
+        await page.screenshot({ path: `${folder}/tags-${scheme}-${width}.png`, fullPage: true });
+    }
+    await page.getByRole("button", { name: "Replace 2 places" }).click();
+    await expect(page.getByText("“Avery” is now “Baker” in 2 places in 1 chapter.")).toBeVisible();
+    await page.goto("/write/1");
+    await expect(text(page)).toContainText("Then Baker came");
+    await expect(text(page).locator("[data-tag]")).toHaveText(["Thomas Baker"]);
+    await toOutline(page);
+    await page.getByRole("button", { name: "Undo replace" }).click();
+    await expect(page.getByRole("button", { name: "Undo replace" })).toHaveCount(0);
+    await page.goto("/write/1");
+    await expect(text(page).locator("[data-tag]")).toHaveText(["Avery", "Thomas Avery"]);
   });
 
 test("a chapter written in since it was replaced is not undone over the new words", async ({

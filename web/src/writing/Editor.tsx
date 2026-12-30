@@ -3,6 +3,7 @@ import type { Node } from "@tiptap/pm/model";
 import { useLayoutEffect, useRef } from "react";
 import { askedIn } from "./asked";
 import { makeEditor } from "./makeEditor";
+import type { Missing } from "./markLook";
 import { placeAt, type Place } from "./reading";
 import type { Doc } from "./types";
 
@@ -19,8 +20,8 @@ interface Props {
   onMarks: (ids: string[]) => void;
   /** A footnote, or a source that is needed, was pressed. */
   onNote: (id: string) => void;
-  /** Something was pasted that had private notes, and they are not known here. */
-  onNotesMissing: () => void;
+  /** Something was pasted that had private notes or tags, and they are not known here. */
+  onNotesMissing: (what: Missing) => void;
   /** The editor itself, for the toolbar, and null when it goes. */
   onReady: (editor: TextEditor | null) => void;
 }
@@ -71,8 +72,8 @@ export function Editor(props: Props) {
       const note = target instanceof Element ? target.closest<HTMLElement>("[data-note-id]") : null;
       if (note !== null) latest.current.onNote(note.dataset.noteId ?? "");
     };
-    const onMissing = () => {
-      latest.current.onNotesMissing();
+    const onMissing = (event: Event) => {
+      latest.current.onNotesMissing((event as CustomEvent<Missing>).detail);
     };
     element.addEventListener("click", onClick);
     element.addEventListener("notesmissing", onMissing);

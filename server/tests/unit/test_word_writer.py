@@ -174,6 +174,19 @@ def test_private_marks_and_notes_are_not_written() -> None:
     assert shape(read(io.BytesIO(data)).pieces[0].text) == [("#", "A"), "Words more"]
 
 
+def test_tags_are_not_written_and_divide_nothing() -> None:
+    def chapter_with(*marks: Node) -> bytes:
+        note = footnote(B, text("A", *marks), text("very"))
+        return written(chapter(heading(1, "A"), para(text("Thom", *marks), text("as"), note)))
+
+    says = {"id": A, "subject_id": 3, "sub": "secret", "listed": True}
+    parts = []
+    for data in (chapter_with({"type": "tag", "attrs": says}), chapter_with()):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            parts.append({name: archive.read(name) for name in archive.namelist()})
+    assert parts[0] == parts[1]
+
+
 def test_a_paragraph_that_was_only_a_stop_leaves_no_gap() -> None:
     stop: Node = {"type": "stop", "attrs": {"id": B, "note": "Add picture"}}
     data = written(chapter(para("a"), para(stop), para(), para("b")))
