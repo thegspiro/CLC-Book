@@ -1,18 +1,33 @@
-/** The photos on the page for writing: the details of the one that is selected, and what is said. */
+/**
+ * The photos on the page for writing: choosing one, the details of the one that is selected, and
+ * what is said of it.
+ */
 
 import type { Editor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import type { Short } from "../../photos/types";
 import type { Place } from "../reading";
-import { canMove, changePhoto, movePhoto, removePhoto } from "./commands";
-import type { AllFacts } from "./facts";
+import { canMove, changePhoto, insertPhoto, movePhoto, removePhoto } from "./commands";
+import type { AllFacts, KnownPhoto } from "./facts";
 import { photoName, sayOf } from "./look";
+import { PhotoDialog } from "./PhotoDialog";
 import { PhotoPanel } from "./PhotoPanel";
 import { PHOTO, type PhotoAttrs } from "./shape";
 import { useKnown } from "./useShownPhotos";
 
 export const NOT_PASTED =
   "A picture from elsewhere cannot be put into the text. Add it to your photos first, and then put it in with Photo.";
+
+const ELSEWHERE =
+  "This text was opened in another place, or again here, so no photo was put in. Press Cancel, and Continue here if that is shown. Then choose the photo again.";
+
+/** As much as the list has of it, for its room. Its caption is read whole in a moment. */
+const knownFrom = ({ words, credit, width, height, state, removed }: Short): KnownPhoto => ({
+  caption: words === "" ? [] : [{ type: "text", text: words }],
+  ...{ credit, width, height, state, removed },
+});
 
 interface About {
   facts: AllFacts;
@@ -25,6 +40,8 @@ interface About {
   onChanged: () => void;
   /** The photo is out of the text, and the keys are to go there. */
   onRemoved: () => void;
+  /** A photo was chosen, or none is to be, and the keys are to go to the text. */
+  onLeave: () => void;
   /** Files were dropped on the page that nothing on it takes. */
   onFiles: () => void;
 }
@@ -48,31 +65,39 @@ function placeWords(doc: Node, id: string): string {
     : "It is below an empty line now.";
 }
 
-export function usePhotos(about: About) {
-  const { facts, editor, editable, text, place, onChanged, onRemoved } = about;
+export function useTextPhotos(about: About) {
+  const { facts, editor, editable, text, place, onChanged, onRemoved, onLeave } = about;
+  /** The text for which a photo is being chosen. */
+  const [begun, setBegun] = useState<Editor | null>(null);
+  const isChoosing = begun !== null;
   const here = photoWith(text, place.photo)?.attrs as PhotoAttrs | undefined;
   const known = useKnown(facts, here?.photo_id ?? null);
   const latest = useRef(about);
   useLayoutEffect(() => {
     latest.current = about;
   });
-  // A file that is dropped where nothing takes it would open in the place of the page.
   useEffect(() => {
+    if (isChoosing) return; // then they are added to the photos
+    // A file that is dropped where nothing takes it would open in the place of the page.
     const onDrag = (event: DragEvent) => {
       if (event.defaultPrevented || event.dataTransfer?.types.includes("Files") !== true) return;
       event.preventDefault();
       if (event.type === "drop") latest.current.onFiles();
     };
-    const look = () => {
-      if (document.visibilityState === "visible") facts.refresh();
-    };
     window.addEventListener("dragover", onDrag);
     window.addEventListener("drop", onDrag);
-    window.addEventListener("online", look);
-    document.addEventListener("visibilitychange", look);
     return () => {
       window.removeEventListener("dragover", onDrag);
       window.removeEventListener("drop", onDrag);
+    };
+  }, [isChoosing]);
+  useEffect(() => {
+    const look = () => {
+      if (document.visibilityState === "visible") facts.refresh();
+    };
+    window.addEventListener("online", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
       window.removeEventListener("online", look);
       document.removeEventListener("visibilitychange", look);
     };
@@ -104,9 +129,35 @@ export function usePhotos(about: About) {
     />
   );
 
+  const close = () => {
+    flushSync(() => {
+      setBegun(null);
+    });
+    onLeave();
+  };
+  const dialog: ReactNode = begun !== null && (
+    <PhotoDialog
+      onClose={close}
+      onPick={(photo) => {
+        if (begun !== editor || begun.isDestroyed || !begun.isEditable) return ELSEWHERE;
+        if (facts.of(photo.id) === null) facts.put(photo.id, knownFrom(photo));
+        // The text has the keys again before, or the browser would put its old selection back.
+        close();
+        insertPhoto(begun, photo.id);
+        void facts.read([photo.id]);
+        onChanged();
+        return null;
+      }}
+    />
+  );
+
   const credit =
     known === null || known === "none" || known.credit === "" ? "" : `. ${known.credit}`;
   return {
+    begin: () => {
+      if (editor !== null && editable) setBegun(editor);
+    },
+    dialog,
     /** False if none is selected. */
     panel,
     /** What a screen reader hears when one is selected. */

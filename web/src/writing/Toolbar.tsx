@@ -12,7 +12,8 @@ import { MarkIcon, seenIn } from "./Marks";
 import { CiteMenu, type Cited } from "./notes/CiteMenu";
 import { useFacts, type Fact } from "./useFacts";
 import { useMedia } from "../useMedia";
-import { CITE_KEYS, TAG_KEYS, views, type View } from "./views";
+import { PHOTO_NAME } from "./photos/PhotoDialog";
+import { CITE_KEYS, PHOTO_KEYS, TAG_KEYS, views, type View } from "./views";
 
 interface Style {
   name: string;
@@ -79,9 +80,10 @@ export function Toolbar(
     onStop: () => void;
     onCite: (what: Cited) => void;
     onTag: () => void;
+    onPhoto: () => void;
   },
 ) {
-  const { editor, editable, view, onStop, onCite, onTag } = props;
+  const { editor, editable, view, onStop, onCite, onTag, onPhoto } = props;
   const is = useFacts(editor);
   const [current, setCurrent] = useState(0);
   const [listsKeys, setListsKeys] = useState(false);
@@ -122,6 +124,7 @@ export function Toolbar(
   // held upright, which has Undo there too.
   const hasFinger = useMedia("(any-pointer: coarse)");
   const [isWide, isWider] = [useMedia("(width >= 30rem)"), useMedia("(width >= 68rem)")];
+  const hasPhoto = isWider;
   const hasTag = isEditing || isWider || (isWide && !hasFinger);
   // Another view has other buttons, and begins with the first.
   const [shown, setShown] = useState(view);
@@ -152,6 +155,7 @@ export function Toolbar(
         ...(hasTag || !is("canTag")
           ? []
           : [{ label: "Tag", keys: TAG_KEYS, onSelect: choose(onTag) }]),
+        ...(hasPhoto ? [] : [{ label: "Photo", keys: PHOTO_KEYS, onSelect: onPhoto }]),
       ],
       [
         {
@@ -171,6 +175,15 @@ export function Toolbar(
       {...tool(index, onTag, is("canTag"))}
     >
       Tag
+    </button>
+  );
+  const photo = (index: number) => (
+    <button
+      className="tool tool-photo"
+      {...withKeys(PHOTO_NAME, PHOTO_KEYS)}
+      {...tool(index, onPhoto)}
+    >
+      Photo
     </button>
   );
   const cite = (index: number) => (
@@ -212,6 +225,7 @@ export function Toolbar(
           })}
           {cite(seenIn(view).length)}
           {tag(seenIn(view).length + 1)}
+          {hasPhoto && photo(seenIn(view).length + 2)}
         </>
       ) : (
         <>
@@ -239,11 +253,12 @@ export function Toolbar(
           </Menu>
           {cite(looks.length + 1)}
           {hasTag && tag(looks.length + 2)}
+          {hasPhoto && photo(looks.length + 3)}
           <button
             className="tool tool-stop"
             aria-label="Stop here"
             {...withKeys("Stop here", STOP_KEYS)}
-            {...tool(looks.length + (hasTag ? 3 : 2), onStop)}
+            {...tool(looks.length + 2 + Number(hasTag) + Number(hasPhoto), onStop)}
           >
             <MarkIcon kind="comeBack" />
             <span className="tool-name">Stop here</span>
@@ -278,6 +293,7 @@ function KeyList({ onClose }: { onClose: () => void }) {
         ["New line in the same paragraph", "Shift+Enter"],
         ["Cite a source", CITE_KEYS],
         [TAG_NAME, TAG_KEYS],
+        [PHOTO_NAME, PHOTO_KEYS],
         ["Undo", "Ctrl+Z"],
         ["Redo", "Ctrl+Shift+Z"],
       ],

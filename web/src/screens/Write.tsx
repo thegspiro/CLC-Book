@@ -65,7 +65,7 @@ import { useOutline } from "../writing/outline";
 import { PageTitle } from "../writing/PageTitle";
 import { usePanels, type Side } from "../writing/panels";
 import { may } from "../writing/places";
-import { NOT_PASTED, usePhotos } from "../writing/photos/usePhotos";
+import { NOT_PASTED, useTextPhotos } from "../writing/photos/useTextPhotos";
 import { useShownPhotos } from "../writing/photos/useShownPhotos";
 import { countWords, headingsOf, positionOf, type Place } from "../writing/reading";
 import { SaidAloud, SaveState } from "../writing/SaveState";
@@ -680,7 +680,7 @@ function WritePiece({ id }: { id: number }) {
       if (!hasFinger) toText();
     },
   });
-  const photos = usePhotos({
+  const photos = useTextPhotos({
     ...{ facts: shownPhotos.facts, editor, editable, text, place },
     onChanged: () => {
       settle.current();
@@ -689,10 +689,19 @@ function WritePiece({ id }: { id: number }) {
       setSheet(null);
       if (!hasFinger) toText();
     },
+    onLeave: () => {
+      // The keys of a phone would cover the photo that was just put in.
+      if (!hasFinger) toText();
+    },
     onFiles: () => {
       setNotice(NOT_PASTED);
     },
   });
+  const beginPhoto = () => {
+    stay();
+    newNote.end();
+    photos.begin();
+  };
   const isAsked = (mark: MarkPlace) => mark.id === asked;
   const isOfSection = ofSection.some(isAsked);
   const marksHere = isOfSection ? [] : atCursor;
@@ -741,6 +750,7 @@ function WritePiece({ id }: { id: number }) {
       cite("source");
     },
     tag: tags.begin,
+    photo: beginPhoto,
   });
   // Focus takes the button away that was pressed with a key, and so does leaving it.
   const wasFocus = useRef(isFocus);
@@ -891,6 +901,7 @@ function WritePiece({ id }: { id: number }) {
             <Toolbar
               {...{ editor, editable, view, onStop: stop, onCite: cite }}
               onTag={tags.begin}
+              onPhoto={beginPhoto}
             />
             {hasFinger && <UndoButtons editor={editor} editable={editable} />}
             {fits.details && hasSize && <TextSize />}
@@ -991,6 +1002,7 @@ function WritePiece({ id }: { id: number }) {
             <Toolbar
               {...{ editor, editable, view, onStop: stop, onCite: cite }}
               onTag={tags.begin}
+              onPhoto={beginPhoto}
             />
             <ViewSwitch view={view} onView={setView} />
           </div>
@@ -1108,6 +1120,11 @@ function WritePiece({ id }: { id: number }) {
         {cites && editor !== null && (
           <div className="contents" {...staying}>
             <CiteDialog {...{ editor, editable, onClose: backToText }} />
+          </div>
+        )}
+        {photos.dialog !== false && (
+          <div className="contents" {...staying}>
+            {photos.dialog}
           </div>
         )}
         {tags.dialog !== false && (

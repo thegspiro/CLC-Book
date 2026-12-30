@@ -12,6 +12,8 @@ import { block, heading, line, photo, words } from "../writing/sampleText";
 import type { PhotoAttrs } from "../writing/photos/shape";
 import type { PieceText } from "../writing/types";
 import { unsaved } from "../writing/unsaved";
+import { photosModel, photo as record } from "../photos/sample";
+import { subjectsModel } from "../subjects/sample";
 
 vi.mock("@simplewebauthn/browser", () => ({ browserSupportsWebAuthn: () => true }));
 
@@ -273,4 +275,108 @@ test("a picture of another page is not pasted, and a file is not opened in the p
   expect(drop("drop", ["Files"])).toBe(true);
   await settle();
   expect(screen.getByText(NOT_PASTED)).toBeTruthy();
+});
+
+// --- choosing one
+
+const library = () =>
+  photosModel(
+    [
+      record(9, { caption: [words("A picnic by "), words("the river", "italic")] as never }),
+      record(1, { caption: [words("The hall")] as never }),
+    ],
+    {},
+  ).routes;
+const choosing = { ...subjectsModel().routes, ...library() };
+const dialog = () => within(screen.getByRole("dialog", { name: "Put a photo into the text" }));
+const goTo = async (given: string) => {
+  const { state, view } = await editor();
+  let at = -1;
+  state.doc.descendants((node, pos) => {
+    const index = (node.text ?? "").indexOf(given);
+    if (index !== -1) at = pos + index;
+  });
+  act(() => {
+    view.focus();
+    view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, at)));
+  });
+  await settle(200);
+};
+const byKey = () =>
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    ...{ key: "p", ctrlKey: true, altKey: true },
+  });
+
+test.each(["the button", "the keys"])(
+  "with %s the library opens, and the photo that is chosen is below the paragraph",
+  async (way) => {
+    const server = open(choosing);
+    await settle();
+    await goTo("Thomas");
+    expect(server.count("GET /photos")).toBe(0);
+    if (way === "the keys") byKey();
+    else fireEvent.click(screen.getByRole("button", { name: "Photo" }));
+    await settle();
+    expect(document.activeElement).toBe(dialog().getByRole("searchbox"));
+    expect(dialog().getByText("Add photos")).toBeTruthy();
+    fireEvent.click(dialog().getByRole("button", { name: /A picnic by the river/ }));
+    await settle(300);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const names = (await editor()).state.doc.children.map(({ type }) => type.name);
+    expect(names).toEqual(["heading", "paragraph", "photo", "photo", "paragraph", "photo"]);
+    expect((await photos())[0]).toMatchObject({ photo_id: 9, size: "text", caption: null });
+    const figure = document.querySelector("figure");
+    expect(figure?.classList.contains("ProseMirror-selectednode")).toBe(true);
+    expect(figure?.querySelector("figcaption em")?.textContent).toBe("the river");
+    expect(document.activeElement).toBe((await editor()).view.dom);
+    expect(details().getByRole("heading", { level: 2, name: "Photo" })).toBeTruthy();
+    act(() => {
+      (document.querySelector(".text") as never as { editor: Editor }).editor.commands.undo();
+    });
+    expect(await photos()).toHaveLength(2);
+  },
+);
+
+test("Cancel and Escape change nothing, and give the keys back to the text", async () => {
+  open(choosing);
+  await settle();
+  await goTo("Thomas");
+  byKey();
+  await settle();
+  fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+  await settle();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await photos()).toHaveLength(2);
+  expect(document.activeElement).toBe((await editor()).view.dom);
+});
+
+test("a photo is put in no other text than the one that it was chosen for", async () => {
+  open(choosing);
+  await settle();
+  await goTo("Thomas");
+  byKey();
+  await settle();
+  act(() => {
+    (document.querySelector(".text") as never as { editor: Editor }).editor.setEditable(false);
+  });
+  fireEvent.click(dialog().getByRole("button", { name: /A picnic/ }));
+  await settle();
+  expect(dialog().getByRole("alert").textContent).toMatch(/so no photo was put in/);
+  expect(await photos()).toHaveLength(2);
+});
+
+test("on a phone Photo is in the menu of styles, and is among the keys", async () => {
+  setWidth(24);
+  setDeviceFinger(true);
+  open(choosing);
+  await settle();
+  expect(screen.queryByRole("button", { name: "Photo" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Style/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Photo/ }));
+  await settle();
+  fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^Style/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
+  expect(screen.getByText("Put a photo into the text")).toBeTruthy();
 });
