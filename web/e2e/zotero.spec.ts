@@ -38,6 +38,7 @@ const items = [
   },
   { type: "speech", title: "On Hope", author: [person("Ivor", "Lunde")], issued: on(1961, 4, 2) },
   {
+    // Is there too. It has no title, so who wrote it, to whom, and when say so.
     ...{ type: "personal_communication", genre: "Letter", issued: on(1952, 11, 3) },
     ...{ author: [person("Ruth", "Ellison")], recipient: [person("Thomas", "Avery")] },
   },
@@ -97,7 +98,8 @@ for (const [width, height] of [
     await choose(page, "Choose the file", items);
     await expect(heading(page, "Choose what comes in")).toBeFocused();
     await expect(page.getByRole("checkbox")).toHaveCount(11);
-    await expect(page.getByText("8 of 11 ticked")).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: /Letter to Thomas Avery/ })).not.toBeChecked();
+    await expect(page.getByText("7 of 11 ticked")).toBeVisible();
     const lost = "Not kept, or not all of it: Web address, Date on the page.";
     await expect(page.getByText(lost)).toBeVisible();
     await isFine("list");
@@ -106,7 +108,7 @@ for (const [width, height] of [
     await mine.focus();
     await page.keyboard.press("Space");
     await expect(mine).not.toBeChecked();
-    await expect(page.getByText("7 of 11 ticked")).toBeVisible();
+    await expect(page.getByText("6 of 11 ticked")).toBeVisible();
     await page.keyboard.press("Space");
     await heading(page, "Choose what comes in").focus();
     for (let at = 0; at < 30; at += 1) {
@@ -120,11 +122,11 @@ for (const [width, height] of [
       expect(under).toBeLessThanOrEqual(0);
     }
 
-    await page.getByRole("button", { name: "Bring in 8 sources" }).click();
-    await expect(heading(page, "8 sources came in")).toBeFocused();
+    await page.getByRole("button", { name: "Bring in 7 sources" }).click();
+    await expect(heading(page, "7 sources came in")).toBeFocused();
     await isFine("done");
     await page.getByRole("link", { name: "See your sources" }).click();
-    await expect(page.getByText("17 sources")).toBeVisible();
+    await expect(page.getByText("16 sources")).toBeVisible();
     await isFine("sources");
     await page.getByRole("searchbox").fill("lanterns makers");
     await page.getByRole("link", { name: "Lanterns and Their Makers" }).click();
@@ -138,7 +140,7 @@ for (const [width, height] of [
     expect(file.suggestedFilename()).toMatch(/^Sources for Zotero, \d{4}-\d\d-\d\d\.json$/);
     const written = await readFile(await file.path(), "utf8");
     const titles = (JSON.parse(written) as { title?: string }[]).map(({ title }) => title);
-    expect(titles).toHaveLength(17);
+    expect(titles).toHaveLength(16);
     expect(titles).toContain("Lanterns and Their Makers");
     await page.getByRole("link", { name: "Bring in sources from Zotero" }).click();
     await choose(page, "Choose another file", items);

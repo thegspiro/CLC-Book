@@ -452,6 +452,9 @@ RIVERS = {
 }
 
 
+ANN, BOB = {"family": "Doe", "given": "Ann"}, {"family": "Roe", "given": "Bob"}
+
+
 def look(who: Person, *items: Any) -> list[Json]:
     found: list[Json] = who.ask("POST", "/zotero", {"items": items})["found"]
     return found
@@ -513,6 +516,11 @@ def test_what_is_there(admin: Person) -> None:
     # One that is still in the list is named before one that was removed.
     again = admin.add("c" * 12, fields={"title": "Ponds"})
     assert there({"title": "Ponds"}) == [again["id"]]
+    # A letter that was typed in by hand has no title, and another key.
+    letter = {"author": [ANN], "recipient": [BOB], "issued": {"date-parts": [[1952, 11, 3]]}}
+    typed = admin.add("d" * 12, kind="letter", fields=letter | {"archive": "River Library"})
+    sent = letter | {"type": "personal_communication", "genre": "Letter"}
+    assert there(sent, sent | {"issued": {"date-parts": [[1952]]}}) == [typed["id"], None]
     # Its key finds it also when it says something else by now.
     admin.save(rivers, fields={"title": "Streams"})
     assert there(RIVERS) == [rivers["id"]]

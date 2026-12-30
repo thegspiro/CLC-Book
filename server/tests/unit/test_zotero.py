@@ -10,7 +10,7 @@ import pytest
 
 from clcbook.models import Source
 from clcbook.sources import zotero
-from clcbook.sources.fields import KINDS, NAME_PARTS, NAMES, NOTE_LENGTH, TEXTS, clean
+from clcbook.sources.fields import KINDS, NAMES, NOTE_LENGTH, TEXTS, clean
 
 Json = dict[str, Any]
 ITEM_TS = Path(__file__).parents[3] / "citations/src/item.ts"
@@ -67,7 +67,7 @@ def source(source_id: int = 1, **values: Any) -> Source:
         ("motion_picture", "other", "motion picture"),
         ("review-book", "other", "book review"),
         ("scroll", "other", "scroll"),
-        ("half \ud83d", "other", None),
+        ("half \ud83d", "other", "half"),
         ("", "other", None),
         (None, "other", None),
         (["book"], "other", None),
@@ -112,6 +112,11 @@ def test_every_field() -> None:
         ("a < b", "a < b"),
         ("a <b and c> d", "a <b and c> d"),
         ("<ideas> & <spanish>", "<ideas> & <spanish>"),
+        ('<SPAN CLASS="nocase" lang="de">von</SPAN> <I >a</i >', "von a"),
+        ("<i>a <b>b <i>c</i></i> d</b>", "a b c d"),
+        # Half of a pair is a sign of the title.
+        ("What <b> means, and </i>", "What <b> means, and </i>"),
+        ("What <b> <i>means</i>", "What <b> means"),
         ("one\ntwo\r\n  three\tfour", "one two three four"),
         ("  Rivers \n", "Rivers"),
         ("two  spaces\u00a0stay", "two  spaces\u00a0stay"),
@@ -131,12 +136,22 @@ def test_a_number_for_a_text() -> None:
 @pytest.mark.parametrize(
     "wrong",
     [
-        *("x" * 2_001, "half \ud83d", "a\0b", ["x"], {"a": 1}, True, float("nan")),
+        *("x" * 2_001, "\ud83d", ["x"], {"a": 1}, True, float("nan")),
         pytest.param(10**5_000, id="thousands of digits"),
     ],
 )
 def test_a_text_that_no_source_can_hold(wrong: object) -> None:
     assert fields_of(item(publisher=wrong), "publisher") == {"title": "Rivers"}
+
+
+@pytest.mark.parametrize("sign", ["\0", "\x1f", "\ud83d"])
+def test_the_words_around_what_is_no_text_stay(sign: str) -> None:
+    assert fields_of({"title": f"The {sign}Riv{sign}ers{sign}"}, "title") == {"title": "The Rivers"}
+    assert fields_of(item(title=f"<{sign}i>Rivers</i>"), "title") == {"title": "Rivers"}
+    author = [{"family": f"Do{sign}e", "given": "Ann"}]
+    assert fields_of(item(author=author), "author")["author"] == [ANN]
+    issued = {"literal": f"in{sign} spring"}
+    assert fields_of(item(issued=issued), "issued")["issued"] == {"literal": "in spring"}
 
 
 @pytest.mark.parametrize("empty", [None, "", "  ", "<i></i>", [], {}])
@@ -167,7 +182,7 @@ def test_the_older_name_for_an_event() -> None:
     assert fields_of(item(event="Spring Meeting"))["event-title"] == "Spring Meeting"
     both = item(event="Old", event_title="New")
     assert fields_of(both)["event-title"] == "New"
-    assert fields_of(item(event="a\0b"), "event-title") == {"title": "Rivers"}
+    assert fields_of(item(event=["x"]), "event-title") == {"title": "Rivers"}
 
 
 def test_the_place_of_a_book_is_kept_once() -> None:
@@ -201,12 +216,50 @@ def test_a_name_that_is_empty_is_passed_over() -> None:
 
 
 def test_a_name_with_both_is_that_of_a_person() -> None:
-    assert fields_of(item(author=[ANN | {"literal": "Ann Doe"}]))["author"] == [ANN]
+    for same in ("Ann Doe", "DOE, Ann"):
+        assert fields_of(item(author=[ANN | {"literal": same}]))["author"] == [ANN]
+    more = ANN | {"literal": "Ann Doe of Rivertown"}
+    assert fields_of(item(author=[more]), "author")["author"] == [ANN]
+    more = {"literal": "The River Society", "suffix": "Jr."}
+    assert fields_of(item(author=[more]), "author")["author"] == [{"literal": "The River Society"}]
+
+
+def test_a_name_with_tags() -> None:
+    author = [{"family": "<i>Doe</i>", "given": '<span class="x">Ann</span>'}]
+    assert fields_of(item(author=author))["author"] == [ANN]
 
 
 @pytest.mark.parametrize(
-    "wrong", ["Ann Doe", 7, None, {"suffix": "Jr."}, {"family": "a\0b"}, {"family": ["x"]}]
+    "suffix",
+    ["Jr.", "Jr", "jr.", "Sr.", "Junior", "II", "III", "IV", "V", "VIII.", "3rd", "Esq."],
 )
+def test_a_suffix_in_the_given_name(suffix: str) -> None:
+    # Zotero has no place of its own for it.
+    apart = [{"family": "Roe", "given": "Al B.", "suffix": suffix}]
+    for given in (f"Al B., {suffix}", f"Al B. ,{suffix}"):
+        assert fields_of(item(author=[{"family": "Roe", "given": given}]))["author"] == apart
+    alone = [{"family": "Roe", "suffix": suffix}]
+    assert fields_of(item(author=[{"family": f"Roe, {suffix}"}]))["author"] == alone
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        {"family": "Roe", "given": "Al, Bo"},
+        {"family": "Roe", "given": "Al, Vi"},
+        {"family": "Roe", "given": "Al Jr."},
+        {"family": "Roe", "given": ", Jr."},
+        {"family": "Roe, Jr.", "given": "Al"},
+        {"family": "Roe", "given": "Al, Jr.", "suffix": "II"},
+        {"family": "van der Berg", "given": "Jo"},
+        {"literal": "Roe, Jr."},
+    ],
+)
+def test_what_is_no_suffix(name: Json) -> None:
+    assert fields_of(item(author=[name]))["author"] == [name]
+
+
+@pytest.mark.parametrize("wrong", ["Ann Doe", 7, None, {"suffix": "Jr."}, {"family": ["x"]}])
 def test_a_name_that_is_none(wrong: object) -> None:
     assert fields_of(item(author=[wrong, ANN]), "author")["author"] == [ANN]
     assert fields_of(item(author=[wrong]), "author") == {"title": "Rivers"}
@@ -245,6 +298,38 @@ def test_more_names_than_a_source_holds() -> None:
         ({"date-parts": [[1998]], "circa": 1}, {"date-parts": [[1998]], "circa": True}),
         ({"date-parts": [[1998]], "circa": 0}, {"date-parts": [[1998]]}),
         ({"date-parts": [[1998]], "literal": "1998"}, {"date-parts": [[1998]]}),
+        ({"date-parts": [["1998"]], "season": "circa"}, {"date-parts": [[1998]], "circa": True}),
+        ({"date-parts": [["1998"]], "season": "ca"}, {"date-parts": [[1998]], "circa": True}),
+        ({"date-parts": [["1998"]], "season": "c."}, {"date-parts": [[1998]], "circa": True}),
+        ({"date-parts": [["1998"]], "season": "About"}, {"date-parts": [[1998]], "circa": True}),
+        ({"date-parts": [["1998"]], "season": "around"}, {"date-parts": [[1998]], "circa": True}),
+        ({"date-parts": [["1998"]], "season": "2004"}, {"date-parts": [[1998], [2004]]}),
+        ({"date-parts": [["1998", 5]], "season": "-2004"}, {"date-parts": [[1998, 5], [2004]]}),
+        (
+            {"date-parts": [["1998"]], "season": "ca. Spring -2004"},
+            {"date-parts": [[1998], [2004]], "season": 1, "circa": True},
+        ),
+        (
+            {"date-parts": [[2013]], "literal": "Spring 2013"},
+            {"date-parts": [[2013]], "season": 1},
+        ),
+        (
+            {"date-parts": [[2013]], "season": "Spring", "literal": "spring 2013"},
+            {"date-parts": [[2013]], "season": 1},
+        ),
+        ({"date-parts": [[2013]], "raw": "ca. 2013"}, {"date-parts": [[2013]], "circa": True}),
+        ({"date-parts": [[2013, 5, 6]], "literal": "May 6, 2013"}, {"date-parts": [[2013, 5, 6]]}),
+        ({"date-parts": [[2013, 5, 6]], "raw": "2013-05-06"}, {"date-parts": [[2013, 5, 6]]}),
+        ({"literal": "about 1998", "circa": True}, {"literal": "about 1998"}),
+        ({"date-parts": [[-44]]}, {"literal": "44 BC"}),
+        ({"date-parts": [["-44", 3, 15]]}, {"literal": "March 15, 44 BC"}),
+        ({"date-parts": [[-44, 3]], "circa": True}, {"literal": "about March 44 BC"}),
+        ({"date-parts": [[-44]], "season": 1}, {"literal": "Spring 44 BC"}),
+        ({"date-parts": [[-44], [14]]}, {"literal": "44 BC to AD 14"}),
+        ({"date-parts": [["44"]], "season": "B.C."}, {"literal": "44 BC"}),
+        ({"date-parts": [[44]], "literal": "44 BCE"}, {"literal": "44 BC"}),
+        ({"date-parts": [[14]], "season": "AD"}, {"date-parts": [[14]]}),
+        ({"date-parts": [[14]], "season": "C.E."}, {"date-parts": [[14]]}),
         ({"literal": " in the\nspring "}, {"literal": "in the spring"}),
         ({"date-parts": [[]], "literal": "undated"}, {"literal": "undated"}),
         ({"raw": "2013"}, {"date-parts": [[2013]]}),
@@ -270,20 +355,16 @@ def test_an_open_date(empty: Json) -> None:
 @pytest.mark.parametrize(
     "wrong",
     [
-        {"date-parts": [[1987, 2, 30]]},
-        {"date-parts": [[1987, 13]]},
         {"date-parts": [["long ago"]]},
-        {"date-parts": [[-44]]},
+        {"date-parts": [[0, 5]]},
+        {"date-parts": [[-(10**9)]]},
         {"date-parts": [[True]]},
         {"date-parts": [[None, 5]]},
         {"date-parts": [["9" * 5_000]]},
-        {"date-parts": [[1987, 1, 1, 1]]},
-        {"date-parts": [[1990], [1980]]},
-        {"date-parts": [[1], [2], [3]]},
         {"date-parts": [[], [1980]]},
         {"date-parts": 1987},
         {"date-parts": [1987]},
-        {"literal": "a\0b"},
+        {"literal": ["x"]},
         {"season": 2},
         [[1987]],
         True,
@@ -299,10 +380,26 @@ def test_a_date_that_is_none(wrong: object) -> None:
         ({"date-parts": [[1998]], "season": "Lent"}, {"date-parts": [[1998]]}),
         ({"date-parts": [[1998]], "season": 5}, {"date-parts": [[1998]]}),
         ({"date-parts": [[1998]], "season": ["x"]}, {"date-parts": [[1998]]}),
+        ({"date-parts": [[1998]], "season": "1997"}, {"date-parts": [[1998]]}),
+        ({"date-parts": [[1998], [1999]], "season": "2004"}, {"date-parts": [[1998], [1999]]}),
+        ({"date-parts": [[1998]], "season": "before"}, {"date-parts": [[1998]]}),
+        ({"date-parts": [[1998]], "literal": "1998?"}, {"date-parts": [[1998]]}),
+        (
+            {"date-parts": [[1998]], "literal": "Lent, about 1998"},
+            {"date-parts": [[1998]], "circa": True},
+        ),
+        ({"date-parts": [[1998]], "literal": ["x"]}, {"date-parts": [[1998]]}),
+        ({"date-parts": [[1987, 2, 30]]}, {"date-parts": [[1987, 2]]}),
+        ({"date-parts": [[1987, 13]]}, {"date-parts": [[1987]]}),
+        ({"date-parts": [[1987, 1, 1, 1]]}, {"date-parts": [[1987, 1, 1]]}),
+        ({"date-parts": [[1990], [1980]]}, {"date-parts": [[1990]]}),
+        ({"date-parts": [[1990], ["later"]]}, {"date-parts": [[1990]]}),
+        ({"date-parts": [[1], [2], [3]]}, {"date-parts": [[1], [2]]}),
         ({"date-parts": [[1998], []]}, {"date-parts": [[1998]]}),
         ({"date-parts": [[1998], [0, 0, 0]]}, {"date-parts": [[1998]]}),
         ({"date-parts": [[1998, 2, 30]], "literal": "undated"}, {"literal": "undated"}),
         ({"literal": "undated", "circa": True}, {"literal": "undated"}),
+        ({"literal": "undated", "season": "Lent"}, {"literal": "undated"}),
     ],
 )
 def test_a_date_of_which_a_part_is_kept(typed: Json, kept: Json) -> None:
@@ -322,7 +419,13 @@ def test_the_note() -> None:
     assert read.content.note == "12"
 
 
-@pytest.mark.parametrize("wrong", ["x" * (NOTE_LENGTH + 1), "a\0b", "half \ud83d", ["x"]])
+def test_the_words_around_what_is_no_text_stay_in_the_note() -> None:
+    read = zotero.read(item(note="a\0b \ud83d\n\x1f"))
+    assert read.content is not None
+    assert (read.content.note, read.left_out) == ("ab \n\x1f", ["note"])
+
+
+@pytest.mark.parametrize("wrong", ["x" * (NOTE_LENGTH + 1), ["x"]])
 def test_a_note_that_no_source_can_hold(wrong: object) -> None:
     read = zotero.read(item(note=wrong))
     assert read.content is not None
@@ -342,7 +445,7 @@ def test_what_is_no_item(given: object) -> None:
     [
         ({"publisher": "River Press"}, "River Press", []),
         ({"title": "x" * 3_000}, "x" * 200, ["title"]),
-        ({"title": "a\0 <i>b</i>\nc \ud83d"}, "a b c", ["title"]),
+        ({"publisher": "a\0 <i>b</i>\nc \ud83d"}, "a b c", ["publisher"]),
         ({"title-short": "Rivers", "publisher": "River Press"}, "Rivers", []),
         ({"URL": "www.example.org"}, "www.example.org", ["URL"]),
         ({"title": ["x"], "volume": 3}, "3", ["title"]),
@@ -408,9 +511,11 @@ def test_the_types_are_those_of_the_footnotes() -> None:
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_there_and_back(kind: str) -> None:
+    """All comes back as it was but the particles of a name: see below."""
     full: Json = {name: f"some {name}, a < b" for name in TEXTS} | {"URL": "https://example.org/a"}
     full |= {name: [ANN, {"given": "Al"}, {"literal": "A Group"}] for name in NAMES}
-    full["author"] = [dict.fromkeys(NAME_PARTS, "x")]
+    full["author"] = [ANN | {"suffix": "Jr."}, {"family": "Roe", "suffix": "III"}]
+    full["author"] += [{"given": "Al", "suffix": "II"}]
     full["issued"] = {"date-parts": [[1998, 5], [1999]], "season": 1, "circa": True}
     full["accessed"] = {"literal": "1998"}
     for fields in (full, {"title": "Rivers"}, {"author": [ANN]}):
@@ -420,6 +525,43 @@ def test_there_and_back(kind: str) -> None:
         assert (read.content.fields, read.content.note, read.left_out) == (fields, " a\nb ", [])
         # Only these are the same type to Zotero as another kind.
         assert read.content.kind == ("other" if kind == "church_record" else kind)
+
+
+@pytest.mark.parametrize(
+    ("name", "sent", "again"),
+    [
+        (
+            {"family": "Berg", "given": "Jo", "non-dropping-particle": "van der", "suffix": "Jr."},
+            {"family": "van der Berg", "given": "Jo, Jr."},
+            {"family": "van der Berg", "given": "Jo", "suffix": "Jr."},
+        ),
+        (
+            {"family": "Roe", "dropping-particle": "de", "non-dropping-particle": "la"},
+            {"family": "de la Roe"},
+            {"family": "de la Roe"},
+        ),
+        # A suffix that is none of the usual ones stays where Zotero has it.
+        (
+            ANN | {"suffix": "of Eden"},
+            ANN | {"given": "Ann, of Eden"},
+            ANN | {"given": "Ann, of Eden"},
+        ),
+        ({"family": "Roe", "suffix": "Jr."}, {"family": "Roe, Jr."}, None),
+        ({"given": "Al", "suffix": "II"}, {"given": "Al, II"}, None),
+        ({"literal": "A Group"}, {"literal": "A Group"}, None),
+    ],
+)
+def test_a_name_as_zotero_holds_it(name: Json, sent: Json, again: Json | None) -> None:
+    """It reads only `family` and `given`, or `literal`."""
+    fields = {"title": "Rivers", "editor": [name]}
+    (made,) = zotero.to_items([source(fields=fields)])
+    assert made["editor"] == [sent]
+    assert fields["editor"] == [name]
+    kept = fields_of(made)
+    # Which words of a family name are particles is not guessed. All else comes back as it was.
+    assert kept["editor"] == [again or name]
+    if name.get("suffix") != "of Eden":
+        assert zotero.known_by(kept) == zotero.known_by(fields)
 
 
 def test_an_item() -> None:
@@ -491,7 +633,36 @@ def test_not_alike() -> None:
     assert len(set(found)) == len(found)
 
 
-def test_without_a_title_only_the_key_can_say_so() -> None:
-    # Two letters from one person in one year are two letters.
-    assert zotero.known_by({"author": [ANN], "issued": {"date-parts": [[1998]]}}) is None
-    assert zotero.known_by({"title": "???"}) is None
+def test_alike_without_a_title() -> None:
+    issued = {"date-parts": [[1952, 11, 3]]}
+    letter = {"author": [ANN], "recipient": [{"family": "Roe", "given": "Al"}], "issued": issued}
+    known = zotero.known_by(letter)
+    assert known is not None
+    same: list[Json] = [
+        {"recipient": [{"literal": "AL ROE"}, ANN]},
+        {"archive": "River Library", "genre": "Letter"},
+        {"issued": issued | {"season": None}},
+    ]
+    assert [zotero.known_by(letter | other) for other in same] == [known] * 3
+    others: list[Json] = [
+        {"author": [{"family": "Poe"}]},
+        {"recipient": [ANN]},
+        {"recipient": []},
+        {"recipient": [], "interviewer": [ANN]},
+        {"issued": {"date-parts": [[1952, 11]]}},
+        {"issued": issued | {"circa": True}},
+        {"issued": {"literal": "November 1952"}},
+        {"title": "A Letter"},
+    ]
+    found = [known, *(zotero.known_by(letter | other) for other in others)]
+    assert None not in found
+    assert len(set(found)) == len(found)
+
+
+def test_what_cannot_be_known_by_anything() -> None:
+    lone: list[Json] = [
+        {"title": "???"},
+        {"author": [ANN]},
+        {"issued": {"date-parts": [[1998]]}, "container-title": "The River"},
+    ]
+    assert [zotero.known_by(fields) for fields in lone] == [None] * 3
