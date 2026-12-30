@@ -29,7 +29,7 @@ from tests.unit.test_document import (
     words,
 )
 from tests.unit.test_index import ids
-from tests.unit.test_stand_ins import HALE, THOMAS, other, someone
+from tests.unit.test_stand_ins import HALE, JONES, RUTH, THOMAS, other, someone
 
 BOLD = {"type": "bold"}
 
@@ -179,6 +179,34 @@ def test_another_stand_in_counts() -> None:
     assert names_digest(part, before) != names_digest(part, after)
 
 
+def test_a_word_that_is_tagged_for_another_now() -> None:
+    """The text says the same, and so do the records, but readers get another name."""
+    people = HALE, someone(RUTH, "Avery, Ruth", "Marsh, Eve"), someone(JONES, "Jones, Ann")
+
+    def one(who: int, *more: Any) -> bytes:
+        tagged = p("Then ", text("Avery", tag(ids("k"), who)), " came.", footnote("a note"))
+        return names_digest(made(tagged, *more), *people)
+
+    assert len({one(THOMAS), one(RUTH), one(JONES)}) == 3
+    assert one(THOMAS) == one(THOMAS)
+    # Other words are for the other digest to tell.
+    assert one(THOMAS, p("More.")) == one(THOMAS)
+    other_id = p("Then ", text("Avery", tag(ids("q"), THOMAS)), " came.", footnote("a note"))
+    assert names_digest(made(other_id), *people) == one(THOMAS)
+
+
+def test_every_name_of_who_is_in_it_counts() -> None:
+    part = made(p("Then Avery came."))
+    more = someone(THOMAS, "Avery, Thomas", "Hale, Bertram", others=[other("Red")])
+    assert names_digest(part, HALE) != names_digest(part, more)
+
+
+def test_what_nobody_knows_yet_stops_no_digest() -> None:
+    text_ = doc(p("So", {"type": "map"}), {"type": "photo", "attrs": {"id": ids("k")}})
+    part = part_of(piece(1, title="The Mill", text=text_), "")
+    assert digests(part, [HALE], NONE) == digests(made(p("So")), [HALE], NONE)
+
+
 # --- the blocks
 
 
@@ -216,19 +244,28 @@ def test_only_what_is_known_goes_through() -> None:
     assert cleaning.left_out == 2
 
 
-def test_a_second_place_with_the_same_words_has_a_key_of_its_own() -> None:
-    def keys(*places: tuple[str, int, str]) -> list[str]:
-        problems = _Problems()
-        for kind, about, near in places:
-            problems.add(kind, about, "Thomas Avery", near)
-        return [one.key for one in problems.found]
+def keys(*places: tuple[str, int, str]) -> list[str]:
+    problems = _Problems()
+    for kind, about, near in places:
+        problems.add(kind, about, "Thomas Avery", near)
+    return [one.key for one in problems.found()]
 
+
+def test_a_tick_never_moves_to_another_place_with_the_same_words() -> None:
     one = ("name_untagged", THOMAS, "then Avery came")
-    twice = keys(one, one)
-    assert len(set(twice)) == 2 and twice[0] == keys(one)[0]
+    many = [keys(*[one] * count) for count in (1, 2, 3)]
+    every = [key for each in many for key in each]
+    # Once one of three is fixed, nobody can tell which two are left. So all are asked again.
+    assert len(set(every)) == 6
+    assert many[1] == keys(one, one)
+    assert all(len(key) == 64 for key in every)
+
+
+def test_a_key_is_of_the_kind_the_person_and_the_words() -> None:
+    one = ("name_untagged", THOMAS, "then Avery came")
     others = [("name_out_of_reach", *one[1:]), (one[0], 2, one[2]), (*one[:2], "Avery came")]
-    assert len({*keys(one, *others)}) == 4
-    assert all(len(key) == 64 for key in twice)
+    together = keys(one, *others)
+    assert len(set(together)) == 4 and together[0] == keys(one)[0]
 
 
 def test_the_words_of_a_text_are_the_words_of_its_part() -> None:

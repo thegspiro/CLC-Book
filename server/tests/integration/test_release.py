@@ -35,6 +35,7 @@ from tests.unit.test_document import (
     doc,
     footnote,
     h,
+    marked,
     needs,
     node,
     p,
@@ -278,10 +279,10 @@ def test_the_footnotes_of_a_heading(desk: Desk) -> None:
     assert said(release.blocks) == (
         "said[A History of Rivers (Example Press, n.d.).][A History of Rivers.]|then|"
     )
-    release = desk.make(piece_id, B)
-    assert said(release.blocks) == "Topic|under the topic|"
-    assert release.warnings == ["left_out:1"]
-    assert desk.make(piece_id, D).warnings == ["left_out:1", "nothing_written"]
+    # With no paragraph to go to, they have one of their own, before the next heading.
+    for heading_id, blocks in ((B, "[lost]|Topic|under the topic|"), (D, "[alone]|")):
+        release = desk.make(piece_id, heading_id)
+        assert (said(release.blocks), release.warnings) == (blocks, [])
     # In the whole chapter each stays where it is.
     assert "Two[lost]|" in said(desk.make(piece_id).blocks)
 
@@ -406,7 +407,124 @@ def test_a_key_stays_as_long_as_its_words_do(desk: Desk) -> None:
     assert keys("Something else.", "Then Avery came.", "And more.") == [key]
     assert keys("Then Avery left.") != [key]
     twice = keys("Then Avery came.", "Then Avery came.")
-    assert twice[0] == key and len(set(twice)) == 2
+    assert len({key, *twice}) == 3
+
+
+def about(desk: Desk, *lines: Any, kind: str, heading_id: str = "") -> list[tuple[str, str]]:
+    """The problems of this kind in a chapter with these blocks."""
+    found = problems(desk.make(desk.chapter(*lines), heading_id))
+    return [(name, near) for one, name, near in found if one == kind]
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ({"given": "Thomas J.", "family": "Avery"}, "Thomas J. Avery"),
+        ({"given": "T. J.", "family": "Avery"}, "T. J. Avery"),
+        ({"given": "T.", "family": "Avery"}, "T. Avery"),
+        ({"given": "Tom", "family": "Avery"}, "Tom Avery"),
+        ({"given": "Rev. T. J.", "family": "AVERY"}, "Rev. T. J. AVERY"),
+        ({"given": "Thomas", "family": "Avery"}, "Thomas Avery"),
+        ({"literal": "Thomas J. Avery"}, "Thomas J. Avery"),
+        ({"literal": "Avery, T. J."}, "Avery, T. J."),
+        ({"given": "Ruth", "family": "Avery"}, None),
+        ({"given": "Thomas", "family": "Jones"}, None),
+        ({"literal": "The Mill Trust"}, None),
+    ],
+)
+def test_a_source_by_somebody_whose_name_is_published(
+    desk: Desk, name: dict[str, str], shown: str | None
+) -> None:
+    desk.person("Avery, Thomas", "Hale, Bertram")
+    book = desk.source("Rivers", author=[{"given": "Ann", "family": "Berg"}, name])
+    found = about(desk, p("So", footnote(source(book))), kind="source_names_person")
+    assert found == ([("Thomas Avery", shown)] if shown else [])
+
+
+def test_a_last_name_with_more_than_one_word_in_a_source(desk: Desk) -> None:
+    desk.person("van Dyke, Ann", "Marsh, Eve")
+    name = {"given": "A. L.", "non-dropping-particle": "van", "family": "Dyke"}
+    book = desk.source("Rivers", editor=[name])
+    line = p("So", footnote(source(book)))
+    assert about(desk, line, kind="source_names_person") == [("Ann van Dyke", "A. L. van Dyke")]
+
+
+def test_a_name_that_a_source_does_not_print_is_not_told(desk: Desk) -> None:
+    desk.person("Avery, Thomas", "Hale, Bertram")
+    book = desk.source("Rivers", recipient=[{"given": "T. J.", "family": "Avery"}])
+    assert about(desk, p("So", footnote(source(book))), kind="source_names_person") == []
+
+
+def test_a_relative_who_is_named_without_a_tag(desk: Desk) -> None:
+    tom = desk.person("Avery, Thomas", "Hale, Bertram")
+    son = desk.person("Avery, John Paul", "", {"name": "Avery, Jack", "points": False})
+    desk.link(tom, son)
+    told = [("John Paul Avery", "Avery, Thomas")]
+    kind = "relative_unchanged"
+    tagged = p(text("John", tag(ids("1"), son)), " was his son.")
+    for line in ("John Paul Avery came.", "John Avery came.", "J. P. Avery came.", "Jack Avery"):
+        # The chapter tells it for the tag, and the section because he is named in it.
+        for heading_id in ("", A):
+            assert about(desk, tagged, h(1, A), p(line), kind=kind, heading_id=heading_id) == told
+        assert about(desk, p(line), kind=kind) == told
+    for line in ("Nobody came.", "The Averys came.", "Avery came."):
+        assert about(desk, p(line), kind=kind) == []
+
+
+def test_a_tag_on_a_name_that_nothing_is_known_to_stand_in_for(desk: Desk) -> None:
+    tom = desk.person("Avery, Thomas", "Hale, Bertram", {"name": "Red", "points": False})
+    son = desk.person("Avery, John")
+    said_of_him = [
+        *("Tommy", "he", "the pastor", "Tommy", "He", "Old Tommy", "His", "Avery", "Red"),
+        *("Five Words That Are Many", "Thomas Tommy", "\u201cTiger\u201d", "of Springfield"),
+    ]
+    lines = [p("So ", text(each, tag(ids("abcdefghijklm"[n]), tom)), " came.")
+             for n, each in enumerate(said_of_him)]  # fmt: skip
+    of_another = p("So ", text("Johnny", tag(ids("n"), son)), " came.")
+    in_note = p("So", footnote(words(text("Tomcat", tag(ids("o"), tom)))))
+    release = desk.make(desk.chapter(h(1, A), *lines, of_another, in_note))
+    found = [one for one in release.problems if one.kind == "stand_in_missing"]
+    assert sorted(one.words for one in found) == sorted(
+        ["Tommy", "Old Tommy", "\u201cTiger\u201d", "Tomcat", "So Red came."]
+    )
+    assert {(one.subject_id, one.name, one.heading_id) for one in found} == {
+        (tom, "Thomas Avery", A)
+    }
+
+
+def test_a_tag_on_a_passage_or_on_no_words_is_no_name(desk: Desk) -> None:
+    tom = desk.person("Avery, Thomas", "Hale, Bertram")
+    on = tag(ids("1"), tom)
+    piece_id = desk.chapter(
+        titled(1, A, text("Winter", on)), titled(1, B, text("Spring", on)), p("then")
+    )
+    assert desk.make(piece_id).problems == desk.make(piece_id, B).problems == []
+    lone = marked(stop(ids("5")), tag(ids("2"), tom))
+    assert about(desk, p("Ruth", lone), kind="stand_in_missing") == []
+
+
+def test_a_kind_of_block_that_nobody_knows_here(desk: Desk) -> None:
+    tom = desk.person("Avery, Thomas", "Hale, Bertram")
+    photo = {"type": "photo", "attrs": {"id": ids("1"), "caption": "Thomas Avery, SECRET"}}
+    unknown = {"type": "map", "attrs": {"note": "SECRET"}}
+    piece_id = desk.chapter(p("x"))
+    text_ = doc(
+        photo,
+        h(1, A, "One"),
+        p(text("Avery", tag(subject_id=tom)), unknown, " came."),
+        photo,
+        node("blockquote", photo),
+        node("bulletList", node("listItem", p("one"), photo), node("listItem", photo)),
+    )  # fmt: skip
+    desk.db.get_one(Piece, piece_id).text = text_
+    desk.db.commit()
+    release = desk.make(piece_id)
+    assert said(release.blocks) == "One|Hale came.|one|"
+    assert [one["t"] for one in release.blocks] == ["h", "p", "list"]
+    assert release.warnings == ["left_out:6"]
+    section = desk.make(piece_id, A)
+    assert (said(section.blocks), section.warnings) == ("Hale came.|one|", ["left_out:5"])
+    assert "SECRET" not in repr((release, section))
 
 
 def test_what_he_looked_at_is_the_same_each_time(desk: Desk) -> None:
