@@ -14,8 +14,10 @@ from clcbook.writing.mentions import (
     Mention,
     Names,
     Tagging,
+    coming_back,
     look,
     put_tags,
+    put_tags_over,
     to_offer,
     without_tags,
 )
@@ -310,6 +312,63 @@ def test_random_texts_keep_every_word() -> None:
         assert tags(without_tags(result, fresh)) == tags(made)
         tagged_ += len(places)
     assert tagged_ > 300
+
+
+LIVE = {1: 1, 2: 2}
+DEAD, OTHER = tag(T, 9, "youth", False), tag(U, 8)
+
+
+def over(line: list[Any], start: int, end: int, *subject_ids: int) -> tuple[Doc, Doc]:
+    """With these tags put on, and with them taken off again."""
+    made = check(doc(p(*line)))
+    places = [Tagging(1, start, end, one) for one in subject_ids or (1,)]
+    result, instead = put_tags_over(made, places, LIVE)
+    assert check(result) == result
+    assert without_private(result) == without_private(made)
+    fresh = [one.id for one in tags(result) if one.id not in {one.id for one in tags(made)}]
+    assert len(fresh) == len(places)
+    return result, without_tags(result, fresh, coming_back(instead, fresh, set()))
+
+
+@pytest.mark.parametrize(
+    ("line", "makes_way"),
+    [
+        (["At ", text("Avery", DEAD), " came"], True),
+        (["At ", text("Avery", DEAD, BOLD), " came"], True),
+        (["At ", text("Avery", BOLD, DEAD), " came"], True),
+        (["At ", text("Av", DEAD), text("ery", DEAD, BOLD), " came"], True),
+        (["At ", text("Avery", DEAD, OTHER), " came"], True),
+        (["At ", text("Av", DEAD), footnote("n") | {"marks": [DEAD]}, text("ery", DEAD)], True),
+        # With a gap in it, or with more than the words, it would not come back as it was.
+        (["At ", text("Av", DEAD), "e", text("ry", DEAD), " came"], False),
+        (["At ", text("Av", DEAD), footnote("n"), text("ery", DEAD), " came"], False),
+        (["At ", text("Avery", DEAD), footnote("n") | {"marks": [DEAD]}, " came"], False),
+        (["At ", stop("s" * 12) | {"marks": [DEAD]}, text("Avery", DEAD), " came"], False),
+        (["At ", text("Avery came", DEAD)], False),
+        # This one is in use.
+        (["At ", text("Avery", tag(T, 2)), " came"], False),
+    ],
+)
+def test_a_dead_tag_makes_way_only_if_it_can_come_back_as_it_was(
+    line: list[Any], makes_way: bool
+) -> None:
+    before = check(doc(p(*line)))
+    for subject_ids in ((1,), (1, 2)):
+        result, back = over(line, 3, 8, *subject_ids)
+        assert (T in {one.id for one in tags(result)}) != makes_way
+        assert back == before
+
+
+def test_a_dead_tag_comes_back_once_with_the_last_that_took_its_place() -> None:
+    made = check(doc(p(text("Avery", DEAD), " came")))
+    result, instead = put_tags_over(made, [Tagging(1, 0, 5, 1), Tagging(1, 0, 5, 2)], LIVE)
+    first, second = (one.id for one in tags(result))
+    assert instead.keys() == {first, second}
+    # Somebody has taken the first off by hand since.
+    left = without_tags(result, {first})
+    assert without_tags(left, {second}, coming_back(instead, [second], set())) == made
+    # Somebody has changed it, so it stays, and is for somebody.
+    assert coming_back(instead, [first, second], {first}) == {}
 
 
 def test_a_long_book_with_many_records_is_quick() -> None:

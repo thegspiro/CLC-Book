@@ -726,23 +726,11 @@ class Outline:
             text = text_of(piece)
             there = {attrs["id"] for _, attrs in tag_marks(text["content"])}
             try:
-                # One for a record that was removed makes way, if it is on just these words.
-                old = {
-                    place: [attrs for attrs in tags if attrs["subject_id"] not in ends]
-                    for place, tags in mentions.tags_on(text, places).items()
-                }
-                gone = {attrs["id"] for tags in old.values() for attrs in tags}
-                if gone:
-                    text = mentions.without_tags(text, gone)
-                tagged = mentions.put_tags(text, places)
+                tagged, old = mentions.put_tags_over(text, places, ends)
             except IndexError:
                 not_possible()
             self.write(piece, tagged, words_change=False)
-            if gone:
-                for place, tags in mentions.tags_on(tagged, places).items():
-                    made_id = next(attrs["id"] for attrs in tags if attrs["id"] not in there)
-                    if old[place] and old[place] not in instead.values():
-                        instead[made_id] = old[place]
+            instead |= old
             new = [
                 attrs for _, attrs in tag_marks(tagged["content"])
                 if attrs["id"] not in there
@@ -1252,7 +1240,7 @@ class Outline:
         """Takes off the tags of a step, wherever they are now: they may have been cut and pasted
         into another piece, or be in the trash. One that was taken off since is gone already. What
         somebody has made of one is theirs, and not of the step, so that one stays. `instead` are
-        those that made way for one, and come back."""
+        those that made way for one, which come back once none stands in their place."""
         made = {tag_id: subject_id for each in tags.values() for tag_id, subject_id in each.items()}
         found = [
             (piece, attrs)
@@ -1267,11 +1255,10 @@ class Outline:
             != (made[attrs["id"]], subs.get(attrs["id"], ""), True)
         }  # fmt: skip
         gone = made.keys() - changed
+        back = mentions.coming_back(instead, (attrs["id"] for _, attrs in found), changed)
         for piece in {piece.id: piece for piece, attrs in found if attrs["id"] in gone}.values():
             self._free(piece)
-            self.write(
-                piece, mentions.without_tags(text_of(piece), gone, instead), words_change=False
-            )
+            self.write(piece, mentions.without_tags(text_of(piece), gone, back), words_change=False)
         self.tags_left = len(changed)
 
 
