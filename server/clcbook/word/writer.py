@@ -154,13 +154,16 @@ def _field(code: str, shown: str | None = None) -> str:
     return _mark("begin") + _code(f" {code} ") + result + _mark("end")
 
 
+_ENDS_AN_ENTRY = re.compile(r'[\\"“”„‟]')
+
+
 def _index_field(mark: IndexMark, *, has_pages: bool = False, bookmark: str = "") -> str:
     """`has_pages` says whether the entry has any, beside what it points to. With a bookmark, it
     names all the pages of that."""
 
     def quoted(words: str) -> str:
-        # A straight quotation mark would end the entry.
-        return words.replace("\\", "\\\\").replace('"', '\\"')
+        # A straight quotation mark would end the entry, and a curly one perhaps too.
+        return _ENDS_AN_ENTRY.sub(r"\\\g<0>", words)
 
     def level(words: str) -> str:
         # A colon begins a subheading, and a semicolon what to sort by.
@@ -169,8 +172,8 @@ def _index_field(mark: IndexMark, *, has_pages: bool = False, bookmark: str = ""
     entry = ":".join(level(words) for words in (mark.entry, mark.sub) if words)
     if not mark.see:
         return _field(f'XE "{entry}"' + (f' \\r "{bookmark}"' if bookmark else ""))
-    # The first words are slanted, as Word proposes it.
-    see = _code("See also" if has_pages else "See", "<w:rPr><w:i/></w:rPr>")
+    # The first words are slanted, as Word proposes it. What stands before them is in the index.
+    see = _code("see also" if has_pages else "see", "<w:rPr><w:i/></w:rPr>")
     code = _code(f' XE "{entry}" \\t "') + see + _code(f' {quoted(mark.see)}" ')
     return _mark("begin") + code + _mark("end")
 
@@ -336,7 +339,8 @@ class _Writer:
             self.add("Heading1", _run(item.title))
             # A space between two letters, and two columns.
             self.made(
-                'INDEX \\h " " \\c "2"', [(f"Index{level}", words) for level, words in item.lines]
+                'INDEX \\h " " \\c "2" \\k ", "',
+                [(f"Index{level}", words) for level, words in item.lines],
             )
         elif isinstance(item, Credits):
             self.credits(item)

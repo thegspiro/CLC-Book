@@ -140,7 +140,8 @@ class ChosenPiece(BaseModel):
 class ExportOut(BaseModel):
     """`title` is the book's when it was asked for. `pieces` is null for the whole book, and
     `only` names the one part of it that was made. `pages` is null for all but a
-    PDF. `notices` has check_pages, or file_missing:2 if so many files were not on the drive."""
+    PDF. `notices` has check_pages, check_index, or file_missing:2 if so many files were not on the
+    drive."""
 
     id: int
     layout: Layout

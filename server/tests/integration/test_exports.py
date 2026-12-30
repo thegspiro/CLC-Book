@@ -1203,13 +1203,13 @@ def test_the_word_file_has_marks_and_an_index_that_word_makes(
     assert marks == [
         ("Tom", "Avery, Thomas", "", ""),
         ("Tom", "Tom", "", "Avery, Thomas"),
-        ("", "Berg, Ann", "", ""),  # at the beginning of the note
+        ("Ann", "Berg, Ann", "", ""),  # in the note
         ("", "Berg, Ann", "at the mill", ""),
         ("Tommy", "Avery, Thomas", "", ""),
     ]
     [index] = [left for left in read(io.BytesIO(data)).left_out if left.kind == "index"]
     assert index.title == "Index"
-    lines = ["Avery, Thomas", "Berg, Ann", "at the mill", "Tom. See Avery, Thomas"]
+    lines = ["Avery, Thomas", "Berg, Ann", "at the mill", "Tom, see Avery, Thomas"]
     assert index.words.split("\n") == lines
     assert "SECRET" not in all_in(data) and "Avery, Tommy" not in all_in(data)
     assert opened(admin, everything).read("The Whole Book.docx") == data

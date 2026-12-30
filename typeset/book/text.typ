@@ -100,6 +100,9 @@
 // Marks that are in their word, however far that moves its letters: see late-marks().
 #let early = book.at("early_marks", default: ())
 
+// The rest of a word or the one after a space, and the beginning of the next.
+#let near = regex("^\\s*\\S*\\s*\\S{0,4}")
+
 // Where a mark stands: the byte before it, and if that may be on the page after the one where its
 // word begins, how wide that is, or none. `style` is how the words are set, and `goes-on` whether a
 // space comes after them.
@@ -113,8 +116,12 @@
 //
 // The end of a passage has its place behind the space too, or before one of the last two letters,
 // which are never on a line by themselves.
-#let still(s, at, number, is-end, style, goes-on) = {
-  let (before, after) = (s.slice(0, at).clusters(), s.slice(at).clusters())
+//
+// Only what is near is looked at: the words may be a long paragraph with many marks. `from` is a
+// byte some way before the place.
+#let still(s, from, at, number, is-end, style, goes-on) = {
+  let before = s.slice(from, at).clusters()
+  let after = s.slice(at).match(near).text.clusters()
   let is-space(it) = it.trim() == ""
   let divides(it) = it in ("-", "‐", "–", "—", "/", may-break)
   let in-word(it) = not is-space(it) and not divides(it)
@@ -132,7 +139,7 @@
     let set-apart = measure(style([#before#metadata(none)#after])).width
     calc.abs((measure(style(before + after)).width - set-apart).pt())
   }
-  let length(before) = before.join(default: "").len()
+  let length(before) = from + before.join(default: "").len()
 
   // The places in the word, up to so many letters: how far each moves what is beside it, its byte,
   // and whether it may be late.
@@ -157,13 +164,15 @@
   if not is-end {
     let best = places(2).at(0, default: none)
     if best != none and (best.first() < 0.001 or number in early) { return (best.at(1), none) }
+    // A line can end behind a dash that begins it, and what stands there is still on that line.
+    if number in early { return (length(before + after.slice(0, 1)), none) }
   }
 
   // Behind the space after the word, or behind the last of these words.
   let rest = after.position(is-space)
   let word = after.slice(0, rest)
   let next = if rest != none { after.slice(rest).position(it => not is-space(it)) }
-  let is-late = not is-end and word.len() > 3
+  let is-late = not is-end and (word.len() > 3 or word.any(divides))
   let found = ()
   if next != none {
     let (before, after) = (before + after.slice(0, rest + next), after.slice(rest + next))
@@ -182,7 +191,8 @@
 }
 
 // As say(), with marks for the index: after how many characters each stands, its number, and
-// whether it is an end. In a context, given how the words are set, they are where hardly anything moves.
+// whether it is an end. In a context, given how the words are set, they are where hardly anything
+// moves.
 #let say-marked(s, marks, note: none, style: none, goes-on: false) = {
   let s = words(s)
   // The byte at which each character begins, and the end. What holds a place is none of them.
@@ -194,9 +204,10 @@
   }
   bytes.push(at)
   placed(s, note: note, marks: marks.map(((after, number, is-end)) => {
-    let at = bytes.at(calc.min(after, bytes.len() - 1))
+    let after = calc.min(after, bytes.len() - 1)
+    let at = bytes.at(after)
     let (at, late) = if style == none { (at, none) } else {
-      still(s, at, number, is-end, style, goes-on)
+      still(s, bytes.at(calc.max(0, after - 40)), at, number, is-end, style, goes-on)
     }
     (at, number, late)
   }))

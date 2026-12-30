@@ -35,6 +35,7 @@ from clcbook.word.reader import read
 from clcbook.writing.document import plain_text, textblocks
 from tests.pdfs import page_texts, squash
 from tests.unit.test_typesetting import (
+    FIRST,
     book,
     chapter,
     h,
@@ -263,7 +264,7 @@ def with_index(**changes: Any) -> Book:
         with_mark("Tom came. ", 3, 1),
         {"t": "br"},
         with_mark("a\r\nb\u200bcd", 4, 2),
-        {**note("Tom"), "mark": 3},
+        {**note("So Tom said"), "spots": [{"mark": 3, "parts": ["So Tom said"], "at": 6}]},
     )
     pieces: list[Any] = [
         chapter(1, "One", p(" "), first, p(with_mark("In all ", 2, 4, False))),
@@ -289,7 +290,7 @@ def test_what_the_index_prints_becomes_marks_and_an_index_that_word_makes() -> N
         IndexMark(Spot(0, 3), "Hall", see="Avery, Thomas"),
         IndexMark(Spot(0, 3), "Tom Jr.", see="Avery, Thomas; Mill"),
         IndexMark(Spot(0, 17), "Avery, Thomas", "youth"),
-        IndexMark(Spot(0, 0, note_id), "Avery, Thomas"),
+        IndexMark(Spot(0, 6, note_id), "Avery, Thomas"),
         IndexMark(Spot(1, 2), "Avery, Thomas", "youth"),
     ]
     assert second == [IndexMark(Spot(-1, 3), "Hall"), IndexMark(Spot(0, 8), "Mill")]
@@ -298,10 +299,44 @@ def test_what_the_index_prints_becomes_marks_and_an_index_that_word_makes() -> N
         ("Index1", "Avery, Thomas"),
         ("Index2", "youth"),
         ("Index1", "Hall"),
-        ("Index2", "See also Avery, Thomas"),
+        ("Index2", "see also Avery, Thomas"),
         ("Index1", "Mill"),
-        ("Index1", "Tom Jr. See Avery, Thomas; Mill"),
+        ("Index1", "Tom Jr., see Avery, Thomas; Mill"),
     ]
+
+
+def test_a_mark_in_a_note_stands_after_its_words_also_if_it_cites_a_source() -> None:
+    """The formatter puts such a note into words, and what was typed is looked for in these."""
+
+    def before(at: int, *parts: Any, typed_as: list[str] | None = None) -> str:
+        of = with_citations()
+        of["citations"]["chapters"][0][0]["parts"] = list(parts)
+        first = next(notes_in(of["pieces"][0]["blocks"]))
+        said = [part["content"][0]["text"] for part in parts if part["type"] == "words"]
+        first["spots"] = [{"mark": 1, "parts": typed_as or said, "at": at}]
+        of["index"] = [entry("Avery", place(1, note=1))]
+        put_into_words(of)
+        data = write(of)
+        [mark] = [mark for marks in index_marks(data) for mark in marks]
+        words = "".join(words for words, _ in footnotes(data)[0])
+        assert mark.at.note is not None
+        return words[: mark.at.offset]
+
+    def typed(words: str) -> Any:
+        return {"type": "words", "content": [{"type": "text", "text": words}]}
+
+    [source] = [part for part in FIRST[0]["parts"] if part["type"] == "source"][:1]
+    assert before(6, typed("So Tom said")) == "So Tom"
+    # Words that were added to others have a space before them.
+    assert before(3, typed("Tom."), typed("Tom said")) == "Tom. Tom"
+    assert before(7, typed("See Tom in"), source).endswith("See Tom")
+    after = before(8, source, typed(", as Tom says"))
+    assert "Willow Water" in after and after.endswith(", as Tom")
+    # One that has the name of an author, and one whose words are not there any more.
+    twice = before(3, source, typed("Ann told it"))
+    assert twice.endswith(" Ann") and twice.count("Ann") == 2
+    assert before(3, source, typed("Tom"), typed_as=["Joe there"]) == "esp."
+    assert before(7, source, typed("Tom"), typed_as=["So, Tom."]).endswith(" Tom")
 
 
 def test_a_passage_of_which_nothing_prints_has_no_bookmark() -> None:
@@ -332,7 +367,12 @@ def test_the_words_are_the_same_with_an_index_as_without() -> None:
     assert [ids.sub("", repr(piece.text)) for piece in one] == [
         ids.sub("", repr(piece.text)) for piece in two
     ]
-    assert footnotes(write(marked)) == footnotes(write(plain))
+    # A mark in a note divides a run, and changes no word.
+    said, its = [
+        ["".join(words for words, _ in runs) for runs in footnotes(write(of))]
+        for of in (marked, plain)
+    ]
+    assert said == its
 
 
 def without_index(of: Any) -> Any:
@@ -341,7 +381,9 @@ def without_index(of: Any) -> Any:
         return [without_index(each) for each in of]
     if not isinstance(of, dict):
         return of
-    kept = {name: without_index(each) for name, each in of.items() if name not in ("mark", "marks")}
+    kept = {
+        name: without_index(each) for name, each in of.items() if name not in ("marks", "spots")
+    }
     return kept | ({"index": []} if "index" in kept else {})
 
 
@@ -478,4 +520,4 @@ def test_libreoffice_opens_one_with_an_index(tmp_path: Path) -> None:
     pages = in_libreoffice(tmp_path)
     assert "XE" not in "".join(pages)
     last = squash(pages[-1])
-    assert last.startswith("Index") and squash("Tom Jr. See Avery, Thomas; Mill") in last
+    assert last.startswith("Index") and squash("Tom Jr., see Avery, Thomas; Mill") in last

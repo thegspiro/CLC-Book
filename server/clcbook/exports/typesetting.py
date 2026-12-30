@@ -10,6 +10,10 @@ ends that process and not the server. The words of the book reach Typst as data,
 If the book cites sources, the process first has the formatter of citations put them into words.
 That is Node, in one more process, so whoever ends this one has to use end_group().
 
+A book with an index may have to be laid out more than once, and the index or the bibliography alone
+needs the pages of the whole book. A layout takes far more memory than all else here, and Typst
+keeps it. So each of these has a process of its own too, one after another: `FOLDER layout`.
+
 No message of Typst's that stopped it is passed on, because it can quote the book. The log
 has only the place in the templates.
 """
@@ -42,6 +46,8 @@ MOST_TIMES_SET_AGAIN = 3  # to put marks for the index on the page of their word
 PICTURES = 2  # the most pages that are made into pictures
 DOTS_PER_INCH = 110
 _WARNING_LENGTH = 200
+# Beside the package, so that the process finds it whatever the folder of this one is.
+_ROOT = Path(__file__).resolve().parents[2]
 # Pictures have 20 seconds in all (pictures.py). If the formatter hangs, it has to be over before
 # that, or nothing would say what it was. A PDF has ten minutes, and the formatter its own limit.
 PICTURES_FORMATTER_SECONDS = 10.0
@@ -71,6 +77,16 @@ class Note(TypedDict):
     t: Literal["note"]
     runs: list[Run]
     mark: NotRequired[int]  # for the index, if anything in it is tagged
+    spots: NotRequired[list[NoteSpot]]  # in place of that, for a Word file
+
+
+class NoteSpot(TypedDict):
+    """A mark for the index in a note: the parts that were typed, up to the one that it is in, and
+    after how many characters of that. The formatter of citations may put others between them."""
+
+    mark: int
+    parts: list[str]
+    at: int
 
 
 class Needed(TypedDict):
@@ -191,23 +207,25 @@ def start(folder: Path, book: Book, kind: Kind) -> subprocess.Popen[bytes]:
     """Begins to typeset the book in this folder. When it has ended, call result()."""
     folder = folder.resolve()
     (folder / "book.json").write_text(json.dumps(book), encoding="utf-8")
-    # Beside the package, so that the process finds it whatever the folder of this one is.
-    root = Path(__file__).resolve().parents[2]
     return subprocess.Popen(
         [sys.executable, "-m", __spec__.name, str(folder), kind],
-        cwd=root,
-        # Nothing of this process's own environment, which holds the database's password.
-        # The formatter needs to find Node.
-        env={
-            "PYTHONPATH": str(root),
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "PATH": os.environ.get("PATH", os.defpath),
-        },
+        cwd=_ROOT,
+        env=_environment(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,  # a crash can quote the book
         start_new_session=True,  # and so a group of its own, for end_group()
     )
+
+
+def _environment() -> dict[str, str]:
+    """Nothing of this process's own, which holds the database's password. The formatter needs to
+    find Node."""
+    return {
+        "PYTHONPATH": str(_ROOT),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PATH": os.environ.get("PATH", os.defpath),
+    }
 
 
 def end_group(process: subprocess.Popen[bytes]) -> None:
@@ -233,7 +251,11 @@ def result(folder: Path, code: int) -> Typeset:
         _log.warning("typesetting: %s", warning)
     if any("font" in warning for warning in warnings):
         raise TypesettingError
-    return Typeset(done["pages"], ["check_pages"] if warnings else [])
+    notices = ["check_pages"] if warnings else []
+    if done.get("late"):
+        _log.warning("typesetting: marks for the index are still late: %d", len(done["late"]))
+        notices.append("check_index")
+    return Typeset(done["pages"], notices)
 
 
 # --- in the process
@@ -318,48 +340,71 @@ def _compiler(book: Book, kind: Kind) -> typst.Compiler:
 
 def _asked(compiler: typst.Compiler, label: str) -> Any:
     """What the template tells."""
-    return json.loads(compiler.query(label, field="value", one=True))
+    try:
+        return json.loads(compiler.query(label, field="value", one=True))
+    except RuntimeError:
+        compiler.compile()  # its error has the place in the templates, and that of asking has not
+        raise
 
 
-def _whole(book: Book, kind: Kind) -> typst.Compiler:
-    """Of a book with its text. A mark for the index stands where it moves no letter. In a few words
-    that is only after them, and if such a word is divided over the end of a page, that is a page
-    late. So those that could be are set again, in their words.
+def _lay_out(folder: Path) -> Json:
+    """In a process of its own: one layout of a book with its text, as folder/layout.json has it.
+
+    Tells the marks for the index that are a page late. If there are none, or this is the last
+    layout, it also writes the PDF, or for the index or the bibliography alone tells the pages."""
+    given = json.loads((folder / "layout.json").read_text(encoding="utf-8"))
+    book: Book = given["book"]
+    is_alone = book["bibliography_only"] or book["index_only"]
+    compiler = _compiler({**book, "bibliography_only": False, "index_only": False}, "draft")
+    late: list[int] = []
+    if book["index"]:
+        early = set(book.get("early_marks", []))
+        late = [mark for mark in _asked(compiler, "<late-marks>") if mark not in early]
+    if late and not given["is_last"]:
+        return {"late": late}
+    if not is_alone:
+        return {**_write(folder, book, "draft", compiler), "late": late}
+    # Only the index prints pages that a late mark could make wrong.
+    if book["bibliography_only"]:
+        return {"late": [], "first_page": _asked(compiler, "<bibliography-page>")}
+    pages = {name: _asked(compiler, f"<{name}>") for name in ("index-page", "index-pages")}
+    return {"late": late, "first_page": pages["index-page"], "index_pages": pages["index-pages"]}
+
+
+def _laid_out(folder: Path, book: Book) -> Json:
+    """What the last layout tells. A mark for the index stands where it moves no letter. In a few
+    words that is only after them, and if such a word is divided over the end of a page, that is a
+    page late. So those that could be are set again, in their words.
 
     That moves a letter by a hair, and very rarely another word to such a place."""
-    compiler = _compiler(book, kind)
-    if kind != "draft" or not book["index"] or book["bibliography_only"]:
-        return compiler
-    for _ in range(MOST_TIMES_SET_AGAIN):
-        late = _asked(compiler, "<late-marks>")
-        if not late:
+    asked, told = folder / "layout.json", folder / "laid_out.json"
+    for again in range(MOST_TIMES_SET_AGAIN + 1):
+        is_last = again == MOST_TIMES_SET_AGAIN
+        asked.write_text(json.dumps({"book": book, "is_last": is_last}), encoding="utf-8")
+        # It is in the group of this process, and so end_group() ends it too.
+        code = subprocess.run(
+            [sys.executable, "-m", __spec__.name, str(folder), "layout"],
+            cwd=_ROOT,
+            env=_environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode
+        asked.unlink()
+        done: Json = json.loads(told.read_text(encoding="utf-8")) if told.exists() else {}
+        told.unlink(missing_ok=True)
+        if code != 0:
+            reason = done.get("error", f"a layout ended with code {code}")
+            raise _Failed("typesetting_failed", reason)
+        if is_last or not done["late"]:
             break
-        book["early_marks"] = [*book.get("early_marks", []), *late]
-        compiler = _compiler(book, kind)
-    return compiler
+        book["early_marks"] = [*book.get("early_marks", []), *done["late"]]
+    return done
 
 
-def _compile(folder: Path, kind: Kind) -> Json:
-    book: Book = json.loads((folder / "book.json").read_text(encoding="utf-8"))
-    put_into_words(book)
-    if book["bibliography_only"] and not book["bibliography"]:
-        raise _Failed("no_bibliography", "nothing is in the bibliography")
-    if book["index_only"] and not book["index"]:
-        raise _Failed("no_index", "nothing is in the index")
-    if kind == "word":
-        (folder / "book.docx").write_bytes(word_file.write(book))
-        return {"pages": 0, "warnings": []}
-    if book["bibliography_only"] or book["index_only"]:
-        whole = _whole({**book, "bibliography_only": False, "index_only": False}, kind)
-        if book["index_only"]:
-            book["first_page"] = _asked(whole, "<index-page>")
-            book["index_pages"] = _asked(whole, "<index-pages>")
-        else:
-            book["first_page"] = _asked(whole, "<bibliography-page>")
-        del whole  # it holds the whole book
-        compiler = _compiler(book, kind)
-    else:
-        compiler = _whole(book, kind)
+def _write(folder: Path, book: Book, kind: Kind, compiler: typst.Compiler) -> Json:
+    """The PDF or the pictures."""
     day = datetime.strptime(book["date"], "%B %d, %Y").replace(tzinfo=UTC)
     if kind == "draft":
         pdf, warnings = compiler.compile_with_warnings(format="pdf", timestamp=day)
@@ -377,24 +422,46 @@ def _compile(folder: Path, kind: Kind) -> Json:
     return {"pages": pages, "warnings": [warning.message for warning in warnings]}
 
 
+def _compile(folder: Path, kind: Kind) -> Json:
+    book: Book = json.loads((folder / "book.json").read_text(encoding="utf-8"))
+    put_into_words(book)
+    if book["bibliography_only"] and not book["bibliography"]:
+        raise _Failed("no_bibliography", "nothing is in the bibliography")
+    if book["index_only"] and not book["index"]:
+        raise _Failed("no_index", "nothing is in the index")
+    if kind == "word":
+        (folder / "book.docx").write_bytes(word_file.write(book))
+        return {"pages": 0, "warnings": []}
+    late: list[int] = []
+    if book["bibliography_only"] or book["index_only"]:
+        told = _laid_out(folder, book)
+        book["first_page"], late = told["first_page"], told["late"]
+        if book["index_only"]:
+            book["index_pages"] = told["index_pages"]
+    elif book["index"] and kind == "draft":
+        return _laid_out(folder, book)
+    return {**_write(folder, book, kind, _compiler(book, kind)), "late": late}
+
+
 def _place(error: Exception) -> str:
     """The kind of an error and its place in the templates, without its message."""
     found = re.search(r"┌─ (\S+:\d+:\d+)", getattr(error, "diagnostic", ""))
     return type(error).__name__ + (f" at {found.group(1)}" if found else "")
 
 
-def main(folder: Path, kind: Kind) -> int:
+def main(folder: Path, kind: Kind | Literal["layout"]) -> int:
     if kind == "pages":
         formatter.TIME_LIMIT_SECONDS = PICTURES_FORMATTER_SECONDS
     try:
-        done = _compile(folder, kind)
+        done = _lay_out(folder) if kind == "layout" else _compile(folder, kind)
     except _Failed as error:
         done = {"error": error.reason, "code": error.code}
     except Exception as error:
         done = {"error": _place(error)}
-    part = folder / "done.json.part"
+    name = "laid_out.json" if kind == "layout" else "done.json"
+    part = folder / f"{name}.part"
     part.write_text(json.dumps(done), encoding="utf-8")
-    part.replace(folder / "done.json")
+    part.replace(folder / name)
     return 1 if "error" in done else 0
 
 

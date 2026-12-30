@@ -9,6 +9,7 @@ import pytest
 
 from clcbook.exports.book import Entry, to_blocks
 from clcbook.exports.index import Index, Place, build, order, tagged, with_marks
+from clcbook.exports.typesetting import NoteSpot
 from clcbook.models import Subject
 from clcbook.writing.document import Doc
 from tests.unit.test_book import piece, runs_in
@@ -49,13 +50,13 @@ def noted(said: str, *with_marks: dict[str, Any]) -> dict[str, Any]:
     return footnote(words(text(said, *with_marks)))
 
 
-def built(*subjects: Subject, texts: list[Doc] | None = None) -> Index:
+def built(*subjects: Subject, texts: list[Doc] | None = None, for_word: bool = False) -> Index:
     """Without texts, each record is tagged once, in one chapter."""
     if texts is None:
         tags = [tag(f"{one.id:012}", one.id) for one in subjects]
         texts = [doc(p(*(text(f"w{n}", each) for n, each in enumerate(tags))))]
     entries = [Entry(piece(n, text=one), n) for n, one in enumerate(texts, 1)]
-    return build(entries, subjects)
+    return build(entries, subjects, for_word=for_word)
 
 
 def names(index: Index) -> list[str]:
@@ -170,6 +171,10 @@ def test_a_small_word_before_a_subheading_is_not_looked_at() -> None:
         "and the barn",
         "in the choir",
         "death of",
+        "despite the flood",
+        "throughout the hall",
+        "because of illness",
+        "than Jane",
         "“The Lantern” and",
         "on",
         "Theater, in the",
@@ -208,6 +213,36 @@ def test_a_long_tag_in_one_paragraph_has_a_mark_at_its_end() -> None:
     assert after_words(p("Then ", text(long, tag()), "z")) == [
         (f"Then {long}z", 8, False),
         (f"Then {long}z", 5 + len(long), True),
+    ]
+
+
+def test_in_a_note_a_mark_for_word_stands_after_the_tagged_words() -> None:
+    def spots(*parts: Any) -> list[NoteSpot]:
+        given = doc(p("x", footnote(*parts)))
+        [entry] = built(subject(12), texts=[given], for_word=True).entries
+        [block] = to_blocks(with_marks(given, entry.places, after_words=True))
+        assert block["t"] == "p"
+        found = block["runs"][1]
+        assert found["t"] == "note" and "mark" not in found
+        return found["spots"]
+
+    a, b = tag(ids("a"), 12), tag(ids("b"), 12)
+    slanted = text("Avery ", {"type": "italic"}, a)
+    assert spots(words(text("So "), text("Tom ", a), slanted, text("and "), text("T.", b))) == [
+        {"mark": 1, "parts": ["So Tom Avery and T."], "at": 12},
+        {"mark": 2, "parts": ["So Tom Avery and T."], "at": 19},
+    ]
+    source = {
+        **{"type": "source", "source_id": 1, "prefix": "", "suffix": ""},
+        "locator": {"type": "page", "value": ""},
+    }
+    assert spots(words(text("See")), source, words(text(" with ")), words(text("Tom", a))) == [
+        {"mark": 1, "parts": ["See", " with ", "Tom"], "at": 3}
+    ]
+    # A long passage has it after its first word.
+    long = "Tom came to the hall in the rain, and nobody there knew him. "
+    assert spots(words(text("So "), text(long, a))) == [
+        {"mark": 1, "parts": [f"So {long}"], "at": 6}
     ]
 
 

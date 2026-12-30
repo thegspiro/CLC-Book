@@ -22,7 +22,15 @@ from clcbook.writing.document import Node
 
 if TYPE_CHECKING:  # that module needs this one
     from clcbook.exports import typesetting
-    from clcbook.exports.typesetting import Block, Book, IndexEntry, IndexPlace, Note, Run
+    from clcbook.exports.typesetting import (
+        Block,
+        Book,
+        IndexEntry,
+        IndexPlace,
+        Note,
+        NoteSpot,
+        Run,
+    )
 
 _INCH = 72
 
@@ -63,6 +71,7 @@ _PAGES: Mapping[str, _Page] = {
     "7x10": _Page(1.05, 0.8, 0.95, 0.95, 1.07),
 }
 _FIRST_LINE = 1.4  # how far it is set in, in the size of the letters
+_FIRST_WORD = re.compile(r"\s*\S+")
 _COUNTED = re.compile("\r\n|[^\u200b]", re.DOTALL)
 
 
@@ -175,7 +184,7 @@ def _nodes(runs: list[Run]) -> list[Node]:
 
 
 def _id_of(note: Note) -> str:
-    return str(note.get("mark", ""))
+    return str(note["spots"][0]["mark"]) if "spots" in note else ""
 
 
 # --- the index
@@ -228,8 +237,28 @@ def _spots(piece: typesetting.Piece) -> Iterator[tuple[int, Spot]]:
                 offset += len(run["s"])
             elif run["t"] == "br":
                 offset += 1
-            elif run["t"] == "note" and "mark" in run:
-                yield run["mark"], Spot(number, 0, _id_of(run))
+            elif run["t"] == "note":
+                for spot in run.get("spots", []):
+                    yield spot["mark"], Spot(number, _in_note(run, spot), _id_of(run))
+
+
+def _in_note(note: Note, spot: NoteSpot) -> int:
+    """How many characters of the finished note stand before the mark. If the words that it is about
+    are not there as they were typed, it stands after the first word."""
+    said = "".join(run["s"] for run in note["runs"] if run["t"] == "text")
+    after = 0
+    for part in spot["parts"]:
+        begins = said.find(part.strip(), after)
+        after = max(after, begins + len(part.strip()))
+    part, at = spot["parts"][-1], spot["at"]
+    if begins >= 0:
+        return begins + at - (len(part) - len(part.lstrip()))
+    word = part[:at].split()[-1:]
+    begins = said.find(word[0]) if word else -1
+    if begins >= 0:
+        return begins + len(word[0])
+    first = _FIRST_WORD.match(said)
+    return first.end() if first else 0
 
 
 def _lines(blocks: list[Block]) -> Iterator[list[Run]]:
@@ -255,10 +284,10 @@ def _index_lines(entry: IndexEntry) -> Iterator[tuple[int, str]]:
     """What stands there until Word has made its own, without the pages."""
     see = "; ".join(entry["points_to"])
     if not entry["places"] and not entry["subs"]:
-        yield 1, f"{entry['name'].removesuffix('.')}. See {see}"
+        yield 1, f"{entry['name']}, see {see}"
         return
     yield 1, entry["name"]
     for sub in entry["subs"]:
         yield 2, sub["words"]
     if see:
-        yield 2, f"See also {see}"
+        yield 2, f"see also {see}"

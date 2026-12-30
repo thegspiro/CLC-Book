@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -666,6 +667,117 @@ def test_a_tagged_word_has_the_page_where_it_begins(tmp_path: Path, look: str) -
 def test_a_slanted_word_that_begins_a_page_has_that_page(tmp_path: Path, look: str) -> None:
     found = pages_of_tags(tmp_path, look, ["Tom"] * 1500, slanted=True)
     assert [printed for _, _, printed in found] == [begin for begin, _, _ in found]
+
+
+def with_words_that_are_divided(**changes: Any) -> Book:
+    """Some of their marks are a page late when they are first set."""
+    words = ["understanding", "Tavernkeeper", "Westwatershed", "Yellowstone", "Voluntarily"]
+    said = ["o" * (n * n % 7 + 1) + " " + words[n % 5] + " " for n in range(1500)]
+    blocks = [
+        p(*(m(said[n], (said[n].index(" ") + 1, n, False)) for n in range(at, at + 50)))
+        for at in range(0, 1500, 50)
+    ]
+    entries = [in_index(f"N{n}", at(n)) for n in range(1500)]
+    return book(chapter(1, "One", *blocks), **({"index": entries} | changes))
+
+
+def test_each_layout_of_a_book_with_tags_has_a_process_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """None of them is kept while the next is made. The memory of each goes with its process."""
+    ran: list[int] = []
+    ask = subprocess.run
+
+    def seen(*given: Any, **more: Any) -> Any:
+        ran.append(1)
+        return ask(*given, **more)
+
+    monkeypatch.setattr("clcbook.exports.typesetting.subprocess.run", seen)
+    set_here = 0
+
+    def compiler(*_: Any) -> None:
+        nonlocal set_here
+        set_here += 1
+        raise AssertionError
+
+    made = with_words_that_are_divided()
+    (tmp_path / "book.json").write_text(json.dumps(made))
+    monkeypatch.setattr("clcbook.exports.typesetting._compiler", compiler)
+    assert main(tmp_path, "draft") == 0
+    assert len(ran) > 1 and set_here == 0
+    assert result(tmp_path, 0).notices == []
+    assert {file.name for file in tmp_path.iterdir()} == {"book.json", "book.pdf", "done.json"}
+    whole = PdfReader(tmp_path / "book.pdf")
+    alone = draft(tmp_path / "alone", with_words_that_are_divided(index_only=True))
+    assert read_index(alone) == read_index(whole)
+
+
+def test_marks_that_stay_late_are_a_notice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("clcbook.exports.typesetting.MOST_TIMES_SET_AGAIN", 0)
+    for only in (False, True):
+        made = with_words_that_are_divided(index_only=only)
+        (tmp_path / "book.json").write_text(json.dumps(made))
+        assert result(tmp_path, main(tmp_path, "draft")).notices == ["check_index"]
+
+
+@pytest.mark.parametrize("dies_first", [False, True])
+def test_no_layout_is_left_when_the_process_is_ended(tmp_path: Path, dies_first: bool) -> None:
+    process = start(tmp_path, with_words_that_are_divided(), "draft")
+    children = Path(f"/proc/{process.pid}/task/{process.pid}/children")
+    try:
+        wait_for(lambda: bool(children.read_text()))
+        pid = int(children.read_text().split()[0])
+        if dies_first:
+            process.kill()
+            process.wait()
+            assert is_running(pid)
+    finally:
+        end_group(process)
+    wait_for(lambda: not is_running(pid))
+    assert not (tmp_path / "done.json").exists()
+
+
+def test_a_layout_that_dies_is_a_failure_that_quotes_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    made = with_words_that_are_divided()
+    made["pieces"][0]["title"] = cast(str, 5)
+    with pytest.raises(TypesettingError) as failed:
+        run(tmp_path, made)
+    assert failed.value.code == "typesetting_failed"
+    assert re.search(r"at \S*text\.typ:\d+", caplog.text) and "Tavern" not in caplog.text
+    # As when memory runs out.
+    process = start(tmp_path, with_words_that_are_divided(), "draft")
+    children = Path(f"/proc/{process.pid}/task/{process.pid}/children")
+    wait_for(lambda: bool(children.read_text()))
+    os.kill(int(children.read_text().split()[0]), signal.SIGKILL)
+    with pytest.raises(TypesettingError) as failed:
+        result(tmp_path, process.wait(timeout=60))
+    assert failed.value.code == "typesetting_failed"
+    assert "a layout ended with code -9" in caplog.text
+
+
+def test_a_short_word_before_a_dash_has_the_page_where_it_begins(tmp_path: Path) -> None:
+    """A line can end after the dash, and so a page can."""
+    for look in LOOKS:
+        found = pages_of_tags(tmp_path / look, look, ["T—V", "W—Y", "Y—T"] * 700)
+        assert [printed for _, _, printed in found] == [begin for begin, _, _ in found]
+
+
+def test_many_tags_in_one_paragraph_cost_no_more_than_in_many(tmp_path: Path) -> None:
+    def seconds(in_each: int) -> float:
+        said = "We came to the hall at Waterford then. "
+        blocks = [
+            p(m(said * in_each, *((n * len(said), at + n, False) for n in range(in_each))))
+            for at in range(0, 1200, in_each)
+        ]
+        entries = [in_index(f"N{n}", at(n)) for n in range(1200)]
+        made = book(chapter(1, "One", *blocks), index=entries)
+        began = time.monotonic()
+        run(tmp_path / str(in_each), made)
+        return time.monotonic() - began
+
+    assert seconds(1200) < 3 * seconds(20) + 2
 
 
 SPREAD = "The lamp on the landing. " * 60

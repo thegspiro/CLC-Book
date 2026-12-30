@@ -165,6 +165,8 @@ def _runs(nodes: list[Node]) -> list[Run]:
                 note: Note = {"t": "note", "runs": _note(node["attrs"]["parts"])}
                 if "mark" in node:
                     note["mark"] = node["mark"]
+                if node.get("spots"):
+                    note["spots"] = node["spots"]
                 runs.append(note)
             case "sourceNeeded":
                 runs.append({"t": "needed"})
@@ -282,7 +284,9 @@ def to_book(
     """Only the whole book has an index, and only if it is given the records of the people, places,
     and things. `for_word` puts its marks where Word has them."""
     texts = [_text(entry.piece) for entry in entries]
-    its_index = index.build(entries if whole and subjects is not None else [], subjects or [])
+    its_index = index.build(
+        entries if whole and subjects is not None else [], subjects or [], for_word=for_word
+    )
     places: dict[int, list[index.Place]] = {}
     for place in its_index.places():
         places.setdefault(place.piece, []).append(place)

@@ -14,7 +14,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from clcbook.exports.typesetting import Block, IndexEntry, IndexPlace, Run
+from clcbook.exports.typesetting import Block, IndexEntry, IndexPlace, NoteSpot, Run
 from clcbook.models import Subject
 from clcbook.subjects.store import follow
 from clcbook.writing.document import (
@@ -101,8 +101,12 @@ def tagged(entries: Sequence[Entry], subjects: Iterable[Subject]) -> Iterator[Of
                 yield OfSubject(number, tag, by_id.get(end))
 
 
-def build(entries: Sequence[Entry], subjects: Iterable[Subject]) -> Index:
-    """The index of these pieces, sorted. It has no entries if nothing in them is tagged."""
+def build(
+    entries: Sequence[Entry], subjects: Iterable[Subject], *, for_word: bool = False
+) -> Index:
+    """The index of these pieces, sorted. It has no entries if nothing in them is tagged.
+
+    In a footnote each tag has a mark of its own `for_word`, and else the note has one for all."""
     found: dict[int, tuple[Subject, Name, dict[str, Sub]]] = {}
     numbers: dict[tuple[int, str], int] = {}  # of the notes in each piece, by their ids
     marks: dict[tuple[int, str], int] = {}  # of the notes that have one by now
@@ -122,7 +126,7 @@ def build(entries: Sequence[Entry], subjects: Iterable[Subject]) -> Index:
                 end = last = last + 1
         else:
             here = (one.piece, tag.note_id)
-            if here not in marks:
+            if here not in marks or for_word:
                 marks[here] = last = last + 1
             mark, note = marks[here], numbers[here]
         new = Name(one.subject.name, _letter(one.subject.name))
@@ -191,8 +195,9 @@ _UP_TO_A_SIGN = re.compile(r"(^|[,(])([^,(]*)")
 # Articles, prepositions, and conjunctions.
 _SMALL_WORDS = re.compile(
     r"\W*(?:a|about|above|across|after|against|along|among|an|and|around|as|at|before|behind|below"
-    r"|beside|between|beyond|but|by|during|for|from|in|into|near|nor|of|off|on|onto|or|over|since"
-    r"|the|through|to|toward|towards|under|until|up|upon|with|within|without)\s+(?=.*\w)",
+    r"|beside|between|beyond|but|because|by|despite|during|except|for|from|in|into|like|near|nor"
+    r"|of|off|on|onto|or|over|per|since|than|the|through|throughout|to|toward|towards|under|until"
+    r"|up|upon|via|while|with|within|without)\s+(?=.*\w)",
     re.IGNORECASE,
 )
 
@@ -248,7 +253,7 @@ def _letter(name: str) -> str:
 
 
 def with_marks(text: Doc, places: Iterable[Place], *, after_words: bool = False) -> Doc:
-    """The text with a mark at each of these places in it. A footnote has its mark on itself.
+    """The text with a mark at each of these places in it. A footnote has its marks on itself.
 
     A tag can stand on a stop, so this goes before without_private(), which leaves the marks.
 
@@ -288,7 +293,9 @@ def with_marks(text: Doc, places: Iterable[Place], *, after_words: bool = False)
                 begun.add(place.tag_id)
                 content.append({"type": MARK, "mark": place.mark, "end": False})
             if node["type"] == "footnote":
-                for tag_id in _tag_ids_in(node):
+                if after_words:
+                    node["spots"] = _spots_in(node, by_tag)
+                for tag_id in () if after_words else _tag_ids_in(node):
                     if tag_id in by_tag:
                         node["mark"] = by_tag[tag_id].mark
             content.append(node)
@@ -308,6 +315,34 @@ def _tag_ids_in(note: Node) -> Iterator[str]:
     for part in note["attrs"]["parts"]:
         for child in part.get("content", []):
             yield from _tag_ids(child)
+
+
+def _spots_in(note: Node, by_tag: dict[str, Place]) -> list[NoteSpot]:
+    """Where the marks for Word stand in it: after the tagged words, or the first of many."""
+    spans: dict[str, tuple[int, int, int]] = {}  # the part, and where the words begin and end
+    parts: list[str] = []
+    for part in note["attrs"]["parts"]:
+        if part["type"] != "words":
+            continue
+        parts.append("")
+        for child in part["content"]:
+            at = len(parts[-1])
+            parts[-1] += child["text"]
+            for tag_id in _tag_ids(child):
+                number, begin, _ = spans.get(tag_id, (len(parts) - 1, at, 0))
+                if number == len(parts) - 1:
+                    spans[tag_id] = (number, begin, len(parts[-1]))
+    spots: list[NoteSpot] = []
+    for tag_id, (number, begin, end) in spans.items():
+        if tag_id not in by_tag:
+            continue
+        words = parts[number][begin:end]
+        first = _FIRST_WORD.match(words)
+        length = first.end() if first and len(words) > _NAME_LENGTH else len(words.rstrip())
+        spots.append(
+            {"mark": by_tag[tag_id].mark, "parts": parts[: number + 1], "at": begin + length}
+        )
+    return spots
 
 
 def add_mark(runs: list[Run], mark: int, is_end: bool) -> None:

@@ -347,7 +347,7 @@ def codes(data: bytes, name: str = "word/document.xml") -> list[str]:
 
 def test_the_index_has_two_columns_and_word_makes_it_when_the_file_is_opened() -> None:
     data = written(chapter(para("a")), Index("Index", [(1, "Barns"), (2, "old")]))
-    assert [code for code in codes(data) if code] == ['INDEX \\h " " \\c "2"']
+    assert [code for code in codes(data) if code] == ['INDEX \\h " " \\c "2" \\k ", "']
     styles = [found.get("w:val") for found in xml(data).iter("w:pStyle")]
     assert styles[-2:] == ["Index1", "Index2"]
     assert [found.get("w:val") for found in xml(data, "word/settings.xml").iter("w:updateFields")]
@@ -393,10 +393,10 @@ def test_a_pointer_from_a_name_that_has_pages_says_see_also() -> None:
     ]
     data = written(chapter(para("a"), index_marks=marks))
     [said] = [code for code in codes(data) if code]
-    assert said == 'XE "Hall" \\t "See also Avery"  XE "Tom" \\t "See Avery"  XE "Hall:early"'
+    assert said == 'XE "Hall" \\t "see also Avery"  XE "Tom" \\t "see Avery"  XE "Hall:early"'
     # As Word has it, the words are slanted and the name is not.
     slanted = [run for run in xml(data).iter("w:r") if list(run.iter("w:i"))]
-    assert [next(run.iter("w:instrText")).text for run in slanted] == ["See also", "See"]
+    assert [next(run.iter("w:instrText")).text for run in slanted] == ["see also", "see"]
     assert back(chapter(para("a"), index_marks=marks)).pieces[0].index_marks == marks
 
 
@@ -526,8 +526,15 @@ def test_source_needed_after_a_space_has_one_space() -> None:
 
 
 def test_signs_in_index_entries() -> None:
-    marks = [IndexMark(Spot(0), "Roe; Jane: a\\b"), IndexMark(Spot(0), "x", see='a\\"b": 9')]
+    marks = [
+        IndexMark(Spot(0), "Roe; Jane: a\\b"),
+        IndexMark(Spot(0), "x", see='a\\"b": 9'),
+        IndexMark(Spot(0), "“The Lantern”", "in „Hall“", see="“Mill”"),
+    ]
     assert back(chapter(para("a"), index_marks=marks)).pieces[0].index_marks == marks
+    # Word may take a curly one for the end of the entry too.
+    said = "".join(codes(written(chapter(para("a"), index_marks=marks))))
+    assert "\\“The Lantern\\”:in \\„Hall\\“" in said and "\\“Mill\\”" in said
 
 
 # --- found on the pull request
