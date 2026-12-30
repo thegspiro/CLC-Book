@@ -1,7 +1,7 @@
 // The editing draft: letter size, double-spaced, on one side of the paper, with numbered lines.
 // The measures are those of the approved sample, typeset/trial/book.typ.
 #import "text.typ": *
-#import "index.typ": index-entries, pages-of-marks
+#import "index.typ": index-entries, late-marks, pages-of-marks
 
 // The bibliography and the index, if they have entries, open like any other page at the back.
 #let page-at-the-back(title) = (kind: "page", number: none, title: title, blocks: ())
@@ -125,5 +125,6 @@
 #if has-index {
   opens(pieces.len() - 1, "index-page")
   context [#metadata(pages-of-marks())<index-pages>]
+  context [#metadata(late-marks(1in + 0.9 * draft-pitch, 2.5in))<late-marks>]
 }
 #context [#metadata(here().page())<pages>]

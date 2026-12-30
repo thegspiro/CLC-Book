@@ -137,6 +137,14 @@ def _add_text(runs: list[Run], node: Node) -> None:
     elif last["s"] == "" or (last["b"], last["i"]) == (new["b"], new["i"]):
         runs[-1] = {**last, **new, "s": last["s"] + new["s"]}
     else:
+        # A tag that begins here is about these words, and not about those before them.
+        at_end = index.length(last["s"])
+        begins = [one for one in last.get("marks", []) if one[0] == at_end and not one[2]]
+        if begins:
+            last["marks"] = [one for one in last["marks"] if one not in begins]
+            new["marks"] = [(0, mark, is_end) for _, mark, is_end in begins]
+            if not last["marks"]:
+                del last["marks"]
         runs.append(new)
 
 
@@ -417,6 +425,7 @@ Code = Literal[
     "source_missing",
     "subject_removed",
     "subject_missing",
+    "same_name",
     "unsure_note",
     "nothing_written",
     "missing_characters",
@@ -426,7 +435,8 @@ Code = Literal[
 
 class CheckPlace(BaseModel):
     """`title` is the piece's. `excerpt` is words at the place, the name of a source or a record
-    that was removed, or the characters that are missing.
+    that was removed, or the characters that are missing. For a record that has the name of another
+    it is where the first tag for it is.
 
     `source_id` is there if it is about one source, and `subject_id` if it is about the record of
     a person, place, or thing. Without a piece, `title` is the name of the one or the other, as it
@@ -501,6 +511,7 @@ class _Looking:
             "source_missing": [],
             "subject_removed": [],
             "subject_missing": [],
+            "same_name": [],
             "unsure_note": [],
             "nothing_written": [],
             "missing_characters": [],
@@ -567,11 +578,13 @@ class _Looking:
     def at_index(self, entries: list[Entry], subjects: list[Subject]) -> None:
         """What it leaves out, and characters that are missing in what is only there."""
         printed: dict[int, Subject] = {}
+        first: dict[int, str] = {}  # where each is tagged first
         subheadings: set[str] = set()
         for one in index.tagged(entries, subjects):
             piece, tag, subject = entries[one.piece].piece, one.tag, one.subject
             if subject is not None and one.prints:
                 printed[subject.id] = subject
+                first.setdefault(subject.id, f"{piece.title.strip() or 'Untitled'}: {tag.excerpt}")
                 if tag.sub not in subheadings:  # where it stands first
                     subheadings.add(tag.sub)
                     self.for_missing([tag.sub], piece.title, piece.id, tag.section_id)
@@ -587,6 +600,17 @@ class _Looking:
         for subject in printed.values():
             names = [subject.name, *(each["name"] for each in subject.others if each["points"])]
             self.for_missing(names, subject.name, subject_id=subject.id)
+        for alike in index.same_names(printed.values()):
+            self.found["same_name"] += [
+                CheckPlace(
+                    piece_id=None,
+                    heading_id=None,
+                    subject_id=one.id,
+                    title=one.name,
+                    excerpt=first[one.id][:EXCERPT_LENGTH],
+                )
+                for one in alike
+            ]
 
     def for_missing(
         self,

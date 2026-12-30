@@ -11,6 +11,14 @@
   pages
 }
 
+// The marks that can be on the page after the one where their word begins: those behind a word that
+// may have begun on the page before, as they stand on the first line and no further in than it is
+// wide. `top` is where the second line is, and `left` where the text begins, or a list in it.
+#let late-marks(top, left) = query(<late>).filter(it => {
+  let at = it.location().position()
+  at.y < top and at.x < left + it.value.width
+}).map(it => it.value.mark)
+
 // The numbers of the pages, each once, with the first and the last page and the note. A page in a
 // range is covered by it, but not a note there. Ranges that share a page are one.
 #let numbers(places, pages) = {

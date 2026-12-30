@@ -667,6 +667,37 @@ def test_tags_of_a_record_that_was_removed_or_is_not_there() -> None:
     assert found_in(noted, subjects=subjects, whole=False) == {}
 
 
+def test_records_that_look_alike_in_the_index() -> None:
+    text_ = doc(
+        p(text("John", tag("1" * 12, 1)), " and ", text("Smith", tag("2" * 12, 2))),
+        h(1, A, "Section"),
+        p(
+            text("Ann", tag("3" * 12, 3)),
+            text("Ann", tag("4" * 12, 4)),
+            text("J", tag("5" * 12, 1)),
+        ),
+        p(text("Ann", tag("6" * 12, 5)), text("Ann", tag("7" * 12, 6, "", False))),
+    )
+    subjects = [
+        person(1, "Smith, John"),
+        person(2, "Smith,  john "),
+        person(3, "Berg, Ann"),
+        person(4, "Berg, Ann", merged_into=3),
+        person(5, "Berg, Ann", removed_at=DAY),
+        person(6, "Berg, Ann"),  # only in passing
+        person(7, "Smith, John"),  # nowhere
+    ]
+    same = [
+        place("Smith, John", "T1: John", id_=None, subject_id=1),
+        place("Smith,  john ", "T1: Smith", id_=None, subject_id=2),
+    ]
+    noted = piece(1, text=text_)
+    assert found_in(noted, subjects=subjects)["same_name"] == same
+    assert found_in(noted, subjects=subjects, only="index")["same_name"] == same
+    assert "same_name" not in found_in(noted, subjects=subjects, only="bibliography")
+    assert "same_name" not in found_in(noted, subjects=subjects, whole=False)
+
+
 def test_characters_that_only_the_index_has() -> None:
     sub = "漢 roof"
     text_ = doc(

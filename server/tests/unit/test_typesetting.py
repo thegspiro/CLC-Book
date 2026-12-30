@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+from bisect import bisect
 from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
@@ -21,7 +22,9 @@ import pytest
 import typst
 from pypdf import PageObject, PdfReader
 
+from clcbook.exports.book import to_blocks
 from clcbook.exports.characters import missing
+from clcbook.exports.index import Place, with_marks
 from clcbook.exports.looks import LOOKS, PAGE_SIZES, typeset_dir
 from clcbook.exports.typesetting import (
     Block,
@@ -611,6 +614,60 @@ def test_the_index_has_the_pages_where_the_words_are(tmp_path: Path, look: str) 
     assert boxes(pdf) == 0
 
 
+def pages_of_tags(
+    folder: Path, look: str, words: list[str], *, slanted: bool = False
+) -> list[tuple[int, int, int]]:
+    """Of each of these words, tagged one after another with a few between them: the page where it
+    begins, the page where it ends, and the page that is printed."""
+    line: list[Json] = []
+    spans = []
+    length = 0
+    for number, word in enumerate(words):
+        between = f"{'so it was ' * (number % 3)}{'o' * (number * number % 7 + 1)} "
+        marks: list[Json] = [{"type": "italic"}] if slanted else []
+        marks.append({"type": "tag", "attrs": {"id": f"{number:012}"}})
+        line += [{"type": "text", "text": between}, {"type": "text", "text": word, "marks": marks}]
+        line.append({"type": "text", "text": " "})
+        begin = length + len(squash(between))
+        length = begin + len(word)
+        spans.append((begin, length - 1))
+    places = [Place(0, f"{number:012}", number, None, None) for number in range(len(words))]
+    # Each paragraph has 60 of them, of three nodes each.
+    content = [
+        {"type": "paragraph", "content": line[n : n + 180]} for n in range(0, len(line), 180)
+    ]
+    given = {"type": "doc", "content": content}
+    entries = [in_index(f"N{number}", at(number)) for number in range(len(words))]
+    made = book(chapter(1, "", *to_blocks(with_marks(given, places))), look=look, index=entries)
+    pdf = draft(folder, made)
+    printed = [int(line.split(", ")[1]) for line in read_index(pdf)]
+    whole, firsts = "", []  # without the hyphens at the ends of lines
+    for page in pdf.pages:
+        said = "".join(c.text for c in chunks(page) if c.x > LEFT - 2 and 66 < c.y < 720)
+        firsts.append(len(whole))
+        whole += squash(said).replace("-", "")
+    first = whole.index(squash("".join(node["text"] for node in line))[:40])
+    return [
+        (bisect(firsts, first + begin), bisect(firsts, first + end), page)
+        for (begin, end), page in zip(spans, printed, strict=True)
+    ]
+
+
+@every_look
+def test_a_tagged_word_has_the_page_where_it_begins(tmp_path: Path, look: str) -> None:
+    """Also if it is divided over the end of a page."""
+    words = ["understanding", "Tavernkeeper", "Westwatershed", "Yellowstone", "Voluntarily"]
+    found = pages_of_tags(tmp_path, look, [words[n % 5] for n in range(2000)])
+    assert any(begin < end for begin, end, _ in found)
+    assert [printed for _, _, printed in found] == [begin for begin, _, _ in found]
+
+
+@every_look
+def test_a_slanted_word_that_begins_a_page_has_that_page(tmp_path: Path, look: str) -> None:
+    found = pages_of_tags(tmp_path, look, ["Tom"] * 1500, slanted=True)
+    assert [printed for _, _, printed in found] == [begin for begin, _, _ in found]
+
+
 SPREAD = "The lamp on the landing. " * 60
 
 
@@ -742,7 +799,8 @@ def test_marks_move_no_line(tmp_path: Path, look: str) -> None:
     def made(*, with_marks: bool) -> tuple[list[float], list[list[str]]]:
         blocks = []
         for n in range(200):
-            # Most are one line, and where what follows the note stands tells how long it is.
+            # Most are one line, and where what follows the note stands tells how long it is. Its
+            # mark can stand behind its first letter.
             said = long[n : n + 50] if n % 5 else long[n:]
             runs = [text(said), note("Tilly's own words"), text("END")]
             if with_marks:
@@ -756,7 +814,9 @@ def test_marks_move_no_line(tmp_path: Path, look: str) -> None:
             title = [m("Vera", (0, 3000 + n, False), (4, 4000 + n, True))]
             blocks.append({"t": "h", "level": 1, "runs": title if with_marks else [text("Vera")]})
         pdf = draft(tmp_path / f"{with_marks}", book(chapter(1, "One", *blocks), look=look))
-        ends_at = [c.x for page in pdf.pages for c in chunks(page) if "END" in c.text]
+        ends_at = [
+            c.x for page in pdf.pages for c in chunks(page) if c.text.strip() in ("END", "E")
+        ]
         return ends_at, [[squash(line) for line in lines(page, LEFT - 2)] for page in pdf.pages]
 
     (ends_at, its_lines), (others, other_lines) = (made(with_marks=on) for on in (True, False))

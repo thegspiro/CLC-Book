@@ -2,7 +2,8 @@
 
 Only what sets the pages knows their numbers. So each place in the index has the number of a mark,
 and with_marks() puts these marks into the texts: where a tag begins, and where one that stands on
-several paragraphs ends. A mark is a number and nothing else, prints nothing, and moves nothing.
+several paragraphs or on many words ends. A mark is a number and nothing else, and prints nothing.
+The template looks for a place for it where no letter moves, or hardly.
 """
 
 import copy
@@ -16,12 +17,24 @@ from typing import TYPE_CHECKING
 from clcbook.exports.typesetting import Block, IndexEntry, IndexPlace, Run
 from clcbook.models import Subject
 from clcbook.subjects.store import follow
-from clcbook.writing.document import EMPTY, TAG, Doc, Node, Tagged, notes, tags, textblocks
+from clcbook.writing.document import (
+    EMPTY,
+    TAG,
+    Doc,
+    Node,
+    Tagged,
+    notes,
+    plain_text,
+    tags,
+    textblocks,
+    word_spots,
+)
 
 if TYPE_CHECKING:  # that module needs this one
     from clcbook.exports.book import Entry
 
 MARK = "indexMark"  # the node that with_marks() puts into a line
+_LONGEST_NAME = 25  # a tag on more words than this is a passage, also in one paragraph
 _NAME_LENGTH = 60  # what is longer than this is no name, but a passage
 _FIRST_WORD = re.compile(r"\s*\S+")
 
@@ -31,7 +44,7 @@ class Place:
     piece: int  # which of the pieces it is in, counted from 0
     tag_id: str
     mark: int
-    end: int | None  # the mark at the end of a passage, which stands on several paragraphs
+    end: int | None  # the mark at the end of a passage: on several paragraphs, or on many words
     note: int | None  # the number of the footnote in whose words it stands
 
 
@@ -97,6 +110,7 @@ def build(entries: Sequence[Entry], subjects: Iterable[Subject]) -> Index:
         all_notes = notes((entry.piece.text or EMPTY)["content"])
         ids = [note["attrs"]["id"] for note in all_notes if note["type"] == "footnote"]
         numbers |= {(number, note_id): at for at, note_id in enumerate(ids, 1)}
+    long = [_long(entry.piece.text or EMPTY) for entry in entries]
     last = 0
     for one in tagged(entries, subjects):
         if one.subject is None or not one.prints:
@@ -104,7 +118,7 @@ def build(entries: Sequence[Entry], subjects: Iterable[Subject]) -> Index:
         tag, end, note = one.tag, None, None
         if tag.note_id is None:
             mark = last = last + 1
-            if tag.blocks > 1:
+            if tag.blocks > 1 or tag.id in long[one.piece]:
                 end = last = last + 1
         else:
             here = (one.piece, tag.note_id)
@@ -117,10 +131,33 @@ def build(entries: Sequence[Entry], subjects: Iterable[Subject]) -> Index:
         of = subs.setdefault(_alike(words), Sub(words)) if words else name
         of.places.append(Place(one.piece, tag.id, mark, end, note))
     for _, name, subs in found.values():
-        name.subs = sorted(subs.values(), key=lambda sub: order(sub.words))
+        name.subs = sorted(subs.values(), key=lambda sub: _order_under_a_name(sub.words))
     names = [name for _, name, _ in found.values()]
     _add_pointers(names, [(subject, name) for subject, name, _ in found.values()])
     return Index(sorted(names, key=lambda name: order(name.name)))
+
+
+def _long(text: Doc) -> set[str]:
+    """The ids of the tags that stand on many words of one paragraph."""
+    found: set[str] = set()
+    for block in text["content"]:
+        for line in textblocks(block):
+            said: dict[str, str] = {}
+            for node in line.get("content", []):
+                for tag_id in _tag_ids(node):
+                    said[tag_id] = said.get(tag_id, "") + plain_text([node], " ")
+            for tag_id, words in said.items():
+                if sum(1 for _ in word_spots(words)) > _LONGEST_NAME:
+                    found.add(tag_id)
+    return found
+
+
+def same_names(subjects: Iterable[Subject]) -> list[list[Subject]]:
+    """Those whose entries look the same, by the alphabet."""
+    by_name: dict[str, list[Subject]] = {}
+    for subject in sorted(subjects, key=lambda one: (order(one.name)[0], one.id)):
+        by_name.setdefault(_alike(" ".join(subject.name.split())), []).append(subject)
+    return [alike for alike in by_name.values() if len(alike) > 1]
 
 
 def _add_pointers(names: list[Name], records: list[tuple[Subject, Name]]) -> None:
@@ -149,7 +186,18 @@ _AS = str.maketrans(
 )
 _NUMBER_OR_LETTERS = re.compile(r"\d+|[^\W\d_]+")
 
+_SIGNS = ("", "(", ",")  # in the order in which they come
+_UP_TO_A_SIGN = re.compile(r"(^|[,(])([^,(]*)")
+# Articles, prepositions, and conjunctions.
+_SMALL_WORDS = re.compile(
+    r"\W*(?:a|about|above|across|after|against|along|among|an|and|around|as|at|before|behind|below"
+    r"|beside|between|beyond|but|by|during|for|from|in|into|near|nor|of|off|on|onto|or|over|since"
+    r"|the|through|to|toward|towards|under|until|up|upon|with|within|without)\s+(?=.*\w)",
+    re.IGNORECASE,
+)
+
 type _Part = tuple[int, int, str]
+type _Order = tuple[tuple[tuple[int, tuple[_Part, ...]], ...], str]
 
 
 def _alike(name: str) -> str:
@@ -172,11 +220,23 @@ def _parts(words: str) -> tuple[_Part, ...]:
     return tuple(parts)
 
 
-def order(name: str) -> tuple[tuple[_Part, ...], tuple[_Part, ...], str]:
-    """What names are sorted by: letter by letter up to a comma, and then what follows it, as the
-    Chicago Manual advises. Numbers come before letters."""
-    before, _, after = name.partition(",")
-    return _parts(before), _parts(after), name
+def order(name: str) -> _Order:
+    """What names are sorted by: letter by letter up to a comma or a parenthesis, and then what
+    follows it, as the Chicago Manual advises. Where two are the same so far, one that ends comes
+    first, then a parenthesis, a comma, and more letters. Numbers come before letters."""
+    pieces: list[tuple[int, tuple[_Part, ...]]] = []
+    for sign, words in _UP_TO_A_SIGN.findall(name):
+        if parts := _parts(words):
+            pieces.append((_SIGNS.index(sign) if pieces else 0, parts))
+    return tuple(pieces), name
+
+
+def _order_under_a_name(words: str) -> _Order:
+    """Of a subheading. The small words that it begins with are not looked at."""
+    rest = words
+    while found := _SMALL_WORDS.match(rest):
+        rest = rest[found.end() :]
+    return order(rest)[0], words
 
 
 def _letter(name: str) -> str:
@@ -256,9 +316,12 @@ def add_mark(runs: list[Run], mark: int, is_end: bool) -> None:
     if last is None or last["t"] != "text":
         last = {"t": "text", "s": "", "b": False, "i": False}
         runs.append(last)
-    # As typeset/book/text.typ counts them.
-    at = len(last["s"].replace("\r\n", "\n").replace("\u200b", ""))
-    last.setdefault("marks", []).append((at, mark, is_end))
+    last.setdefault("marks", []).append((length(last["s"]), mark, is_end))
+
+
+def length(words: str) -> int:
+    """As typeset/book/text.typ counts the characters."""
+    return len(words.replace("\r\n", "\n").replace("\u200b", ""))
 
 
 def settle(blocks: list[Block]) -> list[int]:

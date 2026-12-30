@@ -73,6 +73,11 @@ def names(index: Index) -> list[str]:
         ["Åberg", "Abner", "Ábrams"],
         ["Avery, Thomas", "Avery Hall"],  # up to the comma first
         ["Avery, Ann", "Avery, Thomas", "Avery, Thomas, Jr."],
+        # At each comma and parenthesis the alphabet begins again.
+        ["Avery, Thomas", "Avery, Thomas, Jr.", "Avery, Thomasina", "Avery, Thomas Jacob"],
+        ["Cedar Hollow", "Cedar Hollow (town)", "Cedar Hollow, Ann", "Cedar Hollow Fellowship"],
+        ["Hall, John", "Hall, John (blacksmith)", "Hall, John A."],
+        ["Oden", "(Old) Barn", "Olsen"],
         ["2 John", "10 John", "1901 fire", "Adams"],  # numbers first, by their size
         ["O'Brien", "Obst", "“Old Barn, The”", "Olsen"],
         ["Oden", "Østby", "Otis"],
@@ -157,6 +162,66 @@ def test_subheadings_stand_by_the_alphabet() -> None:
         ("youth", 1),
     ]
     assert len(entry.places) == 1
+
+
+def test_a_small_word_before_a_subheading_is_not_looked_at() -> None:
+    ordered = [
+        "A. Berg's letters to him",
+        "and the barn",
+        "in the choir",
+        "death of",
+        "“The Lantern” and",
+        "on",
+        "Theater, in the",
+        "with youth",
+    ]
+    tags = [tag(f"{n:012}", 1, sub) for n, sub in enumerate(reversed(ordered))]
+    text_ = doc(p(*(text(f"w{n}", each) for n, each in enumerate(tags))))
+    [entry] = built(subject(1), texts=[text_]).entries
+    assert [sub.words for sub in entry.subs] == ordered
+    # A name is sorted by all of its words.
+    assert names(built(subject(1, "The Lantern"), subject(2, "Mill"))) == ["Mill", "The Lantern"]
+
+
+def test_a_long_tag_in_one_paragraph_is_a_passage() -> None:
+    def ends_of(*nodes: Any) -> list[tuple[int, int | None]]:
+        [entry] = built(subject(1), texts=[doc(p("x ", *nodes))]).entries
+        return [(place.mark, place.end) for place in entry.places]
+
+    one = tag(ids("a"), 1)
+    assert ends_of(text("word " * 25, one)) == [(1, None)]
+    assert ends_of(text("word " * 25 + "more", one)) == [(1, 2)]
+    # A word whose letters differ in style is one, and what stands between counts for nothing.
+    halves = [text("word " * 24 + "wo", one), text("rd", {"type": "italic"}, one)]
+    assert ends_of(*halves, marked(stop(), one)) == [(1, None)]
+    assert ends_of(*halves, marked({"type": "hardBreak"}, one), text("two", one)) == [(1, 2)]
+    # In a footnote it is that note, whatever its length.
+    assert ends_of(footnote(words(text("word " * 30, one)))) == [(1, None)]
+
+
+def test_a_long_tag_in_one_paragraph_has_a_mark_at_its_end() -> None:
+    long = "Tom came " * 13
+    assert marks_in(p("Then ", text(long, tag()), "z")) == [
+        (f"Then {long}z", 5, False),
+        (f"Then {long}z", 5 + len(long), True),
+    ]
+    assert after_words(p("Then ", text(long, tag()), "z")) == [
+        (f"Then {long}z", 8, False),
+        (f"Then {long}z", 5 + len(long), True),
+    ]
+
+
+def test_a_mark_goes_with_words_of_another_style() -> None:
+    """If it stayed behind the words before, these could end the page before."""
+    slanted, bold = text("Tom", {"type": "italic"}, tag()), text("Tom", {"type": "bold"}, tag())
+    assert marks_in(p("Then ", slanted, " came")) == [("Tom", 0, False)]
+    assert marks_in(p("Then ", bold)) == [("Tom", 0, False)]
+    assert marks_in(p("Then ", slanted), p(text("left", tag()), text("x", {"type": "bold"}))) == [
+        ("Tom", 0, False),
+        ("left", 4, True),
+    ]
+    # One that stands before a note goes nowhere.
+    assert marks_in(p("x", marked(footnote("n"), tag()), slanted)) == [("x", 1, False)]
 
 
 def test_passing_mentions_count_for_nothing() -> None:

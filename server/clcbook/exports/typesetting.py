@@ -38,6 +38,7 @@ _log = logging.getLogger("clcbook")
 
 Kind = Literal["draft", "word", "pages"]
 
+MOST_TIMES_SET_AGAIN = 3  # to put marks for the index on the page of their word
 PICTURES = 2  # the most pages that are made into pictures
 DOTS_PER_INCH = 110
 _WARNING_LENGTH = 200
@@ -170,6 +171,8 @@ class Book(TypedDict):
     # The page of each mark, by its number. Only for the index alone, which has no text before it
     # to find them in. The process finds these out too.
     index_pages: NotRequired[dict[str, int]]
+    # Marks that would be on the page after that of their word. The process finds them.
+    early_marks: NotRequired[list[int]]
 
 
 class TypesettingError(Exception):
@@ -318,6 +321,24 @@ def _asked(compiler: typst.Compiler, label: str) -> Any:
     return json.loads(compiler.query(label, field="value", one=True))
 
 
+def _whole(book: Book, kind: Kind) -> typst.Compiler:
+    """Of a book with its text. A mark for the index stands where it moves no letter. In a few words
+    that is only after them, and if such a word is divided over the end of a page, that is a page
+    late. So those that could be are set again, in their words.
+
+    That moves a letter by a hair, and very rarely another word to such a place."""
+    compiler = _compiler(book, kind)
+    if kind != "draft" or not book["index"] or book["bibliography_only"]:
+        return compiler
+    for _ in range(MOST_TIMES_SET_AGAIN):
+        late = _asked(compiler, "<late-marks>")
+        if not late:
+            break
+        book["early_marks"] = [*book.get("early_marks", []), *late]
+        compiler = _compiler(book, kind)
+    return compiler
+
+
 def _compile(folder: Path, kind: Kind) -> Json:
     book: Book = json.loads((folder / "book.json").read_text(encoding="utf-8"))
     put_into_words(book)
@@ -329,14 +350,16 @@ def _compile(folder: Path, kind: Kind) -> Json:
         (folder / "book.docx").write_bytes(word_file.write(book))
         return {"pages": 0, "warnings": []}
     if book["bibliography_only"] or book["index_only"]:
-        whole = _compiler({**book, "bibliography_only": False, "index_only": False}, kind)
+        whole = _whole({**book, "bibliography_only": False, "index_only": False}, kind)
         if book["index_only"]:
             book["first_page"] = _asked(whole, "<index-page>")
             book["index_pages"] = _asked(whole, "<index-pages>")
         else:
             book["first_page"] = _asked(whole, "<bibliography-page>")
         del whole  # it holds the whole book
-    compiler = _compiler(book, kind)
+        compiler = _compiler(book, kind)
+    else:
+        compiler = _whole(book, kind)
     day = datetime.strptime(book["date"], "%B %d, %Y").replace(tzinfo=UTC)
     if kind == "draft":
         pdf, warnings = compiler.compile_with_warnings(format="pdf", timestamp=day)
