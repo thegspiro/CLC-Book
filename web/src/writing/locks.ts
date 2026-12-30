@@ -40,7 +40,13 @@ const GONE_AFTER_MS = 150_000;
 
 /** For a browser without locks: a window says that it is there again and again. */
 export function beats(): Locks {
-  const read = (id: string) => Number(localStorage.getItem(nameOf(id)) ?? 0);
+  const isThere = (name: string) =>
+    Date.now() - Number(localStorage.getItem(name) ?? 0) < GONE_AFTER_MS;
+  /** What windows have left that ended without a word. */
+  const clear = () => {
+    for (const name of Object.keys(localStorage))
+      if (name.startsWith(nameOf("")) && !isThere(name)) localStorage.removeItem(name);
+  };
   // eslint-disable-next-line @typescript-eslint/require-await -- so that it never throws at once
   const hold = async (id: string): Promise<Release> => {
     const beat = (): void => {
@@ -49,6 +55,7 @@ export function beats(): Locks {
     const end = () => {
       localStorage.removeItem(nameOf(id));
     };
+    clear();
     beat();
     const timer = setInterval(beat, BEAT_MS);
     window.addEventListener("pagehide", end);
@@ -62,7 +69,7 @@ export function beats(): Locks {
     hold,
     claim: async (id, wait) => {
       const until = Date.now() + wait;
-      while (Date.now() - read(id) < GONE_AFTER_MS) {
+      while (isThere(nameOf(id))) {
         if (Date.now() >= until) return null;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }

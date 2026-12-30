@@ -1,21 +1,35 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { browser } from "../writing/browser";
+import { newId } from "../writing/ids";
 import type { Release } from "../writing/locks";
 import type { Begun, DraftStore } from "./drafts";
 
 /** How long a window that has just been closed or reloaded has to let go of its words. */
 const GONE_MS = 300;
 
+/**
+ * What a form keeps its words under. Another window takes any words whose lock is free, so a key is
+ * given out only once its lock is held here, and the lock is held for as long as the form is there.
+ */
+export interface Keys {
+  /** For words that have no key yet. The same one until it is spent. */
+  next: () => string;
+  /** Before this one is sent to the server. After that it can stand for no other record. */
+  spend: (key: string) => Promise<void>;
+}
+
 interface Found<Draft> {
   /** What was typed here before, or in a window that is gone. */
   draft: Draft | null;
   /** The keys of such words that another window has open. They stay with it. */
   elsewhere: string[];
+  keys: Keys;
 }
 
 /**
  * The unsaved words that a form begins with: those that the address names, or else, for a record
- * that is there, the last ones typed for it. Null until it is known whose they are.
+ * that is there, the last ones typed for it. Null until it is known whose they are, and until the
+ * form has a key of its own, so that nothing can be typed before.
  */
 export function useDraft<Draft extends Begun<unknown>>(from: {
   user: string;
@@ -37,25 +51,27 @@ export function useDraft<Draft extends Begun<unknown>>(from: {
     const others = isNew ? [] : store.draftsOf(user).filter(isIts);
     return [...new Set([...first, ...others].map(({ key }) => key))];
   });
-  const [found, setFound] = useState<Found<Draft> | null>(
-    candidates.length === 0 ? { draft: null, elsewhere: [] } : null,
-  );
-  /** Tells the other windows that these words are in use here, for as long as the form is. */
-  const own = useRef<(key: string) => void>(() => undefined);
+  const [found, setFound] = useState<Found<Draft> | null>(null);
 
   useEffect(() => {
     let isGone = false;
-    const held = new Map<string, Release>();
-    const keep = (key: string, release: Release) => {
+    const held: Release[] = [];
+    const keep = (release: Release) => {
       if (isGone) release();
-      else held.set(key, release);
+      else held.push(release);
     };
     const locks = browser.locks();
-    own.current = (key) => {
-      if (held.has(key)) return;
-      void locks.hold(`${lock}-${key}`).then((release) => {
-        keep(key, release);
-      });
+    let next = "";
+    const renew = async () => {
+      const key = newId();
+      keep(await locks.hold(`${lock}-${key}`));
+      next = key;
+    };
+    const keys: Keys = {
+      next: () => next,
+      spend: async (key) => {
+        if (key === next) await renew();
+      },
     };
     const look = async () => {
       const elsewhere: string[] = [];
@@ -66,13 +82,15 @@ export function useDraft<Draft extends Begun<unknown>>(from: {
           elsewhere.push(key);
           continue;
         }
-        keep(key, release);
+        keep(release);
         draft = draftBy(user, key); // as it is by now
         if (draft !== null) break;
       }
-      if (!isGone) setFound({ draft, elsewhere });
+      return { draft, elsewhere };
     };
-    if (candidates.length > 0) void look();
+    void Promise.all([look(), renew()]).then(([found]) => {
+      if (!isGone) setFound({ ...found, keys });
+    });
     // Saved or discarded there, they are not elsewhere any more.
     const lookAgain = () => {
       setFound((found) => {
@@ -85,9 +103,9 @@ export function useDraft<Draft extends Begun<unknown>>(from: {
     return () => {
       isGone = true;
       window.removeEventListener("storage", lookAgain);
-      for (const release of held.values()) release();
+      for (const release of held) release();
     };
   }, [user, lock, draftBy, candidates]);
 
-  return { found, own };
+  return found;
 }

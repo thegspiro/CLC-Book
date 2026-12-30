@@ -2,7 +2,7 @@
 
 import { useMemo, type ReactNode } from "react";
 import { EditorFrame } from "../forms/EditorFrame";
-import { useDraft } from "../forms/useDraft";
+import { useDraft, type Keys } from "../forms/useDraft";
 import { useEditor, type Way } from "../forms/useEditor";
 import { messageFor, messages } from "../messages";
 import { useMe } from "../session";
@@ -54,7 +54,7 @@ export function SourceEditor(props: Props) {
   const { user_key } = useMe();
   const { source, draft = null } = props;
   const keptFor = idOf(props);
-  const { found, own } = useDraft({
+  const found = useDraft({
     ...{ user: user_key, store: sourceDrafts, lock: "source", wanted: draft },
     isIts: (draft) => draft.source === keptFor,
     isNew: keptFor === null,
@@ -71,9 +71,7 @@ export function SourceEditor(props: Props) {
       {...{ source, keptFor }}
       begun={found.draft}
       isElsewhere={found.elsewhere.length > 0}
-      own={(key) => {
-        own.current(key);
-      }}
+      keys={found.keys}
     />
   );
 }
@@ -83,16 +81,16 @@ interface EditorProps extends Props {
   begun: Draft | null;
   /** Whether another window has unsaved words for the same. */
   isElsewhere: boolean;
-  own: (key: string) => void;
+  keys: Keys;
 }
 
 function Editor(props: EditorProps) {
-  const { source, keptFor, begun, isElsewhere, own, onDraft, onMade, children } = props;
+  const { source, keptFor, begun, isElsewhere, keys, onDraft, onMade, children } = props;
   const { role } = useMe();
   const { edition, make, save, reload } = useSources();
   const { formatter, tryAgain } = useFormatter(edition);
   const editor = useEditor({
-    ...{ way, keptFor, begun, own, onDraft, onMade },
+    ...{ way, keptFor, begun, keys, onDraft, onMade },
     one: source,
     server: { make, save, reload },
     toMend: (content, { kind }) =>

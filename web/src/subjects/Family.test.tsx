@@ -49,10 +49,12 @@ const links = [
 
 test("a link is read from both sides, and one who was removed is shown as removed", async () => {
   await open(thomas.id, links);
-  await isSaid("Child of Avery, Ruth", "Married to Poe, Cy removed", "Godfather of Šimek, Zoë");
+  const his = ["Child of Avery, Ruth", "Married to Poe, Cy removed", "Godfather of Šimek, Zoë"];
+  await isSaid(...his);
   fireEvent.click(within(await family()).getByRole("link", { name: "Šimek, Zoë" }));
   await isSaid("Avery, Thomas is godfather of this person");
   fireEvent.click(within(await family()).getByRole("link", { name: "Avery, Thomas" }));
+  await isSaid(...his);
   fireEvent.click(within(await family()).getByRole("link", { name: "Avery, Ruth" }));
   await isSaid("Parent of Avery, Thomas");
 });

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { EditorFrame } from "../forms/EditorFrame";
-import { useDraft } from "../forms/useDraft";
+import { useDraft, type Keys } from "../forms/useDraft";
 import { useEditor, type Way } from "../forms/useEditor";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
@@ -46,7 +46,7 @@ export function SubjectEditor(props: Props) {
   const { user_key } = useMe();
   const { subject, insteadOf, draft = null } = props;
   const keptFor = subject?.id ?? insteadOf ?? null;
-  const { found, own } = useDraft({
+  const found = useDraft({
     ...{ user: user_key, store: subjectDrafts, lock: "subject", wanted: draft },
     isIts: (draft) => draft.subject === keptFor,
     isNew: keptFor === null,
@@ -62,9 +62,7 @@ export function SubjectEditor(props: Props) {
       {...{ ...props, keptFor }}
       begun={found.draft && { ...found.draft, form: completed(found.draft.form, subject) }}
       isElsewhere={found.elsewhere.length > 0}
-      own={(key) => {
-        own.current(key);
-      }}
+      keys={found.keys}
     />
   );
 }
@@ -75,15 +73,15 @@ interface EditorProps extends Props {
   begun: Draft | null;
   /** Whether another window has unsaved words for the same. */
   isElsewhere: boolean;
-  own: (key: string) => void;
+  keys: Keys;
 }
 
 function Editor(props: EditorProps) {
-  const { subject, keptFor, begun, isElsewhere, own, onDraft, onMade, children } = props;
+  const { subject, keptFor, begun, isElsewhere, keys, onDraft, onMade, children } = props;
   const { role } = useMe();
   const { add, save, reload } = useSubjects(false);
   const editor = useEditor({
-    ...{ way, keptFor, begun, own, onDraft, onMade },
+    ...{ way, keptFor, begun, keys, onDraft, onMade },
     one: subject,
     server: { make: add, save, reload },
     toMend: (_, form) => [...problemsOf(form).keys()][0] ?? null,

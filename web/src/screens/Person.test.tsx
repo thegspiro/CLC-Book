@@ -24,6 +24,14 @@ const contributor = { ...me, role: "contributor" };
 
 beforeEach(forgetHere);
 
+/** The form comes a moment after its page, once it has a key of its own. */
+const isOpen = async () => {
+  await screen.findByRole("heading", { level: 1 });
+  await waitFor(() => {
+    expect(screen.queryByText("Opening it")).toBeNull();
+  });
+};
+
 async function open(
   at: number | "new",
   start: Subject[] = some,
@@ -40,13 +48,13 @@ async function open(
   });
   const show = () => render(<App origin={site.public_origin} site={site} />);
   const view = show();
-  await screen.findByRole("heading", { level: 1 });
+  await isOpen();
   return {
     ...{ ...model, server },
     reload: async () => {
       view.unmount();
       show();
-      await screen.findByRole("heading", { level: 1 });
+      await isOpen();
     },
   };
 }
@@ -485,7 +493,10 @@ test("two are shown side by side before they are merged, and can be taken apart 
   expect(location.pathname).toBe(`/people/${zoe.id}`);
   expect(heading()).toBe("Šimek, Zoë");
   expect(find(thomas.id).merged_into).toBe(zoe.id);
-  expect(screen.getAllByLabelText("Other name")[0]).toHaveProperty("value", "Avery, Thomas");
+  expect((await screen.findAllByLabelText("Other name"))[0]).toHaveProperty(
+    "value",
+    "Avery, Thomas",
+  );
 
   const merged = within(screen.getByRole("region", { name: "Merged into this one" }));
   expect(merged.getAllByRole("link").map((one) => one.textContent)).toEqual([

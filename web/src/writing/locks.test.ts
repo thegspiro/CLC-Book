@@ -28,3 +28,14 @@ test("one that ended without a word is gone after a while, and one that closed a
   window.dispatchEvent(new Event("pagehide"));
   expect(await beats().claim("b", 0)).not.toBeNull();
 });
+
+test("what windows that ended without a word have left is cleared away, and no other", async () => {
+  localStorage.setItem("clc.draft.gone", String(Date.now()));
+  localStorage.setItem("clc.other", "1");
+  await vi.advanceTimersByTimeAsync(140_000);
+  await beats().hold("a");
+  expect(Object.keys(localStorage).sort()).toEqual(["clc.draft.a", "clc.draft.gone", "clc.other"]);
+  await vi.advanceTimersByTimeAsync(10_000);
+  await beats().hold("b");
+  expect(Object.keys(localStorage).sort()).toEqual(["clc.draft.a", "clc.draft.b", "clc.other"]);
+});
