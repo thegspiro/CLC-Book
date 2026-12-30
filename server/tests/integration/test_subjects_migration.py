@@ -15,6 +15,7 @@ from tests.integration.test_imports_migration import add_answer, add_import
 from tests.integration.test_migrating_sources import CONTENT as SOURCE
 from tests.integration.test_migrating_sources import source, stops_after
 from tests.integration.test_migrations import (
+    ATTACHED_TABLES,
     EXPECTED_TABLES,
     LINK_TABLES,
     MENTION_TABLES,
@@ -32,6 +33,7 @@ EARLIER_TABLES = EXPECTED_TABLES - {
     *MENTION_TABLES,
     *LINK_TABLES,
     *UPLOAD_TABLES,
+    *ATTACHED_TABLES,
     *PHOTO_TABLES,
 }
 CONTENT: dict[str, Any] = {

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { useAction } from "../action";
 import { api } from "../api";
+import { useSendingFiles } from "../attached/AttachedProvider";
 import { useBackups } from "../backups";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
@@ -153,7 +154,13 @@ function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean })
   const { isAtRisk } = useSession();
   const { askAboutForms, question } = useLeaving();
   const [asks, setAsks] = useState(false);
+  const isSending = useSendingFiles();
+  const [asksForFiles, setAsksForFiles] = useState(false);
   const askAndSignOut = () => {
+    if (isSending()) setAsksForFiles(true);
+    else askForWords();
+  };
+  const askForWords = () => {
     askAboutForms(() => {
       if (ask !== undefined) ask(signOut);
       else if (isAtRisk()) setAsks(true);
@@ -190,6 +197,17 @@ function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean })
         )}
       </div>
       {error !== null && <SignOutFailed code={error} />}
+      {asksForFiles && (
+        <NotSaved
+          title="Files are still being sent"
+          words="They are only in this window. If you sign out now, they do not arrive, and you have to send them again."
+          go="Sign out"
+          onGo={askForWords}
+          onClose={() => {
+            setAsksForFiles(false);
+          }}
+        />
+      )}
       {question}
       {asks && (
         <NotSaved
