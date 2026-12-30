@@ -1,0 +1,128 @@
+/** The records of people, places, and things, shared by the screens that show them. */
+
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { codeOf, isEnded, useMe, useSession } from "../session";
+import { useOnce } from "../useOnce";
+import { endIn } from "./search";
+import { subjectsServer } from "./server";
+import type { Content, Kind, Subject, Version } from "./types";
+
+/** What was done last, and the record with which it can be undone. */
+interface News {
+  words: string;
+  undo?: number;
+}
+
+interface Shared {
+  /** All of them, also those that were removed or merged: see isListed. Null until they are read. */
+  subjects: Subject[] | null;
+  /** The code of what went wrong with reading them. */
+  error: string | null;
+  /** Whether they are being read. */
+  busy: boolean;
+  /** Answers with them as they are now, or with null if they cannot be read. */
+  reload: () => Promise<Subject[] | null>;
+  /** The record that a tag with this number stands for now, or null if there is none. */
+  endOf: (id: number) => Subject | null;
+  // Each of these throws an ApiError if it is not done.
+  /** The key is a newId(). The same again answers with the record that was made with it. */
+  add: (key: string, content: Content) => Promise<Subject>;
+  save: (id: number, revision: number, content: Content) => Promise<Subject>;
+  remove: (id: number) => Promise<Subject>;
+  putBack: (id: number) => Promise<Subject>;
+  merge: (id: number, into: number) => Promise<void>;
+  unmerge: (id: number) => Promise<Subject>;
+  versions: (id: number) => Promise<Version[]>;
+  /** What the list was narrowed to, for whoever comes back to it. */
+  narrowed: { words: string; kind: Kind | "" };
+  narrow: (to: { words: string; kind: Kind | "" }) => void;
+  news: News | null;
+  tell: (news: News | null) => void;
+}
+
+const Context = createContext<Shared | null>(null);
+
+/** Those that are the same stay the same objects, so that a form that shows one stays as it is. */
+function renewed(before: Subject[] | null, now: Subject[]): Subject[] {
+  const known = new Map(before?.map((one) => [one.id, one]));
+  return now.map((one) => {
+    const old = known.get(one.id);
+    return old !== undefined && JSON.stringify(old) === JSON.stringify(one) ? old : one;
+  });
+}
+
+export function SubjectsProvider({ children }: { children: ReactNode }) {
+  const { user_key } = useMe();
+  const { ended } = useSession();
+  const [server] = useState(() => subjectsServer(user_key));
+  const [subjects, setSubjects] = useState<Subject[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [narrowed, narrow] = useState<Shared["narrowed"]>({ words: "", kind: "" });
+  const [news, tell] = useState<News | null>(null);
+  const reading = useRef<Promise<Subject[] | null> | null>(null);
+  // How many changes were sent or answered. An answer to reading from before one is too old.
+  const changes = useRef(0);
+
+  const read = async (): Promise<Subject[] | null> => {
+    setBusy(true);
+    try {
+      let asked: number;
+      let now: Subject[];
+      do {
+        asked = changes.current;
+        ({ subjects: now } = await server.read());
+      } while (asked !== changes.current);
+      const latest = now;
+      setSubjects((before) => renewed(before, latest));
+      setError(null);
+      return latest;
+    } catch (cause) {
+      const code = codeOf(cause);
+      if (isEnded(code)) ended(code);
+      else setError(code);
+      return null;
+    } finally {
+      setBusy(false);
+      reading.current = null;
+    }
+  };
+  const reload = () => (reading.current ??= read());
+  const change = async (work: Promise<Subject>): Promise<Subject> => {
+    changes.current += 1;
+    try {
+      const answer = await work;
+      setSubjects((all) => all && [...all.filter(({ id }) => id !== answer.id), answer]);
+      return answer;
+    } finally {
+      changes.current += 1;
+    }
+  };
+
+  const shared: Shared = {
+    ...{ subjects, error, busy, reload, narrowed, narrow, news, tell },
+    endOf: (id) => endIn(subjects ?? [], id),
+    add: (key, content) => change(server.make(key, content)),
+    save: (id, revision, content) => change(server.save(id, revision, content)),
+    remove: (id) => change(server.remove(id)),
+    putBack: (id) => change(server.putBack(id)),
+    merge: async (id, into) => {
+      await change(server.merge(id, into));
+      await reload(); // the other one has more names now
+    },
+    unmerge: (id) => change(server.unmerge(id)),
+    versions: server.versions,
+  };
+  return <Context value={shared}>{children}</Context>;
+}
+
+/**
+ * The records, asked for anew whenever a screen that uses them opens, or once it has something to
+ * use them for. The server gives them only to those who may work in a chapter.
+ */
+export function useSubjects(isWanted = true): Shared {
+  const shared = useContext(Context);
+  if (shared === null) throw new Error("useSubjects needs a SubjectsProvider");
+  useOnce(shared.reload, isWanted);
+  return shared;
+}

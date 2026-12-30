@@ -21,6 +21,7 @@ import { SignInAgain, WordsOfSomeoneElse } from "./screens/SignInAgain";
 import { WrongAddress } from "./screens/WrongAddress";
 import { codeOf, SessionProvider, useSession } from "./session";
 import { SourcesProvider } from "./sources/SourcesProvider";
+import { SubjectsProvider } from "./subjects/SubjectsProvider";
 import { Layout } from "./ui/Layout";
 import { NewerSite } from "./ui/NewerSite";
 import { useOnce } from "./useOnce";
@@ -143,80 +144,82 @@ function Pages() {
           <OutlineProvider>
             <DesksProvider>
               <SourcesProvider>
-                <Routes>
-                  <Route path="/" element={<LastPiece />} />
-                  <Route path="/outline" element={<Outline />} />
-                  <Route path="/write" element={<LastPiece />} />
-                  <Route
-                    path="/write/:pieceId"
-                    element={
-                      <Suspense fallback={<Loading />}>
-                        <Write />
-                      </Suspense>
-                    }
-                  />
-                  <Route
-                    path="/write/:pieceId/versions"
-                    element={
-                      <Suspense fallback={<Loading />}>
-                        <Versions />
-                      </Suspense>
-                    }
-                  />
-                  <Route path="/sources" element={<Sources />} />
-                  <Route path="/sources/new" element={<AddSource />} />
-                  {may(state.me.role, "work in a chapter") && (
+                <SubjectsProvider>
+                  <Routes>
+                    <Route path="/" element={<LastPiece />} />
+                    <Route path="/outline" element={<Outline />} />
+                    <Route path="/write" element={<LastPiece />} />
                     <Route
-                      path="/sources/zotero"
+                      path="/write/:pieceId"
                       element={
                         <Suspense fallback={<Loading />}>
-                          <Zotero />
+                          <Write />
                         </Suspense>
                       }
                     />
-                  )}
-                  <Route path="/sources/:sourceId" element={<SourcePage />} />
-                  {may(state.me.role, "work in a chapter") && (
                     <Route
-                      path="/export"
+                      path="/write/:pieceId/versions"
                       element={
                         <Suspense fallback={<Loading />}>
-                          <Export />
+                          <Versions />
                         </Suspense>
                       }
                     />
-                  )}
-                  {state.me.role === "admin" && (
-                    <Route
-                      path="/export/layout"
-                      element={
-                        <Suspense fallback={<Loading />}>
-                          <ExportLook />
-                        </Suspense>
-                      }
-                    />
-                  )}
-                  {state.me.role === "admin" && (
-                    <Route
-                      path="/import/*"
-                      element={
-                        <Suspense fallback={<Loading />}>
-                          <Import />
-                        </Suspense>
-                      }
-                    />
-                  )}
-                  <Route path="/recover" element={<Navigate to="/" replace />} />
-                  <Route path="/settings" element={<Settings />}>
-                    <Route index element={<ViewingSettings />} />
-                    <Route path="passkeys" element={<PasskeySettings />} />
-                    <Route path="recovery-code" element={<RecoverySettings />} />
-                    {state.me.role === "admin" && (
-                      <Route path="backups" element={<BackupSettings />} />
+                    <Route path="/sources" element={<Sources />} />
+                    <Route path="/sources/new" element={<AddSource />} />
+                    {may(state.me.role, "work in a chapter") && (
+                      <Route
+                        path="/sources/zotero"
+                        element={
+                          <Suspense fallback={<Loading />}>
+                            <Zotero />
+                          </Suspense>
+                        }
+                      />
                     )}
-                  </Route>
-                  <Route path="*" element={<NotFound />} />
-                </Routes>
+                    <Route path="/sources/:sourceId" element={<SourcePage />} />
+                    {may(state.me.role, "work in a chapter") && (
+                      <Route
+                        path="/export"
+                        element={
+                          <Suspense fallback={<Loading />}>
+                            <Export />
+                          </Suspense>
+                        }
+                      />
+                    )}
+                    {state.me.role === "admin" && (
+                      <Route
+                        path="/export/layout"
+                        element={
+                          <Suspense fallback={<Loading />}>
+                            <ExportLook />
+                          </Suspense>
+                        }
+                      />
+                    )}
+                    {state.me.role === "admin" && (
+                      <Route
+                        path="/import/*"
+                        element={
+                          <Suspense fallback={<Loading />}>
+                            <Import />
+                          </Suspense>
+                        }
+                      />
+                    )}
+                    <Route path="/recover" element={<Navigate to="/" replace />} />
+                    <Route path="/settings" element={<Settings />}>
+                      <Route index element={<ViewingSettings />} />
+                      <Route path="passkeys" element={<PasskeySettings />} />
+                      <Route path="recovery-code" element={<RecoverySettings />} />
+                      {state.me.role === "admin" && (
+                        <Route path="backups" element={<BackupSettings />} />
+                      )}
+                    </Route>
+                    <Route path="*" element={<NotFound />} />
+                  </Routes>
+                </SubjectsProvider>
               </SourcesProvider>
               <SignInAgain />
               <NewerSite />
