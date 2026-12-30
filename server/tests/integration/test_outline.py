@@ -54,6 +54,8 @@ from tests.unit.test_document import (
     B,
     C,
     D,
+    T,
+    U,
     doc,
     footnote,
     h,
@@ -563,6 +565,54 @@ def test_a_passage_across_sections_that_move(admin: Writer) -> None:
     admin.undo()
     assert [found["blocks"] for found in tags_of(admin)[one]] == [2]
     assert tags_of(admin)[two] == []
+
+
+def put_in_trash(admin: Writer, piece_id: int, heading_id: str) -> int:
+    """The piece that the section is while it is in the trash."""
+    before = everything(admin.db).keys()
+    admin.ask("POST", "/trash", {"item": item(piece_id, heading_id)})
+    (cut,) = everything(admin.db).keys() - before
+    return cut
+
+
+def test_tags_on_headings_go_to_the_trash_and_come_back(admin: Writer) -> None:
+    heading = titled(1, A, words_of("Avery", tag(T, 1), tag(U, 2)), " mill")
+    for rest in ([], [p()], [p("So Avery came")], [h(2, B, "Wheel")], [h(2, B, "")]):
+        one = admin.chapter("One", p("x"), heading, *rest)
+        kept, start = every_tag(admin.db), texts(admin.db)
+        cut = put_in_trash(admin, one, A)
+        assert every_tag(admin.db) == kept
+        check_all(admin.db)
+        admin.ask("POST", "/put-back", {"item": item(cut)})
+        assert every_tag(admin.db) == kept
+        check_all(admin.db)
+        admin.undo(), admin.undo()
+        assert texts(admin.db) == start
+
+
+def test_a_passage_into_a_section_that_is_put_back_stays_one(admin: Writer) -> None:
+    line = p(words_of("It burned", tag()))
+    section = [h(1, A, "First"), line, h(2, B, "Topic"), line]
+    one = admin.chapter("One", line, *section, h(1, C, "Second"), p("b"))
+    start = written(admin.db, one)
+    cut = put_in_trash(admin, one, A)
+    admin.ask("POST", "/put-back", {"item": item(cut)})
+    assert written(admin.db, one) == start
+    assert [found["blocks"] for found in tags_of(admin)[one]] == [3]
+
+
+@pytest.mark.parametrize("there", [A, B])
+def test_a_section_that_is_put_back_beside_itself_shares_no_tag(admin: Writer, there: str) -> None:
+    """An earlier version that was restored had brought it, or its topic, back meanwhile."""
+    line = p(words_of("It burned", tag()))
+    section = [h(1, A, "First"), line, h(2, B, "Topic"), line]
+    one = admin.chapter("One", line, *section)
+    cut = put_in_trash(admin, one, A)
+    back = section if there == A else [h(1, C, "Other"), *section[2:]]
+    admin.write(one, line, *back)
+    admin.ask("POST", "/put-back", {"item": item(cut)})
+    check_all(admin.db)
+    assert [found["blocks"] for found in tags_of(admin)[one]] == [3 if there == A else 2, 2]
 
 
 def test_two_mentions_of_joined_chapters_stay_two(admin: Writer) -> None:

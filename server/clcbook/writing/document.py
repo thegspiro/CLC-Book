@@ -496,6 +496,15 @@ def _words(block: Block) -> int:
     )
 
 
+def word_spots(text: str) -> Iterator[tuple[int, int]]:
+    """Where each word begins and ends, of those that are counted."""
+    start = 0
+    for end, after in [*(gap.span() for gap in _BETWEEN_WORDS.finditer(text)), (len(text),) * 2]:
+        if any(unicodedata.category(char)[0] in "LN" for char in text[start:end]):
+            yield start, end
+        start = after
+
+
 def count_words(doc: Doc) -> int:
     return sum(_words(block) for block in doc["content"])
 

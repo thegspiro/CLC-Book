@@ -6,8 +6,9 @@ A title is plain and short, and a heading need not be either. So that nothing is
   paragraph. On the way back that paragraph is the heading again.
 * A private mark on a heading goes to the first paragraph that has words without a mark of its
   kind. If there is none, it becomes a stop with the same note, at the start.
-* A tag on words of a heading goes to the same paragraph, and stays off only where there are no
-  words at all: it says what words are about, and a stop has none.
+* A tag on words of a heading goes to the first paragraph that has words: to the same ones, if
+  they stand there, or else to its first word. Where there is no such paragraph, it goes to a
+  heading under it in the same way, and where there are no words at all, onto a stop.
 * A footnote or a source needed in a heading goes to the start of the first paragraph under that
   heading, or into a new one, so that it never comes to stand under another heading.
 * Only bold, italic, and the id of the heading go. Undo brings those back.
@@ -16,6 +17,7 @@ As in document.py, no function changes its arguments.
 """
 
 import copy
+import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterator, Sequence
@@ -32,11 +34,13 @@ from clcbook.writing.document import (
     Doc,
     DocumentError,
     Node,
+    new_id,
     notes,
     plain_text,
     private_marks,
     tag_marks,
     textblocks,
+    word_spots,
 )
 
 TITLE_LENGTH = 300
@@ -63,6 +67,7 @@ class _Mark:
     attrs: Node
     is_stop: bool
     only_on_notes: bool  # on footnotes and sources needed, which keep their marks
+    words: list[str]  # that a tag is on, each run of them
 
     @property
     def key(self) -> _Key:
@@ -120,7 +125,8 @@ def _marks(block: Block) -> list[_Mark]:
         is_stop = kind != TAG and attrs["id"] in stops
         # That of a whole section has its kind among them.
         says = {name: value for name, value in attrs.items() if name != "kind"}
-        found.setdefault(key, _Mark(kind, says, is_stop, key not in elsewhere))
+        words = _tagged_words(block, attrs["id"]) if kind == TAG and key not in found else []
+        found.setdefault(key, _Mark(kind, says, is_stop, key not in elsewhere, words))
     return list(found.values())
 
 
@@ -136,12 +142,6 @@ def _count_marks(nodes: list[Node]) -> Counter[_Key]:
     return Counter((kind, attrs["id"]) for kind, attrs in _all_marks(nodes))
 
 
-def _has_room(node: Node, kind: str) -> bool:
-    """Whether a mark of this kind may be added to a text."""
-    there = [mark["type"] for mark in node.get("marks", [])].count(kind)
-    return there < (MAX_TAGS if kind == TAG else 1)
-
-
 def _own_paragraphs(blocks: list[Block]) -> list[Block]:
     """The paragraphs before the first heading, also those in lists and quotations."""
     own = takewhile(lambda block: block["type"] != "heading", blocks)
@@ -149,8 +149,7 @@ def _own_paragraphs(blocks: list[Block]) -> list[Block]:
 
 
 def _settle(blocks: list[Block], marks: list[_Mark], onto: str, moved: Sequence[Node] = ()) -> None:
-    """Puts each mark that is not in the blocks on words in them, or else in as a stop, unless it
-    is a tag.
+    """Puts each mark that is not in the blocks on words in them, or else in as a stop.
 
     `onto` is the type of block that may take them. `moved` are the notes that came from the
     heading into the blocks: a mark on one of them that was on words too goes on words again, if
@@ -165,13 +164,17 @@ def _settle(blocks: list[Block], marks: list[_Mark], onto: str, moved: Sequence[
         places = everywhere
         if mark.key in on_moved and onto == "paragraph":
             places = _own_paragraphs(blocks)
+        if mark.kind == TAG:
+            _settle_tag(blocks, places, mark, onto, is_on_note=mark.key in on_moved)
+            continue
         if not mark.is_stop:
             free: list[Node] = []
             for place in places:
                 free = [
                     child
                     for child in place.get("content", [])
-                    if child["type"] == "text" and _has_room(child, mark.kind)
+                    if child["type"] == "text"
+                    and all(other["type"] != mark.kind for other in child.get("marks", []))
                 ]
                 if any(child["text"].strip() for child in free):
                     break
@@ -183,7 +186,7 @@ def _settle(blocks: list[Block], marks: list[_Mark], onto: str, moved: Sequence[
                         {"type": mark.kind, "attrs": dict(mark.attrs)},
                     ]
                 continue
-            if mark.key in on_moved or mark.kind == TAG:
+            if mark.key in on_moved:
                 continue
         if not places:
             places.append({"type": onto})
@@ -192,6 +195,105 @@ def _settle(blocks: list[Block], marks: list[_Mark], onto: str, moved: Sequence[
             {"type": "stop", "attrs": mark.attrs},
             *places[0].get("content", []),
         ]
+
+
+# --- tags
+
+
+def _tagged_words(block: Block, tag_id: str) -> list[str]:
+    """The words of a heading that this tag is on, without those of its notes. Each run once."""
+    runs = [""]
+    for node in block.get("content", []):
+        if (words := plain_text([node], " ")) == "":
+            continue  # a stop or a note does not divide a run
+        if any(attrs["id"] == tag_id for _, attrs in tag_marks([node | {"content": []}])):
+            runs[-1] += words
+        else:
+            runs.append("")
+    return list(dict.fromkeys(run.strip() for run in runs if run.strip()))
+
+
+def _find_words(words: str, text: str) -> Iterator[tuple[int, int]]:
+    """Where these words stand in the text, not as a part of longer ones."""
+
+    def goes_on(at: int) -> bool:
+        around = text[max(0, at - 1) : at + 1]
+        return 0 < at < len(text) and all(unicodedata.category(c)[0] in "LMN" for c in around)
+
+    for found in re.finditer(r"\s+".join(map(re.escape, words.split())), text):
+        if not goes_on(found.start()) and not goes_on(found.end()):
+            yield found.span()
+
+
+def _tag(place: Block, start: int, end: int, attrs: Node) -> bool:
+    """Puts a tag on this stretch of the words of a paragraph or heading, which are counted as in
+    plain_text(). False if a part of it has as many tags as it may have."""
+
+    result: list[Node] = []
+    at = 0
+    for node in place.get("content", []):
+        size = len(plain_text([node], " "))
+        first, last = max(start - at, 0), min(end - at, size)
+        is_in = first < last if size else start < at < end
+        at += size
+        there = [mark["type"] for mark in node.get("marks", [])]
+        has_room = there.count(TAG) < MAX_TAGS
+        if is_in and size and not has_room:
+            return False
+        if not is_in or not has_room:
+            result.append(node)
+            continue
+        new = copy.deepcopy(node)
+        new["marks"] = [*new.get("marks", []), {"type": TAG, "attrs": dict(attrs)}]
+        if node["type"] != "text":
+            result.append(new)
+            continue
+        words = node["text"]
+        if first > 0:
+            result.append(copy.deepcopy(node) | {"text": words[:first]})
+        result.append(new | {"text": words[first:last]})
+        if last < size:
+            result.append(copy.deepcopy(node) | {"text": words[last:]})
+    place["content"] = result
+    return True
+
+
+def _settle_tag(
+    blocks: list[Block], places: list[Block], tag: _Mark, onto: str, *, is_on_note: bool
+) -> None:
+    """Puts a tag of a heading on words in the blocks, and never on more than need be: on its own
+    in the first of the places that has words, or else on the first word there. The new title of
+    the heading takes it whole.
+
+    If the places have no words, a heading under them will do, or else a stop, unless the tag is
+    on a note that came along. This one does change the blocks.
+    """
+    under = [block for block in blocks if block["type"] == "heading" and not is_on_note]
+    for place in [*places, *(under if onto == "paragraph" else [])]:
+        text = plain_text(place.get("content", []), " ")
+        done = [
+            next((True for spot in _find_words(run, text) if _tag(place, *spot, tag.attrs)), False)
+            for run in tag.words
+        ]
+        if any(done):
+            return
+        others = word_spots(text) if onto == "paragraph" else [(0, len(text))]
+        if any(_tag(place, *spot, tag.attrs) for spot in others):
+            return
+    if is_on_note:
+        return
+    if not places:
+        places.append({"type": onto})
+        blocks.insert(0, places[0])
+    # One stop is enough for all, as long as it has room.
+    first = places[0].get("content", [])
+    own = first[0].get("marks", []) if first and first[0]["type"] == "stop" else []
+    if 0 < len(own) < MAX_TAGS and all(mark["type"] == TAG for mark in own):
+        own.append({"type": TAG, "attrs": dict(tag.attrs)})
+        return
+    stop: Node = {"type": "stop", "attrs": {"id": new_id(), "note": ""}}
+    stop["marks"] = [{"type": TAG, "attrs": dict(tag.attrs)}]
+    places[0]["content"] = [stop, *first]
 
 
 def _take_notes(blocks: list[Block], given: list[Node]) -> None:

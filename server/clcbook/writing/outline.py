@@ -523,16 +523,24 @@ class Outline:
         return made
 
     def _put_into(
-        self, piece: Piece, target: Piece, before: str | None, level: int = 1, heading_id: str = ""
+        self,
+        piece: Piece,
+        target: Piece,
+        before: str | None,
+        level: int = 1,
+        heading_id: str = "",
+        *,
+        moved: bool = False,
     ) -> None:
-        """A piece becomes a section, or a topic again, of another one."""
+        """A piece becomes a section, or a topic again, of another one. `moved` is for put(): it
+        was in that text before."""
         if piece is target or piece.kind == PieceKind.PART:
             not_possible()
         _spot(text_of(target), level, before)
         blocks = headings.to_heading(
             piece.title, piece.status, piece.note, text_of(piece), level, heading_id or new_id()
         )
-        text, ids = _insert(text_of(target), blocks, before)
+        text, ids = _insert(text_of(target), blocks, before, moved=moved)
         self.write(target, text)
         head, *others = ids
         self._went = {(piece.id, None): (target.id, ids[head])}
@@ -829,12 +837,16 @@ class Outline:
         if target is None or target.place == Place.TRASH or target.text is None:
             return False
         level = came_from["level"]
+        # Restoring an earlier version may have brought it, or a topic of it, back already. Then
+        # this one is another, and so are its tags.
+        own = {came_from["heading_id"], *_heading_ids(text_of(piece)["content"])}
+        moved = own.isdisjoint(_heading_ids(target.text["content"]))
         for before in (came_from["before"], None):
             try:
                 _spot(target.text, level, before)
             except ApiError:
                 continue
-            self._put_into(piece, target, before, level, came_from["heading_id"])
+            self._put_into(piece, target, before, level, came_from["heading_id"], moved=moved)
             return True
         return False
 

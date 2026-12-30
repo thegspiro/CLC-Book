@@ -216,6 +216,11 @@ def test_taking_out_what_is_private_leaves_footnotes_as_they_are() -> None:
     assert given == before
 
 
+def test_a_tag_on_nothing_but_a_stop_prints_nothing() -> None:
+    lone = stop() | {"marks": [tag()]}
+    assert one(p(lone), p(lone, "words")) == one(p(), p("words"))
+
+
 def test_a_book_with_tags_is_the_same_as_without() -> None:
     def written(*first: Any, second: Any = (), third: Any = ()) -> Doc:
         cites = footnote(words("See ", text("Av", *second), text("ery", *third)), source(1))

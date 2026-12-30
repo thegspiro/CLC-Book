@@ -588,6 +588,88 @@
     "sections": []
   },
   {
+    "name": "a tag on nothing but a stop, alone and before words",
+    "text": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "stop",
+              "attrs": {
+                "id": "ssssssssssss",
+                "note": ""
+              },
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "111111111111",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                },
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "222222222222",
+                    "subject_id": 7,
+                    "sub": "mill",
+                    "listed": true
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1,
+            "id": "aaaaaaaaaaaa",
+            "status": "drafting",
+            "note": "",
+            "marks": []
+          },
+          "content": [
+            {
+              "type": "stop",
+              "attrs": {
+                "id": "rrrrrrrrrrrr",
+                "note": ""
+              },
+              "marks": [
+                {
+                  "type": "tag",
+                  "attrs": {
+                    "id": "333333333333",
+                    "subject_id": 12,
+                    "sub": "",
+                    "listed": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "One mill"
+            }
+          ]
+        }
+      ]
+    },
+    "words": 2,
+    "sections": [
+      {
+        "title": "One mill",
+        "level": 1,
+        "words": 2
+      }
+    ]
+  },
+  {
     "name": "a tag in the words of a footnote",
     "text": {
       "type": "doc",

@@ -247,22 +247,95 @@ def test_to_heading_at_either_level(level: int) -> None:
     )
 
 
-def test_tags_on_a_heading_go_to_the_first_paragraph() -> None:
-    bold = text(" Mill", BOLD, tag("1" * 12, 1), tag("2" * 12, 2))
-    heading = titled(1, A, text("Avery", tag("1" * 12, 1)), bold)
+def under(heading: dict[str, Any], *blocks: Any) -> list[Any]:
+    """What is in the piece that this heading and the blocks under it become."""
+    content: list[Any] = check(from_heading([heading, *blocks]).text)["content"]
+    return content
+
+
+ONE, TWO = tag("1" * 12, 1), tag("2" * 12, 2, "mill")
+
+
+def test_a_tag_on_a_heading_goes_to_the_same_words_under_it() -> None:
+    heading = titled(1, A, text("Avery", ONE), text(" Mill", BOLD, ONE, TWO))
     own = tag("3" * 12, 3, "own")
-    made = from_heading([heading, p(), p("a", text("b", own)), p("c")])
-    assert made.title == "Avery Mill"
-    assert check(made.text) == doc(
+    assert under(heading, p(), p("The Mill of ", text("Avery Mill", own), "."), p("Mill")) == [
         p(),
         p(
-            text("a", tag("1" * 12, 1), tag("2" * 12, 2)),
-            text("b", own, tag("1" * 12, 1), tag("2" * 12, 2)),
+            "The ",
+            text("Mill", TWO),
+            " of ",
+            text("Avery Mill", own, ONE),
+            ".",
         ),
-        p("c"),
-    )
-    renamed = check(rename(doc(heading, p("a")), A, "New"))
-    assert renamed["content"][0]["content"] == [text("New", tag("1" * 12, 1), tag("2" * 12, 2))]
+        p("Mill"),
+    ]
+    # Over what looks otherwise, a break, and a note.
+    note = footnote("x")
+    line = p("At ", text("Ave", BOLD), "ry", node("hardBreak"), note, "Mill's end")
+    assert under(titled(1, A, text("Avery Mill", ONE)), line) == [
+        p(
+            "At ",
+            text("Ave", BOLD, ONE),
+            text("ry", ONE),
+            marked(node("hardBreak"), ONE),
+            marked(note, ONE),
+            text("Mill", ONE),
+            "'s end",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # Only as whole words, and as they are written.
+        (p("Annual of Anniversary"), p(text("Annual", ONE), " of Anniversary")),
+        (p("The ann"), p(text("The", ONE), " ann")),
+        (p("Joann, Ann\u0301 and Ann"), p("Joann, Ann\u0301 and ", text("Ann", ONE))),
+        # The first word as they are counted.
+        (p(" \u2014 ", text("It", BOLD), "s end"),
+         p(" \u2014 ", text("It", BOLD, ONE), text("s", ONE), " end")),
+        (p("1901\u20131905 was"), p(text("1901\u20131905", ONE), " was")),
+        (p("one\u2014two"), p(text("one", ONE), "\u2014two")),
+    ],
+)  # fmt: skip
+def test_what_a_tag_on_a_heading_is_put_on(line: Any, expected: Any) -> None:
+    kept = copy.deepcopy(line)
+    assert under(titled(1, A, text("Ann", ONE)), p(" \u2014 "), line, p("Ann")) == [
+        p(" \u2014 "),
+        expected,
+        p("Ann"),
+    ]
+    assert line == kept
+
+
+def test_a_tag_in_several_places_of_a_heading() -> None:
+    heading = titled(1, A, text("Ann", ONE), " and ", text("Bea", ONE), " and ", text("Ann", ONE))
+    assert under(heading, p("When Bea met Ann, Ann left")) == [
+        p("When ", text("Bea", ONE), " met ", text("Ann", ONE), ", Ann left")
+    ]
+    assert under(heading, p("When Bea left")) == [p("When ", text("Bea", ONE), " left")]
+
+
+def test_rename_keeps_a_tag_on_its_words_if_they_stay() -> None:
+    heading = titled(1, A, text("Avery", ONE), text("'s", TWO), " barn")
+
+    def renamed(title: str) -> list[Any]:
+        content: list[Any] = check(rename(doc(heading, p("Avery")), A, title))["content"]
+        assert content[1] == p("Avery")
+        return list(content[0]["content"])
+
+    assert renamed("The mill of Avery") == [
+        text("The mill of ", TWO),
+        text("Avery", ONE, TWO),
+    ]
+    assert renamed("New mill") == [text("New mill", ONE, TWO)]
+    like = titled(1, A, text("Avery", private("like"), ONE), " barn")
+    assert check(rename(doc(like), A, "Avery mill"))["content"][0]["content"] == [
+        text("Avery", private("like"), ONE),
+        text(" mill", private("like")),
+    ]
 
 
 def test_a_tag_that_runs_on_from_the_heading_is_not_added_twice() -> None:
@@ -270,19 +343,53 @@ def test_a_tag_that_runs_on_from_the_heading_is_not_added_twice() -> None:
     assert from_heading([titled(1, A, text("One", tag())), *body]).text == doc(*body)
 
 
-def test_a_tag_on_a_title_with_no_words_under_it_goes() -> None:
-    """There is nothing that it could be about, and a text never gets words of its own."""
-    heading = titled(1, A, text("One", tag()))
-    assert from_heading([heading]).text == EMPTY
-    assert from_heading([heading, p(), h(2, B, "")]).text == doc(p(), h(1, B, ""))
+def test_with_no_words_in_a_paragraph_a_tag_goes_to_a_heading_under_it() -> None:
+    heading = titled(1, A, text("One", ONE))
+    assert under(heading, p(), h(2, B, ""), titled(2, C, "Two mills"), h(1, "d" * 12, "One")) == [
+        p(),
+        h(1, B, ""),
+        titled(1, C, text("Two", ONE), " mills"),
+        h(1, "d" * 12, "One"),
+    ]
+    assert under(heading, titled(2, B, "Number One")) == [titled(1, B, "Number ", text("One", ONE))]
+
+
+def test_with_no_words_at_all_a_tag_stands_on_a_stop() -> None:
+    heading = titled(1, A, text("One", ONE), text(" two", TWO))
+    for rest in ([], [p(), h(2, B, "")], [node("sceneBreak"), h(2, B, "")]):
+        made = from_heading([heading, *rest])
+        found = [n for b in check(made.text)["content"] for n in b.get("content", [])]
+        [[_, kind, note]] = kinds(made.text)
+        assert (kind, note) == ("comeBack", "")
+        assert found == [marked(stop(kinds(made.text)[0][0]), ONE, TWO)]
+        assert [(one.id, one.excerpt) for one in tags(made.text)] == [
+            ("1" * 12, ""),
+            ("2" * 12, ""),
+        ]
+        assert count_words(made.text) == 0
 
 
 def test_words_never_get_more_tags_than_they_may_have() -> None:
     many = [tag(f"{n:012d}", n + 1) for n in range(21)]
     heading = titled(1, A, text("One", *many[:20]), text("two", many[20]))
-    made = check(from_heading([heading, p("a"), p("b")]).text)
-    assert made == doc(p(text("a", *many[:20])), p(text("b", many[20])))
-    assert len(tags(check(rename(doc(heading), A, "New")))) == 20
+    assert under(heading, p("a b"), p("c")) == [
+        p(text("a", *many[:20]), " ", text("b", many[20])),
+        p("c"),
+    ]
+    assert under(heading, p("a"), p("b")) == [p(text("a", *many[:20])), p(text("b", many[20]))]
+    # And none goes: what a title or a text has no room for stands on a stop before it.
+    for made in (
+        check(rename(doc(heading), A, "New")),
+        check(from_heading([heading, p("a")]).text),
+    ):
+        first, second = made["content"][0]["content"]
+        assert (first["type"], first["marks"]) == ("stop", [many[20]])
+        assert second["marks"] == many[:20]
+    many = [tag(f"{n:012d}", n + 1) for n in range(45)]
+    parts = [text(f"n{at} ", *many[at : at + 15]) for at in (0, 15, 30)]
+    made = check(from_heading([titled(1, A, *parts)]).text)
+    assert [len(stop_["marks"]) for stop_ in made["content"][0]["content"]] == [5, 20, 20]
+    assert len(tags(made)) == 45
 
 
 def test_tags_on_and_in_the_notes_of_a_heading_go_along() -> None:
