@@ -27,6 +27,7 @@ export const note = (
   proposal: Partial<NonNullable<Note["proposal"]>> = {},
 ): Note => ({
   ...{ id: id.padEnd(12, "0"), piece, number, before: "The first barn", content: text(words) },
+  suggested: null,
   proposal: { group: "matched", work: barns.key, locator: null, left_over: "", ...proposal },
 });
 const page = (value: string) => ({ type: "page" as const, value });

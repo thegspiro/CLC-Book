@@ -337,7 +337,10 @@ def test_tracked_changes_come_in_as_suggestions(
     import_id = admin.read(settings, tracked_file())
     found = admin.found(import_id)
     assert [each["counts"]["suggestions"] for each in found["pieces"]] == [2]
-    assert [each["kind"] for each in found["doubts"]] == ["note_unused"] * 2
+    assert [(each["kind"], each["words"]) for each in found["doubts"][2:]] == [
+        ("change_in_note", "Smith, Barns, 47. And more.")
+    ]
+    assert [each["suggested"] for each in found["notes"]] == [None, "Smith, Barns, 47. And more."]
     # What is asked about is the footnote as it was.
     assert found["notes"][1]["before"] == "The first barn and the second"
     assert "".join(node["text"] for node in found["notes"][1]["content"]) == "Smith, Barns, 47."
@@ -353,6 +356,32 @@ def test_tracked_changes_come_in_as_suggestions(
     assert suggestions(text_now) == 2
 
 
+def test_a_footnote_with_suggestions_keeps_them_only_with_its_words(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    import_id = admin.read(settings, tracked_file())
+    note = admin.found(import_id)["notes"][1]["id"]
+    for answer, many in (("words", 2), ("source", 1)):
+        if answer == "words":
+            admin.answer(import_id, ("note", note, {"as": "words"}))
+        else:
+            admin.confirm(import_id, 1)
+        [made] = admin.bring(import_id)["pieces"]
+        text_now = everything(db)[made["id"]].text
+        assert text_now is not None and suggestions(text_now) == many
+        admin.out(import_id)
+    # It is told of all the same.
+    assert "change_in_note" in [each["kind"] for each in admin.found(import_id)["doubts"]]
+
+
+def test_a_note_of_which_nothing_would_be_left(admin: Importer, settings: Settings) -> None:
+    body = par("One", "Heading1") + par(run("The barn") + note_ref(1))
+    file = word_file(body, {1: par(gone("Smith, 47."))})
+    found = admin.found(admin.read(settings, file))
+    assert found["notes"][0]["suggested"] == ""
+    assert [(each["kind"], each["words"]) for each in found["doubts"]] == [("change_in_note", "")]
+
+
 def test_answers_go_on_to_the_same_file_with_tracked_changes(
     admin: Importer, settings: Settings, ready: int
 ) -> None:
@@ -362,6 +391,9 @@ def test_answers_go_on_to_the_same_file_with_tracked_changes(
     notes = [each["id"] for each in admin.found(again)["notes"]]
     given = {each["item"] for each in admin.found(again)["answers"] if each["kind"] == "note"}
     assert given == set(notes)
+    found = admin.found(again)
+    assert found["notes"][1]["suggested"] == "Smith, Barns, 47. And more."
+    assert "change_in_note" in [each["kind"] for each in found["doubts"]]
 
 
 def test_an_import_of_an_earlier_release_still_opens(

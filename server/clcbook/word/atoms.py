@@ -295,20 +295,32 @@ def _linked(atoms: list[Atom]) -> list[Atom]:
     return result
 
 
+def _suggestion(atom: Atom) -> Node | None:
+    return next((mark["attrs"] for mark in atom.marks if mark["type"] == "suggestion"), None)
+
+
+class _Waiting(NamedTuple):
+    """Added words that found no letter before them, and where they stand."""
+
+    words: list[Atom]
+    at: int
+
+
 class _Suggesting:
     """Makes the suggestions of one line.
 
     What is gone and coming with no letter that stays, no break, and no note between is one
     change. Added words alone take in one letter that stays, if they can the one before them. If
     a note stands between that letter and the words, it has the suggestion too, so that it is
-    known on which side of the note they belong.
+    known on which side of the note they belong. The words of one suggestion are all on the same
+    side. Those that would be on the other, and have no other letter, are left out with a doubt.
     """
 
     def __init__(self) -> None:
         self.result: list[Atom] = []
         self.stretch: list[Atom] = []  # since the last letter, break, or note that stays
-        self.waiting: list[Atom] = []  # added words that go to the next letter
-        self.waiting_at = 0
+        self.waiting: list[_Waiting] = []  # for the next letter
+        self.beside_notes: set[str] = set()  # the suggestions that notes have too
         self.has_other_breaks = False
 
     def all(self, atoms: list[Atom]) -> list[Atom]:
@@ -326,8 +338,7 @@ class _Suggesting:
                 self.end(atom)
                 self.result.append(atom)
                 if self.waiting:
-                    self.suggest([len(self.result) - 1], [*self.waiting, atom], self.waiting_at)
-                    self.waiting = []
+                    self.take_waiting([len(self.result) - 1], [atom])
             else:
                 self.stretch.append(atom)
         self.end(None)
@@ -344,31 +355,78 @@ class _Suggesting:
         self.result += [atom for atom in self.stretch if not isinstance(atom.value, Coming)]
         self.stretch = []
         going = [at for at in range(start, len(self.result)) if self.result[at].what == "char"]
-        if going:
-            self.suggest(going, self.waiting + coming, self.waiting_at if self.waiting else start)
-            self.waiting = []
+        if going and self.waiting and not self.are_alike(going, self.waiting[0].words):
+            # They stand before the note, so those that came after it cannot go with them.
+            self.take_waiting(going, [])
+            self.leave_out(coming)
+        elif going:
+            self.leave_out_waiting()
+            self.suggest(going, coming, start)
         elif coming:
-            letter = self.last(start, "char", "break")
-            if letter is not None and self.result[letter].what == "break":
-                letter = None
-            is_beside = letter == self.last(start, "char", "break", "node")
-            if letter is not None and (is_beside or after is None):
+            letter = self.letter(start)
+            is_beside = letter is not None and letter == self.last(start, "char", "node")
+            if letter is not None and (is_beside or after is None) and self.can_add(letter, coming):
                 self.add_to(letter, coming)
             else:
-                self.waiting_at = self.waiting_at if self.waiting else start
-                self.waiting += coming
+                self.waiting.append(_Waiting(coming, start))
 
     def last(self, end: int, *what: str) -> int | None:
         return next((at for at in range(end - 1, -1, -1) if self.result[at].what in what), None)
 
+    def letter(self, end: int) -> int | None:
+        """The last letter before this place, if no break stands between."""
+        at = self.last(end, "char", "break")
+        return at if at is not None and self.result[at].what == "char" else None
+
+    def can_add(self, letter: int, coming: list[Atom]) -> bool:
+        """Whether these words can go with the suggestion that the letter has. All the words of
+        one stand at one place, so not if a note is between."""
+        attrs = _suggestion(self.result[letter])
+        if attrs is None:
+            return True
+        has_note = any(atom.what == "node" for atom in self.result[letter:])
+        if attrs["words"]:
+            return not has_note and attrs["id"] not in self.beside_notes
+        if not has_note:
+            return True
+        going = [at for at in range(letter + 1) if _suggestion(self.result[at]) is attrs]
+        return not self.are_alike(going, coming)
+
+    def are_alike(self, going: list[int], coming: list[Atom]) -> bool:
+        """Whether new words begin or end as those that go. That much of these is seen to stay,
+        and would be on the wrong side of the note between the two."""
+        new = plain(after_changes(coming))
+        was = plain(self.result[at] for at in going)
+        return bool(new) and (new[0] == was[0] or new[-1] == was[-1])
+
+    def take_waiting(self, letters: list[int], more: list[Atom]) -> None:
+        """The first of the words that wait go to these letters, and no others can."""
+        first, *others = self.waiting
+        self.waiting = []
+        self.suggest(letters, first.words + more, first.at)
+        for each in others:
+            self.leave_out(each.words)
+
+    def leave_out(self, words: list[Atom]) -> None:
+        if words:
+            said = plain(after_changes(words)).strip()
+            self.result.append(Atom("between", Doubtful("change_beside", said)))
+
+    def leave_out_waiting(self) -> None:
+        for each in self.waiting:
+            self.leave_out(each.words)
+        self.waiting = []
+
     def keep_waiting(self) -> None:
-        """Added words with no letter to stand on are in the text at once."""
-        if self.waiting:
-            words = after_changes(self.waiting)
-            said = plain(words).strip()
-            doubt = [Atom("between", Doubtful("added", said))] if said else []
-            self.result[self.waiting_at : self.waiting_at] = doubt + words
-            self.waiting = []
+        """What becomes of added words when no letter came. If the letter before them has other
+        words already they are left out. If there is none, they are in the text at once."""
+        if self.letter(len(self.result)) is not None:
+            self.leave_out_waiting()
+        for each in reversed(self.waiting):
+            words = after_changes(each.words)
+            doubt = Atom("between", Doubtful("added", plain(words).strip()))
+            self.result[each.at : each.at] = [doubt, *words]
+        self.waiting = []
 
     def suggest(self, letters: list[int], words: list[Atom], start: int) -> None:
         """One suggestion for the letters at these places, and for the notes from the start on."""
@@ -380,7 +438,7 @@ class _Suggesting:
         if [(each.value, _looks(each)) for each in going] == new:
             return
         was = plain(going)
-        if self.is_too_long(max(len(was), len(new)), words):
+        if self.is_too_long(max(len(was), len(new)), words, was):
             return
         by = _first_author([*going, *words])[:SUGGESTED_BY_LENGTH]
         attrs = {"id": new_id(), "by": by, "was": was, "words": _text_nodes(new)}
@@ -408,6 +466,7 @@ class _Suggesting:
             note = self.result[at]
             if isinstance(note.value, dict) and "marks" not in note.value:
                 self.result[at] = note._replace(value=note.value | {"marks": [mark]})
+                self.beside_notes.add(mark["attrs"]["id"])
 
     def letters_of(self, atoms: list[Atom], ahead: Atom | None) -> list[tuple[str, list[Node]]]:
         """The new letters and their looks. A suggestion has no breaks, so a space divides the
@@ -424,12 +483,14 @@ class _Suggesting:
                     result.append((" ", []))
         return result
 
-    def is_too_long(self, length: int, words: list[Atom]) -> bool:
-        """If it is, a doubt has the words that were added."""
+    def is_too_long(self, length: int, words: list[Atom], was: str = "") -> bool:
+        """If it is, a doubt has the words that were added, or how those begin that were to go."""
         if length <= SUGGESTED_LENGTH:
             return False
         said = plain(after_changes(atom for atom in words if _added(atom))).strip()
-        self.result.append(Atom("between", Doubtful("change_beside", said)))
+        kept = Doubtful("deleted_kept", was.strip()[:EXCERPT_LENGTH])
+        doubt = Doubtful("change_beside", said) if said else kept
+        self.result.append(Atom("between", doubt))
         return True
 
 

@@ -99,6 +99,8 @@ const doubts: Record<string, string> = {
   unreadable: "Another file was put inside this one, and could not be read.",
   note_in_caption:
     "A footnote stood in the caption of a picture. It is kept with the picture, and is not in the text.",
+  change_in_note:
+    "Changes are suggested in these footnotes. They come along with a footnote that keeps your words. If you confirm it as a source, or did so for an earlier file, they do not, as the book then writes it from the source. These are the words after the changes.",
   long_note:
     "This footnote is longer than a footnote can be, so the book cannot be brought in with it. Shorten it in Word and send the file again.",
 };

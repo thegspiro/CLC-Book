@@ -19,7 +19,9 @@ test("every kind of doubt that the server names has a sentence of its own, and n
     names.split(", "),
   );
   expect(kinds.length).toBeGreaterThan(25);
-  expect([...doubtKinds].sort()).toEqual([...kinds, "note_in_caption", "long_note"].sort());
+  expect([...doubtKinds].sort()).toEqual(
+    [...kinds, "note_in_caption", "long_note", "change_in_note"].sort(),
+  );
 });
 
 test("what was left out has its own words too", () => {

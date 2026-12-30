@@ -17,6 +17,34 @@ export const typedRuns = (content: readonly TextNode[]) =>
     return { text, bold: has("bold"), italic: has("italic") };
   });
 
+/** What a footnote would say after the changes suggested in it, and what becomes of them. */
+export function Suggested(props: {
+  words: string | null;
+  /** Whether a source is proposed or being chosen for it, or confirmed. */
+  source: "open" | "confirmed" | null;
+}) {
+  const { words, source } = props;
+  if (words === null) return null;
+  return (
+    <div className="import-lost">
+      {words === "" ? (
+        <p>With the suggested changes, nothing is left of this footnote.</p>
+      ) : (
+        <p dir="auto">
+          With the suggested changes: <q>{words}</q>
+        </p>
+      )}
+      {source !== null && (
+        <p>
+          {source === "open"
+            ? "If you confirm the footnote as a source, these changes are not brought along. Keep my words keeps them."
+            : "It is confirmed as a source, so these changes are not brought along."}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Its words, or that they are not there yet. What was there before stays until then. */
 export function Printed({ runs }: { runs: readonly Run[] | "failed" | null }) {
   const [last, setLast] = useState(runs);

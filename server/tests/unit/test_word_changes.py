@@ -111,17 +111,51 @@ def after(line: list[Node], how: Literal["accepted", "rejected"]) -> list[Any]:
         if attrs is None or how == "rejected":
             put(nodes)
             continue
-        noted = [node for node in nodes if node["type"] != "text"]
-        letters = [node | {"text": c} for node in attrs["words"] for c in node["text"]]
-        # A note at the front or the end stands between a letter and the words that were added.
-        is_added = noted and len(attrs["was"]) == 1
-        if is_added and nodes[0] is noted[0]:
-            put([*letters[:-1], *noted, letters[-1]])
-        elif is_added and letters[0]["text"] == attrs["was"]:
-            put([letters[0], *noted, *letters[1:]])
-        else:
-            put([*noted, *letters])
+        accept(nodes, attrs, put)
     return result
+
+
+def accept(nodes: list[Node], attrs: Node, put: Callable[[list[Node]], None]) -> None:
+    """Puts what stands there afterwards, by the rules of the browser: liveOf() and inCommon() in
+    web/src/writing/suggestions/suggestion.ts."""
+
+    def seen(node: Node) -> tuple[str, list[str]]:
+        looks = [m["type"] for m in node.get("marks", []) if m["type"] in ("bold", "italic")]
+        return node["text"], looks
+
+    def split(given: list[Node]) -> list[Node]:
+        return [
+            node | {"text": char} if node["type"] == "text" else node
+            for node in given
+            for char in node.get("text", "^")
+        ]
+
+    items, new = split(nodes), split(attrs["words"])
+    places = [at for at, node in enumerate(items) if node["type"] == "text"]
+    old = [items[at] for at in places]
+    is_ahead, is_behind = places[0] > 0, places[-1] < len(items) - 1
+
+    def common(one: list[Node], other: list[Node]) -> int:
+        same = [seen(a) == seen(b) for a, b in zip(one, other, strict=False)]
+        return [*same, False].index(False)
+
+    front_first = not (is_ahead and not is_behind)
+    if front_first:
+        front = common(old, new)
+        most = min(len(old), len(new)) - front
+        back = min(common(old[::-1], new[::-1]), most)
+    else:
+        back = common(old[::-1], new[::-1])
+        front = min(common(old, new), min(len(old), len(new)) - back)
+    going, coming = places[front : len(old) - back], new[front : len(new) - back]
+    at = going[-1] + 1 if going else places[front] if front < len(places) else places[-1] + 1
+    if front == 0 and is_ahead:
+        at = 0
+    elif back == 0 and is_behind:
+        at = len(items)
+    put([node for i, node in enumerate(items[:at]) if i not in going])
+    put(coming)
+    put([node for i, node in enumerate(items[at:], at) if i not in going])
 
 
 def decided_book(of: Book, how: Literal["accepted", "rejected"]) -> list[Any]:
@@ -135,8 +169,12 @@ def decided_book(of: Book, how: Literal["accepted", "rejected"]) -> list[Any]:
 def same_after(body: str, *notes: str) -> None:
     """Fails unless deciding here gives what Word gives."""
     result = book(body, *notes)
-    ways: list[Literal["accepted", "rejected"]] = ["accepted"]
-    if "added" not in dict(doubts(result)):  # what is said to be in already cannot be rejected
+    said = dict(doubts(result))
+    ways: list[Literal["accepted", "rejected"]] = []
+    # What is said to have been left out, or to be as the file has it, cannot be accepted.
+    if not said.keys() & {"change_beside", "paragraphs"}:
+        ways.append("accepted")
+    if "added" not in said:  # what is said to be in already cannot be rejected
         ways.append("rejected")
     for how in ways:
         there = book(decided(body, how), *(decided(note, how) for note in notes))
@@ -213,6 +251,91 @@ def test_the_same_whatever_the_changes_are() -> None:
     for _ in range(300):
         body = par("Title", CHAPTER) + par(run("x") + note_ref(1) + run("y")) + par(paragraph())
         same_after(body, par(run("n") + paragraph()) + par(paragraph()))
+
+
+def test_the_same_around_notes_and_nothing_left_out_unsaid() -> None:
+    chance = random.Random(1912)
+    compared = 0
+    for _ in range(600):
+        count = 0
+
+        def note() -> str:
+            nonlocal count
+            count += 1
+            return note_ref(count)
+
+        def words(letters: str = "ab. ") -> str:
+            said = "".join(chance.choice(letters) for _ in range(chance.randrange(1, 4)))
+            return run(said, chance.choice(("", "", "", ITALIC)))
+
+        makers: list[Callable[[], str]] = [
+            *[note] * 3,
+            *[lambda: ins(words("abcd. "))] * 3,
+            words,
+            lambda: gone(words()),
+            lambda: BREAK,
+        ]
+        content = "".join(chance.choice(makers)() for _ in range(chance.randrange(2, 9)))
+        body = par("Title", CHAPTER) + par(content)
+        notes_there = [par(f"Roe, {n}.") for n in range(1, count + 1)]
+        same_after(body, *notes_there)
+        said = dict(doubts(book(body, *notes_there)))
+        compared += not said.keys() & {"change_beside", "paragraphs"}
+    assert compared > 300
+
+
+def test_added_words_on_both_sides_of_a_note() -> None:
+    def accepted(content: str) -> tuple[str, list[tuple[str, str]]]:
+        result = book(par("One", CHAPTER) + par(content), par("Roe"), par("Doe"), par("Poe"))
+        [line] = lines(result.pieces[0])
+        short = "".join(each[0] for each in after(line, "accepted"))
+        return short, [each for each in doubts(result) if each[0] != "note_unused"]
+
+    first, second = note_ref(1), note_ref(2)
+    fell = ("change_beside", "It fell.")
+    for content, shown, said in (
+        (run("It stood") + ins(" there.") + first + ins(" It fell."), "It stood there.^", [fell]),
+        (
+            run("the ") + gone("mill") + ins("barn.") + first + ins(" It fell."),
+            "the barn.^",
+            [fell],
+        ),
+        (
+            run("It stood.") + first + ins(" It fell.") + second + ins(" So."),
+            "It stood.^ It fell.^",
+            [("change_beside", "So.")],
+        ),
+        # With a letter of its own after the note, nothing is left out.
+        (
+            run("It stood") + ins(" there.") + first + ins(" It fell.") + run(" So."),
+            "It stood there.^ It fell. So.",
+            [],
+        ),
+        (
+            run("It stood") + ins(" there.") + first + ins(" It fell.") + second + run(" So."),
+            "It stood there.^ It fell.^ So.",
+            [],
+        ),
+        (
+            ins("Once ") + first + ins("more ") + run("it stood"),
+            "Once ^it stood",
+            [("change_beside", "more")],
+        ),
+        (
+            ins("Once ") + first + run("i") + ins("t stood"),
+            "Once ^i",
+            [("change_beside", "t stood")],
+        ),
+        (run("the ") + gone("mill") + first + ins("barn"), "the ^barn", []),
+    ):
+        assert accepted(content) == (shown, said)
+
+
+def test_added_words_among_notes_only_keep_their_order() -> None:
+    body = note_ref(1) + ins("a") + note_ref(2) + ins("b") + note_ref(3)
+    result = book(par("One", CHAPTER) + par(body), par("Roe"), par("Doe"), par("Poe"))
+    assert shape(result.pieces[0].text) == ["^a^b^"]
+    assert doubts(result) == [("added", "a"), ("added", "b")]
 
 
 def test_rejecting_all_is_the_text_as_it_was() -> None:
@@ -320,6 +443,15 @@ def test_too_long_a_change(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     result = book(par("One", CHAPTER) + par(run("a") + ins("12345") + run("b") + ins("6")))
     assert doubts(result) == [("change_beside", "12345")]
+
+
+def test_too_long_a_deletion_says_how_it_begins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(atoms_module, "SUGGESTED_LENGTH", 5)
+    result = book(par("One", CHAPTER) + par(run("a ") + gone("long words " * 20) + run("b")))
+    assert suggestions(result.pieces[0].text) == 0
+    [(kind, words)] = doubts(result)
+    assert (kind, len(words)) == ("deleted_kept", 80)
+    assert words.startswith("long words long")
 
 
 # --- fields
@@ -534,6 +666,18 @@ def test_a_caption_keeps_its_words() -> None:
     # The number alone is not a change of it.
     result = book(par("One", CHAPTER) + par(picture()) + par(label + run(" - Barn"), "Caption"))
     assert doubts(result) == []
+
+
+def test_only_the_number_of_a_caption_is_dropped() -> None:
+    for content, words in (
+        (ins("In 1950. ") + run("Figure 3. The barn"), "In 1950. The barn"),
+        (ins("1950 ") + run("Figure 3. The barn"), "1950 The barn"),
+        (run("Figure 3") + ins("4") + run(". The ") + ins("old ") + run("barn"), "The old barn"),
+        (run("Figure 3. ") + ins("1950 ") + run("The barn"), "1950 The barn"),
+    ):
+        result = book(par("One", CHAPTER) + par(picture()) + par(content, "Caption"))
+        assert result.pieces[0].pictures[0].caption == [{"type": "text", "text": "The barn"}]
+        assert doubts(result) == [("change_beside", words)]
 
 
 def test_credits_and_the_bibliography_keep_their_words() -> None:
