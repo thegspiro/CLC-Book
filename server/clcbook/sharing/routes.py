@@ -74,7 +74,8 @@ class PreviewOut(BaseModel):
 
 class PartOut(BaseModel):
     """`piece_id` is where a section is now, or null if its chapter was deleted for good. Readers
-    get it only while `is_there` is "yes". It is "gone" if its heading is in no text."""
+    get it only while `is_there` is "yes". It is "gone" without a piece, or if its heading is in
+    no text."""
 
     id: int
     slug: str
