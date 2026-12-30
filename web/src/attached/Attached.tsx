@@ -5,13 +5,14 @@ import { Link } from "react-router";
 import { useAction } from "../action";
 import { sizeOf } from "../exports/words";
 import { attachedMessage } from "../messages";
+import { isEnded } from "../session";
 import type { Source } from "../sources/types";
 import { ChooseFile } from "../transfer/Send";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Notice } from "../ui/Notice";
 import { count, counted } from "../writing/words";
-import { filesOf, useAttached, useProgress, type Sent } from "./AttachedProvider";
+import { filesOf, isFinal, useAttached, useProgress, type Sent } from "./AttachedProvider";
 import type { FileKind, SourceFile } from "./types";
 import { kindWords, sizeWords } from "./words";
 
@@ -175,15 +176,14 @@ export function OnTheirWay({ source }: { source: number }) {
   );
 }
 
-/** Whether the same file can only fail again. */
-const isFinal = new Set([
-  ...["too_big", "empty_file", "not_transcript", "wrong_kind", "source_removed"],
-  ...["has_transcript", "file_changed", "too_long"],
-]);
+const waitsFor = (code: string) =>
+  isEnded(code)
+    ? "It goes on when you have signed in again. Keep this window open."
+    : `Waiting for the ${code === "offline" ? "connection" : "server"}. It goes on by itself. Keep this window open.`;
 
 function OnItsWay(props: { one: Sent; again: () => void; stop: () => void }) {
   const { one, again, stop } = props;
-  const { key, name, kind, bytes, received, error, held } = one;
+  const { key, name, kind, bytes, received, error, held, isWhole } = one;
   const id = `sent-${key}`;
   return (
     <li>
@@ -195,7 +195,7 @@ function OnItsWay(props: { one: Sent; again: () => void; stop: () => void }) {
           <progress aria-labelledby={id} max={bytes} value={received} />
           <span className="quiet">
             {held !== null
-              ? "Waiting for the connection. It goes on by itself. Keep this window open."
+              ? waitsFor(held)
               : received < bytes
                 ? `${sizeOf(received)} of ${sizeOf(bytes)} is here. Keep this window open.`
                 : "All of it is here. One moment."}
@@ -207,8 +207,11 @@ function OnItsWay(props: { one: Sent; again: () => void; stop: () => void }) {
         </Notice>
       )}
       <div className="actions">
-        {error !== null && !isFinal.has(error) && <Button onClick={again}>Try again</Button>}
-        <Button onClick={stop}>{error === null ? "Stop" : "Close"}</Button>
+        {error !== null && !isFinal(error) && <Button onClick={again}>Try again</Button>}
+        {/* Once the server makes it part of the source, that cannot be called back. */}
+        {(error !== null || !isWhole) && (
+          <Button onClick={stop}>{error === null ? "Stop" : "Close"}</Button>
+        )}
       </div>
     </li>
   );

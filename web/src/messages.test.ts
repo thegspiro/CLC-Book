@@ -53,6 +53,7 @@ const codes = [
   "words_changed",
   "has_transcript",
   "file_removed",
+  "recording_removed",
   "cannot_be_drawn",
   "nothing_in_file",
   "gave_up",

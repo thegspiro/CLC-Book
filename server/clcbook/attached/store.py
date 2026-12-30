@@ -196,7 +196,7 @@ def _recording_for(beside: list[SourceFile], file: SourceFile, wanted: int | Non
     recordings = [one for one in beside if one.kind == "recording"]
     if wanted is not None:
         if wanted not in [one.id for one in recordings]:
-            _not_found()
+            raise ApiError(409, "recording_removed")
         if _has_transcript(beside, wanted):
             raise ApiError(409, "has_transcript")
         return wanted

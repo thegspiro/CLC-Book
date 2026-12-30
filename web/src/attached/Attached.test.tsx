@@ -1,22 +1,29 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError } from "../api";
 import { App } from "../App";
 import { cafe, some, sourcesModel } from "../sources/sample";
 import { fakeServer, me } from "../testing";
-import type { Queue } from "../uploads/queue";
+import { Queue } from "../uploads/queue";
+import { file as sample, offline, serve, signedOut } from "../uploads/sample";
 import { keep, keptFor } from "./kept";
 import type { Part, SourceFile } from "./types";
 
-const { sends, goOn } = vi.hoisted(() => ({ sends: vi.fn<Queue["sendFile"]>(), goOn: vi.fn() }));
-vi.mock("../uploads/queue", () => ({ uploadsFor: () => ({ sendFile: sends, goOn }) }));
-/** What the queue says of a file that is on its way. */
-const way = (percent: number, error: string | null = null) => ({
-  ...{ key: 1, purpose: "", name: "", id: null, percent, error },
-  is: error === null ? ("sending" as const) : ("held" as const),
-});
+const queues = vi.hoisted((): { now: unknown } => ({ now: null }));
+vi.mock("../uploads/queue", async (original) => ({
+  ...(await original<object>()),
+  uploadsFor: () => queues.now,
+}));
+/** Where the files go. `failure` is what each request there meets, if anything. */
+let store: ReturnType<typeof serve>;
+let failure: ((call: string) => Error | null) | null = null;
 beforeEach(() => {
-  sends.mockReset();
+  failure = null;
+  store = serve((call) => failure?.(call) ?? null);
+  queues.now = new Queue(store.server);
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const site = { public_origin: "https://book.example.org" };
@@ -93,27 +100,76 @@ test("a reviewer is not told of them, and nothing is asked for", async () => {
 });
 
 test("a file that is sent is attached, also when the first try has no answer", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const { server, now } = await open(page, []);
-  sends.mockRejectedValueOnce(new ApiError(0, "offline"));
-  await choose(0, new File(["words"], "News.pdf"));
-  await screen.findByText(/It is not here yet. The server cannot be reached/);
-  sends.mockImplementationOnce((_purpose, _file, onProgress) => {
-    onProgress(way(50));
-    return Promise.resolve(31);
-  });
   server.routes["POST /source-files"] = { error: "unavailable", status: 503 };
-  fireEvent.click(button("Try again"));
-  await screen.findByText(/It is not here yet. The server is not ready/);
+  await choose(0, new File(["words"], "News.pdf"));
+  await screen.findByText(/^Waiting for the server. It goes on by itself/);
+  // It may be part of the source already, so it is not called back any more.
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   const first = server.bodies["POST /source-files"] as { key: string };
-  expect(first).toMatchObject({ source_id: cafe.id, kind: "text", upload_id: 31 });
+  expect(first).toMatchObject({ source_id: cafe.id, kind: "text", upload_id: 1 });
+  expect(leaves()).toBe(false);
   now.files = [text];
   server.routes["POST /source-files"] = text;
-  fireEvent.click(button("Try again"));
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
   await screen.findByRole("link", { name: "News.pdf" });
-  // The file is there already, so only the last step is done again, with the same key.
-  expect(sends).toHaveBeenCalledTimes(2);
+  // The file is there already, so only the last step was done again, with the same key.
+  expect(store.calls).toEqual(["begin News.pdf", "put 1 0"]);
   expect(server.bodies["POST /source-files"]).toEqual(first);
   expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(leaves()).toBe(true);
+});
+
+/** Whether the window closes without a question. */
+const leaves = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+
+test("another try goes on from where the file stopped", async () => {
+  const { server } = await open(page, []);
+  failure = (call) => (call === "put 1 4000000" ? new ApiError(507, "no_room") : null);
+  await choose(1, sample("Talk.mp3", 5_000_000));
+  await screen.findByText(/It is not here yet. There is no room left/);
+  expect(leaves()).toBe(false);
+  failure = null;
+  server.routes["POST /source-files"] = recording;
+  fireEvent.click(button("Try again"));
+  await waitFor(() => {
+    expect(server.count("POST /source-files")).toBe(1);
+  });
+  expect(store.calls).toEqual([...["begin Talk.mp3", "put 1 0", "put 1 4000000", "put 1 4000000"]]);
+});
+
+test("a file that the server gave up meanwhile is sent again", async () => {
+  const { server } = await open(page, []);
+  server.routes["POST /source-files"] = { error: "not_found", status: 404 };
+  await choose(0, new File(["words"], "News.pdf"));
+  await screen.findByText(/The server does not have this file any more/);
+  server.routes["POST /source-files"] = text;
+  fireEvent.click(button("Try again"));
+  await waitFor(() => {
+    expect(server.bodies["POST /source-files"]).toMatchObject({ upload_id: 2 });
+  });
+});
+
+test("signing out asks first while files are on their way", async () => {
+  const { server } = await open(page, [], { "POST /auth/sign-out": {} });
+  failure = (call) => (call.startsWith("put") ? offline : null);
+  await choose(1, new File(["x"], "Talk.mp3"));
+  await screen.findByText(/^Waiting for the connection/);
+  fireEvent.click(button("Sign out"));
+  const asks = within(await screen.findByRole("dialog", { name: "Files are still being sent" }));
+  fireEvent.click(asks.getByRole("button", { name: "Stay here" }));
+  expect(server.count("POST /auth/sign-out")).toBe(0);
+  fireEvent.click(button("Sign out"));
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", { name: "Sign out" }),
+  );
+  await waitFor(() => {
+    expect(server.count("POST /auth/sign-out")).toBe(1);
+  });
+  await waitFor(() => {
+    expect(store.calls.at(-1)).toBe("give up 1");
+  });
 });
 
 test("one that is too large, or empty, is not sent at all", async () => {
@@ -125,20 +181,18 @@ test("one that is too large, or empty, is not sent at all", async () => {
   await choose(0, new File([], "Empty.txt"));
   await screen.findByText(/There is nothing in this file/);
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  expect(sends).not.toHaveBeenCalled();
+  expect(store.calls).toEqual([]);
+  expect(leaves()).toBe(true);
 });
 
 test("sending can be stopped", async () => {
   await open(page, []);
-  let its: AbortSignal | undefined;
-  sends.mockImplementationOnce((_purpose, _file, _onProgress, signal) => {
-    its = signal;
-    return new Promise(() => undefined);
-  });
+  failure = (call) => (call.startsWith("put") ? offline : null);
   await choose(1, new File(["x"], "Talk.mp3"));
   await screen.findByRole("progressbar", { name: "Talk.mp3" });
+  await screen.findByText(/^Waiting for the connection/);
   fireEvent.click(button("Stop"));
-  expect(its?.aborted).toBe(true);
+  expect(store.calls.at(-1)).toBe("give up 1");
   expect(screen.queryByText("Talk.mp3")).toBeNull();
 });
 
@@ -259,23 +313,11 @@ function later() {
   return { coming, answer };
 }
 
-test("a file that waits for the connection says so, and goes on by itself", async () => {
+test("whoever is signed out is told that a file goes on once they are back", async () => {
   await open(page, []);
-  let tell: (now: ReturnType<typeof way>) => void = () => undefined;
-  sends.mockImplementationOnce((_purpose, _file, onProgress) => {
-    tell = onProgress;
-    return new Promise(() => undefined);
-  });
+  failure = (call) => (call.startsWith("put") ? signedOut : null);
   await choose(1, new File(["0123456789"], "Talk.mp3"));
-  act(() => {
-    tell(way(50, "offline"));
-  });
-  await screen.findByText(/Waiting for the connection/);
-  act(() => {
-    tell(way(50));
-  });
-  await screen.findByText(/is here. Keep this window open/);
-  expect(screen.queryByText(/Waiting for the connection/)).toBeNull();
+  await screen.findByText(/^It goes on when you have signed in again/);
 });
 
 test("what is typed while a correction is on its way stays, and is not saved as if it were", async () => {
@@ -343,4 +385,30 @@ test("pages that could not be read are said, and are read again when asked", asy
   fireEvent.click(button("Read it again"));
   await screen.findByText(/1 of 3 pages can be searched/);
   expect(server.count("POST /source-files/5/read-again")).toBe(1);
+});
+
+test("a line that is opened again keeps what is typed in it when the first answer comes", async () => {
+  const lines = [
+    part(0, "We met heer", { starts_ms: 1000, ends_ms: 2000 }),
+    part(1, "in the hall", { starts_ms: 65_000, ends_ms: 66_000 }),
+  ];
+  const first = later();
+  await open(`${page}/files/7`, [recording, transcript], {
+    "GET /source-files/7/parts?first=0": { parts: lines },
+    "PUT /source-files/7/parts/0": () => first.coming,
+  });
+  await screen.findByText("in the hall");
+  fireEvent.click(button("Correct the words"));
+  fireEvent.click(button("We met heer"));
+  const field = () => screen.getByRole("textbox", { name: "Words at 0:01" });
+  fireEvent.change(field(), { target: { value: "We met here" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  fireEvent.click(button("in the hall"));
+  fireEvent.click(button("We met heer"));
+  fireEvent.change(field(), { target: { value: "We met here on Maple Street" } });
+  first.answer({ ...lines[0], words: "We met here", was: "We met heer" });
+  await waitFor(() => {
+    expect(keptFor("a", 7, 0)).toMatchObject({ before: "We met here" });
+  });
+  expect(field()).toHaveProperty("value", "We met here on Maple Street");
 });

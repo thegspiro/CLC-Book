@@ -123,6 +123,13 @@ intro
     ]
 
 
+def test_a_year_at_the_end_of_a_line_of_webvtt_stays() -> None:
+    data = (
+        b"WEBVTT\n\n00:01.000 --> 00:02.000\nThey came in\n1951\n\n2\n00:02.000 --> 00:03.000\nYes"
+    )
+    assert [line.words for line in read(data)] == ["They came in 1951", "Yes"]
+
+
 def test_a_line_that_is_only_a_number_stays() -> None:
     data = b"1\n00:00:01,000 --> 00:00:02,000\n1987\n\n2\n00:00:02,000 --> 00:00:03,000\nYes\n"
     assert [line.words for line in read(data)] == ["1987", "Yes"]

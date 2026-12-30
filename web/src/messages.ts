@@ -129,6 +129,8 @@ export const messages = {
     "The program on the server that reads scans does not work. The person who runs the server can see why in its log.",
   words_changed: "Somebody corrected this meanwhile. Reload the page to see what it says now.",
   has_transcript: "This recording has a transcript already. Remove that one first.",
+  recording_removed:
+    "The recording that this belongs to was removed meanwhile. Press Close, then add the transcript again.",
   file_removed: "This file was removed meanwhile, so nothing in it can be changed.",
   cannot_be_drawn: "This page cannot be shown.",
   // Sending a large file: a photo, a scan, or a recording.

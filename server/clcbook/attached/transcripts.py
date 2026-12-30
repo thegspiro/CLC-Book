@@ -51,7 +51,7 @@ def read(data: bytes) -> list[Line]:
                 break
             said.append(lines[at])
             at += 1
-        if said and at < len(lines) and said[-1].strip().isdecimal():
+        if said and at < len(lines) and lines[at].strip() and said[-1].strip().isdecimal():
             said.pop()  # the number of the next one, which stands right before its times
         if words := _plain(said):
             found.append(Line(starts, max(starts, ends), words[:MOST_LETTERS]))

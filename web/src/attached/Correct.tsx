@@ -58,6 +58,17 @@ export function Correct(props: Props) {
     run(async () => {
       try {
         const saved = await server.correct(file, part.n, before, words);
+        if (!isHere.current) {
+          // It was closed meanwhile, and may be open again with something else in it.
+          const kept = keptFor(user_key, file, part.n);
+          if (kept !== null)
+            keep(
+              ...([user_key, file, part.n] as const),
+              kept.words === words ? null : { before: saved.words, words: kept.words },
+            );
+          onSaved(saved);
+          return;
+        }
         const isAll = latest.current === words;
         const rest = { before: saved.words, words: latest.current };
         keep(user_key, file, part.n, isAll ? null : rest);
