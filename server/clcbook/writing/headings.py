@@ -227,7 +227,7 @@ def _find_words(words: str, text: str) -> Iterator[tuple[int, int]]:
 
 def _tag(place: Block, start: int, end: int, attrs: Node) -> bool:
     """Puts a tag on this stretch of the words of a paragraph or heading, which are counted as in
-    plain_text(). False if a part of it has as many tags as it may have."""
+    plain_text(). False if a part of it has this tag, or as many tags as it may have."""
 
     result: list[Node] = []
     at = 0
@@ -238,7 +238,8 @@ def _tag(place: Block, start: int, end: int, attrs: Node) -> bool:
         at += size
         there = [mark["type"] for mark in node.get("marks", [])]
         has_room = there.count(TAG) < MAX_TAGS
-        if is_in and size and not has_room:
+        has_this = any(own["id"] == attrs["id"] for _, own in tag_marks([node | {"content": []}]))
+        if is_in and size and (has_this or not has_room):
             return False
         if not is_in or not has_room:
             result.append(node)
@@ -273,7 +274,8 @@ def _settle_tag(
         text = plain_text(place.get("content", []), " ")
         done = [
             next((True for spot in _find_words(run, text) if _tag(place, *spot, tag.attrs)), False)
-            for run in tag.words
+            # The longest first, as a shorter one may be a part of it.
+            for run in sorted(tag.words, key=len, reverse=True)
         ]
         if any(done):
             return

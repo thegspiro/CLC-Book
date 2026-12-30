@@ -80,7 +80,10 @@ export function TagDialog({ title, words, onPick, onClose }: Props) {
           {...{ subjects, typed, setTyped, busy }}
           failed={subjects === null && error !== null && !busy}
           onAgain={() => void reload()}
-          onPick={pick}
+          onPick={(subject) => {
+            lost.clear(); // it was there to choose, or is no longer wanted
+            pick(subject);
+          }}
           onMake={setMaking}
           onClose={onClose}
         />
@@ -261,10 +264,11 @@ function Maker(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** The same for each try, so that an answer that was lost makes no second record. */
-  const [key] = useState(() => {
+  const [firstKey] = useState(() => {
     const before = lost.get(kind);
     return before?.name === props.name ? before.key : newId();
   });
+  const key = useRef(firstKey);
   const form = useRef<HTMLFormElement>(null);
   /** An answer after the form was left tags nothing: the text may be another one by then. */
   const isLeft = useRef(false);
@@ -285,14 +289,22 @@ function Maker(props: {
       return;
     }
     setBusy(true);
-    lost.set(kind, { name: props.name, key });
+    const send = () => {
+      lost.set(kind, { name: props.name, key: key.current });
+      return add(key.current, content);
+    };
     try {
-      let made = await add(key, content);
+      let made = await send();
+      if (!isListed(made)) {
+        // It was made by an earlier try, and was removed or merged since.
+        key.current = newId();
+        made = await send();
+      }
       // It may have been made by a try before this one, with another name, and be written on since.
       const { others, note } = made;
       if (!isSame(made, { ...content, others, note }))
         made = await save(made.id, made.revision, { ...content, others, note });
-      if (lost.get(kind)?.key === key) lost.delete(kind);
+      if (lost.get(kind)?.key === key.current) lost.delete(kind);
       if (!isLeft.current) onMade(made);
     } catch (cause) {
       setError(messageFor(codeOf(cause)));

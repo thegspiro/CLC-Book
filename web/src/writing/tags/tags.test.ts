@@ -3,21 +3,21 @@
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { Slice } from "@tiptap/pm/model";
-import { TextSelection } from "@tiptap/pm/state";
+import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { toClipboard } from "../../testing";
-import { setHeading, toggleHeading } from "../commands";
+import { setHeading, toggleHeading, toggleList } from "../commands";
 import { linesOf } from "../compare";
 import { asHtml } from "../copyWords";
 import { makeEditor } from "../makeEditor";
 import { marksOf, placeOf, toggleMark } from "../marking";
-import { changeNote } from "../notes/commands";
+import { changeNote, insertFootnote, insertSourceNeeded } from "../notes/commands";
 import { allNotes } from "../notes/numbers";
 import type { FootnoteAttrs } from "../notes/shape";
 import { cleanHtml } from "../paste";
 import { placeAt } from "../reading";
 import { schema } from "../schema";
-import { block, footnote, heading, line, said, words } from "../sampleText";
+import { block, cited, footnote, heading, line, said, words } from "../sampleText";
 import { takeFor } from "../taken";
 import { inWords } from "./clipboard";
 import { canTag, changeTag, removeTag, tagWords, targetOf } from "./commands";
@@ -289,6 +289,132 @@ test("a first or last letter that is put right stays in the tag, and so does a w
   select(at("Avery", true));
   put("Tom Every", at("thomas"), at("Avery", true));
   expect(seen()).toEqual(["7:Tom Every|"]);
+});
+
+const input = (text: string, from: number, to: number) => {
+  editor.view.dispatch(editor.state.tr.insertText(text, from, to).setMeta("uiEvent", "input"));
+};
+const marked = () => marksOf(editor.state.doc).map(({ excerpt }) => excerpt);
+/** All that is on words, and not on a note that came to them. */
+const onWords = () => {
+  const found: string[] = [];
+  editor.state.doc.descendants((node) => {
+    const kinds = node.marks.map(({ type }) => type.name).filter((name) => name !== "bold");
+    if (node.isText && kinds.length > 0) found.push(`${kinds.join()}:${node.text}`);
+  });
+  return found;
+};
+const keepsWords: [string, () => unknown][] = [
+  ["a footnote", () => insertFootnote(editor, [said(words("So she said."))] as never)],
+  ["a citation", () => insertFootnote(editor, [cited(1)] as never)],
+  ["a source that is needed", () => insertSourceNeeded(editor)],
+  ["bold", () => editor.commands.toggleMark("bold")],
+  ["a heading", () => toggleHeading(editor, 1)],
+  ["a list", () => toggleList(editor, "bulletList")],
+  [
+    "a status",
+    () => {
+      toggleHeading(editor, 1);
+      let id = "";
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === "heading") id = node.attrs.id as string;
+      });
+      setHeading(editor, id, { status: "done" });
+    },
+  ],
+];
+test.each(keepsWords)("%s takes no tag and no mark off the words that are selected", (_, run) => {
+  const begin = () => {
+    start(line(tagged("Tom", "tom"), words(" tuned the piano.")), p("The end."));
+    over("tuned");
+    toggleMark(editor, "reEdit");
+  };
+  for (const [from, to] of [
+    ["Tom", "Tom"],
+    ["Tom", "the piano."],
+    ["Tom", "tuned"],
+  ] as const) {
+    begin();
+    const before = onWords();
+    expect(before).toEqual(["tag:Tom", "reEdit:tuned"]);
+    select(at(from), at(to, true));
+    run();
+    expect(onWords(), `${from} to ${to}`).toEqual(before);
+    editor.destroy();
+  }
+  start(p("x"));
+});
+
+test("words that are dragged elsewhere in one step keep their tags and marks", () => {
+  start(line(tagged("Tom", "tom"), words(" tuned the piano.")), p("The end."));
+  over("tuned");
+  toggleMark(editor, "reEdit");
+  select(at("Tom"), at("tuned", true));
+  const { tr, selection } = editor.state;
+  const slice = selection.content();
+  tr.deleteSelection();
+  const to = tr.doc.content.size - 1;
+  tr.replace(to, to, slice).setSelection(TextSelection.create(tr.doc, to));
+  editor.view.dispatch(tr.setMeta("uiEvent", "drop"));
+  expect(onWords()).toEqual(["tag:Tom", "reEdit:tuned"]);
+});
+
+test("what the browser puts right in a word that it selected keeps the tag and the mark", () => {
+  start(line(words("Then "), tagged("Tomas", "tom"), words(" came.")));
+  over("Tomas");
+  toggleMark(editor, "reEdit");
+  const says = (inputType: string) => {
+    editor.view.dom.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true }));
+  };
+  for (const [from, to, text] of [
+    [1, 1, "h"],
+    [0, 6, "Thomas"],
+  ] as const) {
+    select(at("mas") - 2, at("mas", true));
+    const start = at("mas") - 2;
+    if (from === 0) select(at("Thomas"), at("Thomas", true));
+    says("insertReplacementText");
+    input(
+      text,
+      (from === 0 ? at("Thomas") : start) + from,
+      (from === 0 ? at("Thomas") : start) + to,
+    );
+    expect(seen()).toEqual(["7:Thomas|"]);
+    expect(marked()).toEqual(["Thomas"]);
+  }
+  // What is typed after that is typed.
+  over("Thomas");
+  says("insertText");
+  input("N", at("Thomas"), at("Thomas", true));
+  expect(seen()).toEqual([]);
+});
+
+test("a marked word that is put right with nothing selected stays marked", () => {
+  start(p("Then Tomas came."));
+  over("Tomas");
+  toggleMark(editor, "like");
+  select(at("Tomas", true));
+  input("Thomas", at("Tomas"), at("Tomas", true));
+  expect(marked()).toEqual(["Thomas"]);
+});
+
+test("a word whose first letters are those of the one it replaces is typed over it all the same", () => {
+  start(line(words("Then "), tagged("Thomas", "tom"), words(" came.")));
+  over("Thomas");
+  // Of which the browser tells only what is different.
+  input("elma", at("Thomas") + 2, at("Thomas", true));
+  expect(seen()).toEqual([]);
+});
+
+test("after all is selected and deleted, what is typed has no mark", () => {
+  start(line(words("They sang.")));
+  over("They sang.");
+  toggleMark(editor, "reEdit");
+  editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
+  editor.view.dispatch(editor.state.tr.deleteSelection());
+  type("New");
+  expect(onWords()).toEqual([]);
+  expect(reads()).toBe("New");
 });
 
 test("a name in a longer passage, and two on the same words: one taken off leaves the other", () => {

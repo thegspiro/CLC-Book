@@ -45,12 +45,44 @@ export function keptOver(doc: Node, from: number, to: number): Mark[] {
   );
 }
 
-/** Whether words were put in the place of what was selected with the keys, and not by a paste. */
+/**
+ * Whether the browser says that it puts a word right, which it may have selected for that. This is
+ * until the next key or the next word from it.
+ */
+let isPuttingRight = false;
+
+/** The place of what a change put in and of what it took out for that, in the text before it. */
+function replaced({ steps, docs, mapping, doc }: Transaction): { from: number; to: number }[] {
+  const all: { from: number; to: number }[] = [];
+  for (const [index, step] of steps.entries()) {
+    const back = mapping.slice(0, index).invert();
+    const after = docs[index + 1] ?? doc;
+    step.getMap().forEach((oldFrom, oldTo, start, end) => {
+      const words: Node[] = [];
+      after.nodesBetween(start, end, (node) => {
+        if (node.isInline) words.push(node);
+      });
+      if (words.length > 0) all.push({ from: back.map(oldFrom, -1), to: back.map(oldTo, 1) });
+    });
+  }
+  return all;
+}
+
+/**
+ * Whether words were put in the place of what was selected with the keys, and not by a paste. A
+ * note that is put after them leaves them there. The browser may tell only of the letters that are
+ * different, but whatever it tells of was typed over all that was selected.
+ */
 export function isTypedOver(tr: Transaction, before: EditorState, state: EditorState): boolean {
-  const { from, empty } = before.selection;
+  const { from, to, empty } = before.selection;
   const { $head, empty: isCursor } = state.selection;
-  const isPaste = ["paste", "drop", "cut"].includes(tr.getMeta("uiEvent") as string);
-  return !empty && isCursor && !isPaste && $head.pos > from && $head.parent.isTextblock;
+  const event = tr.getMeta("uiEvent") as string | undefined;
+  if (empty || !isCursor || isPuttingRight || $head.pos <= from || !$head.parent.isTextblock)
+    return false;
+  if (["paste", "drop", "cut"].includes(event ?? "")) return false;
+  return replaced(tr).some((put) =>
+    event === "input" ? put.from >= from && put.to <= to : put.from <= from && put.to >= to,
+  );
 }
 
 /** Takes from what was typed over other words what was only on some of those. */
@@ -71,7 +103,7 @@ function overSelected(before: EditorState, state: EditorState, tr: Transaction):
 /**
  * What comes to stand within a tagged word is in the tag, and so is what is put in the place of a
  * part of one, also when the cursor stands after the word, where what is typed is not. What a
- * browser or keyboard puts right with nothing selected keeps the tag, even if it is all of it.
+ * browser or keyboard puts right keeps the tag, even if it is all of it, and private marks too.
  */
 function within(
   done: readonly Transaction[],
@@ -79,7 +111,7 @@ function within(
   { doc }: EditorState,
   tr: Transaction,
 ) {
-  const isPutRight = before.selection.empty;
+  const isPutRight = before.selection.empty || isPuttingRight;
   for (const [index, { mapping, docs }] of done.entries())
     mapping.maps.forEach((map, at) => {
       map.forEach((oldFrom, oldTo, start, end) => {
@@ -104,7 +136,7 @@ function within(
         doc.nodesBetween(from, to, (node, pos) => {
           if (!node.isInline) return;
           const more = all.filter((mark) => !mark.isInSet(node.marks));
-          if (tagMarks(node).length + more.length > MAX_TAGS) return;
+          if (tagMarks(node).length + more.filter(isTag).length > MAX_TAGS) return;
           for (const mark of more)
             tr.addMark(Math.max(from, pos), Math.min(to, pos + node.nodeSize), mark);
         });
@@ -118,12 +150,22 @@ function putRight(old: Node, from: number, to: number, isPutRight: boolean): Mar
   old.nodesBetween(from, to, (node) => {
     if (node.isText) words.push(node);
   });
-  return tagMarks(words[0] ?? null).filter((mark) =>
-    words.every((node) => mark.isInSet(node.marks)),
-  );
+  return ownOn(words[0] ?? null).filter((mark) => words.every((node) => mark.isInSet(node.marks)));
 }
 
 export const written = new Plugin({
+  props: {
+    handleDOMEvents: {
+      keydown: () => {
+        isPuttingRight = false;
+        return false;
+      },
+      beforeinput: (_, { inputType }) => {
+        isPuttingRight = inputType === "insertReplacementText";
+        return false;
+      },
+    },
+  },
   appendTransaction: (done, before, state) => {
     if (!done.some((one) => one.docChanged) || done.some(isHistoryTransaction)) return null;
     const { tr } = state;

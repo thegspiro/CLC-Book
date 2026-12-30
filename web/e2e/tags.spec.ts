@@ -285,6 +285,28 @@ test("typed over with the keys, a tag goes with the last of its words, and undo 
   expect(await tags(page)).toEqual([`${thomas}:Tim|`]);
 });
 
+test("a note after a tagged name that is selected leaves its tag, and all deleted leaves none", async ({
+  page,
+}) => {
+  const [thomas] = ids;
+  await go(page, "Tom");
+  await page.getByRole("button", { name: "Cite", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Source needed/ }).click();
+  await expect(text(page).getByRole("img", { name: /^Source needed/ })).toBeVisible();
+  expect((await tags(page))[0]).toMatch(new RegExp(`^${thomas}:Tom\\|`));
+  await saved(page);
+  expect(await stored(page)).toContainEqual(
+    expect.objectContaining({ subject_id: thomas, excerpt: "Tom" }),
+  );
+  // The key for it is another one on what Apple makes.
+  await text(page).evaluate((dom) => (dom as Dom).editor.chain().focus().selectAll().run());
+  await page.waitForTimeout(50);
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("New");
+  await expect(text(page)).toHaveText("New");
+  expect(await tags(page)).toEqual([]);
+});
+
 test("plain words that are pasted beside a tagged name are not tagged", async ({
   page,
   context,
