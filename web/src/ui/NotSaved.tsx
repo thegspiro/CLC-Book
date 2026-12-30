@@ -7,15 +7,16 @@ export const onlyInWindow =
 
 /** Before a page is left whose last words are not saved. */
 export function NotSaved(props: {
+  title?: string;
   words: string;
   /** What the button to go on says. */
   go: string;
   onGo: () => void;
   onClose: () => void;
 }) {
-  const { words, go, onGo, onClose } = props;
+  const { title = "Your last words are not saved", words, go, onGo, onClose } = props;
   return (
-    <Dialog title="Your last words are not saved" onClose={onClose}>
+    <Dialog title={title} onClose={onClose}>
       <p>{words}</p>
       <div className="actions">
         <Button

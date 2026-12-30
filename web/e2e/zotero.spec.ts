@@ -122,7 +122,22 @@ for (const [width, height] of [
       expect(under).toBeLessThanOrEqual(0);
     }
 
-    await page.getByRole("button", { name: "Bring in 7 sources" }).click();
+    // The bar comes before the rows for the keys, and stands under the last of them.
+    const bringIn = page.getByRole("button", { name: "Bring in 7 sources" });
+    await page.getByRole("button", { name: "Choose another file" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(bringIn).toBeFocused();
+    await expect(bringIn).toBeInViewport({ ratio: 1 });
+    await page.evaluate(() => {
+      scrollTo(0, document.documentElement.scrollHeight);
+    });
+    const last = await page.locator(".zotero-list li").last().boundingBox();
+    const bar = await page.locator(".source-save-bar").boundingBox();
+    if (last === null || bar === null) throw new Error("not to be seen");
+    expect(last.y + last.height).toBeLessThanOrEqual(bar.y);
+    if (process.env.SHOTS_DIR)
+      await page.screenshot({ path: `${process.env.SHOTS_DIR}/zotero-end-${width}.png` });
+    await bringIn.click();
     await expect(heading(page, "7 sources came in")).toBeFocused();
     await isFine("done");
     await page.getByRole("link", { name: "See your sources" }).click();
@@ -184,6 +199,12 @@ test("the answer is lost half way, and 1,500 sources are each there once", async
   await page.getByRole("button", { name: "Bring in 1,500 sources" }).click();
   await expect(page.getByRole("alert")).toContainText("The server cannot be reached");
   await expect(page.getByText("400 of 1,500 are in.")).toBeVisible();
+  await page.getByRole("link", { name: "Sources" }).click();
+  await expect(page.getByText("400 of 1,500 sources from Zotero are in.")).toBeVisible();
+  expect(await axeViolations(page)).toEqual([]);
+  if (process.env.SHOTS_DIR)
+    await page.screenshot({ path: `${process.env.SHOTS_DIR}/zotero-stopped.png` });
+  await page.getByRole("link", { name: "See why" }).click();
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(heading(page, "1,500 sources came in")).toBeVisible({ timeout: 30_000 });
   await page.getByRole("link", { name: "See your sources" }).click();

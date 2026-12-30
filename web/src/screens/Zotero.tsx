@@ -6,14 +6,13 @@ import {
   useEffect,
   useId,
   useMemo,
-  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { Link } from "react-router";
 import { useAction } from "../action";
 import { zoteroMessage } from "../messages";
-import { isEnded, useSession } from "../session";
+import { isEnded, useMe, useSession } from "../session";
 import { fieldLabels, kinds, labelIn } from "../sources/kinds";
 import { searchSources } from "../sources/search";
 import { useSources } from "../sources/SourcesProvider";
@@ -29,21 +28,7 @@ import { count, counted } from "../writing/words";
 
 export function Zotero() {
   const { fromZotero } = useSources();
-  const { state, ended } = useSession();
   const now = useSyncExternalStore(fromZotero.subscribe, fromZotero.now);
-  const isIn = state.status === "in" && state.expired === undefined;
-  useEffect(() => {
-    if (isIn) fromZotero.resume();
-  }, [isIn, fromZotero]);
-  const latest = useRef(ended);
-  useEffect(() => {
-    latest.current = ended;
-  });
-  const { error } = now;
-  useEffect(() => {
-    // Not if it goes on already, as the person is back.
-    if (error !== null && isEnded(error) && fromZotero.now().error === error) latest.current(error);
-  }, [error, fromZotero]);
   const props = { now, fromZotero };
   return (
     <Layout menu account>
@@ -117,8 +102,15 @@ function AtWork({ now, fromZotero }: Props) {
   const id = useId();
   const isLooking = is === "looking";
   const [done, all] = isLooking ? [looked, total] : [made.size, wanted];
-  // Someone who has to sign in is asked to, and then it goes on by itself.
+  const { state, askToSignIn } = useSession();
+  // It goes on by itself once they are back.
+  const isPutOff = state.status === "in" && state.expired === "later" && !isAtWork;
   const isStopped = !isAtWork && error !== null && !isEnded(error);
+  // The button that made it go on is gone, and the focus with it.
+  useEffect(() => {
+    if (isAtWork && document.activeElement === document.body)
+      document.querySelector<HTMLElement>("h1")?.focus();
+  }, [isAtWork]);
   return (
     <div className="column">
       <Title>{isLooking ? "Looking through your file" : "Bringing in your sources"}</Title>
@@ -139,8 +131,26 @@ function AtWork({ now, fromZotero }: Props) {
           </p>
         </Notice>
       )}
+      {isPutOff && !isStopped && (
+        <Notice tone="attention">
+          <p role="status">
+            You are signed out, so this has stopped. It goes on from here as soon as you are back.
+            Keep this window open.
+          </p>
+          <Button
+            kind="main"
+            onClick={() => {
+              askToSignIn(true);
+            }}
+          >
+            Sign in
+          </Button>
+        </Notice>
+      )}
       {failed}
-      {!isStopped && !isLooking && <p>Keep this window open until all of them are in.</p>}
+      {!isStopped && !isPutOff && !isLooking && (
+        <p>Keep this window open until all of them are in.</p>
+      )}
       {(isStopped || isLooking) && (
         <div className="actions">
           {isStopped && (
@@ -200,15 +210,24 @@ function Choosing({ now, fromZotero }: Props) {
     left.delete(fromZotero);
     document.getElementById(`there-${key}`)?.focus();
   }, [fromZotero]);
-  const there = rows.filter(({ entry }) => entry.there !== null).length;
+  const isKnown = sources !== null;
+  const known = rows.flatMap(({ entry }) => (entry.there === null ? [] : [entry.there]));
+  const gone = known.filter((id) => removed.has(id)).length;
+  const there = known.length - gone;
   const all = found.size;
   return (
     <div className="column">
-      <Title about={name}>Choose what comes in</Title>
+      <Title about={name}>
+        {all === 0 ? "Nothing in this file can come in" : "Choose what comes in"}
+      </Title>
       <p dir="auto">
-        {`There ${all === 1 ? "is" : "are"} ${counted(all, "source")} in “${name}”.`}
+        {all === 0
+          ? `No entry in “${name}” could be made into a source.`
+          : `There ${all === 1 ? "is" : "are"} ${counted(all, "source")} in “${name}”.`}
         {there > 0 &&
-          ` ${count(there)} of them ${there === 1 ? "seems" : "seem"} to be here already, and ${there === 1 ? "is" : "are"} not ticked.`}
+          ` ${count(there)} of them ${isKnown ? `${there === 1 ? "seems" : "seem"} to be here already` : `${there === 1 ? "was" : "were"} here before`}, and ${there === 1 ? "is" : "are"} not ticked.`}
+        {gone > 0 &&
+          ` ${count(gone)} ${gone === 1 ? "was" : "were"} removed before, and ${gone === 1 ? "is" : "are"} not ticked.`}
         {twice > 0 &&
           ` ${counted(twice, "entry", "entries")} said the same as another, so each source is here once.`}
       </p>
@@ -237,17 +256,7 @@ function Choosing({ now, fromZotero }: Props) {
       </div>
       {all > 0 && (
         <>
-          <ul className="zotero-list" aria-label="Sources in the file">
-            {rows.map((row) => (
-              <One
-                key={row.entry.key}
-                row={row}
-                isTicked={ticked.has(row.entry.key)}
-                isRemoved={row.entry.there !== null && removed.has(row.entry.there)}
-                {...{ tick, leave }}
-              />
-            ))}
-          </ul>
+          {/* Before the list, or every row would have to be passed on the way to it. */}
           <div className="source-save-bar">
             <div className="source-save-bar-line">
               {ticked.size > 0 && (
@@ -265,6 +274,23 @@ function Choosing({ now, fromZotero }: Props) {
               </p>
             </div>
           </div>
+          <ul className="zotero-list" aria-label="Sources in the file">
+            {rows.map((row) => (
+              <One
+                key={row.entry.key}
+                row={row}
+                isTicked={ticked.has(row.entry.key)}
+                before={
+                  !isKnown
+                    ? "This was in your sources before."
+                    : row.entry.there !== null && removed.has(row.entry.there)
+                      ? "This was in your sources, and was removed."
+                      : "Already in your sources."
+                }
+                {...{ tick, leave }}
+              />
+            ))}
+          </ul>
         </>
       )}
     </div>
@@ -275,11 +301,12 @@ function Choosing({ now, fromZotero }: Props) {
 const One = memo(function One(props: {
   row: Row;
   isTicked: boolean;
-  isRemoved: boolean;
+  /** What is said of it if it was there. */
+  before: string;
   tick: (key: string, isWanted: boolean) => void;
   leave: (key: string) => void;
 }) {
-  const { row, isTicked, isRemoved, tick, leave } = props;
+  const { row, isTicked, before, tick, leave } = props;
   const { key, there, left_out } = row.entry;
   const { who, what, when } = lineFor(row);
   const lost = lostWords(row, left_out);
@@ -307,9 +334,7 @@ const One = memo(function One(props: {
       </label>
       {there !== null && (
         <p className="zotero-there">
-          <span id={`about-${key}`}>
-            {isRemoved ? "This was in your sources, and was removed." : "Already in your sources."}
-          </span>{" "}
+          <span id={`about-${key}`}>{before}</span>{" "}
           <Link
             id={`there-${key}`}
             className="link link-tall"
@@ -386,27 +411,33 @@ function Nothing({ nothing, tooLarge }: Pick<FileNow, "nothing" | "tooLarge">) {
 
 function Done({ now, fromZotero }: Props) {
   const { name, found, made } = now;
+  const { role } = useMe();
   const { failed, choose } = useChoosing(fromZotero);
   const all = [...made].flatMap(([key, source]) => {
     const entry = found.get(key);
     return entry === undefined ? [] : [{ source, entry }];
   });
-  // Those with the same key are the very same, so nothing was added for them.
-  const added = all.filter(({ source, entry }) => source.id !== entry.there);
-  const same = all.length - added.length;
-  const removed = all.filter(({ source, entry }) => source.id === entry.there && source.removed);
+  const removed = all.filter(({ source }) => source.removed);
+  // The server answers with the one it made for this key before, however it is now.
+  const same = all.filter(({ source, entry }) => !source.removed && source.id === entry.there);
+  const added = all.filter(({ source, entry }) => !source.removed && source.id !== entry.there);
+  const isOne = removed.length === 1;
   const lost = added.filter(({ entry }) => entry.left_out.length > 0);
   return (
     <div className="column">
-      <Title>{`${counted(added.length, "source")} came in`}</Title>
+      <Title>
+        {added.length === 0 ? "Nothing new came in" : `${counted(added.length, "source")} came in`}
+      </Title>
       <p className="lead" dir="auto">
-        {added.length === 0
-          ? `Everything you ticked in “${name}” was here already, just as it is in the file.`
-          : `They are from “${name}”, and are in your sources now. Footnotes can cite them.`}
+        {added.length > 0
+          ? `${added.length === 1 ? "It is" : "They are"} from “${name}”, and ${added.length === 1 ? "is" : "are"} in your sources now. Footnotes can cite ${added.length === 1 ? "it" : "them"}.`
+          : same.length === 0
+            ? `What you ticked in “${name}” was removed before, so it was not added again.`
+            : `Nothing you ticked in “${name}” is new.`}
       </p>
-      {added.length > 0 && same > 0 && (
+      {same.length > 0 && (
         <p>
-          {`${counted(same, "source")} that you ticked ${same === 1 ? "was" : "were"} here already, just as in the file, so nothing was added for ${same === 1 ? "it" : "them"}.`}
+          {`${counted(same.length, "source")} that you ticked came in from Zotero before, so nothing was added or changed for ${same.length === 1 ? "it" : "them"}.`}
         </p>
       )}
       {failed}
@@ -419,8 +450,12 @@ function Done({ now, fromZotero }: Props) {
       {removed.length > 0 && (
         <Part title="Removed before">
           <p>
-            These were in your sources, and were removed. They stay removed until an admin puts them
-            back.
+            {isOne
+              ? "This was in your sources, and was removed."
+              : "These were in your sources, and were removed."}{" "}
+            {role === "admin"
+              ? `${isOne ? "Open it" : "Open each"} and press Put back to have it in the list again.`
+              : `Ask an admin to put ${isOne ? "it" : "them"} back.`}
           </p>
           <ul className="zotero-links">
             {removed.map(({ source }) => (

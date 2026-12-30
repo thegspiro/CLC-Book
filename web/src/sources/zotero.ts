@@ -191,6 +191,13 @@ export class FromZotero extends Telling<FileNow> {
     this.go();
   }
 
+  /** What would be lost with the window. A file that was only read can be chosen again. */
+  readonly atRisk = (): "rest" | "ticks" | null => {
+    const { is, isTouched } = this.now();
+    if (is === "bringing") return "rest";
+    return is === "choosing" && isTouched ? "ticks" : null;
+  };
+
   /** Also after it stopped. What was answered is not sent again. */
   readonly go = (): void => {
     if (this.#run !== null) return;

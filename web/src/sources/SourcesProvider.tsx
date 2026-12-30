@@ -64,7 +64,7 @@ function renewed(before: Source[] | null, now: Source[]): Source[] {
 
 export function SourcesProvider({ children }: { children: ReactNode }) {
   const { user_key } = useMe();
-  const { ended, hold } = useSession();
+  const { state: session, ended, hold } = useSession();
   const [server] = useState(() => sourcesServer(user_key));
   const [sources, setSources] = useState<Source[] | null>(null);
   const [edition, showEdition] = useState<Edition>("18");
@@ -167,14 +167,30 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
   );
   useEffect(() => {
     const ask = (event: BeforeUnloadEvent) => {
-      const { is, isTouched } = fromZotero.now();
-      if (is === "bringing" || (is === "choosing" && isTouched)) event.preventDefault();
+      if (fromZotero.atRisk() !== null) event.preventDefault();
     };
     window.addEventListener("beforeunload", ask);
     return () => {
       window.removeEventListener("beforeunload", ask);
     };
   }, [fromZotero]);
+  // Here and not on its screen, as it goes on while another one is looked at.
+  const isIn = session.status === "in" && session.expired === undefined;
+  useEffect(() => {
+    if (isIn) fromZotero.resume();
+  }, [isIn, fromZotero]);
+  const latest = useRef(ended);
+  useEffect(() => {
+    latest.current = ended;
+  });
+  useEffect(
+    () =>
+      fromZotero.subscribe(() => {
+        const { error } = fromZotero.now();
+        if (error !== null && isEnded(error)) latest.current(error);
+      }),
+    [fromZotero],
+  );
 
   const shared: Shared = {
     ...{ sources, edition, error, busy, narrowed, narrow, news, tell },
@@ -193,6 +209,9 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
   };
   return <Context value={shared}>{children}</Context>;
 }
+
+/** Null where there are no sources, as before the recovery code is saved. */
+export const useFromZotero = () => useContext(Context)?.fromZotero ?? null;
 
 /**
  * The sources, asked for anew whenever a screen that uses them opens, or once it has something to

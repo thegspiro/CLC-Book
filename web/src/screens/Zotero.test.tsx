@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { App } from "../App";
 import { gone, rivers, some, source, sourcesModel } from "../sources/sample";
@@ -120,6 +120,71 @@ test("one that was removed says so, and is not brought back by a tick", async ()
   await heading("2 sources came in");
   const again = screen.getByRole("region", { name: "Removed before" });
   expect(within(again).getByRole("link", { name: "A History of Rivers" })).toBeTruthy();
+  expect(again.textContent).toContain("Open it and press Put back");
+  expect(screen.queryByText(/came in from Zotero before/)).toBeNull();
+});
+
+test("with nothing but removed ones it says so first, and a contributor asks an admin", async () => {
+  const { now } = await open([{ ...rivers, removed: true }], { ...me, role: "contributor" });
+  now.keys.set(keyOf("A History of Rivers"), rivers.id);
+  choose(library([book("A History of Rivers")]));
+  await list();
+  expect(screen.queryByText(/here already/)).toBeNull();
+  expect(screen.getByText(/1 was removed before/)).toBeTruthy();
+  fireEvent.click(box(/Rivers/));
+  press("Bring in 1 source");
+  await heading("Nothing new came in");
+  expect(screen.getByText(/What you ticked in “My Library.json” was removed before/)).toBeTruthy();
+  const again = screen.getByRole("region", { name: "Removed before" });
+  expect(again.textContent).toContain("Ask an admin to put it back.");
+});
+
+test("one that turns out to be removed is never said to have come in", async () => {
+  const { server } = await open([]);
+  choose(library([book("Mud")]));
+  await list();
+  server.routes["POST /sources/many"] = {
+    sources: [source("book", { title: "Mud" }, { removed: true })],
+  };
+  press("Bring in 1 source");
+  await heading("Nothing new came in");
+  expect(screen.getByRole("region", { name: "Removed before" })).toBeTruthy();
+});
+
+test("what came in before may have been changed since, and that is not hidden", async () => {
+  const { now } = await open([rivers]);
+  now.keys.set(keyOf("A History of Rivers"), rivers.id);
+  choose(library([book("A History of Rivers"), book("Mud")]));
+  await list();
+  press("Tick all");
+  press("Bring in 2 sources");
+  await heading("1 source came in");
+  expect(screen.getByText(/^It is from “My Library.json”/)).toBeTruthy();
+  expect(
+    screen.getByText(
+      "1 source that you ticked came in from Zotero before, so nothing was added or changed for it.",
+    ),
+  ).toBeTruthy();
+});
+
+test("a source is not called removed or there while the list is not known", async () => {
+  const { server } = await open();
+  server.routes["GET /sources"] = { status: 503, error: "busy" };
+  cleanup();
+  render(<App origin={site.public_origin} site={site} />);
+  await heading("Bring in sources from Zotero");
+  choose(library(three));
+  await list();
+  expect(screen.queryByText(/Already in your sources/)).toBeNull();
+  expect(screen.getByText("This was in your sources before.")).toBeTruthy();
+});
+
+test("a file of which nothing can come in says that first", async () => {
+  await open();
+  choose(library([{ type: "note", title: "Only a note" }]));
+  await heading("Nothing in this file can come in");
+  expect(screen.queryByRole("button", { name: /^Tick/ })).toBeNull();
+  expect(screen.queryByText(/There are 0/)).toBeNull();
 });
 
 test("what could not be kept is named in words, in the list and at the end", async () => {
@@ -177,7 +242,7 @@ test("Tick all and Tick none, and with none there is nothing to press", async ()
 });
 
 test("a failure half way says how far it is, and Try again goes on without a double", async () => {
-  const { now, server, makes } = await open([]);
+  const { server, makes } = await open([]);
   choose(library(Array.from({ length: 450 }, (_, at) => book(`Book ${at}`))));
   await list();
   let times = 0;
@@ -189,6 +254,26 @@ test("a failure half way says how far it is, and Try again goes on without a dou
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("The server is busy");
   expect(screen.getByText("200 of 450 are in.")).toBeTruthy();
+  server.routes["POST /sources/many"] = () => new Promise<object>(() => undefined);
+  button("Try again").focus();
+  press("Try again");
+  await waitFor(() => {
+    expect(document.activeElement?.tagName).toBe("H1");
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("and what was made without being heard of is there once", async () => {
+  const { now, server, makes } = await open([]);
+  choose(library(Array.from({ length: 450 }, (_, at) => book(`Book ${at}`))));
+  await list();
+  let times = 0;
+  server.routes["POST /sources/many"] = (body) => {
+    const answer = makes(body);
+    return ++times === 2 ? { status: 503, error: "busy" } : answer;
+  };
+  press("Bring in 450 sources");
+  await screen.findByRole("alert");
   press("Try again");
   await heading("450 sources came in");
   expect(now.sources).toHaveLength(450);
@@ -224,6 +309,80 @@ test("the session ends in between, and all goes on once the person is back", asy
   });
   await heading("2 sources came in");
   expect(now.sources).toHaveLength(2);
+});
+
+/** The session is over at the first portion, and the person puts off signing in. */
+async function putOff() {
+  const opened = await open([]);
+  choose(library(three));
+  await list();
+  fireEvent.click(box(/^Mud/));
+  opened.server.routes["POST /sources/many"] = { status: 401, error: "not_signed_in" };
+  press("Bring in 2 sources");
+  await screen.findByRole("dialog", { name: "Sign in to go on" }, { timeout: 4000 });
+  press("Not now");
+  opened.server.routes["POST /sources/many"] = opened.makes;
+  return opened;
+}
+const comeBack = () => {
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+};
+
+test("whoever puts off signing in is told that it stopped, and can sign in from there", async () => {
+  const { now } = await putOff();
+  expect(screen.getByText(/You are signed out, so this has stopped/)).toBeTruthy();
+  expect(screen.queryByText(/until all of them are in/)).toBeNull();
+  press("Sign in");
+  await screen.findByRole("dialog", { name: "Sign in to go on" }, { timeout: 4000 });
+  comeBack();
+  await heading("2 sources came in");
+  expect(now.sources).toHaveLength(2);
+});
+
+test("it goes on from another page too, and the sources say how far it is", async () => {
+  const { now } = await putOff();
+  fireEvent.click(screen.getByRole("link", { name: "Sources" }));
+  // Signed out, the sources wait a second for the claims before they are shown.
+  const line = await screen.findByText(
+    /0 of 2 sources from Zotero are in. It has stopped./,
+    {},
+    { timeout: 4000 },
+  );
+  expect(line.querySelector("a")?.getAttribute("href")).toBe("/sources/zotero");
+  comeBack();
+  await waitFor(() => {
+    expect(now.sources).toHaveLength(2);
+  });
+  await waitFor(() => {
+    expect(screen.queryByText(/from Zotero are in/)).toBeNull();
+  });
+  expect(screen.getByRole("link", { name: "Clay" })).toBeTruthy();
+});
+
+test("Sign out asks first if ticks were changed, or while sources come in", async () => {
+  const { server } = await open();
+  choose(library(three));
+  await list();
+  fireEvent.click(box(/^Mud/));
+  press("Sign out");
+  const dialog = screen.getByRole("dialog", { name: "Nothing has come in yet" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Stay here" }));
+  server.routes["POST /sources/many"] = () => new Promise<object>(() => undefined);
+  press("Bring in 1 source");
+  await heading("Bringing in your sources");
+  press("Sign out");
+  expect(screen.getByRole("dialog", { name: "Not all of them are in yet" })).toBeTruthy();
+  expect(server.count("POST /auth/sign-out")).toBe(0);
+});
+
+test("the button to bring them in comes before the many rows", async () => {
+  await open();
+  choose(library(three));
+  await list();
+  const order = button("Bring in 2 sources").compareDocumentPosition(box(/^Clay/));
+  expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 test("a window that would lose what is ticked by hand asks first", async () => {

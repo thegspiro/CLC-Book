@@ -5982,6 +5982,11 @@ dialog:has(> .import-form) {
   padding-bottom: 0;
 }
 
+/* Below the list to look at, and at the bottom of the window until then. */
+.column > .source-save-bar {
+  order: 1;
+}
+
 .zotero-list,
 .zotero-links {
   list-style: none;
