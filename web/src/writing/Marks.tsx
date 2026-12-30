@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
-import type { BookKind, BookMarks, BookPlace } from "./bookMarks";
+import type { BookKind, BookMarks, BookPlace, SuggestedIn } from "./bookMarks";
 import { kinds, type PrivateKind } from "./kinds";
 import type { MarkPlace } from "./marking";
 import { MARK_NOTE_LENGTH } from "./notes";
@@ -232,44 +232,76 @@ function Places({ places, now }: { places: BookPlace[]; now: Now }) {
   );
 }
 
+/** The chapters that have suggested changes, each with how many. */
+const SuggestedPlaces = ({ all, piece }: { all: SuggestedIn[]; piece: number }) => (
+  <ul className="places-marked">
+    {all.map(({ piece_id, title, count: own }) => (
+      <li key={piece_id}>
+        <Link
+          to={`/write/${piece_id}`}
+          className="place-marked"
+          aria-current={piece_id === piece ? "page" : undefined}
+        >
+          <b dir="auto">{title}</b>
+          <span className="marks-count">{count(own)}</span>
+        </Link>
+      </li>
+    ))}
+  </ul>
+);
+
 const nameOf = (kind: BookKind) =>
   kind === "needed" ? "Source needed" : kind === "comeBack" ? "Come back to" : kinds[kind].name;
 
 /**
  * Under the chapters: what to come back to, and in Editing all three kinds with their counts, and
- * the claims that need a source.
+ * the claims that need a source. Suggested changes are there for whoever can decide on them.
  */
-export function MarkList(props: { book: BookMarks; editing: boolean; now: Now }) {
-  const { book, editing, now } = props;
-  const { places, counts, state, again } = book;
-  const [open, setOpen] = useState<BookKind | null>(null);
+export function MarkList(props: { book: BookMarks; editing: boolean; decides: boolean; now: Now }) {
+  const { book, editing, decides, now } = props;
+  const { places, counts, suggested, state, again } = book;
+  const [open, setOpen] = useState<BookKind | "suggested" | null>(null);
   const of = (kind: BookKind) => places.filter((one) => one.kind === kind);
   let body: ReactNode;
   if (editing)
-    body = (["reEdit", "comeBack", "like", "needed"] as const).map((kind) => {
-      const name = nameOf(kind);
-      const isKnown = state === "done" || kind === "comeBack";
-      return (
-        <div key={kind}>
-          <button
-            type="button"
-            className="marks-kind"
-            aria-expanded={open === kind}
-            onClick={() => {
-              setOpen(open === kind ? null : kind);
-            }}
-          >
-            <MarkIcon kind={kind} />
-            <span>{name}</span>
-            <span className="marks-count">{isKnown ? count(counts[kind]) : "…"}</span>
-          </button>
-          {open === kind && of(kind).length > 0 && <Places places={of(kind)} now={now} />}
-          {open === kind && counts[kind] === 0 && state === "done" && (
-            <p className="quiet marks-none">None yet</p>
-          )}
-        </div>
-      );
-    });
+    body = (["reEdit", "comeBack", "like", "needed", "suggested"] as const)
+      .filter((kind) => kind !== "suggested" || decides)
+      .map((kind) => {
+        const isSuggested = kind === "suggested";
+        const all = isSuggested ? suggested.reduce((sum, one) => sum + one.count, 0) : counts[kind];
+        const isKnown = state === "done" || kind === "comeBack";
+        return (
+          <div key={kind}>
+            <button
+              type="button"
+              className="marks-kind"
+              aria-expanded={open === kind}
+              onClick={() => {
+                setOpen(open === kind ? null : kind);
+              }}
+            >
+              {isSuggested ? (
+                <span className="mark-icon mark-icon-suggested">
+                  <Icon name="suggested" />
+                </span>
+              ) : (
+                <MarkIcon kind={kind} />
+              )}
+              <span>{isSuggested ? "Suggested changes" : nameOf(kind)}</span>
+              <span className="marks-count">{isKnown ? count(all) : "…"}</span>
+            </button>
+            {open === kind && isSuggested && all > 0 && (
+              <SuggestedPlaces all={suggested} piece={now.piece} />
+            )}
+            {open === kind && !isSuggested && of(kind).length > 0 && (
+              <Places places={of(kind)} now={now} />
+            )}
+            {open === kind && all === 0 && state === "done" && (
+              <p className="quiet marks-none">None yet</p>
+            )}
+          </div>
+        );
+      });
   else if (counts.comeBack === 0) return null;
   else body = <Places places={of("comeBack")} now={now} />;
   return (

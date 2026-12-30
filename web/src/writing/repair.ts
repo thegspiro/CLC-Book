@@ -7,6 +7,8 @@ import { Plugin, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { isId, newId } from "./ids";
 import { headingsThatWent } from "./moving";
 import { noteIds } from "./notes/numbers";
+import { suggestionIds } from "./suggestions/repair";
+import { DECIDED } from "./suggestions/shape";
 import { tagIds } from "./tags/repair";
 
 export const MAX_LIST_DEPTH = 6;
@@ -196,13 +198,17 @@ export const Repair = Extension.create({
         const { tr } = state;
         const has = (what: "broken" | "deep") =>
           state.doc.children.some((block) => look(block)[what]);
-        if (!done.some(isHistoryTransaction)) headingsThatWent(tr, before, done);
+        const isUndo = done.some(isHistoryTransaction);
+        const isDecided = done.some((one) => one.getMeta(DECIDED) === true);
+        if (!isUndo && !isDecided) headingsThatWent(tr, before, done);
         headingIds(tr, before, done);
         privateIds(tr);
         noteIds(tr, before, done);
         tagIds(tr);
         if (has("deep")) deepLists(tr);
         if (has("broken")) brokenText(tr);
+        // What an undo brings back is as it was.
+        if (!isUndo) suggestionIds(tr);
         return tr.docChanged ? tr : null;
       },
     }),

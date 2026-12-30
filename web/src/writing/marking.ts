@@ -260,7 +260,7 @@ const send = (editor: Editor, tr: Transaction) => {
  * their notes. One whose note has no room left there stays by itself. `own` is a mark that was on
  * something else until now. Its id.
  */
-function markWords(
+export function markWords(
   tr: Transaction,
   kind: PrivateKind,
   from: number,

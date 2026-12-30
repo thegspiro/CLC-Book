@@ -70,6 +70,8 @@ import { SaidAloud, SaveState } from "../writing/SaveState";
 import type { SaveState as State } from "../writing/saving";
 import { SidePanel, useSettled, type About } from "../writing/SidePanel";
 import { FocusBar, TextSize, Toolbar, UndoButtons, ViewSwitch } from "../writing/Toolbar";
+import { SuggestionBar, useSuggestions } from "../writing/suggestions/SuggestionBar";
+import { suggestionsIn } from "../writing/suggestions/suggestion";
 import { useTags } from "../writing/tags/useTags";
 import { takeFor } from "../writing/taken";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
@@ -699,8 +701,12 @@ function WritePiece({ id }: { id: number }) {
 
   const isListed = sheet === "chapters" || (fits.chapters && panels.chapters && !isFocus);
   const isEditing = view === "editing";
+  const suggestions = useSuggestions(editor, editable && isEditing);
   const book = useBookMarks({
-    ...{ userKey: user_key, outline: now, id, live: marks, all: isEditing, on: isListed },
+    ...{ userKey: user_key, outline: now, id, live: marks, all: isEditing },
+    suggested: useMemo(() => (text === null ? null : suggestionsIn(text).length), [text]),
+    // At the end of them it is said which chapter has some still.
+    on: isListed || suggestions.isDone,
   });
   const list = (
     <>
@@ -708,6 +714,7 @@ function WritePiece({ id }: { id: number }) {
       <MarkList
         book={book}
         editing={isEditing}
+        decides={may(role, "work in a chapter")}
         now={{ piece: id, marks: new Set([...place.marks, place.note ?? ""]) }}
       />
     </>
@@ -826,6 +833,11 @@ function WritePiece({ id }: { id: number }) {
             {fits.details && hasSize && <TextSize />}
             <ViewSwitch view={view} onView={setView} />
             {bringBack("details")}
+          </div>
+        )}
+        {suggestions.isShown && editor !== null && (
+          <div className="contents" {...staying}>
+            <SuggestionBar {...{ editor, of: suggestions, book, onLeave: toText }} />
           </div>
         )}
         <div className="paper" {...staying}>
@@ -1039,7 +1051,8 @@ function WritePiece({ id }: { id: number }) {
           </div>
         )}
         <p className="sr-only" role="status">
-          {isFocus && heard.length === 0 ? "Focus. Press Escape to leave it." : said}
+          {suggestions.said ||
+            (isFocus && heard.length === 0 ? "Focus. Press Escape to leave it." : said)}
         </p>
         <SaidAloud state={saving} />
         <Trouble

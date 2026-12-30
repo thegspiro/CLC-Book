@@ -7,6 +7,7 @@ import type { Footnote as FootnoteAttrs, Part } from "../../../../citations/src/
 import { isId } from "../ids";
 import { isKind } from "../kinds";
 import { MARK_NOTE_LENGTH } from "../notes";
+import { areSuggestions, SUGGESTION } from "../suggestions/shape";
 import { areTags, TAG } from "../tags/shape";
 import { has, isList, isText, lengthOf, type Things } from "../values";
 
@@ -31,12 +32,15 @@ function isWords(value: unknown, isCopied: boolean): value is { text: string } {
   const { type, text, marks = [{ type: "bold" }] } = value;
   if (type !== "text" || !isText(text, WORDS_LENGTH) || text === "") return false;
   if (!isList(marks) || marks.length === 0) return false;
-  const looks = marks.filter((mark) => (mark as Things | null)?.type !== TAG);
+  const looks = marks.filter(
+    (mark) => ![TAG, SUGGESTION].includes((mark as Things | null)?.type as string),
+  );
   const names = looks.map((mark) => (has(mark, "type") ? mark.type : null));
   return (
     new Set(names).size === names.length &&
     names.every((name) => name === "bold" || name === "italic") &&
-    areTags(marks, isCopied)
+    areTags(marks, isCopied) &&
+    areSuggestions(marks)
   );
 }
 
@@ -88,14 +92,15 @@ const isMark = (value: unknown, name: "type" | "kind"): boolean => {
 };
 
 /**
- * Throws if a text, as it is stored, has a note, a mark, or a tag with something in it that is not known
- * here. The editor would leave that out in silence, and the next save would lose it.
+ * Throws if a text, as it is stored, has a note, a mark, a tag, or a suggestion with something in it
+ * that is not known here. The editor would leave that out in silence, and the next save would lose it.
  */
 export function checkNotes(node: object): void {
   const { type, content, marks } = node as { type?: unknown; content?: unknown; marks?: unknown };
   const ofSection = type === "heading" ? (node as { attrs?: Things }).attrs?.marks : [];
   const isKnown =
-    (!isList(marks) || (areTags(marks) && marks.every((mark) => isMark(mark, "type")))) &&
+    (!isList(marks) ||
+      (areTags(marks) && areSuggestions(marks) && marks.every((mark) => isMark(mark, "type")))) &&
     (!isList(ofSection) || ofSection.every((mark) => isMark(mark, "kind")));
   if (!isKnown) throw new RangeError("There is a mark that is not known here");
   if (type === "footnote" || type === "sourceNeeded") {

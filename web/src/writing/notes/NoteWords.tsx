@@ -1,7 +1,8 @@
-/** The words of a footnote, in one paragraph with only bold, italic, and tags. */
+/** The words of a footnote, in one paragraph with only bold, italic, tags, and suggestions. */
 
 import { Editor, Extension, Node } from "@tiptap/core";
 import { UndoRedo } from "@tiptap/extensions";
+import { isHistoryTransaction } from "@tiptap/pm/history";
 import { Fragment, Slice, type Node as TextNode } from "@tiptap/pm/model";
 import { EditorState, Plugin, TextSelection } from "@tiptap/pm/state";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -12,6 +13,8 @@ import { cleanHtml } from "../paste";
 import { written } from "../put";
 import { bold, italic, tag, text } from "../schema";
 import { LEFT_MS, sentWords, type Stored } from "../sent";
+import { suggestionIds } from "../suggestions/repair";
+import { suggestion } from "../suggestions/suggestion";
 import { inWords } from "../tags/clipboard";
 import { canTag, isStill, tagWords, targetOf, type Target } from "../tags/commands";
 import { tagsIn } from "../tags/reading";
@@ -45,7 +48,14 @@ const Keys = Extension.create<{ onTag: () => void }>({
   addProseMirrorPlugins: () => [
     anew,
     written,
-    new Plugin({ appendTransaction: (_done, _before, state) => notBeside(state) }),
+    new Plugin({
+      appendTransaction: (done, _before, state) => {
+        const { tr } = state;
+        const isWritten = done.some((one) => one.docChanged) && !done.some(isHistoryTransaction);
+        if (isWritten) suggestionIds(tr);
+        return tr.docChanged ? tr : notBeside(state);
+      },
+    }),
   ],
   addKeyboardShortcuts() {
     const { editor, options } = this;
@@ -132,7 +142,7 @@ export function NoteWords(props: Props) {
       ...{
         content: docOf(value),
         extensions: [
-          ...[Doc, Paragraph, text, bold, italic, tag],
+          ...[Doc, Paragraph, text, bold, italic, tag, suggestion],
           Keys.configure({ onTag }),
           UndoRedo,
         ],

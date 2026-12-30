@@ -104,3 +104,28 @@ test("nothing is tagged if the words have changed since the dialog was opened", 
   expect(tagsIn(editor.state.doc.content).size).toBe(0);
   expect(screen.getByRole("alert").textContent).toMatch(/changed/);
 });
+
+test("suggested words stay when something is written beside them, and go when they are changed", () => {
+  const attrs = {
+    id: "new000000000",
+    by: "",
+    was: "Tom",
+    words: [{ type: "text", text: "Thomas" }],
+  };
+  const suggested = { type: "text", text: "Tom", marks: [{ type: "suggestion", attrs }] };
+  const { editor, type, select, onChange } = show([
+    { type: "text", text: "So says " },
+    suggested,
+  ] as unknown as Words);
+  const sent = () => JSON.stringify(onChange.mock.lastCall);
+  select(12);
+  type(".");
+  expect(sent()).toContain('"suggestion"');
+  expect(editor.state.doc.textContent).toBe("So says Tom.");
+  select(10);
+  type("h");
+  expect(sent()).not.toContain("suggestion");
+  expect(sent()).toContain("So says Thom.");
+  act(() => void editor.commands.undo());
+  expect(sent()).toContain('"suggestion"');
+});

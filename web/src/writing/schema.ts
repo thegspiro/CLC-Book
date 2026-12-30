@@ -17,6 +17,7 @@ import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, NOTED, noteOf } from "./notes";
 import { Notes } from "./notes/commands";
 import { Footnote, SourceNeeded } from "./notes/nodes";
 import { Repair } from "./repair";
+import { suggestion } from "./suggestions/suggestion";
 import { KEPT, subheading, TAG, type TagAttrs } from "./tags/shape";
 import { statuses } from "./words";
 
@@ -273,6 +274,7 @@ const nodesAndMarks: Extensions = [
   ...[bold, italic],
   ...privateKinds.map(privateMark),
   tag,
+  suggestion,
 ];
 
 export const schema = getSchema(nodesAndMarks);

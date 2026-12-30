@@ -1752,6 +1752,7 @@ html[data-text-size="24"] {
 
 .mark-icon-reEdit,
 .mark-icon-needed,
+.mark-icon-suggested,
 .mark-label-reEdit .icon {
   color: var(--acc);
 }
@@ -1913,7 +1914,9 @@ kbd {
   font-weight: 600;
   line-height: 1.3;
   overflow-wrap: anywhere;
-  scroll-margin-top: calc(var(--bar) + var(--notice, 0px) + var(--tools) + 1.5rem);
+  scroll-margin-top: calc(
+    var(--bar) + var(--notice, 0px) + var(--tools) + var(--suggesting, 0px) + 1.5rem
+  );
 }
 
 .text h2 {
@@ -2108,6 +2111,79 @@ kbd {
 .view-editing .text .words-now,
 .view-writing .text [data-mark="comeBack"] .words-now {
   background: var(--sel);
+}
+
+/*
+ * Suggested changes. The words are in the text in each view, so that another view changes nothing
+ * in the editor, and are seen only in this one, by whoever can decide on them.
+ */
+.text .suggested {
+  display: none;
+}
+
+.view-editing .text[contenteditable="true"] {
+  & .suggested {
+    display: inline;
+    cursor: default;
+    user-select: none;
+  }
+
+  & .suggested-gone {
+    text-decoration: line-through 2px var(--acc);
+    color: var(--mut);
+  }
+
+  & .suggested-new {
+    margin-inline-start: 0.15em;
+    text-decoration: underline solid 2px var(--acc);
+    text-underline-offset: 0.18em;
+    color: var(--acc);
+  }
+
+  /* A space or a comma has a box around it, or it would hardly be seen. */
+  & .suggested-small {
+    border-radius: 0.15em;
+    box-shadow: 0 0 0 1px var(--acc);
+  }
+
+  /* A line through a space would be a hyphen, so it is crossed out from corner to corner. */
+  & .suggested-gone.suggested-small {
+    padding-inline: 0.1em;
+    background-image: linear-gradient(
+      to top right,
+      transparent calc(50% - 1px),
+      var(--acc) calc(50% - 1px) calc(50% + 1px),
+      transparent calc(50% + 1px)
+    );
+    text-decoration: none;
+  }
+
+  & .suggested-new.suggested-small {
+    margin-inline: 0.2em;
+    padding-inline: 0.15em;
+  }
+
+  /* The one that the bar is about. */
+  & .suggested-gone .suggested-now,
+  & .suggested-now .suggested-gone,
+  & .suggested-gone.suggested-now,
+  & .suggested-now + .suggested .suggested-new {
+    background-color: var(--sel);
+    border-radius: 0.15em;
+    box-shadow: 0 0 0 1px var(--pri);
+  }
+
+  & .note-suggested {
+    padding-inline: 0.3em;
+    border: 1.5px dashed var(--acc);
+    border-radius: 0.3em;
+  }
+
+  & .note-suggested.suggested-now {
+    background: var(--sel);
+    border: 1.5px solid var(--pri);
+    box-shadow: 0 0 0 1px var(--pri);
+  }
 }
 
 /* All of a paragraph is marked by a line beside it, and by none under its words. */
@@ -2793,6 +2869,113 @@ a.chapter-title:hover {
   text-overflow: ellipsis;
 }
 
+/* The bar for suggested changes, over the text and under the buttons. */
+
+.suggesting {
+  position: sticky;
+  z-index: 6;
+  top: calc(var(--bar) + var(--notice, 0px) + var(--tools));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 1rem;
+  padding: 0.5rem 1rem;
+  background: var(--page);
+  border-bottom: var(--hairline);
+}
+
+.suggesting-words {
+  flex: 1 1 18rem;
+  min-width: 0;
+  font-size: 1rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.suggesting-head,
+.suggesting-done .suggesting-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.75rem;
+  font-size: 0.9375rem;
+}
+
+.suggesting-head .quiet,
+.suggesting-change .quiet {
+  font-size: 0.9375rem;
+}
+
+.suggesting-done b:focus {
+  outline: none;
+}
+
+.suggesting-done .link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+.suggesting del {
+  text-decoration: line-through 2px var(--acc);
+}
+
+.suggesting ins {
+  text-decoration: underline solid 2px var(--acc);
+  text-underline-offset: 0.18em;
+}
+
+.suggesting-buttons {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.suggesting-buttons .tool {
+  background: var(--page);
+  border-color: var(--ctl);
+}
+
+.suggesting .icon-more {
+  stroke-linecap: round;
+  stroke-width: 3.2;
+}
+
+.suggesting-buttons .button {
+  min-height: 2.75rem;
+  padding: 0.375rem 0.875rem;
+  font-size: 1rem;
+}
+
+@media (width < 48rem) {
+  .suggesting {
+    top: calc(var(--bar) + var(--notice, 0px));
+    gap: 0.25rem 0.5rem;
+    padding: 0.375rem 0.75rem;
+  }
+
+  .suggesting:not(.suggesting-done) .suggesting-words {
+    flex-basis: 100%;
+  }
+
+  .suggesting-done .suggesting-words {
+    flex-basis: 12rem;
+  }
+
+  .suggesting-buttons {
+    flex: 1;
+    justify-content: space-between;
+    gap: 0.25rem;
+  }
+
+  .suggesting-buttons .button {
+    flex: 1 1 auto;
+    padding-inline: 0.375rem;
+    font-size: 0.9375rem;
+  }
+}
+
 /* Above the keys on the screen, as well as the browser allows. */
 .tools-below {
   position: fixed;
@@ -3020,7 +3203,7 @@ a.chapter-title:hover {
   }
 
   .text :is(h2, h3) {
-    scroll-margin-top: calc(var(--bar) + var(--notice, 0px) + 1rem);
+    scroll-margin-top: calc(var(--bar) + var(--notice, 0px) + var(--suggesting, 0px) + 1rem);
   }
 
   .text {
@@ -3750,6 +3933,16 @@ dialog::backdrop {
   .button-main {
     border-width: 3px;
   }
+
+  /* No shadow is drawn there. */
+  .view-editing .text[contenteditable="true"] .suggested-small {
+    outline: 1px solid;
+  }
+
+  .view-editing .text[contenteditable="true"] .suggested-now:not(:empty),
+  .view-editing .text[contenteditable="true"] .suggested-now + .suggested .suggested-new {
+    outline: 2px solid Highlight;
+  }
 }
 
 /* Paper is white in every scheme. */
@@ -3757,16 +3950,27 @@ dialog::backdrop {
   /* The marks are nobody else's. */
   .stop,
   .stop-box,
-  .mark-labels {
+  .mark-labels,
+  .text .suggested {
     display: none !important;
+  }
+
+  .text .suggested-gone,
+  .text .note-suggested {
+    padding-inline: 0 !important;
+    border: 0 !important;
+    color: inherit !important;
   }
 
   .text .marked,
   .text [data-mark],
   .text [data-tag],
   .text .words-now,
-  .text .tag-now {
+  .text .tag-now,
+  .text .suggested-gone,
+  .text .suggested-now {
     background: none !important;
+    box-shadow: none !important;
     text-decoration: none !important;
   }
 
@@ -5299,7 +5503,10 @@ a.check-place:hover .check-place-name {
 .note-list li {
   position: relative;
   overflow-wrap: anywhere;
-  scroll-margin-block: calc(var(--bar) + var(--notice, 0px) + var(--tools) + 1.5rem) 6rem;
+  scroll-margin-block: calc(
+      var(--bar) + var(--notice, 0px) + var(--tools) + var(--suggesting, 0px) + 1.5rem
+    )
+    6rem;
   white-space: pre-wrap;
 }
 

@@ -8,6 +8,7 @@ import { Fragment, Slice, type Mark, type Node, type ResolvedPos } from "@tiptap
 import { Plugin, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { EditorProps, EditorView } from "@tiptap/pm/view";
 import { kindOf } from "./marking";
+import { DECIDED } from "./suggestions/shape";
 import { tagMarks } from "./tags/reading";
 import { MAX_TAGS, TAG } from "./tags/shape";
 
@@ -209,6 +210,7 @@ export const written = new Plugin({
   },
   appendTransaction: (done, before, state) => {
     if (!done.some((one) => one.docChanged) || done.some(isHistoryTransaction)) return null;
+    if (done.some((one) => one.getMeta(DECIDED) === true)) return null;
     const { tr } = state;
     within(done, before, state, tr);
     const [first] = done;

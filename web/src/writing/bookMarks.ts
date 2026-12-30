@@ -40,8 +40,18 @@ interface Read<T> {
   revision: number;
   all: T[];
 }
+/** The suggested changes of the others stand in the text itself, and here is only how many. */
+interface ReadMarks extends Read<MarkPlace> {
+  suggestions: number;
+}
+/** A chapter that has suggested changes. */
+export interface SuggestedIn {
+  piece_id: number;
+  title: string;
+  count: number;
+}
 interface Known {
-  marks: Map<number, Read<MarkPlace>>;
+  marks: Map<number, ReadMarks>;
   claims: Map<number, Read<Found>>;
 }
 
@@ -54,14 +64,14 @@ const knownOf = (userKey: string) => {
 };
 
 /** What the server says of them. False if it did not answer. */
-async function readInto<T>(
-  into: Map<number, Read<T>>,
-  answer: Promise<(Read<T> & { id: number })[]>,
+async function readInto<R extends { revision: number }>(
+  into: Map<number, R>,
+  answer: Promise<{ id: number; read: R }[]>,
 ): Promise<boolean> {
   try {
     // An older answer may come later.
-    for (const { id, revision, all } of await answer)
-      if ((into.get(id)?.revision ?? 0) <= revision) into.set(id, { revision, all });
+    for (const { id, read } of await answer)
+      if ((into.get(id)?.revision ?? 0) <= read.revision) into.set(id, read);
     return true;
   } catch {
     return false;
@@ -72,16 +82,20 @@ interface MarksOfPiece {
   id: number;
   revision: number;
   marks: MarkPlace[];
+  /** A server from before them does not say it. */
+  suggestions?: number;
 }
 const readMarks = async () => {
   const { pieces } = await api.get<{ pieces: MarksOfPiece[] }>("/outline/marks");
-  return pieces.map(({ marks, ...piece }) => ({ ...piece, all: marks }));
+  return pieces.map(({ id, revision, marks, suggestions = 0 }) => ({
+    ...{ id, read: { revision, all: marks, suggestions } },
+  }));
 };
 const readClaims = async () => {
   const { pieces } = await api.get<{ pieces: PieceNotes[] }>("/notes");
   return pieces.map(({ id, revision, needed }) => ({
-    ...{ id, revision },
-    all: needed.map((one): Found => ({ ...one, kind: "needed" })),
+    id,
+    read: { revision, all: needed.map((one): Found => ({ ...one, kind: "needed" })) },
   }));
 };
 
@@ -125,13 +139,16 @@ interface Asked {
   /** The piece that is open, and its marks. */
   id: number;
   live: MarkPlace[] | null;
+  /** How many suggested changes are in it. */
+  suggested?: number | null;
   /** Every kind and the claims, and not only what to come back to. */
   all: boolean;
   /** Whether anyone looks at them. */
   on: boolean;
 }
 
-export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
+export function useBookMarks(asked: Asked) {
+  const { userKey, outline, id, live, suggested: suggestedHere = null, all, on } = asked;
   const pieces = knownOf(userKey);
   const [, setRound] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -219,9 +236,18 @@ export function useBookMarks({ userKey, outline, id, live, all, on }: Asked) {
     bookKinds.map((kind) => [kind, places.filter((one) => one.kind === kind).length]),
   ) as Record<BookKind, number>;
   counts.comeBack += toCome;
+  const suggestedIn = (piece: Piece): SuggestedIn => ({
+    ...{ piece_id: piece.id, title: numbered(piece) },
+    count: (piece.id === id ? suggestedHere : null) ?? pieces.marks.get(piece.id)?.suggestions ?? 0,
+  });
+  const at = listed.findIndex((piece) => piece.id === id);
+  const others = [...listed.slice(at + 1), ...listed.slice(0, Math.max(0, at))];
   return {
     places,
     counts,
+    /** The chapters that have suggested changes, and the next of them after the one that is open. */
+    suggested: listed.map(suggestedIn).filter(({ count }) => count > 0),
+    nextSuggested: others.map(suggestedIn).find(({ count }) => count > 0) ?? null,
     /** Whether something is still missing, and whether it is on its way. */
     state: isAnswered ? ("done" as const) : failed ? ("failed" as const) : ("reading" as const),
     again: () => {

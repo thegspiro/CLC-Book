@@ -32,7 +32,8 @@ const margin = () => {
   return {
     get top() {
       const { style } = document.documentElement;
-      return (isWide ? 170 : 100) + (parseFloat(style.getPropertyValue("--notice")) || 0);
+      const high = (name: string) => parseFloat(style.getPropertyValue(name)) || 0;
+      return (isWide ? 170 : 100) + high("--notice") + high("--suggesting");
     },
     bottom: isWide ? 90 : 110,
   };

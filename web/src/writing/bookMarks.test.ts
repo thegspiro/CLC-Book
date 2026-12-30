@@ -45,3 +45,44 @@ test("in Editing a chapter without a counted word is read too, and again when it
   expect(server.count("GET /notes")).toBe(2);
   expect(result.current.state).toBe("done");
 });
+
+test("suggested changes are counted in the whole book, with those in the open text as they are now", async () => {
+  const chapters = outline({
+    body: [1, 2, 3, 4].map((id) =>
+      piece(id, `No. ${id}`, [], { kind: "chapter", number: id, words: 9, revision: 1 }),
+    ),
+  });
+  const counts = [5, 2, 0, 7];
+  fakeServer({
+    "GET /outline/marks": {
+      pieces: counts.map((suggestions, at) => ({
+        ...{ id: at + 1, revision: 1, marks: [], suggestions },
+      })),
+    },
+    "GET /notes": { pieces: [] },
+  });
+  const { result, rerender } = renderHook(
+    ({ id, suggested }) =>
+      useBookMarks({
+        ...{ userKey: "counts", outline: chapters, id, live: [], suggested, all: true, on: true },
+      }),
+    { initialProps: { id: 2, suggested: 1 } },
+  );
+  await waitFor(() => {
+    expect(result.current.state).toBe("done");
+  });
+  const list = () => result.current.suggested.map(({ piece_id, count }) => [piece_id, count]);
+  expect(list()).toEqual([
+    [1, 5],
+    [2, 1],
+    [4, 7],
+  ]);
+  expect(result.current.nextSuggested?.piece_id).toBe(4);
+  // From the last one on, the first is next.
+  rerender({ id: 4, suggested: 0 });
+  expect(list()).toEqual([
+    [1, 5],
+    [2, 2],
+  ]);
+  expect(result.current.nextSuggested?.title).toContain("No. 1");
+});

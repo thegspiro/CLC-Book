@@ -24,6 +24,7 @@ import {
   type NoteThere,
 } from "./notes/compared";
 import { plainly, type Say, type Told } from "./notes/words";
+import { plainOf } from "./suggestions/shape";
 import { titled } from "./tree";
 import type { Doc, Status } from "./types";
 import { statuses, wordsIn } from "./words";
@@ -1068,7 +1069,8 @@ export function compare(
   const changes = blocks.filter(
     ({ is }, index) => is !== "same" && (blocks[index - 1]?.is ?? "same") === "same",
   ).length;
-  const isOther = changes === 0 && part === null && !isSameText(old, now);
+  // Until one is accepted, a suggestion changes nothing in the text.
+  const isOther = changes === 0 && part === null && !isSameText(plainOf(old), plainOf(now));
   return { blocks, added, removed, changes, isOther };
 }
 

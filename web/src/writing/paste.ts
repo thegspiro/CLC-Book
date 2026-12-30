@@ -15,8 +15,10 @@ interface Look {
    * they are left out when it is pasted: see tags/clipboard.ts.
    */
   tags: string;
+  /** What a suggestion on it says, which is checked when it is read. */
+  suggestion: string;
 }
-const PLAIN: Look = { bold: false, italic: false, tags: "" };
+const PLAIN: Look = { bold: false, italic: false, tags: "", suggestion: "" };
 /** Some words that look the same, a line break, or what a text from here has in its place for a
  * footnote or a source that is needed. */
 type Part = (Look & { text: string }) | "br" | { sign: string };
@@ -50,7 +52,10 @@ const lineOf = (parts: Part[]) =>
       const words = part.italic ? `<em>${escaped(part.text)}</em>` : escaped(part.text);
       const styled = part.bold ? `<strong>${words}</strong>` : words;
       const tags = part.tags === "" ? [] : part.tags.split(" ");
-      return tags.reduce((html, id) => `<span data-tag="${id}">${html}</span>`, styled);
+      const tagged = tags.reduce((html, id) => `<span data-tag="${id}">${html}</span>`, styled);
+      if (part.suggestion === "") return tagged;
+      const says = escaped(part.suggestion).replaceAll('"', "&quot;");
+      return `<span data-suggestion="${says}">${tagged}</span>`;
     })
     .join("");
 
@@ -99,13 +104,14 @@ function lookOf(element: Element, around: Look): Look {
   const weight = styled(element, "font-weight");
   const slant = styled(element, "font-style");
   let { bold, italic, tags } = around;
+  const suggestion = element.getAttribute("data-suggestion") ?? around.suggestion;
   const id = element.getAttribute("data-tag");
   if (isId(id) && !tags.includes(id)) tags = `${tags} ${id}`.trim();
   if (tag === "b" || tag === "strong") bold = true;
   if (tag === "i" || tag === "em") italic = true;
   if (weight !== "") bold = /^bold/.test(weight) || Number(weight) >= 600;
   if (slant !== "") italic = /^(italic|oblique)/.test(slant);
-  return { bold, italic, tags };
+  return { bold, italic, tags, suggestion };
 }
 
 /** Which list a paragraph from Word belongs to, and how deep in it. Word has no other sign. */
@@ -250,12 +256,13 @@ class Reader {
     }
     const [bold, italic] = [last.bold && look.bold, last.italic && look.italic];
     const both = last.tags.split(" ").filter((id) => look.tags.split(" ").includes(id));
-    this.words(" ", { bold, italic, tags: both.join(" ") });
+    const suggestion = last.suggestion === look.suggestion ? look.suggestion : "";
+    this.words(" ", { bold, italic, tags: both.join(" "), suggestion });
   }
 
   private words(text: string, look: Look): void {
     if (text === "") return;
-    const { italic, tags } = look;
+    const { italic, tags, suggestion } = look;
     const bold = look.bold && this.heading === null; // a heading is bold already
     const last = this.line.at(-1);
     const isSame =
@@ -263,9 +270,10 @@ class Reader {
       "text" in last &&
       last.bold === bold &&
       last.italic === italic &&
-      last.tags === tags;
+      last.tags === tags &&
+      last.suggestion === suggestion;
     if (isSame) last.text += text;
-    else this.line.push({ text, bold, italic, tags });
+    else this.line.push({ text, bold, italic, tags, suggestion });
   }
 
   private break(): void {

@@ -16,6 +16,9 @@ import { NOTED } from "./notes";
 import { withNewIds } from "./notes/clipboard";
 import { isTakenOut, isTypedOver, keptOver, ownOn, plainPaste, written } from "./put";
 import { placeAt } from "./reading";
+import { renamedSuggestions, withoutSuggestions } from "./suggestions/clipboard";
+import { suggestionLook } from "./suggestions/look";
+import { DECIDED } from "./suggestions/shape";
 import { onlyIds, renamedTags, saidByTags, withTagsAgain } from "./tags/clipboard";
 import { tagLook } from "./tags/look";
 import { tagsAround, tagsIn } from "./tags/reading";
@@ -355,13 +358,14 @@ function pastedHere(slice: Slice, { state, dom }: EditorView): Slice {
     dom.dispatchEvent(new CustomEvent("notesmissing", { bubbles: true, detail }));
   }
   // A tag that is here already, or in another chapter, is another one for the same record.
-  return renamedTags(own, (id) => gone.has(id));
+  return renamedTags(renamedSuggestions(own, state), (id) => gone.has(id));
 }
 
 /**
  * What is moved, by cutting or dragging, keeps its marks: it is the same words in another place.
  * What is copied has none, or one mark would be to do in two places. So has a second paste. Tags
- * stay in every case, but a copy of one is another tag for the same record.
+ * stay in every case, but a copy of one is another tag for the same record. Suggestions are moved,
+ * and are not copied.
  */
 function moving() {
   let how: "copy" | "cut" | "drag" = "copy";
@@ -385,14 +389,17 @@ function moving() {
       const was = how;
       how = "copy";
       const own =
-        was === "copy" ? renamedTags(withNewIds(rewritten(slice, { gone: everything }))) : slice;
+        was === "copy"
+          ? renamedTags(withNewIds(withoutSuggestions(rewritten(slice, { gone: everything }))))
+          : slice;
       return withoutNotes(own, was);
     },
     transformPasted: (slice: Slice, view: EditorView) => {
       if (plain.isPlain()) return slice;
       if (view.dragging === null) return pastedHere(slice, view);
       // Dropped, it is still at its old place too, until the next moment.
-      const own = how === "drag" ? slice : rewritten(slice, { gone: everything });
+      const own =
+        how === "drag" ? slice : withoutSuggestions(rewritten(slice, { gone: everything }));
       const { content } = view.state.doc;
       const tagged = withTagsAgain(own, tagsIn(content), () => undefined);
       const noted = withNotes(tagged, allNotesIn(content), () => undefined);
@@ -416,7 +423,7 @@ export const anew: Plugin<readonly Mark[]> = new Plugin<readonly Mark[]>({
     apply: (tr, marks, before, state) => {
       if (!tr.docChanged) return tr.selectionSet ? [] : marks;
       const { $head, empty } = state.selection;
-      if (!empty || isHistoryTransaction(tr)) return [];
+      if (!empty || isHistoryTransaction(tr) || tr.getMeta(DECIDED) === true) return [];
       const own = ownOn($head.nodeBefore);
       const { from, to, head } = before.selection;
       if (from !== to) {
@@ -481,6 +488,6 @@ export const MarkLook = Extension.create({
       },
       props: { decorations: (state) => plugin.getState(state), ...moving() },
     });
-    return [anew, written, tagLook(), plugin];
+    return [anew, written, tagLook(), ...suggestionLook(), plugin];
   },
 });

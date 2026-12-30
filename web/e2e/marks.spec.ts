@@ -138,6 +138,7 @@ test("the counts are those of the outline, and of the server's own reading", asy
     "Come back to5",
     "I like this3",
     "Source needed0",
+    "Suggested changes0",
   ]);
   await words_(page, "four houses").click();
   await pressForApp(page, "4");
