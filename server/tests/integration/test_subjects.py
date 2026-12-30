@@ -18,11 +18,12 @@ from clcbook.models import AuditEntry, Role, Subject, SubjectVersion, User
 from clcbook.subjects import store
 from tests.integration.conftest import make_user
 from tests.integration.test_sources import JSON, KEY, OTHER_KEY, at_once, client
+from tests.unit.test_facts import ABOUT, facts, row
 
 Json = dict[str, Any]
 STATUS = {"not_signed_in": 401, "not_allowed": 403, "not_found": 404}
 STATUS |= {"bad_subject": 422, "invalid_request": 422}
-CONTENT = ("kind", "thing", "name", "others", "note")
+CONTENT = ("kind", "thing", "name", "others", "note", "facts")
 
 
 @pytest.fixture
@@ -196,6 +197,7 @@ def test_adding_one(admin: Person, helper: Person) -> None:
         "name": "Avery, Thomas",
         "others": [other("Tom", True), other("T. A.")],
         "note": "in the blue box",
+        "facts": {},
         "revision": 1,
         "removed": False,
         "merged_into": None,
@@ -243,6 +245,7 @@ def test_a_key_that_is_none_is_refused(admin: Person, key: str) -> None:
         ("bad_subject", {"name": "half \ud83d"}),
         ("bad_subject", {"others": [other("Tom"), other("tom")]}),
         ("bad_subject", {"note": "x" * 20_001}),
+        ("bad_subject", {"facts": facts(row(kind="scroll"))}),
         # What no page sends.
         ("invalid_request", {"name": None}),
         ("invalid_request", {"note": None}),
@@ -252,7 +255,7 @@ def test_a_key_that_is_none_is_refused(admin: Person, key: str) -> None:
         ("invalid_request", {"others": [{"name": "Tom"}]}),
         ("invalid_request", {"others": [other("Tom") | {"points": 1}]}),
         ("invalid_request", {"others": [other("Tom") | {"more": 1}]}),
-        ("invalid_request", {"facts": {}}),
+        ("invalid_request", {"story": ""}),
     ],
 )
 def test_what_is_no_record_is_refused(admin: Person, code: str, content: Json) -> None:
@@ -367,6 +370,46 @@ def test_one_that_is_not_there(admin: Person) -> None:
     for wrong in ({"into": 0}, {"into": 2**63}, {"into": "2"}, {}, {"into": 2, "more": 1}):
         admin.refused("invalid_request", "POST", f"/{made['id']}/merge", wrong)
     assert admin.subjects() == [made]
+
+
+# --- what is known of it
+
+KNOWN = facts(row(kind="born", words="", **{"from": ABOUT}), story="Born near the river.")
+
+
+def test_facts_belong_to_it_as_its_name_does(admin: Person, helper: Person) -> None:
+    made = helper.add(facts=KNOWN)
+    assert made["facts"] == KNOWN and admin.subjects() == [made]
+    more = facts(*KNOWN["rows"], row("b" * 12, source_id=99, pages="4"), story="Two\n\nlines.")
+    saved = admin.save(made, facts=more)
+    assert (saved["facts"], saved["revision"]) == (more, 2)
+    assert admin.save(made, facts=more) == saved  # the answer to the first try was lost
+    helper.refused("subject_changed", "PUT", f"/{made['id']}", change(made, facts={}))
+    assert admin.versions(made)[0]["facts"] == KNOWN
+    gone = admin.save(saved, facts=facts())
+    assert gone["facts"] == {}
+
+
+def test_a_page_from_before_the_facts_takes_none_away(admin: Person) -> None:
+    """One that was open during the update sends the names and notes that it knows of."""
+    made = admin.add(facts=KNOWN)
+    old = {name: made[name] for name in ("revision", *CONTENT[:-1])}
+    assert admin.ask("PUT", f"/{made['id']}", old) == made
+    saved = admin.ask("PUT", f"/{made['id']}", old | {"note": "new"})
+    assert (saved["note"], saved["facts"]) == ("new", KNOWN)
+    assert admin.versions(made)[0]["facts"] == KNOWN
+
+
+def test_a_merge_takes_the_facts_along(admin: Person) -> None:
+    stays, goes = admin.named("Avery", "Tom")
+    goes = admin.save(goes, facts=KNOWN)
+    admin.merge(goes, stays)
+    now = admin.now(stays)
+    assert now["facts"] == KNOWN | {"story": "Tom\nBorn near the river."}
+    assert admin.versions(stays)[0]["facts"] == {}
+    assert admin.do("unmerge", goes) == goes
+    admin.merge(goes, stays)
+    assert admin.now(stays) == now
 
 
 # --- removing
@@ -550,7 +593,17 @@ def test_a_save_and_a_merge_at_once(
 def test_the_largest_record_is_stored_and_replaced(admin: Person, db: Session) -> None:
     """All that one may hold, in characters that take the most room."""
     others = [other(f"{number:02}" + "\U0001f600" * 298) for number in range(50)]
-    whole: Json = thomas(name="\U0001f600" * 300, others=others, note="\U0001f600" * 20_000)
+    date = {"literal": "\U0001f600" * 2000}
+    rows = [
+        row(f"{number:012}", words="\U0001f600" * 500, to=date, **{"from": date})
+        for number in range(200)
+    ]
+    whole: Json = thomas(
+        name="\U0001f600" * 300,
+        others=others,
+        note="\U0001f600" * 20_000,
+        facts=facts(*rows, story="\U0001f600" * 100_000),
+    )
     now = datetime.now(UTC)
     subject_id = store.add(db, KEY, store.clean(**whole), admin.id, now).id
     db.commit()
@@ -559,8 +612,14 @@ def test_the_largest_record_is_stored_and_replaced(admin: Person, db: Session) -
     store.save(db, subject_id, 1, changed, admin.id, now)
     db.commit()
     db.expunge_all()
-    for row in (db.get_one(Subject, subject_id), db.scalars(select(SubjectVersion)).one()):
-        assert (row.name, row.others, row.note) == (whole["name"], others, whole["note"])
+    for kept in (db.get_one(Subject, subject_id), db.scalars(select(SubjectVersion)).one()):
+        assert (kept.name, kept.others, kept.note) == (whole["name"], others, whole["note"])
+        assert kept.facts == whole["facts"]
+    # The memory in which MySQL sorts is smaller than two of these.
+    whole["note"] = ""
+    store.save(db, subject_id, 2, store.clean(**whole), admin.id, now)
+    db.commit()
+    assert len(admin.versions({"id": subject_id})) == 2
 
 
 def test_deleting_a_person_keeps_their_records(admin: Person, helper: Person) -> None:

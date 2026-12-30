@@ -15,6 +15,7 @@ interface Known {
   /** Each name, as it is and as it is said, with the record's own name first. */
   names: string[][];
   all: string;
+  /** The private notes, and what is known of it. */
   note: string;
 }
 
@@ -30,7 +31,9 @@ function know(subject: Subject): Known {
   ]);
   // A word that is looked for has no end of a line in it, so it is found within one name.
   const all = names.map(([name]) => name).join("\n");
-  const found: Known = { names, all, note: plain(subject.note) };
+  const { story = "", rows = [] } = subject.facts ?? {};
+  const rest = [subject.note, ...rows.map(({ words }) => words), story].join("\n");
+  const found: Known = { names, all, note: plain(rest) };
   known.set(subject, found);
   return found;
 }

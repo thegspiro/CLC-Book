@@ -49,7 +49,7 @@ export const messages = {
   source_removed:
     "This source was removed, so it was not saved. What you typed is still here. Put the source back first.",
   bad_subject:
-    "The server could not accept something in this. Look over its names and notes, then try again.",
+    "The server could not accept something in this. Look over its names, facts, and notes, then try again.",
   subject_changed:
     "This was changed in another place, so it was not saved. Press Save again to choose which is right.",
   subject_removed:
@@ -58,6 +58,8 @@ export const messages = {
     "These two cannot be merged as they are now. One of them may have been removed or merged in another place, or together they would have more than 50 other names. Look at both of them again.",
   note_too_long:
     "Together, their private notes are longer than there is room for. Shorten the notes of one of them first.",
+  facts_too_long:
+    "Together, these two have more facts than there is room for, or their longer texts are too long. There is room for 200 facts. Shorten what one of them has first.",
   too_many_exports:
     "Ten files are not finished yet. Wait until one of them is done, or delete one.",
   file_gone: "This file is no longer on the server. Make it again.",

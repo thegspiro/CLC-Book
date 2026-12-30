@@ -1,7 +1,10 @@
 /** Names said and listed, and whole records in words, for lists and comparisons. */
 
 import type { Difference } from "../forms/useEditor";
-import type { Content, Kind, OtherName, Thing } from "./types";
+import { dateWords } from "../sources/formatter";
+import { inOrder } from "../sources/words";
+import { factLooks, storyLabels } from "./facts";
+import type { Content, Fact, Facts, Kind, OtherName, Thing } from "./types";
 
 export const kindLabels: Record<Kind, string> = {
   ...{ person: "Person", place: "Place", thing: "Thing" },
@@ -65,19 +68,53 @@ const otherWords = (others: OtherName[]) =>
     .map(({ name, points }) => (points ? `${name} (with a pointer in the index)` : name))
     .join("; ");
 
+/** When it was: a date, or from one to another. */
+export function whenWords({ kind, from, to }: Fact): string {
+  if (from !== null && to !== null) return `${dateWords(from)} to ${dateWords(to)}`;
+  if (to !== null) return `until ${dateWords(to)}`;
+  if (from === null) return "";
+  return `${factLooks[kind].lasts ? "from " : ""}${dateWords(from)}`;
+}
+
+/** The name of a source in words. Without the library it is only known that there is one. */
+export type SourceNames = (id: number) => string;
+const someSource: SourceNames = () => "named";
+
+/** A fact without its label. The file of everything says it so too: see subjects/in_words.py. */
+export function factWords(fact: Fact, nameOf: SourceNames = someSource): string {
+  const { words, source_id, pages } = fact;
+  const said = [whenWords(fact), words].filter(Boolean).join(", ");
+  if (source_id === null) return said;
+  const source = [nameOf(source_id), pages].filter(Boolean).join(", ");
+  return `${said} (Source: ${source})`.trim();
+}
+
+const allFacts = (facts: Facts | undefined, nameOf: SourceNames | undefined) =>
+  (facts?.rows ?? [])
+    .map((fact) => `${factLooks[fact.kind].label}: ${factWords(fact, nameOf)}`)
+    .join("\n");
+
 /** What two states of a record do not have in common, in the order of the form. */
-export const differences = (one: Content, other: Content): Difference[] =>
+export const differences = (one: Content, other: Content, nameOf?: SourceNames): Difference[] =>
   [
     { label: "Kind", one: kindOf(one), other: kindOf(other) },
     { label: "Name", one: one.name, other: other.name },
     { label: "Other names", one: otherWords(one.others), other: otherWords(other.others) },
+    { label: "Facts", one: allFacts(one.facts, nameOf), other: allFacts(other.facts, nameOf) },
+    {
+      label: storyLabels[one.kind],
+      ...{ one: one.facts?.story ?? "", other: other.facts?.story ?? "" },
+    },
     { label: "Private notes", one: one.note, other: other.note },
   ].filter(({ one, other }) => one !== other);
 
-/** Whether two states hold the same. */
+const factsKey = (facts: Facts | undefined) => JSON.stringify(inOrder(facts));
+
+/** Whether two states hold the same. One that says nothing of the facts leaves them as they are. */
 export const isSame = (a: Content, b: Content): boolean => {
   const [one, other] = [a, b].map(({ kind, thing, name, others, note }) =>
     JSON.stringify([kind, thing, name, others.map(({ name, points }) => [name, points]), note]),
   );
-  return one === other;
+  const saysAll = a.facts !== undefined && b.facts !== undefined;
+  return one === other && (!saysAll || factsKey(a.facts) === factsKey(b.facts));
 };

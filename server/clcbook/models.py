@@ -348,7 +348,7 @@ class Subject(Base):
     name: Mapped[str] = mapped_column(String(300))  # as the index prints it
     others: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
-    facts: Mapped[dict[str, Any]] = mapped_column(JSON)  # nothing writes any yet
+    facts: Mapped[dict[str, Any]] = mapped_column(JSON)  # see subjects/facts.py
     revision: Mapped[int]
     created_at: Mapped[datetime]
     # When and by whom what it says was written. Removing and merging it leave these.

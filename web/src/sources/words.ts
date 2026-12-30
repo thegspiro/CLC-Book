@@ -124,7 +124,7 @@ export function differences(one: Content, other: Content): Difference[] {
 }
 
 /** The same thing said with its parts in the same order, whatever order they came in. */
-const inOrder = (value: unknown): unknown =>
+export const inOrder = (value: unknown): unknown =>
   Array.isArray(value)
     ? value.map(inOrder)
     : typeof value === "object" && value !== null

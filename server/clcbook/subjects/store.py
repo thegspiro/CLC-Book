@@ -1,7 +1,7 @@
 """The records of people, places, and things. Every change holds the row that it changes."""
 
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, NoReturn
 
@@ -13,6 +13,7 @@ from clcbook.audit import record
 from clcbook.errors import ApiError
 from clcbook.models import Subject, SubjectVersion, User
 from clcbook.sources.fields import NOTE_LENGTH, check_note
+from clcbook.subjects import facts as its
 
 Json = dict[str, Any]
 
@@ -31,9 +32,14 @@ class Content:
     name: str
     others: list[Json]  # each a name, and whether the index prints a pointer from it
     note: str
+    # What is known of it, as subjects/facts.py has it. None if whoever writes it says nothing of
+    # that, as a page from before there were any facts does: then they stay as they are.
+    facts: Json | None = None
 
 
-def clean(kind: str, thing: str | None, name: str, others: list[Json], note: str) -> Content:
+def clean(
+    kind: str, thing: str | None, name: str, others: list[Json], note: str, facts: object = None
+) -> Content:
     """The record as it is stored, with its names trimmed. A ValueError if it cannot be one."""
     if kind not in KINDS or (thing not in THINGS if kind == "thing" else thing is not None):
         raise ValueError("not a kind of record")
@@ -43,7 +49,8 @@ def clean(kind: str, thing: str | None, name: str, others: list[Json], note: str
     if len({_alike(other["name"]) for other in kept}) < len(kept):
         raise ValueError("a name that comes twice")
     check_note(note)
-    return Content(kind, thing, _name(name), kept, note)
+    known = None if facts is None else its.clean(facts)
+    return Content(kind, thing, _name(name), kept, note, known)
 
 
 def _name(value: str) -> str:
@@ -72,13 +79,30 @@ def both(stays: Content, goes: Content) -> Content:
             others.append(other)
     if len(others) > MOST_OTHERS:
         raise ApiError(409, "cannot_merge")
-    note, added = stays.note, f"{goes.name}\n{goes.note}"
+    note = _below(stays.note, goes.name, goes.note)
+    if len(note) > NOTE_LENGTH:
+        raise ApiError(409, "note_too_long")
+    facts = stays.facts
+    if goes.facts:
+        facts = _facts_together(facts or {}, goes.name, goes.facts)
+    return Content(stays.kind, stays.thing, stays.name, others, note, facts)
+
+
+def _below(text: str, name: str, more: str) -> str:
+    """The text with the other one below it, under the name of the record that this is from."""
+    added = f"{name}\n{more}"
     # It is there already if the two were merged before, and taken apart again.
-    if goes.note.strip() and f"\n\n{added}\n\n" not in f"\n\n{note}\n\n":
-        note = f"{note}\n\n{added}" if note.strip() else added
-        if len(note) > NOTE_LENGTH:
-            raise ApiError(409, "note_too_long")
-    return Content(stays.kind, stays.thing, stays.name, others, note)
+    if not more.strip() or f"\n\n{added}\n\n" in f"\n\n{text}\n\n":
+        return text
+    return f"{text}\n\n{added}" if text.strip() else added
+
+
+def _facts_together(stays: Json, name: str, goes: Json) -> Json:
+    story = _below(stays.get("story", ""), name, goes["story"])
+    rows = its.rows_together(stays.get("rows", []), goes["rows"])
+    if len(story) > its.STORY_LENGTH or len(rows) > its.MOST_ROWS:
+        raise ApiError(409, "facts_too_long")
+    return {"story": story, "rows": rows}
 
 
 def follow(merged: dict[int, int]) -> dict[int, int]:
@@ -94,7 +118,9 @@ def follow(merged: dict[int, int]) -> dict[int, int]:
 
 
 def _content(subject: Subject) -> Content:
-    return Content(subject.kind, subject.thing, subject.name, subject.others, subject.note)
+    return Content(
+        subject.kind, subject.thing, subject.name, subject.others, subject.note, subject.facts
+    )
 
 
 def _not_found() -> NoReturn:
@@ -136,7 +162,7 @@ def add(db: Session, key: str, content: Content, user_id: int, now: datetime) ->
             name=content.name,
             others=content.others,
             note=content.note,
-            facts={},
+            facts=content.facts or {},
             revision=1,
             created_at=now,
             updated_at=now,
@@ -155,6 +181,8 @@ def save(
     # One that is merged stays as it is, so that taking it apart gives it back so.
     if subject.removed_at is not None or subject.merged_into is not None:
         raise ApiError(409, "subject_removed")
+    if content.facts is None:
+        content = replace(content, facts=subject.facts)
     if _content(subject) == content:
         return subject  # also when the answer to the first try was lost
     if subject.revision != revision:
@@ -181,6 +209,7 @@ def _change(db: Session, subject: Subject, content: Content, user_id: int, now: 
     )
     subject.kind, subject.thing, subject.name = content.kind, content.thing, content.name
     subject.others, subject.note = content.others, content.note
+    subject.facts = content.facts or {}
     subject.revision += 1
     subject.updated_at, subject.updated_by = now, user_id
 

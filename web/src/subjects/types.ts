@@ -1,5 +1,7 @@
 /** The records of people, places, and things, as the server sends them. */
 
+import type { SourceDate } from "../sources/types";
+
 export const kinds = ["person", "place", "thing"] as const;
 export const things = [
   ...(["organization", "event", "ministry", "publication", "subject", "other"] as const),
@@ -14,6 +16,28 @@ export interface OtherName {
   points: boolean;
 }
 
+export type FactKind =
+  "born" | "died" | "role" | "address" | "in_use" | "used_for" | "date" | "place_now" | "other";
+
+/** Something that is known of it. One without any words, date, or source is none. */
+export interface Fact {
+  id: string;
+  kind: FactKind;
+  words: string;
+  from: SourceDate | null;
+  to: SourceDate | null;
+  /** The source that says so, and where in it. */
+  source_id: number | null;
+  pages: string;
+}
+
+/** Both are left out if nothing is known. */
+export interface Facts {
+  /** The long text: a biography, a history, or a description. */
+  story?: string;
+  rows?: Fact[];
+}
+
 /** What of a record is written by hand, and kept at every change. */
 export interface Content {
   kind: Kind;
@@ -24,6 +48,8 @@ export interface Content {
   others: OtherName[];
   /** Never printed. */
   note: string;
+  /** Left out by whoever says nothing of them. Saving then leaves them as they are. */
+  facts?: Facts;
 }
 
 export interface Subject extends Content {

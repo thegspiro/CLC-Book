@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Field } from "../ui/Field";
 import { Icon } from "../ui/Icon";
-import { address, tidy, without, type Form } from "./form";
-import { dateWords, parseDate } from "./formatter";
+import { DateField } from "./DateField";
+import { address, without, type Form } from "./form";
 import {
   alsoKept,
   fieldLabels,
@@ -202,26 +202,21 @@ function OneField(props: Omit<Props, "content" | "wrong" | "isBare"> & { look: F
         />
       </div>
     );
-  if (isDateField(field)) {
-    const typed = form.dates[field] ?? "";
-    const read = understood(typed);
+  if (isDateField(field))
     return (
       <div className={className}>
-        <Field
-          label={label}
-          hint={read ?? hint}
+        <DateField
+          {...{ label, hint }}
+          unread="This is not a date that can be read, so it is printed as you typed it."
           error={problems.get(field) ?? null}
-          value={typed}
-          autoComplete="off"
+          value={form.dates[field] ?? ""}
           data-field={field}
           onChange={(words) => {
             onChange({ ...form, dates: { ...form.dates, [field]: words } });
           }}
         />
-        <Said words={read ?? ""} />
       </div>
     );
-  }
   const change = (words: string) => {
     onChange({ ...form, text: { ...form.text, [field]: words } });
   };
@@ -243,38 +238,5 @@ function OneField(props: Omit<Props, "content" | "wrong" | "isBare"> & { look: F
         }}
       />
     </div>
-  );
-}
-
-/** How a date was read, so that a wrong month is seen at once. */
-function understood(typed: string): string | undefined {
-  const date = parseDate(tidy(typed));
-  if (date === null) return undefined;
-  return "literal" in date
-    ? "This is not a date that can be read, so it is printed as you typed it."
-    : `Read as ${dateWords(date)}`;
-}
-
-/** A pause in typing, so that not every letter is spoken over. */
-const PAUSE_MS = 800;
-
-/** Says it aloud when it has changed, and not what was there from the beginning. */
-function Said({ words }: { words: string }) {
-  const [said, setSaid] = useState("");
-  const last = useRef(words);
-  useEffect(() => {
-    if (last.current === words) return;
-    const pause = setTimeout(() => {
-      last.current = words;
-      setSaid(words);
-    }, PAUSE_MS);
-    return () => {
-      clearTimeout(pause);
-    };
-  }, [words]);
-  return (
-    <p className="sr-only" aria-live="polite">
-      {said}
-    </p>
   );
 }

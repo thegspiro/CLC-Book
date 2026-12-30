@@ -52,8 +52,8 @@ export function SourceName({ source }: { source: Source }) {
 interface Props {
   /** The place to begin with, such as that of the source which another one takes the place of. */
   locator?: Locator | null;
-  /** On the button that ends it. */
-  done: string;
+  /** On the button that ends it. Without it, choosing one is all, and no place is asked for. */
+  done?: string;
   onDone: (picked: Picked) => void;
   onCancel: () => void;
   /** Why it could not be done with the one that was chosen. */
@@ -116,8 +116,18 @@ export function SourcePicker(props: Props) {
     event.preventDefault();
     setMarked(shown[(to + shown.length) % shown.length]?.id ?? null);
   };
+  const end = (chosen: Source, locator: Locator | null) => {
+    remember(
+      USED,
+      user_key,
+      [chosen.id, ...used.filter((one) => one !== chosen.id)].slice(0, LAST),
+    );
+    onDone({ source_id: chosen.id, locator });
+  };
   const pick = (source: Source | undefined) => {
-    if (source !== undefined) setPicked(source.id);
+    if (source === undefined) return;
+    if (done === undefined) end(source, null);
+    else setPicked(source.id);
   };
   /** A new source, named like the words that were looked for. */
   const make = (title: string) => {
@@ -143,9 +153,9 @@ export function SourcePicker(props: Props) {
       <Making
         draft={making.draft}
         onBack={back}
-        onMade={({ id }) => {
+        onMade={(source) => {
           setMaking(null);
-          setPicked(id);
+          pick(source);
         }}
       />
     );
@@ -166,13 +176,7 @@ export function SourcePicker(props: Props) {
       className="source-picker"
       onSubmit={(event) => {
         event.preventDefault();
-        if (chosen === undefined) return;
-        remember(
-          USED,
-          user_key,
-          [chosen.id, ...used.filter((one) => one !== chosen.id)].slice(0, LAST),
-        );
-        onDone({ source_id: chosen.id, locator: place });
+        if (chosen !== undefined) end(chosen, place);
       }}
     >
       {chosen === undefined ? (

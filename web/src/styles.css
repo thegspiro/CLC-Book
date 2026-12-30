@@ -6437,6 +6437,47 @@ dialog:has(> .import-form) {
   overflow-wrap: anywhere;
 }
 
+/* The facts of a record. Each has its own line above it, and nothing is boxed. */
+.fact-add,
+.fact-source-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.25rem;
+}
+
+.fact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.fact .source-fields {
+  gap: 0.75rem 1rem;
+}
+
+/* On a phone it needs the whole line. */
+@media (width < 36rem) {
+  .fact .fact-words {
+    grid-column: 1 / -1;
+  }
+}
+
+.source-name + .fact-add {
+  width: 100%;
+  margin-top: 0.5rem;
+  padding-top: 0.25rem;
+  border-top: var(--hairline);
+}
+
+.fact-source {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
 .subject-merge {
   display: grid;
   justify-items: start;

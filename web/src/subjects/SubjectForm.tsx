@@ -2,6 +2,8 @@ import { useId, useRef } from "react";
 import { tidy } from "../sources/form";
 import { Field } from "../ui/Field";
 import { Icon } from "../ui/Icon";
+import { storyLabels } from "./facts";
+import { FactsField } from "./FactsField";
 import type { Form } from "./form";
 import { OthersField } from "./OthersField";
 import { things, type Thing } from "./types";
@@ -12,13 +14,15 @@ interface Props {
   onChange: (form: Form) => void;
   /** What is wrong, by field, once someone has tried to save it. */
   problems: ReadonlyMap<string, string>;
+  /** Asks for the source of the fact with this id. */
+  onSource: (fact: string) => void;
 }
 
 /** What to write about a person, a place, or a thing. */
-export function SubjectForm({ form, onChange, problems }: Props) {
+export function SubjectForm({ form, onChange, problems, onSource }: Props) {
   const id = useId();
   const nameField = useRef<HTMLDivElement>(null);
-  const { kind, thing, name, others, note } = form;
+  const { kind, thing, name, others, facts, story, note } = form;
   const typed = tidy(name);
   const better = kind === "person" ? turned(typed) : typed;
   const setKind = (value: string) => {
@@ -87,6 +91,30 @@ export function SubjectForm({ form, onChange, problems }: Props) {
           onChange({ ...form, others });
         }}
       />
+      <FactsField
+        {...{ kind, facts, problems, onSource }}
+        onChange={(facts) => {
+          onChange({ ...form, facts });
+        }}
+      />
+      <div className="field">
+        <label htmlFor={`${id}-story`}>{storyLabels[kind]}</label>
+        <textarea
+          id={`${id}-story`}
+          data-field="story"
+          rows={story.length > 200 ? 14 : 3}
+          dir="auto"
+          aria-describedby={`${id}-story-help`}
+          aria-invalid={problems.has("story") || undefined}
+          value={story}
+          onChange={(event) => {
+            onChange({ ...form, story: event.target.value });
+          }}
+        />
+        <p id={`${id}-story-help`} className={problems.has("story") ? "field-error" : "quiet"}>
+          {problems.get("story") ?? "As long as you like. It is only for you, and never printed."}
+        </p>
+      </div>
       <div className="field">
         <label htmlFor={`${id}-note`}>Private notes</label>
         <textarea

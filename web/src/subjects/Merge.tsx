@@ -180,7 +180,8 @@ function Compare(props: {
       ) : (
         <p>
           The names of the one that goes are added to the other names of “{stays.name}”, and its
-          private notes are added below the notes there.
+          facts to the facts there. Its longer text and its private notes are added below those
+          there.
           {kindOf(stays) !== kindOf(goes) && " The kind stays as it is in the one that stays."} You
           can take them apart again later.
         </p>

@@ -34,11 +34,13 @@ class _Content(_Request):
     name: str
     others: list[OtherName]
     note: str
+    # Left out by a page from before there were any, which then changes none.
+    facts: Any = None
 
     def content(self) -> store.Content:
         others = [other.model_dump() for other in self.others]
         try:
-            return store.clean(self.kind, self.thing, self.name, others, self.note)
+            return store.clean(self.kind, self.thing, self.name, others, self.note, self.facts)
         except ValueError:
             raise ApiError(422, "bad_subject") from None
 
@@ -62,6 +64,7 @@ class SubjectOut(BaseModel):
     name: str
     others: list[dict[str, Any]]
     note: str
+    facts: dict[str, Any]
     revision: int
     updated_at: datetime
     removed: bool
@@ -79,6 +82,7 @@ class SubjectVersionOut(BaseModel):
     name: str
     others: list[dict[str, Any]]
     note: str
+    facts: dict[str, Any]
     created_at: datetime
     by: str | None
 
@@ -91,6 +95,7 @@ def _view(subject: Subject) -> SubjectOut:
         name=subject.name,
         others=subject.others,
         note=subject.note,
+        facts=subject.facts,
         revision=subject.revision,
         updated_at=subject.updated_at,
         removed=subject.removed_at is not None,
@@ -126,6 +131,7 @@ def list_versions(subject_id: PathId, db: DbSession, user: Writer) -> list[Subje
             name=version.name,
             others=version.others,
             note=version.note,
+            facts=version.facts,
             created_at=version.created_at,
             by=by,
         )

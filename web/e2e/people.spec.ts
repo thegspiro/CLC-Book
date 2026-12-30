@@ -1,13 +1,34 @@
 import { writeBook, writtenBook } from "./books";
+import type { Page } from "@playwright/test";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { addPeople } from "./people";
 import { isPhone, pressSignOut } from "./screen";
+import { addSources, mixedSources } from "./sources";
 
 const sizes = [
   [390, 844],
   [820, 1180],
   [1280, 800],
 ] as const;
+
+/** In every scheme, last in the light one, as it is now. With SHOTS_DIR it is also there to look at. */
+const looking = (page: Page, width: number, about = "") => {
+  let number = 0;
+  return async (name: string) => {
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    number += 1;
+    const chosen = await page.evaluate(() => document.documentElement.dataset.scheme);
+    for (const scheme of ["dark", "contrast", chosen]) {
+      await page.evaluate((one) => (document.documentElement.dataset.scheme = one), scheme);
+      expect(await axeViolations(page), `${name}, ${scheme}`).toEqual([]);
+      if (process.env.SHOTS_DIR)
+        await page.screenshot({
+          path: `${process.env.SHOTS_DIR}/${about}${String(number).padStart(2, "0")}-${name}-${scheme}-${width}.png`,
+          fullPage: !(await page.getByRole("dialog").isVisible()),
+        });
+    }
+  };
+};
 
 for (const [width, height] of sizes)
   test(`people and places from the first to two that are one, at ${width}`, async ({
@@ -20,22 +41,7 @@ for (const [width, height] of sizes)
     const button = (name: string | RegExp) => page.getByRole("button", { name });
     const dialog = page.getByRole("dialog");
     const isSaved = () => expect(page.getByText("All changes saved")).toBeVisible();
-    let number = 0;
-    /** In every scheme, last in the light one, as it is now. With SHOTS_DIR it is also there to look at. */
-    const isFine = async (name: string) => {
-      expect(await overflow(page)).toBeLessThanOrEqual(0);
-      number += 1;
-      const chosen = await page.evaluate(() => document.documentElement.dataset.scheme);
-      for (const scheme of ["dark", "contrast", chosen]) {
-        await page.evaluate((one) => (document.documentElement.dataset.scheme = one), scheme);
-        expect(await axeViolations(page), `${name}, ${scheme}`).toEqual([]);
-        if (process.env.SHOTS_DIR)
-          await page.screenshot({
-            path: `${process.env.SHOTS_DIR}/${String(number).padStart(2, "0")}-${name}-${scheme}-${width}.png`,
-            fullPage: !(await dialog.isVisible()),
-          });
-      }
-    };
+    const isFine = looking(page, width);
 
     await page.getByRole("link", { name: "People and places" }).click();
     await expect(page.getByText(/This is the list of the people and places/)).toBeVisible();
@@ -116,6 +122,67 @@ for (const [width, height] of sizes)
     await isFine("removed");
     await button("Undo").click();
     await expect(page.getByRole("link", { name: "Avery, Thomas B." })).toBeFocused();
+  });
+
+for (const [width, height] of sizes)
+  test(`what is known of a person, with its source, at ${width}`, async ({ page, setupUrl }) => {
+    test.setTimeout(90_000);
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    const [id] = await addPeople(page);
+    await addSources(page, mixedSources);
+    await page.goto(`/people/${id}`);
+    const button = (name: string | RegExp) => page.getByRole("button", { name });
+    const group = (name: string) => page.getByRole("group", { name });
+    const isFine = looking(page, width, "facts-");
+    await expect(page.getByLabel("Biography")).toHaveValue("");
+    await isFine("empty");
+    await button("Born").click();
+    await expect(group("Born").getByLabel("Date")).toBeFocused();
+    await page.keyboard.type("5/3/1901");
+    await group("Born")
+      .getByLabel("Where, and what else is known")
+      .fill("Springfield, by the mill");
+    await button("Role").click();
+    await expect(group("Role").getByLabel("What the role was")).toBeFocused();
+    await page.keyboard.type("Miller");
+    await group("Role").getByLabel("From").fill("about 1950");
+    await group("Role").getByLabel("To").fill("the year of the flood");
+    await button("Name its source for Born").click();
+    await expect(page.getByLabel("Find a source")).toBeFocused();
+    await isFine("which-source");
+    await page.keyboard.type("rivers");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(group("Born").getByLabel("Pages")).toBeFocused();
+    await page.keyboard.type("12–14");
+    await page
+      .getByLabel("Biography")
+      .fill("Born near the river, or so his sister wrote.\n\nHe kept the mill for ten years.");
+    await isFine("typed");
+    await button("Save").click();
+    await expect(page.getByText("All changes saved")).toBeVisible();
+    await page.reload();
+    await expect(group("Born").getByLabel("Date")).toHaveValue("May 3, 1901");
+    await button("Remove Role").click();
+    await page.getByLabel("Biography").fill("Another one.");
+    await button("Save").click();
+    await expect(page.getByText("All changes saved")).toBeVisible();
+    await button("Earlier versions").click();
+    await expect(page.getByText(/Role: about 1950 to the year of the flood, Miller/)).toBeVisible();
+    await isFine("earlier");
+    await button("Merge with another").click();
+    await page.keyboard.type("avery");
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /^Avery, T\. B\./ })
+      .click();
+    await isFine("side-by-side");
+    await button("Cancel").click();
+    await group("Born")
+      .getByRole("link", { name: /^Rivers, Roads/ })
+      .click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Rivers, Roads/);
   });
 
 test("two windows on one record, and signing out with something that is not saved", async ({

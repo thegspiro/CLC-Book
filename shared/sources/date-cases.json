@@ -1,0 +1,18 @@
+[
+  {"date": {"date-parts": [[1901]]}, "words": "1901"},
+  {"date": {"date-parts": [[1901, 5]]}, "words": "May 1901"},
+  {"date": {"date-parts": [[1901, 5, 3]]}, "words": "May 3, 1901"},
+  {"date": {"date-parts": [[1901]], "circa": true}, "words": "about 1901"},
+  {"date": {"date-parts": [[1901]], "season": 1}, "words": "Spring 1901"},
+  {"date": {"date-parts": [[1901]], "season": 3, "circa": true}, "words": "about Autumn 1901"},
+  {"date": {"date-parts": [[1998], [2001]]}, "words": "1998–2001"},
+  {"date": {"date-parts": [[1998, 5], [1998, 6]]}, "words": "May–June 1998"},
+  {"date": {"date-parts": [[1998, 12], [1999, 1]]}, "words": "December 1998–January 1999"},
+  {"date": {"date-parts": [[1998, 6, 3], [1998, 6, 5]]}, "words": "June 3–5, 1998"},
+  {"date": {"date-parts": [[1998, 6, 30], [1998, 7, 2]]}, "words": "June 30 – July 2, 1998"},
+  {"date": {"date-parts": [[1998, 12, 30], [1999, 1, 2]]}, "words": "December 30, 1998 – January 2, 1999"},
+  {"date": {"date-parts": [[1998, 5], [1999]]}, "words": "1998–1999"},
+  {"date": {"date-parts": [[1998, 5], [1998]]}, "words": "1998"},
+  {"date": {"date-parts": [[1998], [1998]]}, "words": "1998"},
+  {"date": {"literal": "after the war"}, "words": "after the war"}
+]
