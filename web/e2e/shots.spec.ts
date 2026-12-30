@@ -627,6 +627,7 @@ for (const scheme of ["Light", "Dark", "High contrast"])
         route.fulfill({
           json: {
             has_index: false,
+            has_photos: false,
             checks: [
               { code: "source_needed", count: 1, places: [one] },
               { code: "missing_characters", count: 1, places },
@@ -679,6 +680,7 @@ for (const scheme of ["Light", "Dark", "High contrast"])
         route.fulfill({
           json: {
             has_index: false,
+            has_photos: false,
             checks: [
               {
                 ...{ code: "source_removed", count: 2 },

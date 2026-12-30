@@ -9,15 +9,21 @@ interface Choice {
   pieces: ReadonlySet<number>;
   kind: Kind;
   names: Names;
+  /** Whether the whole book has a list of its photos. */
+  photoList: boolean;
 }
 
-const first: Choice = { what: "whole", pieces: new Set(), kind: "draft", names: "published" };
+const first: Choice = {
+  ...{ what: "whole", pieces: new Set(), kind: "draft", names: "published" },
+  photoList: false,
+};
 /** In the order in which they are shown. */
 const parts: readonly (readonly [Choice["what"], string])[] = [
   ["whole", "The whole book"],
   ["some", "Only some chapters"],
   ["bibliography", "Only the bibliography"],
   ["index", "Only the index"],
+  ["photos", "Only the photo list"],
 ];
 // Of each person, for as long as the page is open: Review leads away from it and back.
 const choices = new Map<string, Choice>();
@@ -63,8 +69,12 @@ export function groupsOf(outline: OutlineData): Group[] {
 export const onlyOf = ({ what }: Choice): Only | null =>
   what === "whole" || what === "some" ? null : what;
 
-/** In the order of the book, and without what is no longer there. The bibliography and the index are
- * those of the whole book. */
+/** Whether the server is asked for a photo list. A part by itself has the pages of a book with one. */
+export const hasPhotoList = ({ what, kind, photoList }: Choice): boolean =>
+  photoList && what !== "some" && what !== "photos" && kind !== "word";
+
+/** In the order of the book, and without what is no longer there. The bibliography, the index, and
+ * the photo list are those of the whole book. */
 export function useScope(outline: OutlineData | null, { what, pieces }: Choice): Scope {
   return useMemo(() => {
     if (what !== "some") return null;
@@ -79,16 +89,19 @@ export function WhatToInclude(props: {
   onChoose: (choice: Choice) => void;
   labelledBy: string;
   hasIndex: boolean;
+  hasPhotos: boolean;
 }) {
-  const { outline, choice, onChoose, labelledBy, hasIndex } = props;
+  const { outline, choice, onChoose, labelledBy, hasIndex, hasPhotos } = props;
   const { what, pieces } = choice;
   const isSome = what === "some";
   const id = useId();
   const groups = useMemo(() => (outline === null ? [] : groupsOf(outline)), [outline]);
-  // Word makes the index from the pages of the whole book, so it is no Word file by itself. What was
-  // chosen stays, also if the last tag is gone meanwhile.
+  // Word makes the index from the pages of the whole book, so it is no Word file by itself, and
+  // neither is the photo list. What was chosen stays, also if the last tag is gone meanwhile.
+  const isThere: Partial<Record<Choice["what"], boolean>> = { index: hasIndex, photos: hasPhotos };
   const isOffered = (one: Choice["what"]) =>
-    one !== "index" || what === one || (hasIndex && choice.kind === "draft");
+    what === one || !(one in isThere) || (isThere[one] === true && choice.kind !== "word");
+  const canHaveList = !isSome && what !== "photos" && choice.kind !== "word";
   const toggle = (piece: number) => {
     const next = new Set(pieces);
     if (!next.delete(piece)) next.add(piece);
@@ -113,6 +126,26 @@ export function WhatToInclude(props: {
             </label>
           ))}
       </fieldset>
+      {canHaveList && (hasPhotos || choice.photoList) && (
+        <div>
+          <label className="tick">
+            <input
+              type="checkbox"
+              aria-describedby={`${id}-list`}
+              checked={choice.photoList}
+              onChange={() => {
+                onChoose({ ...choice, photoList: !choice.photoList });
+              }}
+            />
+            With a photo list
+          </label>
+          <p id={`${id}-list`} className="quiet tick-about">
+            {what === "whole"
+              ? "It comes after the contents, with the caption and the page of each photo."
+              : "The page numbers are then those of a book that has one."}
+          </p>
+        </div>
+      )}
       {isSome && outline === null && (
         <p className="loading" role="status">
           Opening the outline
@@ -149,7 +182,12 @@ export function WhatToInclude(props: {
 }
 
 const kinds: readonly (readonly [Kind, string, string])[] = [
-  ["draft", "Editing draft (PDF)", "On letter paper, double-spaced, with line numbers"],
+  [
+    "draft",
+    "Editing draft (PDF)",
+    "On letter paper, double-spaced, with line numbers. In place of each photo is a box with its caption.",
+  ],
+  ["reading", "Reading copy (PDF)", "On letter paper, single-spaced, with the photos"],
   [
     "word",
     "Word file",
@@ -168,7 +206,9 @@ export function WhatToMake(props: {
     <fieldset className="plain">
       <legend>What to make</legend>
       {kinds
-        .filter(([kind]) => kind === "draft" || choice.what !== "index")
+        .filter(
+          ([kind]) => kind !== "word" || (choice.what !== "index" && choice.what !== "photos"),
+        )
         .map(([kind, name, about]) => (
           <div key={kind}>
             <label className="tick">

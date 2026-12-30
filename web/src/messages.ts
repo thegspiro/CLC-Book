@@ -1,6 +1,6 @@
 /** What the person reads when something is refused or fails. Each says what to do next. */
 
-import type { Only } from "./exports/types";
+import type { Only, Pdf } from "./exports/types";
 
 const again = "Reload the page and try again.";
 
@@ -84,6 +84,7 @@ export const messages = {
     "There is no bibliography yet. It lists the sources that footnotes cite, and those marked to be listed always.",
   no_index:
     "There is no index yet. It lists the people, places, and things that are tagged in the book, but not those that are only a passing mention.",
+  no_photos: "There is no photo in the book yet, so there is nothing to list.",
   citations_failed:
     "The footnotes could not be put into words. Try again. If it happens again, look for a source with something unusual in it.",
   pieces_gone:
@@ -170,7 +171,7 @@ export function notBegunMessage(name: string, code: string): string {
 export function failureMessage(
   code: string,
   only: Only | null = null,
-  kind: "draft" | "word" | "everything" = "draft",
+  kind: Pdf["layout"] = "draft",
 ): string {
   // The two Word files in it are of all there is, so the way to the place is a smaller one.
   if (code === "gave_up" && kind === "everything")
@@ -179,7 +180,7 @@ export function failureMessage(
     return "One of the Word files in it could not be made. Make a Word file of one chapter or loose piece at a time to find where it stops, and look there for something unusual. It can be one that was set aside too.";
   // It cannot be made in parts.
   if (code === "took_too_long" && (only !== null || kind === "everything"))
-    return kind !== "draft"
+    return kind === "word" || kind === "everything"
       ? "It took too long. Make it again when the server has less to do."
       : "It took too long. The whole book is laid out first, to find the page numbers. Make it again when the server has less to do.";
   const isKnown = Object.hasOwn(messages, code) && code !== "server_error";

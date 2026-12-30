@@ -95,6 +95,7 @@ class Layout(StrEnum):
     DRAFT = "draft"
     WORD = "word"
     EVERYTHING = "everything"  # one zip file, for admins only
+    READING = "reading"  # the PDF with the photos
 
 
 def _values(enum: type[StrEnum]) -> list[str]:

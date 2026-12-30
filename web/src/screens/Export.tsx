@@ -15,6 +15,7 @@ import { useChecks } from "../exports/useChecks";
 import { useExports } from "../exports/useExports";
 import { useStay } from "../exports/useStay";
 import {
+  hasPhotoList,
   NamesInFile,
   onlyOf,
   useChoice,
@@ -82,11 +83,14 @@ export function Export() {
   // What was on its way may be saved now, and is in the book then.
   const now = `${news.waiting.map(({ piece }) => piece).join()} ${saves}`;
   const looked = useChecks(scope, only, choice.names, now);
-  const { hasIndex, hasNames } = looked;
+  const { hasIndex, hasNames, hasPhotos } = looked;
 
   const make = () =>
     void making.run(async () => {
-      const body = { layout: choice.kind, ...askedFor(scope, only, choice.names) };
+      const body = {
+        ...{ layout: choice.kind, ...askedFor(scope, only, choice.names) },
+        ...(hasPhotoList(choice) ? { photo_list: true } : {}),
+      };
       try {
         list.add(await apiFor(user_key).post<Pdf>("/exports", body));
       } catch (cause) {
@@ -131,7 +135,11 @@ export function Export() {
           <Checks {...{ scope, outline, looked }} kind={choice.kind} />
           <section className="export-part export-choice" aria-labelledby={id}>
             <h2 id={id}>What to include</h2>
-            <WhatToInclude {...{ outline, choice, hasIndex }} labelledBy={id} onChoose={choose} />
+            <WhatToInclude
+              {...{ outline, choice, hasIndex, hasPhotos }}
+              labelledBy={id}
+              onChoose={choose}
+            />
             {choice.what === "some" && outline === null && error !== null && (
               <Notice tone="error">
                 <p>{error}</p>
@@ -482,7 +490,7 @@ function LookForm(props: {
             </label>
           ))}
         </div>
-        <p className="quiet">The editing draft is always on letter paper.</p>
+        <p className="quiet">The editing draft and the reading copy are always on letter paper.</p>
       </fieldset>
       <fieldset className="plain">
         <legend>Look</legend>

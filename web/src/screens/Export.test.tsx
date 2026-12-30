@@ -51,6 +51,7 @@ function serve(given: {
   pdfs?: Pdf[];
   checks?: Check[];
   hasIndex?: boolean;
+  hasPhotos?: boolean;
   published?: number;
   routes?: Parameters<typeof fakeServer>[0];
 }) {
@@ -61,7 +62,11 @@ function serve(given: {
     "GET /exports": () => ({ ...now }),
     "GET /exports/layout": layout,
     "POST /exports/checks": {
-      ...{ checks: given.checks ?? [], has_index: given.hasIndex ?? false },
+      ...{
+        checks: given.checks ?? [],
+        has_index: given.hasIndex ?? false,
+        has_photos: given.hasPhotos ?? false,
+      },
       published: given.published ?? 0,
     },
     "POST /exports": () => {
@@ -305,7 +310,7 @@ test("the index is offered when there is one, for a PDF only", async () => {
   expect(screen.queryByRole("radio", { name: "Only the index" })).toBeNull();
   fireEvent.click(radio("Editing draft (PDF)"));
   fireEvent.click(radio("Only the index"));
-  expect(choicesOf("What to make")).toEqual(["Editing draft (PDF)"]);
+  expect(choicesOf("What to make")).toEqual(["Editing draft (PDF)", "Reading copy (PDF)"]);
   await waitFor(() => {
     expect(server.bodies["POST /exports/checks"]).toEqual({ piece_ids: null, only: "index" });
   });
@@ -314,6 +319,55 @@ test("the index is offered when there is one, for a PDF only", async () => {
   expect(server.bodies["POST /exports"]).toEqual({
     ...{ layout: "draft", piece_ids: null, only: "index" },
   });
+});
+
+test("a reading copy can have a photo list, once a photo is in the book", async () => {
+  const server = serve({
+    hasPhotos: true,
+    routes: {
+      "POST /exports": () => pdf(9, { ...{ layout: "reading", state: "waiting" }, pages: null }),
+    },
+  });
+  await open();
+  await screen.findByRole("radio", { name: "Only the photo list" });
+  const list = () =>
+    screen.queryByRole<HTMLInputElement>("checkbox", { name: "With a photo list" });
+  expect(list()?.checked).toBe(false);
+  fireEvent.click(radio("Reading copy (PDF)"));
+  fireEvent.click(list() as HTMLElement);
+  fireEvent.click(button("Make PDF"));
+  expect(await region("Your files").findByText(/^Reading copy \(PDF\), /)).toBeTruthy();
+  expect(server.bodies["POST /exports"]).toEqual({
+    ...{ layout: "reading", piece_ids: null, photo_list: true },
+  });
+  // It is one, or some chapters have none, or it is not in a Word file.
+  for (const name of ["Only the photo list", "Only some chapters"]) {
+    fireEvent.click(radio(name));
+    expect(list()).toBeNull();
+  }
+  fireEvent.click(radio("The whole book"));
+  fireEvent.click(radio("Word file"));
+  expect(list()).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Only the photo list" })).toBeNull();
+});
+
+test("a photo without a caption leads to that photo, or to the text that has its own", async () => {
+  serve({
+    checks: [
+      {
+        code: "photo_no_caption",
+        count: 2,
+        places: [{ ...place(11, "", "findingahome"), photo_id: 5 }, place(11, "", "findingahome")],
+      },
+    ],
+  });
+  await open();
+  const checks = region("Before you print");
+  fireEvent.click(await checks.findByRole("button", { name: /^Review ?2 photos have no caption/ }));
+  const links = checks.getAllByRole("link", { name: /Finding a home/ });
+  expect(links.map((one) => one.getAttribute("href"))).toEqual([
+    ...["/photos/5", "/write/11#findingahome"],
+  ]);
 });
 
 test("once someone has a published name, a file has those unless the real ones are chosen", async () => {
@@ -331,7 +385,9 @@ test("once someone has a published name, a file has those unless the real ones a
     expect(server.bodies["POST /exports/checks"]).toEqual({ piece_ids: null, names: "real" });
   });
   fireEvent.click(button("Make PDF"));
-  expect(await region("Your files").findByText(/^PDF with real names, /)).toBeTruthy();
+  expect(
+    await region("Your files").findByText(/^Editing draft \(PDF\) with real names, /),
+  ).toBeTruthy();
   expect(server.bodies["POST /exports"]).toEqual({
     ...{ layout: "draft", piece_ids: null, names: "real" },
   });
@@ -342,7 +398,7 @@ test("without a published name there is nothing to choose", async () => {
   await open();
   await region("Before you print").findByText("Nothing needs another look");
   expect(screen.queryByRole("group", { name: "Names in this file" })).toBeNull();
-  expect(region("Your files").getByText(/^PDF, /)).toBeTruthy();
+  expect(region("Your files").getByText(/^Editing draft \(PDF\), /)).toBeTruthy();
   fireEvent.click(button("Make PDF"));
   await waitFor(() => {
     expect(server.bodies["POST /exports"]).toEqual({ layout: "draft", piece_ids: null });
@@ -380,7 +436,12 @@ test("a book with nothing tagged offers no index, and says why if it went meanwh
   });
   await open();
   fireEvent.click(await screen.findByRole("radio", { name: "Only the index" }));
-  server.routes["POST /exports/checks"] = { checks: [], has_index: false, published: 0 };
+  server.routes["POST /exports/checks"] = {
+    checks: [],
+    has_index: false,
+    has_photos: false,
+    published: 0,
+  };
   fireEvent.click(button("Make PDF"));
   expect((await screen.findByRole("alert")).textContent).toContain("There is no index yet.");
   expect(radio("Only the index").checked).toBe(true);
@@ -498,7 +559,7 @@ test("a Word file is asked for, and called that everywhere", async () => {
   expect(made.textContent).toContain("Word file, December 29, 2026");
   expect(made.textContent).not.toContain("page");
   expect(made.textContent).toContain("1.2 MB");
-  expect(before.textContent).toContain("PDF, December 29, 2026");
+  expect(before.textContent).toContain("Editing draft (PDF), December 29, 2026");
   fireEvent.click(within(made).getByRole("button", { name: /^Delete ?The whole book, Word file/ }));
   expect(screen.getByRole("dialog", { name: "Delete this Word file?" }).textContent).toContain(
     "you can make another Word file at any time",

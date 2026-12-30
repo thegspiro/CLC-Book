@@ -246,6 +246,7 @@ def test_a_draft_of_the_whole_book(admin: Maker, pieces: dict[str, int], make_al
         "title": "The Whole Book",
         "pieces": None,
         "only": None,
+        "photo_list": False,
         "names": None,
         "pages": len(pdf.pages),
         "bytes": size,
@@ -274,6 +275,39 @@ def test_a_draft_of_some_pieces(admin: Maker, pieces: dict[str, int], make_all: 
         {"id": pieces["aside"], "title": "Asidetitle"},
     ]
     assert words_in(admin.pdf(alone), *ALL) == ["wordloose"]
+
+
+def test_a_reading_copy(admin: Maker, pieces: dict[str, int], make_all: Make) -> None:
+    admin.look(title="The Whole Book", author="A. Writer")
+    whole, some = admin.order(layout="reading"), admin.order(pieces["second"], layout="reading")
+    make_all()
+    pdf = admin.pdf(whole)
+    assert words_in(pdf, *ALL) == ["wordfront", "wordsecond", "wordfirst", "wordback"]
+    texts = page_texts(pdf)
+    assert "A. Writer" in texts[0] and "Contents" in texts[1]
+    assert not any("Draft of" in each for each in texts)
+    assert words_in(admin.pdf(some), *ALL) == ["wordsecond"]
+    assert re.fullmatch(
+        r"The Whole Book, reading copy, \d{4}-\d\d-\d\d\.pdf", admin.file_name(whole)
+    )
+    made = admin.listed()[whole]
+    assert (made["layout"], made["pages"], made["photo_list"]) == ("reading", len(texts), False)
+
+
+def test_what_a_list_of_photos_belongs_to(admin: Maker, pieces: dict[str, int]) -> None:
+    whole = {"layout": "reading", "piece_ids": None}
+    for wrong in (
+        {**whole, "piece_ids": [pieces["first"]], "photo_list": True},
+        {**whole, "piece_ids": [pieces["first"]], "only": "photos"},
+        {**whole, "layout": "word", "photo_list": True},
+        {**whole, "layout": "word", "only": "photos"},
+        {**whole, "layout": "everything", "photo_list": True},
+        {**whole, "photo_list": 1},
+    ):
+        admin.refuse("invalid_request", "POST", "", wrong)
+    # There is none in the book. A list of none is left out, as an index of nothing is.
+    admin.refuse("no_photos", "POST", "", {**whole, "only": "photos"})
+    assert admin.call("POST", "", {**whole, "photo_list": True}, 201)["photo_list"] is True
 
 
 def test_nothing_private_is_printed(admin: Maker, make_all: Make) -> None:
@@ -1091,7 +1125,13 @@ def test_the_checks_of_citations(admin: Maker, cited: dict[str, int]) -> None:
         check["code"]: check["places"]
         for check in admin.call("POST", "/checks", {"piece_ids": None})["checks"]
     }
-    at = {"piece_id": cited["second"], "heading_id": None, "subject_id": None, "title": "Two"}
+    at = {
+        "piece_id": cited["second"],
+        "heading_id": None,
+        "subject_id": None,
+        "photo_id": None,
+        "title": "Two",
+    }
     assert found == {
         "source_removed": [at | {"source_id": cited["barns"], "excerpt": "Old Barns"}],
         "source_missing": [at | {"source_id": 999, "excerpt": "c"}],
@@ -1180,7 +1220,7 @@ def test_the_index_follows_what_becomes_of_a_record(
     make_all()
     last = squash(page_texts(admin.pdf(whole))[-1])
     assert "Avery" not in last and "Tom" not in last and "Berg,Ann" in last
-    at = {"heading_id": None, "source_id": None, "subject_id": named["tom"]}
+    at = {"heading_id": None, "source_id": None, "photo_id": None, "subject_id": named["tom"]}
     name = {"excerpt": "Avery, Thomas"}
     for only in ({}, {"only": "index"}):
         found = admin.call("POST", "/checks", {"piece_ids": None} | only)
@@ -1191,7 +1231,12 @@ def test_the_index_follows_what_becomes_of_a_record(
             {"piece_id": named["two"], "title": "Two"} | at | name,
         ]
     some = admin.call("POST", "/checks", {"piece_ids": [named["two"]]})
-    assert some == {"checks": [], "has_index": True, "published": 0}
+    assert some == {
+        "checks": [],
+        "has_index": True,
+        "has_photos": False,
+        "published": 0,
+    }
     # Between asking for it and making it, the last one can go too.
     gone = int(admin.call("POST", "", ONLY_INDEX, 201)["id"])
     change_subject(admin, named["ann"], "remove")
@@ -1394,7 +1439,13 @@ def test_the_checks_say_where_a_real_name_is_left(admin: Maker, renamed: dict[st
     three = admin.add("The Averys")
     admin.put_text(three, doc(h(1, A, "Before"), p("Then Thomas Avery left.")))
     admin.look(title="The Avery House")
-    none = {"piece_id": None, "heading_id": None, "source_id": None, "subject_id": None}
+    none = {
+        "piece_id": None,
+        "heading_id": None,
+        "source_id": None,
+        "subject_id": None,
+        "photo_id": None,
+    }
     now = found()
     assert now["name_untagged"] == [
         none
@@ -1858,6 +1909,7 @@ def test_the_checks_answer_and_change_nothing(admin: Maker) -> None:
                         "heading_id": A,
                         "source_id": None,
                         "subject_id": None,
+                        "photo_id": None,
                         "title": "One",
                         "excerpt": "here",
                     },
@@ -1872,6 +1924,7 @@ def test_the_checks_answer_and_change_nothing(admin: Maker) -> None:
                         "heading_id": None,
                         "source_id": None,
                         "subject_id": None,
+                        "photo_id": None,
                         "title": "Two",
                         "excerpt": "",
                     }
@@ -1880,6 +1933,7 @@ def test_the_checks_answer_and_change_nothing(admin: Maker) -> None:
             {"code": "no_title", "count": 1, "places": []},
         ],
         "has_index": False,
+        "has_photos": False,
         "published": 0,
     }
     some = admin.call("POST", "/checks", {"piece_ids": [two]})
