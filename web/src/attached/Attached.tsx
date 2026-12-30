@@ -177,13 +177,13 @@ export function OnTheirWay({ source }: { source: number }) {
 
 /** Whether the same file can only fail again. */
 const isFinal = new Set([
-  ...["too_big", "nothing_in_file", "not_transcript", "wrong_kind", "source_removed"],
+  ...["too_big", "empty_file", "not_transcript", "wrong_kind", "source_removed"],
   ...["has_transcript", "file_changed", "too_long"],
 ]);
 
 function OnItsWay(props: { one: Sent; again: () => void; stop: () => void }) {
   const { one, again, stop } = props;
-  const { key, name, kind, bytes, received, error } = one;
+  const { key, name, kind, bytes, received, error, held } = one;
   const id = `sent-${key}`;
   return (
     <li>
@@ -194,9 +194,11 @@ function OnItsWay(props: { one: Sent; again: () => void; stop: () => void }) {
         <>
           <progress aria-labelledby={id} max={bytes} value={received} />
           <span className="quiet">
-            {received < bytes
-              ? `${sizeOf(received)} of ${sizeOf(bytes)} is here. Keep this window open.`
-              : "All of it is here. One moment."}
+            {held !== null
+              ? "Waiting for the connection. It goes on by itself. Keep this window open."
+              : received < bytes
+                ? `${sizeOf(received)} of ${sizeOf(bytes)} is here. Keep this window open.`
+                : "All of it is here. One moment."}
           </span>
         </>
       ) : (

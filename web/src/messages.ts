@@ -131,6 +131,10 @@ export const messages = {
   has_transcript: "This recording has a transcript already. Remove that one first.",
   file_removed: "This file was removed meanwhile, so nothing in it can be changed.",
   cannot_be_drawn: "This page cannot be shown.",
+  // Sending a large file: a photo, a scan, or a recording.
+  empty_file: "There is nothing in this file. Look at it on your device, then choose another one.",
+  wrong_kind: "This is not a kind of file that can be used here. Choose another one.",
+  in_use: "This file is used in the book already, so it stays.",
   // Made here, of a file that was to be one from Zotero.
   not_zotero:
     "Sources cannot be read from this kind of file. In Zotero, open the File menu, choose Export Library, and under Format choose CSL JSON. Then choose the new file here.",
@@ -228,15 +232,14 @@ export function attachedMessage(
     case "gave_up":
     case "took_too_long":
       return "The server took too long with it. Divide it into two or more files, and send each.";
-    case "nothing_in_file":
-      return "There is nothing in this file.";
     case "too_large":
       return "That is too much for one page. Make it shorter.";
     case "wrong_kind":
     case "too_big":
       return kind === null ? messageFor(code) : isNoSuch[code][kind];
     default:
-      return messageFor(code);
+      // With a kind, it is one that is being sent.
+      return kind === null ? messageFor(code) : uploadMessage(code);
   }
 }
 
@@ -262,5 +265,21 @@ export function zoteroMessage(code: string): string {
     return "This file is too big. It can have up to 100 MB. In Zotero, export one collection at a time, and bring in each file by itself.";
   if (code === "bad_source")
     return "The server could not accept something in these sources. Choose the file again and bring in only a few at a time, to find the one it stops at.";
+  return messageFor(code);
+}
+
+/** The same for a photo, a scan, or a recording that is being sent. */
+export function uploadMessage(code: string): string {
+  if (code === "too_big")
+    return "This file is bigger than can be taken here. Make a smaller copy of it and send that one. Keep your original.";
+  if (code === "no_room")
+    return "There is no room left on the server’s drive. Make room there, or ask the person who runs the server, then try again. What is in the book already is safe.";
+  if (code === "not_ready")
+    return "This file has not arrived yet. Wait until it has, then try again.";
+  if (code === "not_found")
+    return "The server does not have this file any more. Choose it on your device again, and send it once more.";
+  if (code === "other_file") return "This file was changed while it was being sent. Send it again.";
+  if (code === "server_error")
+    return "Something went wrong on the server with this file. The others are sent all the same. Try this one again in a few minutes.";
   return messageFor(code);
 }

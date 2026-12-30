@@ -597,3 +597,26 @@ class ImportAnswer(Base):
     value: Mapped[dict[str, Any]] = mapped_column(JSON)
     updated_at: Mapped[datetime]
     updated_by: Mapped[int | None] = _user_or_null()
+
+
+class Upload(Base):
+    """A large file that is being sent, or was: a photo, a scan, a recording. See uploads/store.py,
+    which alone changes these. What uses the file has a row of its own, with the sha256 in it."""
+
+    __tablename__ = "uploads"
+    __table_args__ = (UniqueConstraint("created_by", "key"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Made by the browser, so that what was asked for twice is begun once.
+    key: Mapped[str] = mapped_column(String(12))
+    purpose: Mapped[str] = mapped_column(String(40))
+    file_name: Mapped[str] = mapped_column(String(255))  # only to be shown
+    bytes: Mapped[int] = mapped_column(BigInteger)  # as they were announced
+    # Both of these come once the whole file is here.
+    sha256: Mapped[builtins.bytes | None] = mapped_column(mysql.BINARY(32))
+    extension: Mapped[str | None] = mapped_column(String(10))
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+    done_at: Mapped[datetime | None]
+    taken_at: Mapped[datetime | None]
+    given_up_at: Mapped[datetime | None]

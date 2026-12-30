@@ -41,6 +41,7 @@ IMPORT_TABLES = ("imports", "import_answers")
 SUBJECT_TABLES = ("subjects", "subject_versions")
 MENTION_TABLES = ("mention_refusals",)
 LINK_TABLES = ("subject_links",)
+UPLOAD_TABLES = ("uploads",)
 ATTACHED_TABLES = ("source_files", "source_parts")
 EXPECTED_TABLES = (
     ACCOUNT_TABLES
@@ -51,6 +52,7 @@ EXPECTED_TABLES = (
     | set(SUBJECT_TABLES)
     | set(MENTION_TABLES)
     | set(LINK_TABLES)
+    | set(UPLOAD_TABLES)
     | set(ATTACHED_TABLES)
 )
 

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { messages, messageFor } from "./messages";
+import { messages, messageFor, uploadMessage } from "./messages";
 
 // Every code in the API reference, and those the app makes itself.
 const codes = [
@@ -77,6 +77,9 @@ const codes = [
   "bad_answer",
   "too_late",
   "cannot_be_shown",
+  "empty_file",
+  "wrong_kind",
+  "in_use",
   "too_many_requests",
   "slow_down",
   "offline",
@@ -98,4 +101,12 @@ test("messages are plain", () => {
 test("an unknown code still says what to do", () => {
   for (const code of ["something_new", "constructor"])
     expect(messageFor(code)).toBe(messages.server_error);
+});
+
+test("a large file has words of its own, that do not speak of Word or of a list", () => {
+  for (const code of ["too_big", "no_room", "not_found", "not_ready", "other_file", "wrong_kind"]) {
+    expect(uploadMessage(code)).toMatch(/^[A-Z][^!_\u2013\u2014]*\.$/);
+    expect(uploadMessage(code)).not.toMatch(/Word|this list|100 MB/);
+  }
+  expect(uploadMessage("offline")).toBe(messageFor("offline"));
 });

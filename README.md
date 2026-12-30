@@ -16,6 +16,8 @@ If a start fails, `docker compose logs migrate` says why in one line. `docker co
 
 The `worker` service makes the PDFs, the Word files, and the zip files with everything. It runs the same image as `api`, and need not be stopped for a restore. They are in the folder `exports` of `DATA_PATH`, beside a small text file that stays when they are deleted, so that a backup does not take the empty folder for a drive that is not mounted. Backups leave the zip files out, as everything in them is in the backup already. After a restore, one can be listed whose file is gone, and then says so.
 
+Photos, scans and recordings arrive in pieces through `server/clcbook/uploads`, which any part of the server can use, and stand in the folder `kept`. The folder `made` is for what can be made again from them, and backups leave it out.
+
 The `backup` service saves everything each night; `ops/backup/backup.sh` says what is kept where. **To get the book back, follow [docs/restore.md](docs/restore.md).**
 
 ## Development

@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { codeOf, isEnded, useMe, useSession } from "../session";
-import { sendFile } from "../uploads/sendFile";
+import { uploadsFor } from "../uploads/queue";
 import { useOnce } from "../useOnce";
 import { newId } from "../writing/ids";
 import { attachedServer, type AttachedServer } from "./server";
@@ -19,6 +19,8 @@ export interface Sent {
   received: number;
   /** Why it stopped. */
   error: string | null;
+  /** Why it waits, as while there is no connection. It then goes on by itself. */
+  held: string | null;
 }
 
 interface Sending extends Sent {
@@ -64,6 +66,7 @@ export function AttachedProvider({ children }: { children: ReactNode }) {
   const { user_key } = useMe();
   const { state: session, ended, hold } = useSession();
   const [server] = useState(() => attachedServer(user_key));
+  const queue = uploadsFor(user_key);
   const [files, setFiles] = useState<SourceFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<readonly Sent[]>([]);
@@ -103,8 +106,8 @@ export function AttachedProvider({ children }: { children: ReactNode }) {
 
   const show = () => {
     setSent(
-      sending.current.map(({ key, source_id, kind, name, bytes, received, error }) => ({
-        ...{ key, source_id, kind, name, bytes, received, error },
+      sending.current.map(({ key, source_id, kind, name, bytes, received, error, held }) => ({
+        ...{ key, source_id, kind, name, bytes, received, error, held },
       })),
     );
   };
@@ -113,20 +116,22 @@ export function AttachedProvider({ children }: { children: ReactNode }) {
     show();
   };
   const run = async (one: Sending) => {
-    one.error = null;
+    one.error = one.held = null;
     one.stop = new AbortController();
     const { signal } = one.stop;
     show();
     try {
-      one.upload_id ??= await sendFile(
+      one.upload_id ??= await queue.sendFile(
         purposes[one.kind].name,
         one.file,
-        (received) => {
-          one.received = received;
-          if (!signal.aborted) show();
+        ({ percent, is, error }) => {
+          one.received = (one.bytes * percent) / 100;
+          one.held = is === "held" ? error : null;
+          if (signal.aborted) return;
+          show();
+          if (one.held !== null && isEnded(one.held)) ended(one.held);
         },
         signal,
-        user_key,
       );
       if (signal.aborted) return;
       const { key, source_id, kind, upload_id, recording_id } = one;
@@ -136,6 +141,8 @@ export function AttachedProvider({ children }: { children: ReactNode }) {
     } catch (cause) {
       if (signal.aborted) return;
       const code = codeOf(cause);
+      // The server gives up what nothing was made of for days. Then it has to be sent again.
+      if (code === "not_found") one.upload_id = null;
       one.error = code;
       show();
       if (isEnded(code)) ended(code);
@@ -149,9 +156,10 @@ export function AttachedProvider({ children }: { children: ReactNode }) {
   const isIn = session.status === "in" && session.expired === undefined;
   useEffect(() => {
     if (!isIn) return;
+    queue.goOn();
     for (const one of sending.current)
       if (one.error !== null && isEnded(one.error)) void latest.current(one);
-  }, [isIn]);
+  }, [isIn, queue]);
 
   // The files are only in this window.
   useEffect(() => hold(() => sending.current.length > 0, { asksItself: true }), [hold]);
@@ -176,12 +184,19 @@ export function AttachedProvider({ children }: { children: ReactNode }) {
     send: (kind, source_id, file, recording_id = null) => {
       const { name, size: bytes } = file;
       const one: Sending = {
-        ...{ key: newId(), source_id, kind, name, bytes, received: 0, error: null },
-        ...{ file, recording_id, upload_id: null, stop: new AbortController() },
+        ...{ key: newId(), source_id, kind, name, bytes, received: 0 },
+        ...{
+          error: null,
+          held: null,
+          file,
+          recording_id,
+          upload_id: null,
+          stop: new AbortController(),
+        },
       };
       sending.current = [...sending.current, one];
       if (bytes > purposes[kind].most) one.error = "too_big";
-      else if (bytes === 0) one.error = "nothing_in_file";
+      else if (bytes === 0) one.error = "empty_file";
       if (one.error === null) void run(one);
       else show();
     },

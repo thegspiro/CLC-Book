@@ -337,10 +337,10 @@ def test_a_recording_and_its_transcript_that_come_at_the_same_moment(
 ) -> None:
     source = ann.source()
     sound, talk = (
-        {"key": key * 12, "kind": kind, "upload_id": ann.send(kind, data, name)}
-        for key, kind, data, name in (
-            ("r", "recording", recording(), "Talk.wav"),
-            ("t", "transcript", SRT.encode(), "Talk.srt"),
+        {"key": key * 12, "kind": kind, "upload_id": who.send(kind, data, name)}
+        for who, key, kind, data, name in (
+            (ann, "r", "recording", recording(), "Talk.wav"),
+            (bo, "t", "transcript", SRT.encode(), "Talk.srt"),
         )
     )
     with ThreadPoolExecutor(2) as pool:
@@ -427,7 +427,7 @@ def test_a_page_is_shown_as_a_picture(
     with monkeypatch.context() as patch:
         patch.setattr(outside, "draw", fails)
         assert ann.ask("GET", f"/{file['id']}/pages/0", status=500) == {"error": "cannot_be_drawn"}
-    for one in (settings.data_dir / "kept").iterdir():
+    for one in (settings.data_dir / "kept").glob("*.pdf"):
         one.unlink()
     assert ann.ask("GET", f"/{file['id']}/pages/0", status=404) == {"error": "file_gone"}
     assert ann.ask("GET", f"/{file['id']}/file", status=404) == {"error": "file_gone"}

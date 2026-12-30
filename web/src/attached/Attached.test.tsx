@@ -4,12 +4,17 @@ import { ApiError } from "../api";
 import { App } from "../App";
 import { cafe, some, sourcesModel } from "../sources/sample";
 import { fakeServer, me } from "../testing";
-import { sendFile } from "../uploads/sendFile";
+import type { Queue } from "../uploads/queue";
 import { keep, keptFor } from "./kept";
 import type { Part, SourceFile } from "./types";
 
-vi.mock("../uploads/sendFile", () => ({ sendFile: vi.fn() }));
-const sends = vi.mocked(sendFile);
+const { sends, goOn } = vi.hoisted(() => ({ sends: vi.fn<Queue["sendFile"]>(), goOn: vi.fn() }));
+vi.mock("../uploads/queue", () => ({ uploadsFor: () => ({ sendFile: sends, goOn }) }));
+/** What the queue says of a file that is on its way. */
+const way = (percent: number, error: string | null = null) => ({
+  ...{ key: 1, purpose: "", name: "", id: null, percent, error },
+  is: error === null ? ("sending" as const) : ("held" as const),
+});
 beforeEach(() => {
   sends.mockReset();
 });
@@ -93,7 +98,7 @@ test("a file that is sent is attached, also when the first try has no answer", a
   await choose(0, new File(["words"], "News.pdf"));
   await screen.findByText(/It is not here yet. The server cannot be reached/);
   sends.mockImplementationOnce((_purpose, _file, onProgress) => {
-    onProgress(5);
+    onProgress(way(50));
     return Promise.resolve(31);
   });
   server.routes["POST /source-files"] = { error: "unavailable", status: 503 };
@@ -243,4 +248,99 @@ test("words are found in all of them, and cited from there", async () => {
   );
   fireEvent.click(button("Cite pages 2–3"));
   await screen.findByText(/^Ready to cite: pages 2–3/);
+});
+
+/** An answer that comes when the test says so. */
+function later() {
+  let answer: (value: object) => void = () => undefined;
+  const coming = new Promise<object>((resolve) => {
+    answer = resolve;
+  });
+  return { coming, answer };
+}
+
+test("a file that waits for the connection says so, and goes on by itself", async () => {
+  await open(page, []);
+  let tell: (now: ReturnType<typeof way>) => void = () => undefined;
+  sends.mockImplementationOnce((_purpose, _file, onProgress) => {
+    tell = onProgress;
+    return new Promise(() => undefined);
+  });
+  await choose(1, new File(["0123456789"], "Talk.mp3"));
+  act(() => {
+    tell(way(50, "offline"));
+  });
+  await screen.findByText(/Waiting for the connection/);
+  act(() => {
+    tell(way(50));
+  });
+  await screen.findByText(/is here. Keep this window open/);
+  expect(screen.queryByText(/Waiting for the connection/)).toBeNull();
+});
+
+test("what is typed while a correction is on its way stays, and is not saved as if it were", async () => {
+  const first = later();
+  const { server } = await open(`${page}/files/5`, [text], {
+    "GET /source-files/5/parts?first=0&count=1": { parts: [part(0, "Tbe hall")] },
+    "PUT /source-files/5/parts/0": () => first.coming,
+  });
+  await screen.findByText("Tbe hall");
+  fireEvent.click(button("Correct the words"));
+  const field = () => screen.getByRole("textbox", { name: "Words of Page 1" });
+  fireEvent.change(field(), { target: { value: "The hall" } });
+  fireEvent.click(button("Save"));
+  await waitFor(() => {
+    expect(server.count("PUT /source-files/5/parts/0")).toBe(1);
+  });
+  fireEvent.change(field(), { target: { value: "The hall on Maple Street" } });
+  first.answer(part(0, "The hall", { was: "Tbe hall" }));
+  await waitFor(() => {
+    expect(keptFor("a", 5, 0)).toMatchObject({ before: "The hall" });
+  });
+  expect(field()).toHaveProperty("value", "The hall on Maple Street");
+  server.routes["PUT /source-files/5/parts/0"] = part(0, "The hall on Maple Street");
+  await waitFor(() => {
+    expect(button("Save")).toHaveProperty("disabled", false);
+  });
+  fireEvent.click(button("Save"));
+  await waitFor(() => {
+    expect(screen.queryByRole("textbox", { name: "Words of Page 1" })).toBeNull();
+  });
+  expect(server.bodies["PUT /source-files/5/parts/0"]).toEqual({
+    ...{ before: "The hall", words: "The hall on Maple Street" },
+  });
+});
+
+test("the line that is open stays open when the one before it is saved", async () => {
+  const lines = [
+    part(0, "We met heer", { starts_ms: 1000, ends_ms: 2000 }),
+    part(1, "in the haul", { starts_ms: 65_000, ends_ms: 66_000 }),
+  ];
+  const first = later();
+  await open(`${page}/files/7`, [recording, transcript], {
+    "GET /source-files/7/parts?first=0": { parts: lines },
+    "PUT /source-files/7/parts/0": () => first.coming,
+  });
+  await screen.findByText("in the haul");
+  fireEvent.click(button("Correct the words"));
+  fireEvent.click(button("We met heer"));
+  const one = screen.getByRole("textbox", { name: "Words at 0:01" });
+  fireEvent.change(one, { target: { value: "We met here" } });
+  fireEvent.keyDown(one, { key: "Enter" });
+  fireEvent.click(button("in the haul"));
+  const other = () => screen.getByRole("textbox", { name: "Words at 1:05" });
+  fireEvent.change(other(), { target: { value: "in the ha" } });
+  first.answer({ ...lines[0], words: "We met here" });
+  await screen.findByText("We met here");
+  expect(other()).toHaveProperty("value", "in the ha");
+});
+
+test("pages that could not be read are said, and are read again when asked", async () => {
+  const { server } = await open(page, [{ ...text, failed: 2 }], {
+    "POST /source-files/5/read-again": { ...text, waiting: 2 },
+  });
+  await screen.findByText(/2 pages of 3 could not be read. You can also type the words yourself/);
+  fireEvent.click(button("Read it again"));
+  await screen.findByText(/1 of 3 pages can be searched/);
+  expect(server.count("POST /source-files/5/read-again")).toBe(1);
 });

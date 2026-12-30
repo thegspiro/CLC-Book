@@ -19,7 +19,7 @@ from tests.integration.test_migrations import (
     version_number,
 )
 
-THIS, BEFORE = "0014", "0012"
+THIS, BEFORE = "0014", "0013"
 EARLIER_TABLES = EXPECTED_TABLES - set(ATTACHED_TABLES)
 
 

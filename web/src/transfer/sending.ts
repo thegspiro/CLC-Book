@@ -1,165 +1,52 @@
 /**
- * Sends a Word file in pieces. If the connection breaks it goes on from where it was, by itself.
- * It goes on too while another part of the app is looked at, for as long as the window is open.
+ * Sends a Word file in pieces: ../uploads/pieces.ts says how.
  */
 
-import { ApiError } from "../api";
-import { isEnded } from "../session";
+import { Pieces, type Progress, type Taken } from "../uploads/pieces";
 import type { ImportServer } from "./server";
-import { Telling } from "./telling";
 import type { Import } from "./types";
 
 /** The most that the server takes at a time. */
 export const PIECE = 1_000_000;
 export const MOST = 100_000_000;
 
-/** With each try that fails it waits longer. */
-const WAITS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+export type { Progress };
 
-export interface Progress {
-  received: number;
-  /** Waits: with no connection. Paused: until the person has signed in again. */
-  is: "sending" | "waiting" | "paused" | "stopped" | "done";
-  /** Why it stopped, or waits. */
-  error: string | null;
-}
-
-const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : "server_error");
-/** What passes by itself. */
-const passes = (error: unknown) =>
-  error instanceof ApiError &&
-  (error.status === 0 || error.status === 429 || error.status >= 500) &&
-  error.code !== "no_room";
-
-async function sumOf(bytes: Blob): Promise<string> {
-  const sum = await crypto.subtle.digest("SHA-256", await bytes.arrayBuffer());
+async function sumOf(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const sum = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(sum)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export class Sending extends Telling<Progress> {
+export class Sending extends Pieces {
   readonly #server: ImportServer;
-  /** Null if all of it is there already, and only the server does not know that yet. */
-  readonly #file: Blob | null;
   readonly id: number;
-  readonly bytes: number;
-  readonly #stop = new AbortController();
   /** The file was chosen a second time, and the server has not said yet that it is the same. */
   #isUnproven: boolean;
-  #tries = 0;
-  #running = false;
-  #wake: (() => void) | null = null;
 
   /**
    * `isAgain` is for a file that was chosen a second time. Then the last piece that is there is
    * sent once more, with the sum of all before it, for the server to see whether it is the same.
+   * The file is null if all of it is there already, and only the server does not know that yet.
    */
   constructor(server: ImportServer, sent: Import, file: Blob | null, isAgain: boolean) {
     const from = isAgain ? Math.max(0, sent.received - PIECE) : sent.received;
-    super({ received: from, is: "sending", error: null });
+    super(file, sent.bytes, from, PIECE);
     this.#server = server;
-    this.#file = file;
     this.#isUnproven = isAgain;
     this.id = sent.id;
-    this.bytes = sent.bytes;
   }
 
-  /** Also after it stopped, or when the person is back. */
-  readonly go = (): void => {
-    this.#wake?.();
-    if (this.#running || this.now().is === "done" || this.#stop.signal.aborted) return;
-    this.#running = true;
-    void this.#run().finally(() => {
-      this.#running = false;
-    });
-  };
-
-  readonly cancel = (): void => {
-    this.#stop.abort();
-    this.#wake?.();
-  };
-
-  async #run(): Promise<void> {
-    this.#say("sending");
-    let isEnd = false;
-    while (!isEnd) {
-      const { received } = this.now();
-      try {
-        const now = await this.#put(received);
-        this.#tries = 0;
-        this.#isUnproven = false;
-        // With an empty piece at the end, the server is asked to finish.
-        isEnd = now >= this.bytes;
-        this.#say(isEnd ? "done" : "sending", null, now);
-      } catch (error) {
-        if (this.#stop.signal.aborted) return;
-        if (!(await this.#mend(error))) return;
-      }
-    }
+  protected async send(at: number, stop: AbortSignal): Promise<Taken> {
+    const bytes = await this.pieceAt(at);
+    const before = this.#isUnproven && at > 0 ? await sumOf(await this.read(0, at)) : undefined;
+    const received = await this.#server.put(this.id, at, bytes, stop, before);
+    this.#isUnproven = false;
+    return { received, done: received >= this.bytes };
   }
 
-  async #put(at: number): Promise<number> {
-    let bytes = new Uint8Array();
-    let before: string | undefined;
-    if (this.#file !== null) {
-      try {
-        bytes = new Uint8Array(await this.#file.slice(at, at + PIECE).arrayBuffer());
-        if (this.#isUnproven && at > 0) before = await sumOf(this.#file.slice(0, at));
-      } catch {
-        throw new ApiError(422, "file_changed");
-      }
-    }
-    return this.#server.put(this.id, at, bytes, this.#stop.signal, before);
-  }
-
-  /** Whether to go on. */
-  async #mend(error: unknown): Promise<boolean> {
-    const code = codeOf(error);
-    if (isEnded(code)) {
-      this.#say("paused", code);
-      return false;
-    }
-    if (code === "wrong_place" && this.#tries < WAITS_MS.length) {
-      this.#tries += 1;
-      try {
-        const now = await this.#server.current();
-        if (now?.id === this.id) {
-          this.#say("sending", null, now.received);
-          return true;
-        }
-        this.#say("stopped", "not_found");
-        return false;
-      } catch (cause) {
-        return this.#mend(cause);
-      }
-    }
-    if (!passes(error)) {
-      this.#say("stopped", code);
-      return false;
-    }
-    this.#say("waiting", code);
-    await this.#wait(WAITS_MS[Math.min(this.#tries, WAITS_MS.length - 1)] ?? 0);
-    this.#tries += 1;
-    if (this.#stop.signal.aborted) return false;
-    this.#say("sending", code);
-    return true;
-  }
-
-  #wait(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const wake = () => {
-        clearTimeout(timer);
-        window.removeEventListener("online", wake);
-        this.#wake = null;
-        resolve();
-      };
-      const timer = setTimeout(wake, ms);
-      window.addEventListener("online", wake);
-      this.#wake = wake;
-    });
-  }
-
-  #say(is: Progress["is"], error: string | null = null, received = this.now().received) {
-    this.tell({ is, error, received });
+  protected async where(): Promise<number | null> {
+    const now = await this.#server.current();
+    return now?.id === this.id ? now.received : null;
   }
 }
 

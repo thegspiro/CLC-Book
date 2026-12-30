@@ -1,6 +1,5 @@
 """Someone signed in, who attaches files to sources."""
 
-import hashlib
 import itertools
 from typing import Any
 
@@ -10,24 +9,17 @@ from sqlalchemy.orm import Session
 
 from clcbook.attached.purposes import PURPOSES
 from clcbook.models import Role, Source
-from clcbook.uploads import store as uploads
 from tests.integration.conftest import NOW
 from tests.integration.test_outline import Json, Writer
 
 STATUS = {"not_found": 404, "not_allowed": 403, "invalid_request": 422}
 _numbers = itertools.count(1)
-_sent: dict[int, uploads.Kept] = {}
-
-
-def _take(db: Session, upload_id: int, user: object, purpose: str) -> uploads.Kept:
-    return _sent[upload_id]
 
 
 class Attacher(Writer):
     def __init__(self, app: FastAPI, db: Session, role: Role) -> None:
         super().__init__(app, db, role)
         self.data_dir = app.state.settings.data_dir
-        uploads.take = _take
 
     def ask(self, method: str, path: str, body: Any = None, status: int = 200) -> Any:
         answer = self.http.request(method, f"/api/source-files{path}", json=body)
@@ -59,14 +51,12 @@ class Attacher(Writer):
 
     def send(self, kind: Any, data: bytes, name: str) -> int:
         """The number of the upload."""
-        extension = PURPOSES[kind].extension_of(data[:4096])
-        assert extension is not None
-        sha256 = hashlib.sha256(data).digest()
-        kept = self.data_dir / "kept"
-        kept.mkdir(exist_ok=True)
-        (kept / f"{sha256.hex()}.{extension}").write_bytes(data)
-        number = next(_numbers)
-        _sent[number] = uploads.Kept(sha256, extension, len(data), name)
+        about = {"purpose": PURPOSES[kind].name, "file_name": name, "bytes": len(data)}
+        begun = self.http.post("/api/uploads", json=about | {"key": f"{next(_numbers):012}"})
+        assert begun.status_code == 200, begun.text
+        number = int(begun.json()["id"])
+        sent = self.http.put(f"/api/uploads/{number}/file?at=0", content=data)
+        assert sent.json()["done"], sent.text
         return number
 
     def attach(self, kind: str, data: bytes, name: str, **more: Any) -> Json:

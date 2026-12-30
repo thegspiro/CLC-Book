@@ -42,6 +42,7 @@ _MADE_LATER = (
     *("jobs", "exports"),
     "imports",
     *("subjects", "subject_versions", "subject_links"),
+    "uploads",
     "source_files",
 )
 

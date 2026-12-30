@@ -27,6 +27,7 @@ from clcbook.exports.pictures import Pictures
 from clcbook.sources import routes as sources
 from clcbook.subjects import routes as subjects
 from clcbook.transfer import routes as transfer
+from clcbook.uploads import routes as uploads
 from clcbook.writing import routes as writing
 
 MAX_BODY_BYTES = 1024 * 1024
@@ -36,6 +37,8 @@ _CARRY_A_TEXT = {
     "PUT": re.compile(r"/api/pieces/[0-9]+/text"),
     "POST": re.compile(r"/api/pieces/[0-9]+/versions"),
 }
+# And those that carry a piece of a large file.
+_CARRY_A_PIECE = re.compile(r"/api/uploads/[0-9]+/file")
 # What a refusal is answered with, when it is not 400.
 _AUTH_STATUS = {
     "not_signed_in": 401,
@@ -77,6 +80,8 @@ def _body_limit(method: str, path: str) -> int:
     carries_a_text = _CARRY_A_TEXT.get(method)
     if carries_a_text and carries_a_text.fullmatch(path):
         return MAX_TEXT_BYTES
+    if method == "PUT" and _CARRY_A_PIECE.fullmatch(path):
+        return uploads.MOST_AT_ONCE
     return MAX_BODY_BYTES
 
 
@@ -166,9 +171,9 @@ async def _http_error(request: Request, exc: HTTPException) -> JSONResponse:
 
 
 async def _api_error(request: Request, exc: ApiError) -> JSONResponse:
-    if exc.piece_id is None:
-        return _error(exc.status, exc.code)
-    return JSONResponse({"error": exc.code, "piece_id": exc.piece_id}, status_code=exc.status)
+    more = {"piece_id": exc.piece_id, "received": exc.received}
+    said = {name: value for name, value in more.items() if value is not None}
+    return JSONResponse({"error": exc.code, **said}, status_code=exc.status)
 
 
 async def _invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -229,9 +234,11 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(writing.router)
     app.include_router(writing.texts_router)
     app.include_router(sources.router)
-    app.include_router(attached.router)    app.include_router(subjects.router)
+    app.include_router(attached.router)
+    app.include_router(subjects.router)
     app.include_router(exports.router)
     app.include_router(transfer.router)
+    app.include_router(uploads.router)
     check_guards(app)
     return app
 
