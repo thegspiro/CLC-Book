@@ -24,6 +24,9 @@ import {
   type NoteThere,
 } from "./notes/compared";
 import { plainly, type Say, type Told } from "./notes/words";
+import { schema } from "./schema";
+import { plainOf } from "./suggestions/shape";
+import { suggestionsIn } from "./suggestions/suggestion";
 import { titled } from "./tree";
 import type { Doc, Status } from "./types";
 import { statuses, wordsIn } from "./words";
@@ -94,6 +97,8 @@ export interface Comparison {
   changes: number;
   /** They are not the same, and nothing here tells what it is. */
   isOther: boolean;
+  /** How many suggested changes each has, or null if they are the same ones. */
+  suggested: { old: number; now: number } | null;
 }
 
 // --- 1. the lines of a text
@@ -1068,8 +1073,28 @@ export function compare(
   const changes = blocks.filter(
     ({ is }, index) => is !== "same" && (blocks[index - 1]?.is ?? "same") === "same",
   ).length;
-  const isOther = changes === 0 && part === null && !isSameText(old, now);
-  return { blocks, added, removed, changes, isOther };
+  // Until one is accepted, a suggestion changes nothing in the text.
+  const isOther = changes === 0 && part === null && !isSameText(plainOf(old), plainOf(now));
+  const suggested = part === null ? suggestedIn(old, now) : null;
+  return { blocks, added, removed, changes, isOther, suggested };
+}
+
+/** The suggested changes in a text, each as one string. */
+function suggestionsOf(text: Doc): string[] {
+  if (!JSON.stringify(text).includes('"suggestion"')) return [];
+  try {
+    return suggestionsIn(schema.nodeFromJSON(text)).map(({ id, by, gone, words }) =>
+      JSON.stringify([id, by, gone, words]),
+    );
+  } catch {
+    return []; // What this page cannot show is compared by its words alone.
+  }
+}
+
+function suggestedIn(old: Doc, now: Doc): Comparison["suggested"] {
+  const [were, are] = [suggestionsOf(old), suggestionsOf(now)];
+  const isSame = were.length === are.length && were.every((one, index) => one === are[index]);
+  return isSame ? null : { old: were.length, now: are.length };
 }
 
 // --- what is shown of it at first

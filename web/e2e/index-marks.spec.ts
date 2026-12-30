@@ -261,3 +261,25 @@ test("one undo takes the tags off, and doing it again makes nobody twice", async
   await page.goto("/people");
   await expect(page.getByText("3 in the list")).toBeVisible();
 });
+
+test("with suggested changes in its chapters, the marks come first", async ({
+  page,
+  setupUrl,
+  book,
+}) => {
+  test.setTimeout(90_000);
+  await setUp(page, setupUrl);
+  await bringIn(page, book);
+  await page.route("**/api/outline/marks", async (route) => {
+    const { pieces } = (await (await route.fetch()).json()) as { pieces: object[] };
+    await route.fulfill({ json: { pieces: pieces.map((one) => ({ ...one, suggestions: 2 })) } });
+  });
+  for (const width of [390, 820, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/people/index-marks");
+    await expect(page.getByText(/^Do this before you accept suggested changes\./)).toBeVisible();
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    expect(await axeViolations(page)).toEqual([]);
+    if (folder) await page.screenshot({ path: `${folder}/marks-first-${width}.png` });
+  }
+});

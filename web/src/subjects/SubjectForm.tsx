@@ -4,7 +4,7 @@ import { Field } from "../ui/Field";
 import { Icon } from "../ui/Icon";
 import { storyLabels } from "./facts";
 import { FactsField } from "./FactsField";
-import type { Form } from "./form";
+import { hasStandIns, type Form } from "./form";
 import { OthersField } from "./OthersField";
 import { things, type Thing } from "./types";
 import { kindLabels, thingLabels, turned } from "./words";
@@ -21,10 +21,7 @@ interface Props {
 /** What to write about a person, a place, or a thing. */
 export function SubjectForm({ form, onChange, problems, onSource }: Props) {
   const id = useId();
-  const nameField = useRef<HTMLDivElement>(null);
-  const { kind, thing, name, others, facts, story, note } = form;
-  const typed = tidy(name);
-  const better = kind === "person" ? turned(typed) : typed;
+  const { kind, thing, name, published, others, facts, story, note } = form;
   const setKind = (value: string) => {
     const as = things.find((one): one is Thing => one === value);
     if (as !== undefined) onChange({ ...form, kind: "thing", thing: as });
@@ -55,38 +52,35 @@ export function SubjectForm({ form, onChange, problems, onSource }: Props) {
           <Icon name="down" />
         </span>
       </div>
-      <div ref={nameField}>
-        <Field
-          label="Name"
-          hint={
-            kind === "person"
-              ? "The index prints it as it is here, so the last name comes first, as in “Avery, Thomas”."
-              : "The index prints it as it is here."
-          }
-          error={problems.get("name") ?? null}
-          value={name}
-          autoComplete="off"
-          dir="auto"
-          data-field="name"
-          onChange={(name) => {
-            onChange({ ...form, name });
+      <NameField
+        label="Name"
+        hint={
+          kind === "person"
+            ? "The index prints it as it is here, so the last name comes first, as in “Avery, Thomas”."
+            : "The index prints it as it is here."
+        }
+        field="name"
+        isPerson={kind === "person"}
+        {...{ name, problems }}
+        onChange={(name) => {
+          onChange({ ...form, name });
+        }}
+      />
+      {kind === "person" && (
+        <NameField
+          label="Published name"
+          hint="If readers should see another name, write it here, as in “Hale, Bertram”. A PDF or Word file with published names has it wherever this person is tagged. Your own text keeps the real name."
+          field="published"
+          isPerson
+          {...{ name: published, problems }}
+          onChange={(published) => {
+            onChange({ ...form, published });
           }}
         />
-        {better !== typed && (
-          <button
-            type="button"
-            className="link-button subject-turn"
-            onClick={() => {
-              onChange({ ...form, name: better });
-              nameField.current?.querySelector("input")?.focus(); // this button goes away
-            }}
-          >
-            Write it as “{better}”
-          </button>
-        )}
-      </div>
+      )}
       <OthersField
         {...{ others, problems }}
+        hasStandIns={hasStandIns(form)}
         onChange={(others) => {
           onChange({ ...form, others });
         }}
@@ -135,5 +129,46 @@ export function SubjectForm({ form, onChange, problems, onSource }: Props) {
         </p>
       </div>
     </>
+  );
+}
+
+/** A name, and the way to put the last one first if it is that of a person. */
+function NameField(props: {
+  label: string;
+  hint: string;
+  field: string;
+  name: string;
+  isPerson: boolean;
+  problems: ReadonlyMap<string, string>;
+  onChange: (name: string) => void;
+}) {
+  const { label, hint, field, name, isPerson, problems, onChange } = props;
+  const box = useRef<HTMLDivElement>(null);
+  const typed = tidy(name);
+  const better = isPerson ? turned(typed) : typed;
+  return (
+    <div ref={box}>
+      <Field
+        {...{ label, hint }}
+        error={problems.get(field) ?? null}
+        value={name}
+        autoComplete="off"
+        dir="auto"
+        data-field={field}
+        onChange={onChange}
+      />
+      {better !== typed && (
+        <button
+          type="button"
+          className="link-button subject-turn"
+          onClick={() => {
+            onChange(better);
+            box.current?.querySelector("input")?.focus(); // this button goes away
+          }}
+        >
+          Write it as “{better}”
+        </button>
+      )}
+    </div>
   );
 }

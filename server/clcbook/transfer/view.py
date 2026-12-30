@@ -23,13 +23,16 @@ from clcbook.writing import find
 from clcbook.writing.document import (
     EXCERPT_LENGTH,
     FOOTNOTE_LENGTH,
+    PRIVATE_KINDS,
     Node,
     count_words,
     last_sentence,
     notes,
     plain_text,
+    suggestions,
     textblocks,
     typed_in,
+    without_suggestions,
 )
 from clcbook.writing.outline import chapters
 from clcbook.writing.pieces import Person
@@ -45,6 +48,7 @@ class CountsOut(BaseModel):
     sources_needed: int  # notes that said only "Verify" or the like
     signs: int
     pictures: int
+    suggestions: int  # changes that were tracked in Word, also those in footnotes
 
 
 class PieceOut(BaseModel):
@@ -62,13 +66,16 @@ class PieceOut(BaseModel):
 class NoteOut(BaseModel):
     """`number` counts the footnotes of its piece from 1. `before` is the end of the sentence
     before it, or if there is none, the words after it. `content` is what was typed, as text
-    nodes. `proposal` is {"group", "work", "locator", "left_over"}: see matching.py."""
+    nodes without what is suggested. `suggested` is all its words after the suggested changes, or
+    null if it has none. `proposal` is {"group", "work", "locator", "left_over"}: see
+    matching.py."""
 
     id: str
     piece: int
     number: int
     before: str
     content: list[Node]
+    suggested: str | None
     proposal: dict[str, Any] | None
 
 
@@ -93,10 +100,12 @@ class PictureOut(BaseModel):
 
 
 class DoubtOut(BaseModel):
-    """The kinds are those of word/reader.py, and two that are found here:
+    """The kinds are those of word/reader.py, and three that are found here:
 
     note_in_caption  a footnote or a source needed in a caption, which is in no text
     long_note        a footnote that is longer than a text may hold; the words are its first
+    change_in_note   a footnote with suggestions, which go if it is confirmed as a source, as the
+                     source prints it then; the words are those after the changes
     """
 
     kind: str
@@ -190,6 +199,7 @@ def _piece(index: int, piece: Piece) -> PieceOut:
             sources_needed=kinds["sourceNeeded"],
             signs=len(piece.signs),
             pictures=len(piece.pictures),
+            suggestions=suggestions(piece.text),
         ),
         first_words=next(filter(None, said), "")[:EXCERPT_LENGTH],
     )
@@ -247,7 +257,7 @@ def _places(node: Node) -> Iterator[str]:
     if node["type"] in ("footnote", "stop"):
         yield node["attrs"]["id"]
     for mark in node.get("marks", []):
-        if "attrs" in mark:
+        if mark["type"] in PRIVATE_KINDS:
             yield mark["attrs"]["id"]
 
 
@@ -263,10 +273,30 @@ def _notes(found: Saved, before: list[dict[str, str]]) -> Iterator[NoteOut]:
                 piece=index,
                 number=number,
                 before=before[index].get(note_id, ""),
-                content=[node for part in note["attrs"]["parts"] for node in part["content"]],
+                content=[
+                    node
+                    for part in note["attrs"]["parts"]
+                    for node in without_suggestions(part["content"])
+                ],
+                suggested=_suggested(note),
                 proposal=proposal
                 and {name: proposal[name] for name in ("group", "work", "locator", "left_over")},
             )
+
+
+def _suggested(note: Node) -> str | None:
+    """The words of a footnote once all that is suggested in it is accepted. None if nothing is."""
+    said: list[str] = []
+    ids: set[str] = set()
+    for node in (node for part in note["attrs"]["parts"] for node in part["content"]):
+        marks = node.get("marks", [])
+        attrs = next((mark["attrs"] for mark in marks if mark["type"] == "suggestion"), None)
+        if attrs is None:
+            said.append(node["text"])
+        elif attrs["id"] not in ids:
+            ids.add(attrs["id"])
+            said += [word["text"] for word in attrs["words"]]
+    return "".join(said).strip() if ids else None
 
 
 def _pictures(found: Saved, data_dir: Path) -> Iterator[PictureOut]:
@@ -298,8 +328,12 @@ def _own_doubts(pieces: list[Piece]) -> Iterator[DoubtOut]:
             for note in notes(picture.caption):
                 yield DoubtOut(kind="note_in_caption", words=typed_in(note), piece=index)
         for note in notes(piece.text["content"]):
-            if note["type"] == "footnote" and len(words := typed_in(note)) > FOOTNOTE_LENGTH:
+            if note["type"] != "footnote":
+                continue
+            if len(words := typed_in(note)) > FOOTNOTE_LENGTH:
                 yield DoubtOut(kind="long_note", words=words[:EXCERPT_LENGTH], piece=index)
+            if (suggested := _suggested(note)) is not None:
+                yield DoubtOut(kind="change_in_note", words=suggested, piece=index)
 
 
 # --- the marks for the index

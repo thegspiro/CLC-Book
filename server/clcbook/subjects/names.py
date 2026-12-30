@@ -59,3 +59,17 @@ def spoken(name: str) -> str:
     if not suffix and len(given) > 1 and _is_suffix(given[-1]):
         suffix = [given.pop()]
     return " ".join([*given, last, *suffix])
+
+
+def parts(name: str) -> tuple[str, str, str]:
+    """The first names, the last name, and what stands after it, as "Jr.". A name that does not say
+    which is which, such as "Thomas" or "Catherine of Springfield", is all first names."""
+    listed = name if spoken(name) != name else turned(name)
+    last, comma, rest = listed.partition(",")
+    if not comma or spoken(listed) == listed:
+        return " ".join(name.split()), "", ""
+    first, _, suffix = rest.partition(",")
+    given = first.split()
+    if not suffix.strip() and len(given) > 1 and _is_suffix(given[-1]):
+        suffix = given.pop()
+    return " ".join(given), " ".join(last.split()), suffix.strip()

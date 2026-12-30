@@ -277,34 +277,59 @@ def with_marks(text: Doc, places: Iterable[Place], *, after_words: bool = False)
         for place in by_tag.values()
         if after_words and place.end is None and lengths.get(place.tag_id, 0) <= _NAME_LENGTH
     }
-    begun: set[str] = set()
+    begun = set(names)
     for number, line in enumerate(lines):
         content: list[Node] = []
+        begins: dict[int, list[tuple[int, int]]] = {}  # by node: how far into it, and the mark
         for at, node in enumerate(line["content"]):
             here = [by_tag[tag_id] for tag_id in _tag_ids(node) if tag_id in by_tag]
-            begins = [one for one in here if one.tag_id not in begun and one.tag_id not in names]
-            if begins and after_words and node["type"] == "text":
-                first = _FIRST_WORD.match(node["text"])
-                cut = first.end() if first else 0
-                if cut:
-                    content.append({**node, "text": node["text"][:cut]})
-                    node = {**node, "text": node["text"][cut:]}
-            for place in begins:
-                begun.add(place.tag_id)
-                content.append({"type": MARK, "mark": place.mark, "end": False})
+            for place in here:
+                if place.tag_id not in begun:
+                    begun.add(place.tag_id)
+                    where, cut = at, 0
+                    if after_words:
+                        where, cut = _after_first_word(line["content"], at, place.tag_id)
+                    begins.setdefault(where, []).append((cut, place.mark))
+            done = 0
+            for cut, mark in sorted(begins.get(at, [])):
+                if cut > done:
+                    content.append({**node, "text": node["text"][done:cut]})
+                    done = cut
+                content.append({"type": MARK, "mark": mark, "end": False})
+            if done:
+                node = {**node, "text": node["text"][done:]}
             if node["type"] == "footnote":
                 if after_words:
                     node["spots"] = _spots_in(node, by_tag)
                 for tag_id in () if after_words else _tag_ids_in(node):
                     if tag_id in by_tag:
                         node["mark"] = by_tag[tag_id].mark
-            content.append(node)
+            if not done or node["text"]:
+                content.append(node)
             for place in here:
                 last = place.mark if place.tag_id in names else place.end
                 if last is not None and ends[place.tag_id] == (number, at):
                     content.append({"type": MARK, "mark": last, "end": True})
         line["content"] = content
     return text
+
+
+def _after_first_word(nodes: list[Node], at: int, tag_id: str) -> tuple[int, int]:
+    """Which of these nodes the first word of a tag ends in, and how far into it. The tag begins at
+    `at`. A look, a suggestion, or a stop can divide the word."""
+    ends: list[tuple[int, int]] = []  # of each text: which node it is, and how far all goes
+    words = ""
+    for number, node in enumerate(nodes[at:], at):
+        if node["type"] == "text" and tag_id in _tag_ids(node):
+            words += node["text"]
+            ends.append((number, len(words)))
+        elif node["type"] != "stop":
+            break
+    first = _FIRST_WORD.match(words)
+    if first is None:
+        return at, 0
+    number, end = next(one for one in ends if one[1] >= first.end())
+    return number, len(nodes[number]["text"]) - (end - first.end())
 
 
 def _tag_ids(node: Node) -> list[str]:

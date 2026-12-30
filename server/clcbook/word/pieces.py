@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from clcbook.word.atoms import (
     Atom,
     Bookmark,
+    Coming,
     Doubtful,
     Found,
     Indexing,
@@ -13,6 +14,8 @@ from clcbook.word.atoms import (
     Linking,
     Picturing,
     Signed,
+    as_before,
+    changes_in_notes,
     is_blank,
     plain,
     settle,
@@ -65,7 +68,7 @@ def _with_stops(atoms: list[Atom]) -> list[Atom]:
     result: list[Atom] = []
     for atom in atoms:
         result.append(atom)
-        note = atom.value
+        note = atom.value.atom.value if isinstance(atom.value, Coming) else atom.value
         if isinstance(note, dict) and note["type"] == "footnote" and "##" in typed_in(note):
             attrs = {"id": new_id(), "note": _NOTE_BESIDE}
             result.append(Atom("between", Signed(attrs["id"], "##")))
@@ -171,9 +174,12 @@ class Maker:
     # --- the title
 
     def _title(self, head: Line) -> None:
-        nodes, found = settle(_with_stops(turn_signs(head.atoms)))
+        atoms = _with_stops(turn_signs(head.atoms))
+        nodes, found = settle(as_before(atoms))
         words = words_in(nodes)
         title, is_whole = title_of(words)
+        if not is_whole:
+            nodes, found = settle(atoms)  # they are a paragraph as well
         self.piece.title = title if words.strip() else ""
         for each in found:
             in_text = each.note or isinstance(each.what, Signed | Picturing)
@@ -265,7 +271,8 @@ class Maker:
         return shown
 
     def _caption(self, line: Line, in_row: int = 1) -> None:
-        nodes, found = settle(without_label(line.atoms))
+        atoms = without_label(line.atoms)
+        nodes, found = settle(as_before(atoms))
         own = [each for each in found if isinstance(each.what, Picturing)]
         if own:
             self._fresh = {}
@@ -286,6 +293,8 @@ class Maker:
             if isinstance(each.what, Bookmark):
                 self.shots.setdefault(each.what.name.lower(), shown)
         self._beside([each for each in found if each not in own], shown.at)
+        for doubt in changes_in_notes(atoms):
+            self._doubt(doubt.kind, doubt.words, shown.at)
         if "##" in words_in(nodes):
             self._doubt("sign", words_in(nodes), shown.at)
 
@@ -294,7 +303,7 @@ class Maker:
     def _words(self, line: Line) -> None:
         self._fresh = {}
         if _SCENE.fullmatch(plain(line.atoms)) and "##" not in plain(line.atoms):
-            nodes, found = settle(line.atoms)
+            nodes, found = settle(as_before(line.atoms))
             if all(node["type"] in ("text", "hardBreak") for node in nodes):
                 self._beside(found, Spot(self._count))
                 self._lists = []
@@ -386,7 +395,10 @@ class Maker:
         ]
         for note, words in said:
             linked = any(
-                each.note == note and isinstance(each.what, Linking) and each.what.kind == "page"
+                each.note == note
+                and isinstance(each.what, Linking)
+                and each.what.kind == "page"
+                and not each.what.added
                 for each in found
             )
             if not linked and (typed := _PAGE_BY_HAND.search(words)):

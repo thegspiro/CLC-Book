@@ -19,18 +19,20 @@ from sqlalchemy.orm import Session
 from clcbook.auth.passkeys import clean_label
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
-from clcbook.exports import files, jobs
+from clcbook.exports import files, jobs, stand_ins
 from clcbook.exports.book import (
     LAYOUT_ID,
     Check,
     Entry,
     Only,
     PieceNotFound,
+    WhichNames,
     checks,
     chosen,
     citations_state,
     has_index,
     listed,
+    name_checks,
     read_layout,
     read_pieces,
     sample_pages,
@@ -39,10 +41,13 @@ from clcbook.exports.book import (
 )
 from clcbook.exports.looks import LOOKS, PAGE_SIZES
 from clcbook.exports.pictures import Pictures, Shown
-from clcbook.models import BookLayout, Export, Job, JobState, Layout, Role, User
+from clcbook.models import BookLayout, Export, Job, JobState, Layout, Role, Subject, User
 from clcbook.sources import store
+from clcbook.subjects import links
 from clcbook.subjects import store as subject_store
+from clcbook.subjects.published import has_one
 from clcbook.writing.headings import TITLE_LENGTH
+from clcbook.writing.mentions import refusals
 from clcbook.writing.routes import Admin, PathId, PieceId, Writer
 
 router = APIRouter(prefix="/api/exports")
@@ -86,6 +91,8 @@ class WhatToCheck(_Request):
 
     piece_ids: PieceIds | None
     only: Only | None = None
+    # A page from before there were published names says nothing.
+    names: WhichNames | None = None
 
     @model_validator(mode="after")
     def _is_of_the_whole_book(self) -> Self:
@@ -99,7 +106,8 @@ class NewExport(WhatToCheck):
 
     @model_validator(mode="after")
     def _everything_has_no_choices(self) -> Self:
-        if self.layout == "everything" and (self.piece_ids is not None or self.only is not None):
+        chosen = (self.piece_ids, self.only, self.names)
+        if self.layout == "everything" and any(one is not None for one in chosen):
             raise ValueError("everything is not a part")
         return self
 
@@ -128,6 +136,8 @@ class LayoutBody(_Request):
     title: str
     subtitle: str
     author: str
+    # Left out by a page from before there was any, which then changes nothing of it.
+    names_note: str | None = None
 
 
 class ChosenPiece(BaseModel):
@@ -139,7 +149,8 @@ class ChosenPiece(BaseModel):
 
 class ExportOut(BaseModel):
     """`title` is the book's when it was asked for. `pieces` is null for the whole book, and
-    `only` names the one part of it that was made. `pages` is null for all but a
+    `only` names the one part of it that was made. `names` says which names the people in it have,
+    and is null if none of them had another one. `pages` is null for all but a
     PDF. `notices` has check_pages, check_index, or file_missing:2 if so many files were not on the
     drive."""
 
@@ -152,6 +163,7 @@ class ExportOut(BaseModel):
     title: str
     pieces: list[ChosenPiece] | None
     only: Only | None
+    names: WhichNames | None
     pages: int | None
     bytes: int | None
     notices: list[str]
@@ -166,10 +178,12 @@ class ExportsOut(BaseModel):
 
 
 class ChecksOut(BaseModel):
-    """`has_index`: something in the book is tagged for the index, whatever was chosen."""
+    """`has_index`: something in the book is tagged for the index, whatever was chosen.
+    `published`: how many people have a published name."""
 
     checks: list[Check]
     has_index: bool
+    published: int
 
 
 class LayoutOut(BaseModel):
@@ -178,6 +192,7 @@ class LayoutOut(BaseModel):
     title: str
     subtitle: str
     author: str
+    names_note: str
     looks: list[str]
     page_sizes: list[str]
 
@@ -197,6 +212,11 @@ def _only(export: Export) -> Only | None:
     return found
 
 
+def _names(asked: WhichNames | None, subjects: list[Subject]) -> WhichNames | None:
+    """None if nobody has a published name. If it was not said, nobody's real name goes out."""
+    return (asked or "published") if any(map(has_one, subjects)) else None
+
+
 def _view(export: Export, job: Job, by: str | None, user: User) -> ExportOut:
     return ExportOut(
         id=export.id,
@@ -208,6 +228,7 @@ def _view(export: Export, job: Job, by: str | None, user: User) -> ExportOut:
         title=export.title,
         pieces=export.scope["pieces"],
         only=_only(export),
+        names=export.scope.get("names"),
         pages=export.pages,
         bytes=export.bytes,
         notices=export.notices or [],
@@ -230,13 +251,14 @@ def _chosen(db: Session, piece_ids: list[int] | None, *, with_texts: bool) -> li
 # --- how the book looks
 
 
-def _layout_view(layout: BookLayout | LayoutBody) -> LayoutOut:
+def _layout_view(layout: BookLayout) -> LayoutOut:
     return LayoutOut(
         look=layout.look,
         page_size=layout.page_size,
         title=layout.title,
         subtitle=layout.subtitle,
         author=layout.author,
+        names_note=layout.names_note,
         looks=list(LOOKS),
         page_sizes=list(PAGE_SIZES),
     )
@@ -264,10 +286,13 @@ def save_layout(body: LayoutBody, db: DbSession, user: Admin) -> LayoutOut:
         "subtitle": _title(body.subtitle),
         "author": _title(body.author),
     }
+    if body.names_note is not None:
+        values["names_note"] = _title(body.names_note)
     row = values | {"updated_at": datetime.now(UTC), "updated_by": user.id}
     # Two may save the first one at the same moment.
     db.execute(insert(BookLayout).values(id=LAYOUT_ID, **row).on_duplicate_key_update(**row))
-    return _layout_view(LayoutBody(**values))
+    db.expire_all()
+    return _layout_view(read_layout(db))
 
 
 @router.get("/pages/{look}/{page_size}/{n}", response_class=Response)
@@ -357,13 +382,18 @@ def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
     if (db.scalar(unfinished.where(Job.state.in_(_UNFINISHED))) or 0) >= MOST_UNFINISHED:
         raise ApiError(409, "too_many_exports")
     entries = _chosen(db, body.piece_ids, with_texts=False)
+    subjects = subject_store.every(db)
     pieces = [{"id": entry.piece.id, "title": entry.piece.title} for entry in entries]
     layout = Layout(body.layout)
     job = jobs.add(db, layout.value, user_id, now)
     export = Export(
         job_id=job.id,
         layout=layout,
-        scope={"pieces": None if body.piece_ids is None else pieces, "only": body.only},
+        scope={
+            "pieces": None if body.piece_ids is None else pieces,
+            "only": body.only,
+            "names": None if layout == Layout.EVERYTHING else _names(body.names, subjects),
+        },
         title=read_layout(db).title,
         created_at=now,
         created_by=user_id,
@@ -379,9 +409,26 @@ def check_book(body: WhatToCheck, db: DbSession, user: Writer) -> ChecksOut:
     entries = _chosen(db, body.piece_ids, with_texts=True)
     layout, sources, subjects = read_layout(db), store.every(db), subject_store.every(db)
     whole = body.piece_ids is None
+    found: list[Check] = []
+    records, names_note = subjects, ""
+    if _names(body.names, subjects) == "published":
+        changed = stand_ins.change(entries, subjects, refusals(db, subject_store.ends(db)))
+        records, names_note = changed.subjects, layout.names_note if changed.is_changed else ""
+        found = name_checks(
+            *(entries, layout, sources, subjects, links.every(db), changed),
+            whole=whole,
+            only=body.only,
+        )
+    found += checks(
+        *(entries, layout, sources, records),
+        names_note=names_note,
+        whole=whole,
+        only=body.only,
+    )
     return ChecksOut(
-        checks=checks(entries, layout, sources, subjects, whole=whole, only=body.only),
+        checks=found,
         has_index=has_index(entries if whole else _chosen(db, None, with_texts=True), subjects),
+        published=sum(map(has_one, subjects)),
     )
 
 
@@ -406,7 +453,10 @@ def get_file(export_id: PathId, request: Request, db: DbSession, user: Writer) -
     # FileResponse opens the file itself, by its path. If the export is deleted in the moment
     # before that, the answer is a 500. That is accepted: the next one is the right 404.
     day = finished_at.astimezone().date()  # in the time zone of TZ
-    name = files.download_name(export.title, _only(export) or file.kind, day, file.suffix)
+    kind = _only(export) or file.kind
+    if export.scope.get("names") == "real":  # so that it is not sent to a reader by mistake
+        kind += ", real names"
+    name = files.download_name(export.title, kind, day, file.suffix)
     # nginx would keep up to a gigabyte of it for a slow visitor, in its /tmp, which is in memory.
     headers = {"X-Accel-Buffering": "no"} if export.layout == Layout.EVERYTHING else None
     return FileResponse(path, media_type=file.media_type, filename=name, headers=headers)

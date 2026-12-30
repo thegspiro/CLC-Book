@@ -8,6 +8,7 @@ from typing import Literal
 from clcbook.word.atoms import (
     Atom,
     Bookmark,
+    Coming,
     Counted,
     Line,
     LinkEnd,
@@ -42,6 +43,7 @@ _LABEL = re.compile(
     r"(?![^\W_]|[.\u2011-]\d)",  # not the start of 42nd
     re.IGNORECASE,
 )
+_IN_NUMBER = frozenset("0123456789.-\u2011")
 _AFTER_LABEL = " \t\n:.-\u2010\u2011\u2013\u2014"
 _COUNTED_LABEL = re.compile(r"\s*[^\W\d_]*\.?\s*[\d.\u2010-\u2014-]*")
 
@@ -226,9 +228,44 @@ def without_label(atoms: list[Atom]) -> list[Atom]:
         end = places[label.end() - 1] + 1 if label else 0
     if not end:
         return atoms
+    new = _new_numbers(atoms, end)
+    behind = max((i for i in range(end) if atoms[i].what != "between"), default=-1) + 1
     while end < len(atoms) and (
         atoms[end].what in ("between", "break")
         or (atoms[end].what == "char" and str(atoms[end].value) in _AFTER_LABEL)
     ):
         end += 1
-    return [atom for atom in atoms[:end] if atom.what in ("between", "node")] + atoms[end:]
+    for i in range(behind, end):  # signs that were added behind the label are no words either
+        value = atoms[i].value
+        if i not in new and isinstance(value, Coming) and value.atom.what == "char":
+            if str(value.atom.value) not in _AFTER_LABEL:
+                break
+            new.add(i)
+    return [
+        atom
+        for i, atom in enumerate(atoms)
+        if i not in new and (i >= end or atom.what in ("between", "node"))
+    ]
+
+
+def _new_numbers(atoms: list[Atom], end: int) -> set[int]:
+    """Where digits were added to the number of a label that ends here, or put in its place. What
+    else was added beside them is no part of the label."""
+
+    def is_digit(at: int) -> bool:
+        return 0 <= at < end and atoms[at].what == "char" and str(atoms[at].value).isdigit()
+
+    found: set[int] = set()
+    start = 0
+    while start <= end and start < len(atoms):
+        after = start
+        while after < len(atoms) and atoms[after].what == "between":
+            after += 1
+        added = {
+            i: each.atom for i in range(start, after) if isinstance(each := atoms[i].value, Coming)
+        }
+        said = plain(added.values())
+        if said and set(said) <= _IN_NUMBER and (is_digit(start - 1) or is_digit(after)):
+            found |= {i for i, atom in added.items() if atom.what != "node"}
+        start = after + 1
+    return found

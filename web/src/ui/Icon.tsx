@@ -16,6 +16,8 @@ const shapes = {
   needed: (
     <path d="M5.5 3h9A2.5 2.5 0 0 1 17 5.5v9a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 3 14.5v-9A2.5 2.5 0 0 1 5.5 3zM7.8 8a2.2 2.2 0 1 1 3.3 1.9c-.8.5-1.1.9-1.1 1.7M10 14v.1" />
   ),
+  /** One goes and another comes. */
+  suggested: <path d="M3 7h13M12.5 3.5L16 7l-3.5 3.5M17 13H4M7.5 9.5L4 13l3.5 3.5" />,
   note: <path d="M4 3.5h12v9L12 16.5H4zM7 7.5h6M7 11h3.5" />,
   more: <path d="M4.5 10h.01M10 10h.01M15.5 10h.01" />,
   handle: <path d="M7 4.5h.01M7 10h.01M7 15.5h.01M13 4.5h.01M13 10h.01M13 15.5h.01" />,

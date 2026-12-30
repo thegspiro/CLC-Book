@@ -106,7 +106,8 @@ def _items(book: Book) -> Iterator[Item]:
     """In the order of the PDF: see typeset/book/draft.typ."""
     if not book["bibliography_only"]:
         if book["title_page"]:
-            yield TitlePage(book["title"], book["subtitle"], book["author"])
+            note = book.get("names_note", "")
+            yield TitlePage(book["title"], book["subtitle"], book["author"], note)
         if book["contents"]:
             yield Contents("Contents")
         yield from map(_piece, book["pieces"], _index_marks(book), strict=True)

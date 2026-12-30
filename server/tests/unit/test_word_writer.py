@@ -187,6 +187,16 @@ def test_tags_are_not_written_and_divide_nothing() -> None:
     assert parts[0] == parts[1]
 
 
+def test_suggestions_are_not_written() -> None:
+    def teh(id_: str) -> Node:
+        attrs = {"id": id_, "by": "secret", "was": "teh", "words": [text("secret")]}
+        return text("teh", {"type": "suggestion", "attrs": attrs})
+
+    given = para("In ", teh(A), " mill", footnote(B, "By ", teh(C), " mill"))
+    plain = para("In teh mill", footnote(B, "By teh mill"))
+    assert written(chapter(given)) == written(chapter(plain))
+
+
 def test_a_paragraph_that_was_only_a_stop_leaves_no_gap() -> None:
     stop: Node = {"type": "stop", "attrs": {"id": B, "note": "Add picture"}}
     data = written(chapter(para("a"), para(stop), para(), para("b")))

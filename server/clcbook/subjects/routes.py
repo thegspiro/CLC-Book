@@ -26,6 +26,7 @@ class _Request(BaseModel):
 class OtherName(_Request):
     name: str
     points: bool  # whether the index prints it, with "see" and the name of the record
+    published: str = ""  # what stands in for it in a file with published names
 
 
 class _Content(_Request):
@@ -36,11 +37,16 @@ class _Content(_Request):
     note: str
     # Left out by a page from before there were any, which then changes none.
     facts: Any = None
+    # So does a page from before there were published names.
+    published: str | None = None
 
     def content(self) -> store.Content:
         others = [other.model_dump() for other in self.others]
         try:
-            return store.clean(self.kind, self.thing, self.name, others, self.note, self.facts)
+            return store.clean(
+                *(self.kind, self.thing, self.name, others, self.note),
+                *(self.facts, self.published),
+            )
         except ValueError:
             raise ApiError(422, "bad_subject") from None
 
@@ -90,6 +96,7 @@ class SubjectOut(BaseModel):
     others: list[dict[str, Any]]
     note: str
     facts: dict[str, Any]
+    published: str
     revision: int
     updated_at: datetime
     removed: bool
@@ -108,6 +115,7 @@ class SubjectVersionOut(BaseModel):
     others: list[dict[str, Any]]
     note: str
     facts: dict[str, Any]
+    published: str
     created_at: datetime
     by: str | None
 
@@ -121,6 +129,7 @@ def _view(subject: Subject) -> SubjectOut:
         others=subject.others,
         note=subject.note,
         facts=subject.facts,
+        published=subject.published,
         revision=subject.revision,
         updated_at=subject.updated_at,
         removed=subject.removed_at is not None,
@@ -190,6 +199,7 @@ def list_versions(subject_id: PathId, db: DbSession, user: Writer) -> list[Subje
             others=version.others,
             note=version.note,
             facts=version.facts,
+            published=version.published,
             created_at=version.created_at,
             by=by,
         )

@@ -45,12 +45,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function open(answer: Parameters<typeof fakeServer>[0][string], imports: object[] = [file]) {
+type Routes = Parameters<typeof fakeServer>[0];
+async function open(answer: Routes[string], imports: object[] = [file], more: Routes = {}) {
   history.replaceState(null, "", "/people/index-marks");
   const { routes } = subjectsModel(some);
   const server = fakeServer({
     ...{ "GET /me": me, "GET /outline": sample(), ...routes },
-    ...{ [LIST]: { imports }, [READ]: answer },
+    ...{ [LIST]: { imports }, [READ]: answer, ...more },
   });
   render(<App origin={site.public_origin} site={site} />);
   await screen.findByRole("heading", { level: 1, name: "Index marks from Word" });
@@ -498,4 +499,27 @@ test("the question names what was asked, also if the marks are read again meanwh
   expect(items.slice(0, 3).map((one) => one.textContent)).toEqual([
     ...["“Avery, Ruth” (proposed)", "“Roe, Ann” (proposed)", "3 tags in the chapters"],
   ]);
+});
+
+const FIRST =
+  /^Do this before you accept suggested changes\. Afterward some places cannot be found\.$/;
+const suggesting = (id: number, suggestions: number) => ({
+  pieces: [{ id, revision: 1, marks: [], suggestions }],
+});
+test.each([
+  ["in one of its chapters", suggesting(11, 3), true],
+  ["only in another chapter", suggesting(12, 3), false],
+  ["none any more", suggesting(11, 0), false],
+  ["not known", { error: "unavailable", status: 503 }, false],
+])("while there are suggested changes, the marks come first: %s", async (_, answer, isSaid) => {
+  await open(marks(ruth, known), [file], { "GET /outline/marks": answer });
+  await row("Avery, Ruth");
+  expect(screen.queryByText(FIRST) !== null).toBe(isSaid);
+});
+
+test("once every name is done nothing is said of suggested changes", async () => {
+  const done = { ...known, places: known.places.map((one) => ({ ...one, tagged: [thomas.id] })) };
+  await open(marks(done), [file], { "GET /outline/marks": suggesting(11, 3) });
+  await screen.findByText("Every name in this file is done.");
+  expect(screen.queryByText(FIRST)).toBeNull();
 });

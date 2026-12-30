@@ -460,7 +460,7 @@ test("in Editing each kind is counted across the book, and opens into its places
   const list = within(chapters().getByRole("region", { name: "Your marks" }));
   await waitFor(() => {
     expect(list.getAllByRole("button").map((one) => one.textContent)).toEqual([
-      ...["Re-edit2", "Come back to2", "I like this1", "Source needed1"],
+      ...["Re-edit2", "Come back to2", "I like this1", "Source needed1", "Suggested changes0"],
     ]);
   });
   fireEvent.click(list.getByRole("button", { name: /Re-edit/ }));
@@ -514,7 +514,7 @@ test("a chapter that is gone when the marks are read is not looked up without en
   await settle(200);
   const marks = within(chapters().getByRole("region", { name: "Your marks" }));
   expect(marks.getAllByRole("button").map((one) => one.textContent)).toEqual([
-    ...["Re-edit1", "Come back to1", "I like this1", "Source needed1"],
+    ...["Re-edit1", "Come back to1", "I like this1", "Source needed1", "Suggested changes0"],
   ]);
 });
 

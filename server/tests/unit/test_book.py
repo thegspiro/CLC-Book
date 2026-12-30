@@ -31,6 +31,7 @@ from tests.unit.test_document import (
     section_mark,
     source,
     stop,
+    suggested,
     tag,
     text,
     titled,
@@ -241,6 +242,38 @@ def test_a_book_with_tags_is_the_same_as_without() -> None:
         expected, layout(), DAY, library
     )
     assert checks([made], layout(), [], whole=True) == checks([expected], layout(), [], whole=True)
+
+
+def test_no_suggestion_is_in_anything_that_is_made() -> None:
+    def mark(number: str, was: str) -> dict[str, Any]:
+        return suggested(was, "SECRET", by="SECRET", id_=number * 12)
+
+    def written(suggests: bool) -> Doc:
+        def line(number: str, before: str, said: str, after: str) -> list[dict[str, Any]]:
+            if not suggests:
+                return [text(before + said + after)]
+            return [text(before), text(said, mark(number, said)), text(after)]
+
+        cites = footnote(words(*line("1", "See ", "teh", " mill, ")), SOURCE)
+        only_words = footnote(words(*line("2", "It ", "si", " so")), unsure=True, note_id=B)
+        return doc(
+            h(1, A, "Section"),
+            p(*line("3", "In ", "teh", " mill"), cites, only_words, NEEDED),
+        )
+
+    def made(suggests: bool) -> list[Any]:
+        pieces = [piece(3, text=written(suggests))]
+        library = ("18", [given(12)])
+        entries = chosen(pieces, None)
+        return [
+            book.to_book(entries, layout(), DAY, library, whole=True),
+            book.shown_pages(entries[0], layout(), DAY, library),
+            found_in(*pieces, sources=[saved(12)]),
+        ]
+
+    with_them = made(suggests=True)
+    assert with_them == made(suggests=False)
+    assert "SECRET" not in repr(with_them) and "suggestion" not in repr(with_them)
 
 
 # --- which pieces

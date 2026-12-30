@@ -924,3 +924,73 @@ test("the writing screen leads here, once its words are saved", async () => {
   await settle();
   expect(server.count("POST /pieces/11/editing/leave")).toBe(1);
 });
+
+const suggested = (was: string, now: string, id: string) => ({
+  ...{ type: "text", text: was },
+  marks: [
+    {
+      type: "suggestion",
+      attrs: { id: id.padEnd(12, "0"), by: "An Editor", was, words: [words(now)] },
+    },
+  ],
+});
+const withSuggested = (...ids: string[]) =>
+  block("doc", ...ids.map((id) => line(words("They "), suggested("recieve", "receive", id))));
+const plainAs = (count: number) =>
+  block("doc", ...Array.from({ length: count }, () => p("They recieve")));
+
+test.each<[string, object, object, string]>([
+  [
+    "all are gone from the text",
+    withSuggested("one", "two"),
+    plainAs(2),
+    "No words are different. This version has 2 suggested changes, and the text now has none.",
+  ],
+  [
+    "the version has none",
+    plainAs(1),
+    withSuggested("one"),
+    "No words are different. This version has no suggested changes, and the text now has 1.",
+  ],
+  [
+    "both have as many",
+    withSuggested("one"),
+    withSuggested("two"),
+    "No words are different. This version and the text now have different suggested changes.",
+  ],
+])("suggested changes that differ are said, and can be restored: %s", async (_, was, now, says) => {
+  open("/write/11/versions?version=5&with=now", {
+    "GET /pieces/11": { ...hall, text: now },
+    "GET /versions/5": { ...(texts["GET /versions/5"] as VersionText), text: was },
+  });
+  expect(await screen.findByText(says)).toBeTruthy();
+  expect(screen.queryByText(/Nothing changed/)).toBeNull();
+  expect(button("Restore this version")).toBeTruthy();
+});
+
+test("with other words the number of suggested changes is said too, and not if it is the same", async () => {
+  const more = block("doc", ...(plainAs(1) as { content: object[] }).content, p("And more."));
+  open("/write/11/versions?version=5&with=now", {
+    "GET /pieces/11": { ...hall, text: more },
+    "GET /versions/5": {
+      ...(texts["GET /versions/5"] as VersionText),
+      text: withSuggested("one"),
+    },
+  });
+  expect(await screen.findByText("2 words added, 0 removed, in 1 place.")).toBeTruthy();
+  expect(
+    screen.getByText("This version has 1 suggested change, and the text now has none."),
+  ).toBeTruthy();
+});
+
+test("two versions with other suggested changes are not said to be the same", async () => {
+  open("/write/11/versions?version=5&with=7", {
+    "GET /versions/5": { ...(texts["GET /versions/5"] as VersionText), text: withSuggested("one") },
+    "GET /versions/7": { ...(texts["GET /versions/7"] as VersionText), text: plainAs(1) },
+  });
+  expect(
+    await screen.findByText(
+      "No words are different. The earlier one has 1 suggested change, and the later one has none.",
+    ),
+  ).toBeTruthy();
+});

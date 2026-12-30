@@ -1,18 +1,19 @@
 import { useId, useMemo, useState } from "react";
 import { isPart, numbered, titled } from "../writing/tree";
 import type { OutlineData, Piece } from "../writing/types";
-import type { Kind, Only, Scope } from "./types";
+import type { Kind, Names, Only, Scope } from "./types";
 
 interface Choice {
   what: "whole" | "some" | Only;
   /** Kept too while something else than some chapters is chosen. */
   pieces: ReadonlySet<number>;
   kind: Kind;
+  names: Names;
 }
 
-const first: Choice = { what: "whole", pieces: new Set(), kind: "draft" };
+const first: Choice = { what: "whole", pieces: new Set(), kind: "draft", names: "published" };
 /** In the order in which they are shown. */
-const names: readonly (readonly [Choice["what"], string])[] = [
+const parts: readonly (readonly [Choice["what"], string])[] = [
   ["whole", "The whole book"],
   ["some", "Only some chapters"],
   ["bibliography", "Only the bibliography"],
@@ -96,7 +97,7 @@ export function WhatToInclude(props: {
   return (
     <>
       <fieldset className="plain" aria-labelledby={labelledBy}>
-        {names
+        {parts
           .filter(([one]) => isOffered(one))
           .map(([one, name]) => (
             <label key={one} className="tick">
@@ -191,6 +192,49 @@ export function WhatToMake(props: {
             </p>
           </div>
         ))}
+    </fieldset>
+  );
+}
+
+const ways: readonly (readonly [Names, string, string])[] = [
+  [
+    ...(["published", "Published names"] as const),
+    "For readers. People who have a published name are called by it, wherever they are tagged.",
+  ],
+  ["real", "Real names", "For you. Everyone is called what you wrote."],
+];
+
+/** Offered once somebody has a published name. What was chosen stays, also if none has any more. */
+export function NamesInFile(props: {
+  choice: Choice;
+  onChoose: (choice: Choice) => void;
+  hasNames: boolean;
+}) {
+  const { choice, onChoose, hasNames } = props;
+  const id = useId();
+  if (!hasNames && choice.names === "published") return null;
+  return (
+    <fieldset className="plain">
+      <legend>Names in this file</legend>
+      {ways.map(([names, name, about]) => (
+        <div key={names}>
+          <label className="tick">
+            <input
+              type="radio"
+              name={id}
+              aria-describedby={`${id}-${names}`}
+              checked={choice.names === names}
+              onChange={() => {
+                onChoose({ ...choice, names });
+              }}
+            />
+            {name}
+          </label>
+          <p id={`${id}-${names}`} className="quiet tick-about">
+            {about}
+          </p>
+        </div>
+      ))}
     </fieldset>
   );
 }

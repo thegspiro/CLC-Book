@@ -65,7 +65,11 @@ export function spoken(name: string): string {
 
 const otherWords = (others: OtherName[]) =>
   others
-    .map(({ name, points }) => (points ? `${name} (with a pointer in the index)` : name))
+    .map(({ name, points, published = "" }) =>
+      [name, published && `(published as ${published})`, points && "(with a pointer in the index)"]
+        .filter(Boolean)
+        .join(" "),
+    )
     .join("; ");
 
 /** When it was: a date, or from one to another. */
@@ -99,6 +103,7 @@ export const differences = (one: Content, other: Content, nameOf?: SourceNames):
   [
     { label: "Kind", one: kindOf(one), other: kindOf(other) },
     { label: "Name", one: one.name, other: other.name },
+    { label: "Published name", one: one.published ?? "", other: other.published ?? "" },
     { label: "Other names", one: otherWords(one.others), other: otherWords(other.others) },
     { label: "Facts", one: allFacts(one.facts, nameOf), other: allFacts(other.facts, nameOf) },
     {
@@ -110,11 +115,16 @@ export const differences = (one: Content, other: Content, nameOf?: SourceNames):
 
 const factsKey = (facts: Facts | undefined) => JSON.stringify(inOrder(facts));
 
-/** Whether two states hold the same. One that says nothing of the facts leaves them as they are. */
+/** Whether two states hold the same. One that says nothing of the facts, or of a published name,
+ * leaves them as they are. */
 export const isSame = (a: Content, b: Content): boolean => {
   const [one, other] = [a, b].map(({ kind, thing, name, others, note }) =>
     JSON.stringify([kind, thing, name, others.map(({ name, points }) => [name, points]), note]),
   );
+  const standIns = ({ published = "", others }: Content) =>
+    JSON.stringify([published, others.map((other) => other.published ?? "")]);
+  const saysNames = a.published !== undefined && b.published !== undefined;
+  if (saysNames && standIns(a) !== standIns(b)) return false;
   const saysAll = a.facts !== undefined && b.facts !== undefined;
   return one === other && (!saysAll || factsKey(a.facts) === factsKey(b.facts));
 };

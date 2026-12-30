@@ -90,6 +90,7 @@ test("a new one is made with its kind, name, other names, and notes, and is then
   expect(server.bodies["POST /subjects"]).toEqual({
     key: expect.stringMatching(/^[a-z0-9]{12}$/) as string,
     ...{ kind: "person", thing: null, name: "Avery, Thomas", note: "Ask Ruth.", facts: {} },
+    published: "",
     others: [
       { name: "Tom", points: false },
       { name: "Brother A.", points: true },
@@ -124,6 +125,42 @@ test("the name of a person is turned around if that is wanted, and only that of 
   expect(button("Write it as “Lane, Mill”")).toBeTruthy();
   type("Kind", "place");
   expect(screen.queryByRole("button", { name: /^Write it as/ })).toBeNull();
+});
+
+test("a person gets a published name, and then a stand-in for each other name", async () => {
+  const { find } = await open(thomas.id);
+  expect(screen.queryByLabelText("Stand-in")).toBeNull();
+  type("Published name", "Bertram Hale");
+  click("Write it as “Hale, Bertram”");
+  expect(value("Published name")).toBe("Hale, Bertram");
+  expect(document.activeElement).toBe(screen.getByLabelText("Published name"));
+  fireEvent.change(other(1, 2).getByLabelText("Stand-in"), { target: { value: " Bert " } });
+  click("Save");
+  await isSaved();
+  expect(find(thomas.id)).toMatchObject({
+    name: "Avery, Thomas",
+    published: "Hale, Bertram",
+    others: [
+      { name: "Tom", published: "Bert" },
+      { name: "Brother Avery", points: true },
+    ],
+  });
+  // A place has none, but what was typed is still there if that was a slip.
+  type("Kind", "place");
+  expect(screen.queryByLabelText("Published name")).toBeNull();
+  expect(screen.queryByLabelText("Stand-in")).toBeNull();
+  type("Kind", "person");
+  expect(value("Published name")).toBe("Hale, Bertram");
+});
+
+test("the published name of one that was removed can still be read", async () => {
+  const removed = subject("Poe, Ann", {
+    ...{ removed: true, published: "Roe, Jane" },
+    others: [{ name: "Annie", points: false, published: "Janie" }],
+  });
+  await open(removed.id, [removed]);
+  expect(screen.getByText("Roe, Jane").previousSibling?.textContent).toBe("Published name");
+  expect(screen.getByText("Annie").parentElement?.textContent).toBe("Annie (published as Janie)");
 });
 
 test("an other name is taken out, and the focus stays among them", async () => {

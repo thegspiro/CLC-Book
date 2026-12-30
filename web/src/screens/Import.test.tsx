@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import { fakeServer, me, setWidth } from "../testing";
@@ -593,6 +593,50 @@ test("on a phone every step has the way back and Bring it in below it", async ()
   screen.getByRole("link", { name: "What was found" });
   button("Bring it in");
   screen.getByRole("link", { name: "Next: Pictures" });
+});
+
+test("the first page tells of suggested changes, if there are any", async () => {
+  serve(sent());
+  await open();
+  expect(screen.queryByText(/suggested change/)).toBeNull();
+  cleanup();
+  const [one, ...others] = found().pieces;
+  if (one === undefined) throw new Error("no pieces");
+  const counts = { ...one.counts, suggestions: 12 };
+  serve(sent(), found({ pieces: [{ ...one, counts }, ...others] }));
+  await open();
+  expect(screen.getByText(/^12 suggested changes come along\./)).toBeTruthy();
+});
+
+test("a footnote with suggested changes shows them, and says when they do not come along", async () => {
+  const changed = {
+    ...note("one", 0, 1, "Smith, Barns, 45."),
+    suggested: "Smith, Barns, 45. And more.",
+  };
+  const emptied = { ...note("two", 0, 2, "Smith, Barns, 46."), suggested: "" };
+  const plain = note("six", 1, 3, "Smith, Barns, 50.");
+  serve(sent(), found({ notes: [changed, emptied, plain] }));
+  await open("/import/footnotes", "Footnotes");
+  const one = row(/^Footnote 1 /);
+  expect(one.getByText(/With the suggested changes:/).textContent).toBe(
+    "With the suggested changes: Smith, Barns, 45. And more.",
+  );
+  const lost = /these changes are not brought along/;
+  expect(one.getByText(lost).textContent).toMatch(/^If you confirm/);
+  expect(row(/^Footnote 2 /).getByText(/With the suggested changes, nothing is left/)).toBeTruthy();
+  expect(row(/^Footnote 3 /).queryByText(/suggested changes/)).toBeNull();
+  // Where another source is chosen.
+  fireEvent.click(one.getByRole("button", { name: /^Another source/ }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/With the suggested changes:/)).toBeTruthy();
+  expect(dialog.getByText(lost)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(one.getByRole("button", { name: /^This is right/ }));
+  expect(row(/^Footnote 1 /).getByText(lost).textContent).toMatch(/^It is confirmed/);
+  fireEvent.click(row(/^Footnote 1 /).getByRole("button", { name: /^Take back/ }));
+  fireEvent.click(row(/^Footnote 1 /).getByRole("button", { name: /^Keep my words/ }));
+  expect(row(/^Footnote 1 /).queryByText(lost)).toBeNull();
+  expect(row(/^Footnote 1 /).getByText(/With the suggested changes:/)).toBeTruthy();
 });
 
 test("Settings and Export lead there", async () => {

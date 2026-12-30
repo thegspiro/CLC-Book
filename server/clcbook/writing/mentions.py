@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from clcbook.models import MentionRefusal, Subject
 from clcbook.subjects import store
 from clcbook.subjects.names import spoken
+from clcbook.subjects.published import names_said
 from clcbook.writing.document import (
     MAX_TAGS,
     TAG,
@@ -88,7 +89,7 @@ class Mention:
 # --- the names
 
 
-def _even(words: str) -> tuple[str, Sequence[int]]:
+def evened(words: str) -> tuple[str, Sequence[int]]:
     """The words as they are compared, still with their capitals, and for each character of that
     the place it came from. Several spaces are one, as there may be one beside a line break, and
     between initials they are none."""
@@ -132,7 +133,7 @@ class Names:
         self._shared: dict[frozenset[_Name], list[tuple[tuple[int, ...], list[_Name]]]] = {}
         for subject_id, given in names.items():
             for way in {way for name in given for way in (name, spoken(name))}:
-                even = _even(way.strip())[0]
+                even = evened(way.strip())[0]
                 words = list(_WORD.finditer(even.lower()))[:2]
                 if not words:  # nothing but signs
                     continue
@@ -150,7 +151,7 @@ class Names:
         """For the records that are named in it, where. Those with the same names in it are
         together. Of several names of a record at one place it is the longest."""
         found: dict[_Name, list[tuple[int, int]]] = {}
-        even, places = _even(line)
+        even, places = evened(line)
         low = even.lower()
         words = list(_WORD.finditer(low))
         for word, after in zip_longest(words, words[1:]):
@@ -205,7 +206,7 @@ def _longest(spots: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 
 @dataclass
-class _TagHere:
+class TagHere:
     """A tag in one line."""
 
     subject_id: int
@@ -227,15 +228,15 @@ def can_have_tags(line: Line) -> bool:
     return line.block is not None or any(run.key == "text" for run in line.runs)
 
 
-def _tags_in(line: Line) -> dict[str, _TagHere]:
-    found: dict[str, _TagHere] = {}
+def tags_in(line: Line) -> dict[str, TagHere]:
+    found: dict[str, TagHere] = {}
     at = 0
     for run in line.runs:
         end = at + len(run.words)
         for mark in run.holder.get("marks", []):
             if mark["type"] == TAG:
                 attrs = mark["attrs"]
-                here = found.setdefault(attrs["id"], _TagHere(attrs["subject_id"], []))
+                here = found.setdefault(attrs["id"], TagHere(attrs["subject_id"], []))
                 here.spots.append((at, end))
         at = end
     return found
@@ -245,7 +246,7 @@ def look(names: Names, title: str, doc: Doc | None) -> list[Mention]:
     """Every place that names a record and that a tag for it could still be put on, in the order
     of the text. Where a place names several records, it is one place."""
     every = list(enumerate(lines({"title": title}, doc)))
-    tagged = {number: _tags_in(line) for number, line in every if can_have_tags(line)}
+    tagged = {number: tags_in(line) for number, line in every if can_have_tags(line)}
     on_lines = Counter(tag_id for here in tagged.values() for tag_id in here)
     found: list[Mention] = []
     for number, line in every:
@@ -341,7 +342,7 @@ def put_tags(doc: Doc, places: Iterable[Tagging]) -> Doc:
         mark = {"type": TAG, "attrs": _new_tag(place)}
         spots = wanted.setdefault(id(line.runs[0].holder), [])
         spots.append((place.start, place.end, mark))
-    for holder in list(_with_words(result)):
+    for holder in list(with_words(result)):
         first = next((node for node in holder["content"] if _length(node) > 0), None)
         if id(first) in wanted:
             holder["content"] = _tagged(holder["content"], wanted[id(first)])
@@ -375,7 +376,7 @@ def _making_way(
     said: dict[str, Node] = {}
     held: Counter[str] = Counter()  # in how many lines each is
     contents: dict[int, list[Node]] = {}
-    for holder in _with_words(doc):
+    for holder in with_words(doc):
         own = {attrs["id"]: attrs for _, attrs in tag_marks([holder])}
         said |= {tag_id: one for tag_id, one in own.items() if one["subject_id"] not in in_use}
         held.update(own.keys())
@@ -443,7 +444,7 @@ def counted_here(doc: Doc, places: Iterable[Tagging]) -> list[Tagging]:
     ]
 
 
-def _with_words(doc: Doc) -> Iterator[Node]:
+def with_words(doc: Doc) -> Iterator[Node]:
     """What has the words of a line in it: a paragraph, a heading, or a part of a footnote."""
     for block in doc["content"]:
         for textblock in textblocks(block):
@@ -498,7 +499,7 @@ def without_tags(
     """The text without these tags, and with what they had divided in one again. `instead` has
     what others say that come in the place of some."""
     result = copy.deepcopy(doc)
-    for holder in list(_with_words(result)):
+    for holder in list(with_words(result)):
         if not any(attrs["id"] in tag_ids for _, attrs in tag_marks([holder])):
             continue
         for node in holder["content"]:
@@ -531,7 +532,7 @@ def in_use(db: Session) -> dict[int, int]:
 
 def names_in_use(db: Session) -> Names:
     names = {
-        one.id: [one.name, *(other["name"] for other in one.others)]
+        one.id: names_said(one)
         for one in store.every(db)
         if one.removed_at is None and one.merged_into is None
     }

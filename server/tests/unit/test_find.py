@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from clcbook.writing.document import check, tags
+from clcbook.writing.document import check, suggestions, tags, without_private
 from clcbook.writing.find import NothingLeftError, Query, becomes, comes_off, find, replace
 from tests.unit.test_document import (
     A,
@@ -22,6 +22,7 @@ from tests.unit.test_document import (
     private,
     source,
     stop,
+    suggested,
     tag,
     text,
     words,
@@ -327,6 +328,49 @@ def test_what_comes_out_is_always_a_text() -> None:
                 except NothingLeftError:
                     continue
                 assert check(after) == after
+
+
+def test_suggestions_make_no_difference() -> None:
+    one, other = suggested("teh old", "the old", id_="1" * 12), suggested("mil", id_="2" * 12)
+    note = suggested("teh", "the", id_="3" * 12)
+    plain = doc(p("So teh old mil was"), p("x", footnote("By teh mil")))
+    given = check(
+        doc(
+            p("So t", text("eh", one), text(" old", one), " ", text("mil", other), " was"),
+            p("x", footnote(words("By ", text("teh", note), " mil"))),
+        )
+    )
+    for sought in ("teh", "teh old", "old mil", "So", "h", "mil was"):
+        found = find(Query(sought), "", given)
+        assert [(m.words, m.before, m.after, m.place()) for m in found] == [
+            (m.words, m.before, m.after, m.place()) for m in find(Query(sought), "", plain)
+        ]
+        for new in ("", "x", "teh"):
+            for chosen in ([*range(len(found))], [0]):
+                _, after = replace(Query(sought), new, "", given, chosen)
+                assert after is not None
+                _, expected = replace(Query(sought), new, "", plain, chosen)
+                assert expected is not None
+                assert without_private(check(after)) == without_private(expected)
+
+
+def test_words_with_a_tag_and_a_suggestion_keep_the_tag_when_they_are_replaced() -> None:
+    own, mark = tag(), suggested("teh mil", "the mill")
+    before = check(doc(p(text("teh ", mark), text("mil", mark, own), text(" there", own))))
+    assert suggestions(before) == 1
+    _, after = replace(Query("mil"), "barn", "", before, [0])
+    assert after == doc(p(text("teh ", mark), text("barn there", own)))
+    assert suggestions(after) == 0
+
+
+def test_a_suggestion_does_not_hold_for_words_that_were_replaced() -> None:
+    line = p("So ", text("teh mil", suggested("teh mil", "the mill")), " was")
+    before = check(doc(line))
+    assert suggestions(before) == 1
+    for sought, live in (("teh", 0), ("mil was", 0), ("mil", 0), ("So", 1), ("was", 1)):
+        _, after = replace(Query(sought), "barn", "", before, [0])
+        assert after is not None
+        assert suggestions(check(after)) == live
 
 
 def test_a_whole_book_is_searched_quickly() -> None:

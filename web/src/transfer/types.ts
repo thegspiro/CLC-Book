@@ -27,7 +27,13 @@ export interface Piece {
   number: number | null;
   title: string;
   words: number;
-  counts: { footnotes: number; sources_needed: number; signs: number; pictures: number };
+  counts: {
+    footnotes: number;
+    sources_needed: number;
+    signs: number;
+    pictures: number;
+    suggestions: number;
+  };
   first_words: string;
 }
 
@@ -50,6 +56,8 @@ export interface Note {
   number: number;
   before: string;
   content: TextNode[];
+  /** Its words after the changes that are suggested in it. Null if there are none. */
+  suggested: string | null;
   proposal: {
     group: Group;
     work: string | null;

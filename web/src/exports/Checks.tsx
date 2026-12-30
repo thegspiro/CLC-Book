@@ -17,7 +17,12 @@ const MOST_SHOWN = 12;
 /** Where the words of the title page are changed, which only an admin can do. */
 const TITLE_PAGE = "/export/layout";
 
-function hrefOf({ piece_id, heading_id, source_id, subject_id }: CheckPlace): string {
+function hrefOf(place: CheckPlace, code: string): string {
+  const { piece_id, heading_id, source_id, subject_id } = place;
+  if (subject_id !== null) {
+    if (code === "name_untagged") return `/people/mentions?of=${subject_id}`;
+    if (code === "stand_in_missing") return `/people/${subject_id}`;
+  }
   if (piece_id === null) {
     if (source_id !== null) return `/sources/${source_id}`;
     return subject_id === null ? TITLE_PAGE : `/people/${subject_id}`;
@@ -85,7 +90,7 @@ function Line({ line, outline }: { line: CheckLine; outline: OutlineData | null 
   const more = characters.length - MOST_SHOWN;
   const about = <span className="sr-only">{` ${words}`}</span>;
   // What is said about the title page is changed where the title is.
-  const href = first === undefined ? TITLE_PAGE : hrefOf(first);
+  const href = first === undefined ? TITLE_PAGE : hrefOf(first, line.key);
   const canGo = isAdmin || href !== TITLE_PAGE;
   return (
     <li>
@@ -127,7 +132,7 @@ function Line({ line, outline }: { line: CheckLine; outline: OutlineData | null 
         <ul id={id} className="check-places">
           {places.map((place, at) => (
             <li key={at}>
-              <Place {...{ place, outline, isAdmin }} about={place.about} />
+              <Place {...{ place, outline, isAdmin }} code={line.key} about={place.about} />
             </li>
           ))}
           {line.count > places.length && (
@@ -145,10 +150,11 @@ function Place(props: {
   place: CheckPlace;
   outline: OutlineData | null;
   isAdmin: boolean;
+  code: string;
   about: string | null;
 }) {
-  const { place, outline, isAdmin, about } = props;
-  const href = hrefOf(place);
+  const { place, outline, isAdmin, code, about } = props;
+  const href = hrefOf(place, code);
   const inside = (
     <>
       <span className="check-place-name">{placeName(outline, place)}</span>

@@ -6,6 +6,9 @@ export type Only = "bibliography" | "index";
 /** What can be made of what is chosen. The editing draft is a PDF. */
 export type Kind = "draft" | "word";
 
+/** What the people in it are called, if any of them has a published name. */
+export type Names = "published" | "real";
+
 /** A PDF, a Word file, or one zip file with everything, which only an admin gets to see. */
 export interface Pdf {
   id: number;
@@ -19,6 +22,8 @@ export interface Pdf {
   /** Null for the whole book, and for what `only` names. */
   pieces: { id: number; title: string }[] | null;
   only: Only | null;
+  /** Null if nobody had a published name then, or it was made before there were any. */
+  names: Names | null;
   /** Of a PDF only: those of a Word file only Word knows. */
   pages: number | null;
   bytes: number | null;
@@ -56,6 +61,8 @@ export interface Looked {
   checks: Check[];
   /** Something in the book is tagged for the index, whatever was chosen. */
   has_index: boolean;
+  /** How many people have a published name. */
+  published: number;
 }
 
 /** What can be changed of how the book looks. */
@@ -65,6 +72,8 @@ export interface BookLook {
   title: string;
   subtitle: string;
   author: string;
+  /** At the front of a whole book in which names were changed. */
+  names_note: string;
 }
 
 export interface BookLayout extends BookLook {
@@ -75,8 +84,10 @@ export interface BookLayout extends BookLook {
 /** The pieces a file is made of. Null is the whole book. */
 export type Scope = readonly number[] | null;
 
-/** What the server is asked for. `only` goes with the whole book, and is left out without it. */
-export const askedFor = (scope: Scope, only: Only | null) => ({
+/** What the server is asked for. `only` goes with the whole book, and is left out without it.
+ * Without `names`, the server takes the published ones. */
+export const askedFor = (scope: Scope, only: Only | null, names: Names) => ({
   piece_ids: scope,
   ...(only === null ? {} : { only }),
+  ...(names === "published" ? {} : { names }),
 });
