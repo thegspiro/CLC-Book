@@ -47,7 +47,7 @@ from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_worker import Worker
 from tests.pdfs import fonts, page_texts, squash
 from tests.unit.test_book import NEEDED
-from tests.unit.test_document import A, doc, footnote, h, p, private, source, stop
+from tests.unit.test_document import A, doc, footnote, h, p, private, source, stop, tag
 from tests.unit.test_document import text as words_of
 from tests.unit.test_typesetting import is_running
 from tests.unit.test_word_file import footnotes
@@ -587,6 +587,7 @@ def test_everything_has_no_choices(admin: Maker) -> None:
     choices: list[Json] = [
         {"piece_ids": [piece_id]},
         {"only": "bibliography"},
+        {"only": "index"},
         {"piece_ids": [piece_id], "only": "bibliography"},
         {"piece_ids": []},
     ]
@@ -1062,7 +1063,7 @@ def test_the_checks_of_citations(admin: Maker, cited: dict[str, int]) -> None:
         check["code"]: check["places"]
         for check in admin.call("POST", "/checks", {"piece_ids": None})["checks"]
     }
-    at = {"piece_id": cited["second"], "heading_id": None, "title": "Two"}
+    at = {"piece_id": cited["second"], "heading_id": None, "subject_id": None, "title": "Two"}
     assert found == {
         "source_removed": [at | {"source_id": cited["barns"], "excerpt": "Old Barns"}],
         "source_missing": [at | {"source_id": 999, "excerpt": "c"}],
@@ -1070,6 +1071,121 @@ def test_the_checks_of_citations(admin: Maker, cited: dict[str, int]) -> None:
     }
     alone = admin.call("POST", "/checks", {"piece_ids": None, "only": "bibliography"})
     assert [check["code"] for check in alone["checks"]] == ["source_removed", "source_missing"]
+
+
+# --- the index
+
+
+def add_subject(who: Maker, name: str, *points: str) -> int:
+    others = [{"name": other, "points": True} for other in points]
+    body = {"kind": "person", "thing": None, "name": name, "others": others, "note": "SECRETNOTE"}
+    answer = who.http.post("/api/subjects", json=body | {"key": next(KEYS)})
+    assert answer.status_code == 200, answer.text
+    return int(answer.json()["id"])
+
+
+def change_subject(who: Maker, subject_id: int, how: str, body: Json | None = None) -> None:
+    answer = who.http.post(f"/api/subjects/{subject_id}/{how}", json=body)
+    assert answer.status_code == 200, answer.text
+
+
+ONLY_INDEX = ONLY | {"only": "index"}
+
+
+@pytest.fixture
+def named(admin: Maker) -> dict[str, int]:
+    """Two chapters that name three people. One of these is merged into another."""
+    found = {
+        "tom": add_subject(admin, "Avery, Thomas", "Tom"),
+        "ann": add_subject(admin, "Berg, Ann"),
+        "tommy": add_subject(admin, "Avery, Tommy"),
+        "one": admin.add("One"),
+        "two": admin.add("Two"),
+    }
+    said = {"type": "words", "content": [words_of("Ann", tag("c" * 12, found["ann"]))]}
+    note = footnote(said)
+    lone = stop("s" * 12, "SECRETSTOP") | {"marks": [tag("d" * 12, found["ann"], "at the mill")]}
+    admin.put_text(
+        found["one"],
+        doc(p(words_of("Tom", tag("a" * 12, found["tom"])), " came.", note), p(lone, "x")),
+    )
+    admin.put_text(
+        found["two"],
+        doc(
+            p(words_of("Tommy", tag("a" * 12, found["tommy"])), " left."),
+            p(words_of("Ann", tag("b" * 12, found["ann"], listed=False)), " stayed."),
+        ),
+    )
+    change_subject(admin, found["tommy"], "merge", {"into": found["tom"]})
+    return found
+
+
+def test_a_draft_with_an_index_and_the_index_alone(
+    admin: Maker, named: dict[str, int], make_all: Make
+) -> None:
+    admin.look(title="The Whole Book")
+    whole = admin.order()
+    alone = int(admin.call("POST", "", ONLY_INDEX, 201)["id"])
+    some = admin.order(named["one"], named["two"])
+    waiting = admin.listed()[alone]
+    assert (waiting["only"], waiting["pieces"]) == ("index", None)
+    make_all()
+    pdf = admin.pdf(whole)
+    printed = page_texts(pdf)
+    assert len(printed) == 5 and re.search(r"Index[ .]*5", printed[1])
+    last = squash(printed[-1])
+    assert "Avery,Thomas,3,4Berg,Ann,3n1atthemill,3Tom,seeAvery,Thomas" in last
+    assert "Tommy" not in last and "SECRET" not in "".join(printed)
+    assert page_texts(admin.pdf(alone)) == printed[-1:]
+    assert re.fullmatch(r"The Whole Book, index, \d{4}-\d\d-\d\d\.pdf", admin.file_name(alone))
+    # The chapters are the same without an index, but their pages are the first ones.
+    assert [squash(page)[:-1] for page in page_texts(admin.pdf(some))] == [
+        squash(page)[:-1] for page in printed[2:4]
+    ]
+
+
+def test_the_index_follows_what_becomes_of_a_record(
+    admin: Maker, named: dict[str, int], make_all: Make
+) -> None:
+    change_subject(admin, named["tom"], "remove")
+    whole = admin.order()
+    make_all()
+    last = squash(page_texts(admin.pdf(whole))[-1])
+    assert "Avery" not in last and "Tom" not in last and "Berg,Ann" in last
+    at = {"heading_id": None, "source_id": None, "subject_id": named["tom"]}
+    name = {"excerpt": "Avery, Thomas"}
+    for only in ({}, {"only": "index"}):
+        found = admin.call("POST", "/checks", {"piece_ids": None} | only)
+        assert found["has_index"] is True
+        [removed] = [check for check in found["checks"] if check["code"] == "subject_removed"]
+        assert removed["places"] == [
+            {"piece_id": named["one"], "title": "One"} | at | name,
+            {"piece_id": named["two"], "title": "Two"} | at | name,
+        ]
+    some = admin.call("POST", "/checks", {"piece_ids": [named["two"]]})
+    assert some == {"checks": [], "has_index": True}
+    # Between asking for it and making it, the last one can go too.
+    gone = int(admin.call("POST", "", ONLY_INDEX, 201)["id"])
+    change_subject(admin, named["ann"], "remove")
+    make_all()
+    entry = admin.listed()[gone]
+    assert (entry["state"], entry["error"]) == ("failed", "no_index")
+    admin.refuse("no_index", "POST", "", ONLY_INDEX)
+    assert admin.call("POST", "/checks", {"piece_ids": None})["has_index"] is False
+
+
+def test_the_word_file_has_no_index_yet(
+    admin: Maker, named: dict[str, int], make_all: Make
+) -> None:
+    admin.refuse("invalid_request", "POST", "", ONLY_INDEX | {"layout": "word"})
+    before = admin.order(layout="word")
+    make_all()
+    for name in ("tom", "ann"):
+        change_subject(admin, named[name], "remove")
+    after = admin.order(layout="word")
+    make_all()
+    assert admin.word(before) == admin.word(after)
+    assert "SECRET" not in all_in(admin.word(before))
 
 
 @pytest.fixture
@@ -1502,6 +1618,7 @@ def test_the_checks_answer_and_change_nothing(admin: Maker) -> None:
                         "piece_id": one,
                         "heading_id": A,
                         "source_id": None,
+                        "subject_id": None,
                         "title": "One",
                         "excerpt": "here",
                     },
@@ -1515,13 +1632,15 @@ def test_the_checks_answer_and_change_nothing(admin: Maker) -> None:
                         "piece_id": two,
                         "heading_id": None,
                         "source_id": None,
+                        "subject_id": None,
                         "title": "Two",
                         "excerpt": "",
                     }
                 ],
             },
             {"code": "no_title", "count": 1, "places": []},
-        ]
+        ],
+        "has_index": False,
     }
     some = admin.call("POST", "/checks", {"piece_ids": [two]})
     assert [check["code"] for check in some["checks"]] == ["nothing_written"]
