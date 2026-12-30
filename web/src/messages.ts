@@ -120,6 +120,21 @@ export const messages = {
   empty_file: "There is nothing in this file. Look at it on your device, then choose another one.",
   wrong_kind: "This is not a kind of file that can be used here. Choose another one.",
   in_use: "This file is used in the book already, so it stays.",
+  bad_photo:
+    "The server could not accept something in this. Look over the date, the people, and the place, and whether one of the texts is very long, then try again.",
+  photo_changed:
+    "This photo was changed in another place, so it was not saved. Press Save again to choose which is right.",
+  photo_removed:
+    "This photo was removed, so it was not saved. What you typed is still here. Put the photo back first.",
+  // Why a photo is in the library and cannot be shown.
+  photo_damaged:
+    "This photo cannot be shown, because its file is damaged. If you have another copy of it, add that one.",
+  photo_too_large:
+    "This photo is too large to be shown here. Its original is kept. Make a smaller copy of it, and add that one.",
+  photo_raw:
+    "This is a raw file from a camera, which cannot be shown. Save it as a JPEG or a TIFF on your computer, and add that one.",
+  photo_unreadable:
+    "The server could not read this photo on its drive. Add the same file again, and it is tried once more.",
   // Made here, of a file that was to be one from Zotero.
   not_zotero:
     "Sources cannot be read from this kind of file. In Zotero, open the File menu, choose Export Library, and under Format choose CSL JSON. Then choose the new file here.",
@@ -226,5 +241,17 @@ export function uploadMessage(code: string): string {
   if (code === "other_file") return "This file was changed while it was being sent. Send it again.";
   if (code === "server_error")
     return "Something went wrong on the server with this file. The others are sent all the same. Try this one again in a few minutes.";
+  return messageFor(code);
+}
+
+/** The same for the library of photos. */
+export function photoMessage(code: string): string {
+  if (code === "not_ready") return "This photo is still being prepared. Wait a moment.";
+  if (code === "file_gone")
+    return "The original of this photo is not on the server’s drive. Add the same file again, and it is back.";
+  if (code === "not_found")
+    return "This photo is not in the library. Reload the page to see what is there now.";
+  if (code === "no_room")
+    return "There is no room left on the server’s drive, so photos cannot be prepared. Make room there, or ask the person who runs the server. The originals are safe.";
   return messageFor(code);
 }

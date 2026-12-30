@@ -1,0 +1,796 @@
+"""The library of photos, through HTTP and the worker, with pictures that the tests draw."""
+
+import hashlib
+import io
+import shutil
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from PIL import Image
+from sqlalchemy import Engine, func, select, text, update
+from sqlalchemy.orm import Session
+
+from clcbook.app import create_app
+from clcbook.config import Settings
+from clcbook.exports import jobs, worker
+from clcbook.exports.worker import HANDLERS, JobFailed, Running
+from clcbook.models import (
+    AuditEntry,
+    Job,
+    Photo,
+    PhotoPerson,
+    PhotoVersion,
+    Role,
+    Subject,
+    User,
+)
+from clcbook.photos import job, store
+from tests.integration.test_restore_guards import wait_until
+from tests.integration.test_sources import Person, at_once
+from tests.integration.test_worker import Worker
+from tests.photo_files import DESCRIPTION, ORIENTATION, drawn, exif, laid_down, saved
+
+Json = dict[str, Any]
+STATUS = {"not_signed_in": 401, "not_allowed": 403, "not_found": 404, "file_gone": 404}
+STATUS |= {"bad_photo": 422, "invalid_request": 422, "wrong_kind": 422, "not_ready": 202}
+EMPTY: Json = {
+    **{"caption": [], "credit": "", "taken": None, "place_id": None, "people": []},
+    **{"permission": "", "note": ""},
+}
+
+
+def said(words: str, *marks: str) -> Json:
+    node: Json = {"type": "text", "text": words}
+    return node | ({"marks": [{"type": mark} for mark in marks]} if marks else {})
+
+
+@pytest.fixture
+def settings(settings: Settings, tmp_path: Path) -> Settings:
+    data = tmp_path / "data"
+    data.mkdir()
+    return settings.model_copy(update={"data_dir": data})
+
+
+@pytest.fixture
+def app(db: Session, settings: Settings) -> Iterator[FastAPI]:
+    app = create_app(settings)
+    yield app
+    app.state.engine.dispose()
+
+
+class Photographer(Person):
+    """Someone signed in, who works on the photos."""
+
+    def __init__(self, app: FastAPI, db: Session, role: Role) -> None:
+        super().__init__(app, db, role)
+        self._keys = 0
+
+    def ask(self, method: str, path: str = "", body: Any = None, status: int = 200) -> Any:
+        return self.go(method, f"/api/photos{path}", body, status)
+
+    def go(self, method: str, path: str, body: Any = None, status: int = 200) -> Any:
+        answer = self.http.request(method, path, json=body)
+        assert answer.status_code == status, answer.text[:300]
+        return answer.json()
+
+    def refused(self, code: str, method: str, path: str = "", body: Any = None) -> None:
+        assert self.ask(method, path, body, STATUS.get(code, 409)) == {"error": code}
+
+    def key(self) -> str:
+        self._keys += 1
+        return f"k{self.id % 1000:03}{self._keys:08}"
+
+    def send(self, content: bytes, name: str = "made-up.jpg", status: int = 200) -> Any:
+        begun = {"purpose": "photo", "file_name": name, "bytes": len(content), "key": self.key()}
+        upload_id = self.go("POST", "/api/uploads", begun)["id"]
+        answer = self.http.put(f"/api/uploads/{upload_id}/file?at=0", content=content)
+        assert answer.status_code == status, answer.text
+        return upload_id if status == 200 else answer.json()
+
+    def add(  # type: ignore[override]
+        self, content: bytes, name: str = "made-up.jpg", key: str | None = None
+    ) -> Json:
+        """The answer, with the photo and whether it was there."""
+        made: Json = self.ask(
+            "POST", "", {"key": key or self.key(), "upload_id": self.send(content, name)}
+        )
+        return made
+
+    def read(self, photo_id: int) -> Json:
+        found: Json = self.ask("GET", f"/{photo_id}")
+        return found
+
+    def write(self, photo: Json, **content: Any) -> Json:
+        """Changes some of it, as the form does."""
+        saved: Json = self.ask("PUT", f"/{photo['id']}", change(photo, **content))
+        return saved
+
+    def every(self) -> list[Json]:
+        found: list[Json] = self.ask("GET")["photos"]
+        return found
+
+    def file(self, photo_id: int, size: str = "small", **headers: str) -> Any:
+        return self.http.get(f"/api/photos/{photo_id}/file/{size}", headers=headers)
+
+
+def change(photo: Json, **content: Any) -> Json:
+    return {name: photo[name] for name in ("revision", *EMPTY)} | content
+
+
+@pytest.fixture
+def admin(app: FastAPI, db: Session) -> Photographer:
+    return Photographer(app, db, Role.ADMIN)
+
+
+@pytest.fixture
+def helper(app: FastAPI, db: Session) -> Photographer:
+    return Photographer(app, db, Role.CONTRIBUTOR)
+
+
+@pytest.fixture
+def begin(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    monkeypatch.setattr(worker, "LOOK_SECONDS", 0.1)
+    begun: list[Worker] = []
+
+    def begin(**handlers: Any) -> Worker:
+        begun.append(Worker(settings, dict(HANDLERS) | handlers, tmp_path / "alive"))
+        return begun[-1]
+
+    yield begin
+    for one in begun:
+        one.end()
+
+
+def record(db: Session, name: str, kind: str = "person", **more: Any) -> int:
+    count = db.scalar(select(func.count()).select_from(Subject))
+    row = Subject(
+        made_key=f"s{count:011}",
+        **{"kind": kind, "name": name, "others": [], "note": "", "facts": {}, "revision": 1},
+        **{"created_at": datetime.now(UTC), "updated_at": datetime.now(UTC)},
+        **more,
+    )
+    db.add(row)
+    db.commit()
+    return row.id
+
+
+def states(db: Session) -> list[str]:
+    db.rollback()
+    return [str(state) for state in db.scalars(select(Photo.state).order_by(Photo.id))]
+
+
+def wait_for(db: Session, *wanted: str) -> None:
+    wait_until(lambda: states(db) == list(wanted))
+
+
+def jobs_of(db: Session) -> list[tuple[str, str]]:
+    db.rollback()
+    return [(row.kind, str(row.state)) for row in db.scalars(select(Job).order_by(Job.id))]
+
+
+def made(settings: Settings) -> set[str]:
+    folder = settings.data_dir / "made"
+    return {str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file()}
+
+
+def copies(*contents: bytes) -> set[str]:
+    sums = [hashlib.sha256(content).hexdigest() for content in contents]
+    return {f"photos/{one}-{size}.jpg" for one in sums for size in ("small", "large")}
+
+
+# --- adding
+
+
+def test_a_photo_from_its_file_to_the_wall(
+    admin: Photographer, db: Session, settings: Settings, begin: Any
+) -> None:
+    content = saved(
+        laid_down(drawn(3000, 2000), 6),
+        exif=exif({ORIENTATION: 6, DESCRIPTION: "The boat"}, "1987:06:14 10:00:00"),
+    )
+    added = admin.add(content, "Boat 1.JPG")
+    photo = added["photo"]
+    assert added["was_there"] is False
+    assert photo == EMPTY | {
+        **{"id": photo["id"], "revision": 1, "file_name": "Boat 1.JPG", "state": "waits"},
+        **{"width": None, "height": None, "removed": False, "problem": None},
+        "updated_at": photo["updated_at"],
+    }
+    assert admin.every()[0]["words"] == ""
+    refused = admin.file(photo["id"])
+    assert (refused.status_code, refused.json()) == (202, {"error": "not_ready"})
+    assert refused.headers["cache-control"] == "no-store"
+    begin()
+    wait_for(db, "ready")
+    now = admin.read(photo["id"])
+    assert now == photo | {
+        **{"state": "ready", "width": 3000, "height": 2000, "revision": 2},
+        **{"caption": [said("The boat")], "taken": {"date-parts": [[1987, 6, 14]]}},
+        "updated_at": now["updated_at"],
+    }
+    assert admin.every() == [
+        {
+            **{"id": photo["id"], "revision": 2, "words": "The boat", "credit": "", "year": 1987},
+            **{"place_id": None, "people": [], "state": "ready", "removed": False},
+            **{"width": 3000, "height": 2000, "file_name": "Boat 1.JPG", "problem": None},
+        }
+    ]
+    for size, wide in (("small", (400, 267)), ("large", (1600, 1067))):
+        answer = admin.file(photo["id"], size)
+        assert (answer.status_code, answer.headers["content-type"]) == (200, "image/jpeg")
+        assert Image.open(io.BytesIO(answer.content)).size == wide
+        assert answer.headers["cache-control"] == "private, max-age=31536000, immutable"
+        tag = f'"{hashlib.sha256(content).hexdigest()}"'
+        assert answer.headers["etag"] == tag
+        assert answer.headers["x-content-type-options"] == "nosniff"
+        again = admin.file(photo["id"], size, **{"If-None-Match": tag})
+        assert (again.status_code, again.content) == (304, b"")
+        assert again.headers["etag"] == tag and "immutable" in again.headers["cache-control"]
+        assert admin.file(photo["id"], size, **{"If-None-Match": '"x"'}).status_code == 200
+    original = admin.file(photo["id"], "original")
+    assert original.content == content
+    assert original.headers["content-disposition"] == "attachment; filename*=utf-8''Boat%201.JPG"
+    assert original.headers["x-accel-buffering"] == "no"
+    part = admin.file(photo["id"], "original", Range="bytes=2-5")
+    assert (part.status_code, part.content) == (206, content[2:6])
+    admin.ask("GET", f"/{photo['id']}/file/huge", status=422)
+    assert made(settings) == copies(content)
+
+
+def test_the_same_photo_twice_is_one_and_keeps_what_was_written(
+    admin: Photographer, helper: Photographer, db: Session
+) -> None:
+    content = saved(drawn())
+    photo = admin.add(content, "first.jpg")["photo"]
+    written = admin.write(photo, credit="Ann Doe", caption=[said("Ours")])
+    for who, name in ((admin, "again.jpg"), (helper, "other.jpg")):
+        assert who.add(content, name) == {"photo": written, "was_there": True}
+    assert db.scalar(select(func.count()).select_from(Photo)) == 1
+    removed = admin.ask("POST", f"/{photo['id']}/remove")
+    assert helper.add(content) == {"photo": removed, "was_there": True}
+
+
+def test_an_answer_that_was_lost(admin: Photographer, helper: Photographer, db: Session) -> None:
+    content = saved(drawn())
+    body = {"key": "a" * 12, "upload_id": admin.send(content)}
+    first = admin.ask("POST", "", body)
+    assert first["was_there"] is False and admin.ask("POST", "", body) == first
+    body = {"key": "b" * 12, "upload_id": helper.send(content)}
+    second = helper.ask("POST", "", body)
+    assert second["was_there"] is True and helper.ask("POST", "", body) == second
+    db.rollback()
+    assert db.scalar(select(func.count()).select_from(Photo)) == 1
+    assert len(jobs_of(db)) == 1
+
+
+def test_two_send_the_same_photo_at_once(
+    admin: Photographer, helper: Photographer, root_engine: Engine, engine: Engine
+) -> None:
+    admin.add(saved(drawn(90)))  # or there is no row to hold
+    content = saved(drawn())
+    calls: list[Callable[[], Any]] = [
+        partial(who.ask, "POST", "", {"key": who.key(), "upload_id": who.send(content)})
+        for who in (admin, helper)
+    ]
+    answers = at_once(root_engine, engine, calls, hold="photos")
+    assert sorted(answer["was_there"] for answer in answers) == [False, True]
+    assert answers[0]["photo"] == answers[1]["photo"]
+
+
+def test_what_cannot_be_added(admin: Photographer, helper: Photographer) -> None:
+    assert admin.send(b"%PDF-1.7 and more", status=422) == {"error": "wrong_kind"}
+    body = {"key": "a" * 12, "upload_id": helper.send(saved(drawn()))}
+    admin.refused("not_found", "POST", "", body)  # another's
+    begun = {"purpose": "photo", "file_name": "x", "bytes": 9, "key": "c" * 12}
+    body["upload_id"] = admin.go("POST", "/api/uploads", begun)["id"]
+    assert admin.ask("POST", "", body, 409) == {"error": "not_ready"}
+    for wrong in ({"key": "A" * 12}, {"key": "a"}, {"upload_id": 0}, {"more": 1}):
+        admin.refused("invalid_request", "POST", "", body | wrong)
+    huge = begun | {"bytes": 500_000_001, "key": "d" * 12}
+    assert admin.go("POST", "/api/uploads", huge, 413) == {"error": "too_big"}
+
+
+# --- what is written about it
+
+
+@pytest.fixture
+def photo(admin: Photographer) -> Json:
+    found: Json = admin.add(saved(drawn()))["photo"]
+    return found
+
+
+def test_a_version_for_each_change(
+    admin: Photographer, helper: Photographer, photo: Json, db: Session
+) -> None:
+    ann, ben, pier = record(db, "Ann"), record(db, "Ben"), record(db, "The pier", "place")
+    content: Json = {
+        "caption": [said("At "), said("the pier", "italic"), said("!", "bold", "italic")],
+        "credit": " Cleo Roe ",
+        "taken": {"date-parts": [[1987, 6]], "circa": True},
+        "place_id": pier,
+        "people": [ben, ann],
+        "permission": "Asked by letter.\nShe said yes.",
+        "note": "in the blue box",
+    }
+    one = admin.write(photo, **content)
+    assert one == photo | content | {
+        **{"revision": 2, "credit": "Cleo Roe", "updated_at": one["updated_at"]}
+    }
+    assert admin.write(photo, **content) == one  # the answer was lost
+    two = helper.write(one, people=[ann], note="")
+    assert (two["revision"], two["people"], two["note"]) == (3, [ann], "")
+    versions = admin.ask("GET", f"/{photo['id']}/versions")
+    assert [version["revision"] for version in versions] == [2, 1]
+    assert versions[0]["by"] == "Test admin"
+    kept = {name: versions[0][name] for name in EMPTY}
+    assert kept == content | {"credit": "Cleo Roe"}
+    assert {name: versions[1][name] for name in EMPTY} == EMPTY
+    assert admin.every()[0] == {
+        **{"id": photo["id"], "revision": 3, "words": "At the pier!", "credit": "Cleo Roe"},
+        **{"year": 1987, "place_id": pier, "people": [ann], "state": "waits", "removed": False},
+        **{"width": None, "height": None, "file_name": "made-up.jpg", "problem": None},
+    }
+    assert admin.write(two, **EMPTY) | {"updated_at": ""} == photo | {
+        "revision": 4,
+        "updated_at": "",
+    }
+
+
+def test_a_change_from_an_older_page_is_refused(
+    admin: Photographer, helper: Photographer, photo: Json
+) -> None:
+    now = helper.write(photo, note="newer")
+    admin.refused("photo_changed", "PUT", f"/{photo['id']}", change(photo, note="older"))
+    assert admin.read(photo["id"]) == now
+
+
+def test_removing_it_and_putting_it_back(
+    admin: Photographer, helper: Photographer, photo: Json, db: Session, settings: Settings
+) -> None:
+    path = f"/{photo['id']}"
+    for who, action, is_removed in (
+        *((helper, "remove", True), (admin, "remove", True)),
+        *((helper, "put-back", False), (helper, "put-back", False)),
+    ):
+        assert who.ask("POST", f"{path}/{action}") == photo | {"removed": is_removed}
+        assert admin.every()[0]["removed"] is is_removed
+        if is_removed:
+            admin.refused("photo_removed", "PUT", path, change(photo, note="x"))
+            assert admin.file(photo["id"], "original").status_code == 200
+    db.rollback()
+    entries = db.scalars(select(AuditEntry).where(AuditEntry.action.like("photo%")))
+    assert [(one.action, one.user_id, one.detail) for one in entries] == [
+        ("photo_removed", helper.id, {"photo_id": str(photo["id"])}),
+        ("photo_put_back", helper.id, {"photo_id": str(photo["id"])}),
+    ]
+    assert admin.write(photo, note="x")["revision"] == 2
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"caption": None},
+        {"caption": "words"},
+        {"caption": [said("")]},
+        {"caption": [said("a" * 1001), said("b" * 1000)]},
+        {"caption": [said("x", "bold", "bold")]},
+        {"caption": [said("x", "comeBack")]},
+        {"caption": [{"type": "text", "text": "x", "marks": []}]},
+        {"caption": [{"type": "text", "text": "x", "more": 1}]},
+        {"caption": [{"type": "hardBreak"}]},
+        {"caption": [said("a\0b")]},
+        {"credit": "x" * 301},
+        {"credit": "a\nb"},
+        {"taken": {"date-parts": [[1987, 13]]}},
+        {"taken": "1987"},
+        {"permission": "x" * 1001},
+        {"note": "x" * 20_001},
+        {"people": [1] * 101},
+        {"people": [999]},
+        {"place_id": 999},
+    ],
+)
+def test_what_is_no_description_of_a_photo(admin: Photographer, photo: Json, wrong: Json) -> None:
+    admin.refused("bad_photo", "PUT", f"/{photo['id']}", change(photo, **wrong))
+    assert admin.read(photo["id"]) == photo
+
+
+def test_bodies_with_the_wrong_keys(admin: Photographer, photo: Json) -> None:
+    path, body = f"/{photo['id']}", change(photo)
+    for wrong in (body | {"more": 1}, body | {"people": ["1"]}, {"revision": 1}):
+        admin.refused("invalid_request", "PUT", path, wrong)
+
+
+def test_the_longest_there_can_be(admin: Photographer, photo: Json) -> None:
+    content = {
+        "caption": [said("\U0001f600" * 2000, "bold")],
+        **{"credit": "\u05d0" * 300, "permission": "\u05d0" * 1000, "note": "\U0001f600" * 20_000},
+    }
+    one = admin.write(photo, **content)
+    assert {name: one[name] for name in content} == content
+    assert admin.write(one, note="")["note"] == ""
+    assert len(admin.every()[0]["words"]) == 200
+
+
+def test_people_are_people_and_a_place_is_a_place(
+    admin: Photographer, photo: Json, db: Session
+) -> None:
+    ann, pier = record(db, "Ann"), record(db, "The pier", "place")
+    path = f"/{photo['id']}"
+    admin.refused("bad_photo", "PUT", path, change(photo, people=[pier]))
+    admin.refused("bad_photo", "PUT", path, change(photo, place_id=ann))
+    one = admin.write(photo, people=[ann, ann], place_id=pier)
+    assert one["people"] == [ann]
+    # Whoever says later that this is no person does not stand in the way of the next change.
+    db.execute(update(Subject).values(kind="thing"))
+    db.commit()
+    assert admin.write(one, note="x")["people"] == [ann]
+
+
+def test_merged_records_are_followed_and_can_be_taken_apart_again(
+    admin: Photographer, photo: Json, db: Session
+) -> None:
+    ann, anna, ben = (record(db, name) for name in ("Ann", "Anna", "Ben"))
+    pier, dock = (record(db, name, "place") for name in ("The pier", "The dock"))
+    one = admin.write(photo, people=[anna, ben, ann], place_id=dock)
+    for goes, stays in ((anna, ann), (dock, pier)):
+        admin.go("POST", f"/api/subjects/{goes}/merge", {"into": stays})
+    two = admin.read(photo["id"])
+    assert (two["people"], two["place_id"], two["revision"]) == ([ann, ben], pier, 2)
+    listed = admin.every()[0]
+    assert (listed["people"], listed["place_id"]) == ([ann, ben], pier)
+    assert admin.write(two) == two  # nothing was changed
+    three = admin.write(two, note="x", people=[ben, ann])
+    assert (three["people"], three["place_id"]) == ([ben, ann], pier)
+    version = admin.ask("GET", f"/{photo['id']}/versions")[0]
+    assert (version["people"], version["place_id"]) == ([ann, ben], pier)
+    for goes in (anna, dock):
+        admin.go("POST", f"/api/subjects/{goes}/unmerge")
+    four = admin.read(photo["id"])
+    assert (four["people"], four["place_id"]) == ([ben, anna, ann], dock)
+    assert one["people"] == [anna, ben, ann]
+
+
+# --- who may
+
+
+def test_a_reviewer_and_a_stranger_get_nothing(app: FastAPI, db: Session, photo: Json) -> None:
+    path = f"/{photo['id']}"
+    asked: list[tuple[str, str, Any]] = [
+        ("GET", "", None),
+        ("POST", "", {"key": "a" * 12, "upload_id": 1}),
+        ("GET", path, None),
+        ("PUT", path, change(photo)),
+        ("GET", f"{path}/versions", None),
+        ("POST", f"{path}/remove", None),
+        ("POST", f"{path}/put-back", None),
+        *(("GET", f"{path}/file/{size}", None) for size in ("small", "large", "original")),
+    ]
+    reviewer = Photographer(app, db, Role.REVIEWER)
+    for method, where, body in asked:
+        reviewer.refused("not_allowed", method, where, body)
+    reviewer.http.cookies.clear()
+    for method, where, body in asked:
+        reviewer.refused("not_signed_in", method, where, body)
+
+
+def test_a_photo_that_is_not_there(admin: Photographer, photo: Json) -> None:
+    path = f"/{photo['id'] + 1}"
+    for method, where in (
+        *(("GET", path), ("GET", f"{path}/versions"), ("GET", f"{path}/file/small")),
+        *(("POST", f"{path}/remove"), ("POST", f"{path}/put-back"), ("GET", "/words")),
+    ):
+        admin.refused("not_found", method, where)
+    admin.refused("not_found", "PUT", path, change(photo))
+
+
+# --- the worker
+
+
+def test_what_is_found_never_writes_over_words(
+    admin: Photographer, db: Session, begin: Any
+) -> None:
+    told = exif({DESCRIPTION: "From the file"}, "1987:06:14 10:00:00")
+    touched = admin.add(saved(drawn(), exif=told))["photo"]
+    touched = admin.write(touched, credit="Ann Doe")
+    emptied = admin.add(saved(drawn(90), exif=told))["photo"]
+    emptied = admin.write(admin.write(emptied, note="x"), note="")
+    begin()
+    wait_for(db, "ready", "ready")
+    for photo in (touched, emptied):
+        sized = {"state": "ready", "width": photo["width"], "height": 80}
+        now = admin.read(photo["id"])
+        assert now == photo | sized | {"width": now["width"]}
+        assert now["caption"] == []
+
+
+def test_words_that_were_found_are_an_own_version(
+    admin: Photographer, db: Session, begin: Any
+) -> None:
+    photo = admin.add(saved(drawn(), exif=exif({DESCRIPTION: "From the file"})))["photo"]
+    begin()
+    wait_for(db, "ready")
+    # A form that was opened before that would write over them.
+    admin.refused("photo_changed", "PUT", f"/{photo['id']}", change(photo, credit="Ann"))
+    versions = admin.ask("GET", f"/{photo['id']}/versions")
+    assert [(one["revision"], one["caption"]) for one in versions] == [(1, [])]
+    # The copies can be made again without anything being found again.
+    admin.write(admin.read(photo["id"]), caption=[])
+    db.execute(update(Photo).values(state="waits"))
+    store.ask_for_copies(db, None, datetime.now(UTC))
+    db.commit()
+    wait_for(db, "ready")
+    assert admin.read(photo["id"])["caption"] == []
+
+
+def test_each_that_cannot_be_shown_says_why_and_the_others_are_made(
+    admin: Photographer, db: Session, begin: Any, settings: Settings
+) -> None:
+    good = saved(drawn())
+    contents = {
+        "photo_damaged": saved(Image.effect_noise((300, 300), 50))[:3000],
+        "photo_too_large": saved(Image.new("1", (100_001, 2_000)), "PNG"),
+        "photo_raw": saved(drawn(), "TIFF", tiffinfo={254: 1}),
+        None: good,
+    }
+    ids = [admin.add(content)["photo"]["id"] for content in contents.values()]
+    begin()
+    wait_for(db, "faulty", "faulty", "faulty", "ready")
+    for photo_id, (problem, content) in zip(ids, contents.items(), strict=True):
+        photo = admin.read(photo_id)
+        assert photo["problem"] == problem
+        assert [one["problem"] for one in admin.every() if one["id"] == photo_id] == [problem]
+        if problem is not None:
+            admin.refused(problem, "GET", f"/{photo_id}/file/small")
+        assert admin.file(photo_id, "original").content == content
+    assert made(settings) == copies(good)
+    wait_until(lambda: jobs_of(db) == [])  # those that are over do not pile up
+
+
+def test_one_that_was_faulty_is_tried_again_when_it_is_sent_again(
+    admin: Photographer, db: Session, begin: Any, settings: Settings
+) -> None:
+    content = saved(drawn())
+    photo_id = admin.add(content)["photo"]["id"]
+    kept = next((settings.data_dir / "kept").glob("*.jpg"))
+    kept.unlink()
+    begin()
+    wait_for(db, "faulty")
+    assert admin.read(photo_id)["problem"] == "photo_unreadable"
+    assert admin.file(photo_id, "original").json() == {"error": "file_gone"}
+    again = admin.add(content)
+    assert (again["was_there"], again["photo"]["problem"]) == (True, None)
+    wait_for(db, "ready")
+
+
+def test_copies_that_were_lost_are_made_again(
+    admin: Photographer, db: Session, begin: Any, settings: Settings
+) -> None:
+    contents = [saved(drawn()), saved(drawn(90))]
+    first, second = (admin.add(content)["photo"]["id"] for content in contents)
+    begin()
+    wait_for(db, "ready", "ready")
+    revision = admin.read(first)["revision"]
+    shutil.rmtree(settings.data_dir / "made")
+    assert admin.file(first).status_code == admin.file(first).status_code == 202
+    wait_for(db, "ready", "ready")
+    assert made(settings) == copies(contents[0])  # only what is asked for
+    assert admin.file(first).status_code == 200
+    assert admin.read(first)["revision"] == revision
+    # One of the two is enough to be asked for the other.
+    next((settings.data_dir / "made").rglob("*-large.jpg")).unlink()
+    assert admin.file(first).status_code == 200
+    assert admin.file(first, "large").status_code == 202
+    wait_until(lambda: admin.file(first, "large").status_code == 200)
+    assert admin.file(second, "large").status_code == 202
+
+
+def test_the_folder_goes_while_a_copy_is_made(
+    admin: Photographer, db: Session, begin: Any, settings: Settings, monkeypatch: Any
+) -> None:
+    content = saved(drawn())
+    photo_id = admin.add(content)["photo"]["id"]
+    start, begun = job._start, []
+
+    def emptied(*places: Path) -> subprocess.Popen[bytes]:
+        begun.append(places)
+        if len(begun) == 1:  # as when it fails in the middle of that
+            return subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        return start(*places)
+
+    monkeypatch.setattr(job, "_start", emptied)
+    begin()
+    wait_for(db, "ready")
+    assert len(begun) == 2 and admin.file(photo_id).status_code == 200
+
+
+@pytest.mark.parametrize("ends", ["it is killed", "it crashes", "it takes too long"])
+def test_a_photo_that_ends_its_process_is_given_up_and_the_worker_goes_on(
+    admin: Photographer, db: Session, begin: Any, monkeypatch: Any, ends: str
+) -> None:
+    bad, good = saved(drawn()), saved(drawn(90))
+    for content in (bad, good):
+        admin.add(content)
+    start = job._start
+    how = {"it is killed": "os.kill(os.getpid(), 9)", "it crashes": "os.abort()"}
+    code = f"import os, time; {how.get(ends, 'time.sleep(60)')}"
+
+    def fails(source: Path, *places: Path) -> subprocess.Popen[bytes]:
+        if hashlib.sha256(bad).hexdigest() not in source.name:
+            return start(source, *places)
+        return subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
+
+    monkeypatch.setattr(job, "_start", fails)
+    monkeypatch.setattr(job, "MOST_SECONDS", 0.5 if "long" in ends else 60)
+    begin()
+    wait_for(db, "faulty", "ready")
+    problem = "photo_damaged" if ends == "it crashes" else "photo_too_large"
+    assert [one["problem"] for one in admin.every()] == [None, problem]
+
+
+def test_a_job_that_is_cut_off_goes_on_where_it_was(
+    admin: Photographer, db: Session, begin: Any, monkeypatch: Any
+) -> None:
+    for width in range(100, 104):
+        admin.add(saved(drawn(width)))
+    start, begun, may_go_on = job._start, [], threading.Event()
+
+    def slow(*places: Path) -> subprocess.Popen[bytes]:
+        begun.append(places[0].name)
+        if len(begun) == 3 and not may_go_on.is_set():
+            code = "import time; time.sleep(60)"
+            return subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
+        return start(*places)
+
+    monkeypatch.setattr(job, "_start", slow)
+    first = begin()
+    wait_until(lambda: len(begun) == 3)
+    first.end()
+    assert states(db) == ["ready", "ready", "waits", "waits"]
+    assert jobs_of(db) == [("photos", "waiting")]
+    may_go_on.set()
+    begin()
+    wait_for(db, *["ready"] * 4)
+    assert len(begun) == 5 and begun[2] == begun[3]
+
+
+def test_many_are_made_in_batches_and_an_export_goes_first(
+    admin: Photographer, db: Session, engine: Engine, begin: Any, monkeypatch: Any
+) -> None:
+    monkeypatch.setattr(job, "MOST_AT_ONCE", 2)
+    for width in range(100, 105):
+        admin.add(saved(drawn(width)))
+    assert jobs_of(db) == [("photos", "waiting")]  # one for all of them
+    start, begun, at_the_export = job._start, [], []
+
+    def counted(*places: Path) -> subprocess.Popen[bytes]:
+        begun.append(places)
+        if len(begun) == 1:  # someone asks for a PDF meanwhile
+            with Session(engine) as asking:  # this is in the worker's thread
+                jobs.add(asking, "draft", admin.id, datetime.now(UTC))
+                asking.commit()
+        return start(*places)
+
+    def draft(running: Running) -> None:
+        at_the_export.append(len(begun))
+
+    monkeypatch.setattr(job, "_start", counted)
+    begin(draft=draft)
+    wait_for(db, *["ready"] * 5)
+    assert at_the_export == [1] and len(begun) == 5
+    wait_until(lambda: jobs_of(db) == [("draft", "done")])
+
+
+def test_no_room_on_the_drive_is_not_the_photos_fault(
+    admin: Photographer, db: Session, begin: Any, monkeypatch: Any
+) -> None:
+    photo_id = admin.add(saved(drawn()))["photo"]["id"]
+
+    def full(*_: Any) -> None:
+        raise JobFailed("no_room")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(job, "_made", full)
+        begin()
+        wait_until(lambda: jobs_of(db) == [("photos", "failed")])
+    assert states(db) == ["waits"]
+    # Whoever looks at it later sets it going again.
+    assert admin.file(photo_id).status_code == 202
+    wait_for(db, "ready")
+
+
+def test_one_that_is_added_while_the_last_one_is_made_is_not_forgotten(
+    admin: Photographer, db: Session, begin: Any, monkeypatch: Any
+) -> None:
+    admin.add(saved(drawn()))
+    finish = Running.finish
+    added: list[Json] = []
+
+    def late(running: Running, write: Any) -> None:
+        if not added:
+            added.append(admin.add(saved(drawn(90))))
+        finish(running, write)
+
+    monkeypatch.setattr(Running, "finish", late)
+    begin()
+    wait_for(db, "ready", "ready")
+
+
+def test_a_job_that_is_waiting_is_not_begun_before_the_photo_is_there(
+    admin: Photographer, db: Session, engine: Engine
+) -> None:
+    """Or it would look for the photo, find none, and nobody would ask for it again."""
+    admin.add(saved(drawn()))
+    now = datetime.now(UTC)
+    with Session(engine) as adding, Session(engine) as taking:
+        store.ask_for_copies(adding, None, now)
+        assert jobs.take(taking, now) is None
+        taking.rollback()
+        adding.commit()
+        assert jobs.take(taking, now) is not None
+    assert len(jobs_of(db)) == 1
+
+
+# --- many of them
+
+
+def test_two_thousand_photos_are_listed_soon_and_in_little(
+    admin: Photographer, db: Session
+) -> None:
+    now = datetime.now(UTC)
+    people = [record(db, f"Person {n}") for n in range(20)]
+    photos = [
+        Photo(
+            made_key=f"p{n:011}",
+            sha256=n.to_bytes(32, "big"),
+            **{"extension": "jpg", "bytes": 1, "file_name": f"IMG_{n}.jpg", "state": "ready"},
+            **{"width": 4000, "height": 3000, "caption": [said("Someone at the pier " * 3)]},
+            **{"credit": "Ann Doe", "taken": {"literal": "summer of 1987"}, "note": "n" * 5000},
+            **{"permission": "", "revision": 1, "created_at": now, "updated_at": now},
+        )
+        for n in range(2000)
+    ]
+    db.add_all(photos)
+    db.flush()
+    db.add_all(
+        PhotoPerson(photo_id=photo.id, subject_id=person, position=n)
+        for photo in photos
+        for n, person in enumerate(people[:3])
+    )
+    db.commit()
+    began = datetime.now(UTC)
+    answer = admin.http.get("/api/photos")
+    assert (datetime.now(UTC) - began).total_seconds() < 1.5
+    assert len(answer.content) < 800_000
+    listed = answer.json()["photos"]
+    assert [one["id"] for one in listed] == sorted((one["id"] for one in listed), reverse=True)
+    assert listed[0]["year"] == 1987 and listed[0]["people"] == people[:3]
+
+
+def test_nothing_that_is_logged_names_the_photo(
+    admin: Photographer, db: Session, begin: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    told = exif({DESCRIPTION: "Secret words"})
+    admin.add(saved(Image.effect_noise((300, 300), 50), exif=told)[:3000], "Secret name.jpg")
+    begin()
+    wait_for(db, "faulty")
+    assert "photo_damaged" in caplog.text and "ecret" not in caplog.text
+
+
+def test_versions_and_people_go_with_nobody(db: Session, admin: Photographer, photo: Json) -> None:
+    """The rows stay when who wrote them goes."""
+    admin.write(photo, note="x")
+    db.rollback()
+    db.execute(text("DELETE FROM login_sessions"))
+    db.delete(db.get_one(User, admin.id))
+    db.commit()
+    assert db.scalars(select(Photo.updated_by)).one() is None
+    assert db.scalars(select(PhotoVersion.created_by)).one() is None

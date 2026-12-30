@@ -21,20 +21,22 @@ from sqlalchemy.orm import Session
 from clcbook.app import create_app
 from clcbook.config import Settings
 from clcbook.models import Base, Piece, PieceVersion, Role
-from tests.integration import test_subjects
+from tests.integration import test_photos, test_subjects
 from tests.integration.conftest import Alembic, make_user
 from tests.integration.test_cli import finish, start
 from tests.integration.test_outline import Json, book_text
 from tests.integration.test_sources import OTHER_KEY, Person, change
 from tests.integration.test_texts import Author, stored
+from tests.photo_files import drawn, saved
 from tests.unit.test_document import doc, p
 
 OPS = Path(__file__).parents[3] / "ops" / "backup"
-AFTER = [OPS / f"after-restore{of}.sql" for of in ("", "-sources", "-subjects")]
+AFTER = [OPS / f"after-restore{of}.sql" for of in ("", "-sources", "-subjects", "-photos")]
 SOURCE_TABLES = ("sources", "source_versions")
 SUBJECT_TABLES = ("subjects", "subject_versions", "subject_links")
+PHOTO_TABLES = ("photos", "photo_versions")
 WRITING_TABLES = ("pieces", "piece_versions", "outline_steps")
-TABLES = (*WRITING_TABLES, *SOURCE_TABLES, *SUBJECT_TABLES)
+TABLES = (*WRITING_TABLES, *SOURCE_TABLES, *SUBJECT_TABLES, *PHOTO_TABLES)
 # Those whose ids a page that is still open may name.
 COUNTED = (*TABLES, "jobs", "exports", "imports", "uploads")
 LEAP = 1_000_000  # as in restore.sh
@@ -286,6 +288,25 @@ def test_a_record_changed_since_the_backup_is_not_written_over(app: FastAPI, db:
     assert [version["note"] for version in laptop.versions(made)] == ["", ""]
 
 
+def test_a_photo_described_since_the_backup_is_not_written_over(
+    db: Session, settings: Settings, tmp_path: Path
+) -> None:
+    app = create_app(settings.model_copy(update={"data_dir": tmp_path}))
+    laptop, tablet = (test_photos.Photographer(app, db, role) for role in (Role.ADMIN, Role.ADMIN))
+    made = laptop.write(laptop.add(saved(drawn()))["photo"], note="at the backup")
+    backup = back_up(db)
+    seen = laptop.write(made, note="after the backup")
+    restore(db, backup)
+    back = tablet.read(made["id"])
+    assert back == made | {"revision": back["revision"]}
+    now = tablet.write(back, note="from the tablet")
+    for old in (made, seen):
+        body = test_photos.change(old, note="from the laptop")
+        laptop.refused("photo_changed", "PUT", f"/{made['id']}", body)
+    assert laptop.read(made["id"]) == now
+    app.state.engine.dispose()
+
+
 def test_another_record_never_gets_the_number_of_one_that_is_gone(
     app: FastAPI, db: Session
 ) -> None:
@@ -372,7 +393,10 @@ def test_a_backup_from_before_the_sources(
             "piece_versions": 60_000_000,
             "outline_steps": 60_000_000,
         }
-        assert min(ids[name] for name in (*SOURCE_TABLES, *SUBJECT_TABLES)) >= 60_000_000
+        assert (
+            min(ids[name] for name in (*SOURCE_TABLES, *SUBJECT_TABLES, *PHOTO_TABLES))
+            >= 60_000_000
+        )
         if cut_off_at == "raised":
             assert ids["sources"] == 60_000_005
 

@@ -1,0 +1,443 @@
+"""The photos in the database. Every change holds the row of the photo it changes."""
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from datetime import datetime
+from pathlib import Path
+from typing import Any, NoReturn
+
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.mysql import insert
+from sqlalchemy.orm import Session
+
+from clcbook.audit import record
+from clcbook.errors import ApiError
+from clcbook.exports import jobs
+from clcbook.models import Photo, PhotoPerson, PhotoState, PhotoVersion, Subject, User
+from clcbook.photos import PHOTOS, files
+from clcbook.sources.fields import check_note, clean_field
+from clcbook.subjects import store as subjects
+from clcbook.uploads.store import Kept
+
+Json = dict[str, Any]
+
+CAPTION_LENGTH = 2_000
+CREDIT_LENGTH = 300
+PERMISSION_LENGTH = 1_000
+MOST_PEOPLE = 100
+WORDS_LENGTH = 200  # of a caption in the list
+_LOOKS = ("bold", "italic")
+_YEAR = re.compile(r"(?<!\d)\d{4}(?!\d)")
+
+
+@dataclass(frozen=True)
+class Content:
+    """What is written about a photo."""
+
+    caption: list[Json]
+    credit: str
+    taken: Json | None
+    place_id: int | None
+    people: list[int]
+    permission: str
+    note: str
+
+
+@dataclass(frozen=True)
+class Whole:
+    """A photo, with its place and people as they are now: those that were merged are followed."""
+
+    photo: Photo
+    content: Content
+
+
+@dataclass(frozen=True)
+class Short:
+    """What the wall needs of a photo."""
+
+    id: int
+    revision: int
+    words: str
+    credit: str
+    year: int | None
+    place_id: int | None
+    people: list[int]
+    state: PhotoState
+    problem: str | None
+    removed: bool
+    width: int | None
+    height: int | None
+    file_name: str
+
+
+def clean(content: Content) -> Content:
+    """As it is stored. A ValueError if it cannot be."""
+    check_note(content.permission, PERMISSION_LENGTH)
+    check_note(content.note)
+    credit = str(clean_field("title", content.credit))
+    if len(credit) > CREDIT_LENGTH:
+        raise ValueError(f"at most {CREDIT_LENGTH} characters")
+    if len(content.people) > MOST_PEOPLE:
+        raise ValueError(f"at most {MOST_PEOPLE} people")
+    return replace(
+        content,
+        caption=clean_caption(content.caption),
+        credit=credit,
+        taken=clean_field("issued", content.taken) or None,
+    )
+
+
+def clean_caption(value: object) -> list[Json]:
+    """Text nodes with bold and italic. One of spaces alone is none."""
+    if not isinstance(value, list):
+        raise ValueError("a caption is a list")
+    nodes = [_text_node(node) for node in value]
+    words = words_of(nodes)
+    check_note(words, CAPTION_LENGTH)
+    return nodes if words.strip() else []
+
+
+def _text_node(node: object) -> Json:
+    if (
+        not isinstance(node, dict)
+        or not {"type", "text"} <= node.keys() <= {"type", "text", "marks"}
+        or node["type"] != "text"
+        or not isinstance(node["text"], str)
+        or not node["text"]
+    ):
+        raise ValueError("not a text")
+    if "marks" not in node:
+        return {"type": "text", "text": node["text"]}
+    marks = node["marks"]
+    if not isinstance(marks, list) or not 0 < len(marks) <= len(_LOOKS):
+        raise ValueError("not the marks of a caption")
+    if any(mark not in [{"type": look} for look in _LOOKS] for mark in marks):
+        raise ValueError("not a mark of a caption")
+    if len(marks) == 2 and marks[0] == marks[1]:
+        raise ValueError("a mark that comes twice")
+    return {"type": "text", "text": node["text"], "marks": [{"type": m["type"]} for m in marks]}
+
+
+def words_of(caption: list[Json]) -> str:
+    return "".join(node["text"] for node in caption)
+
+
+def year_of(taken: Json | None) -> int | None:
+    """The first year that a date names."""
+    if not taken:
+        return None
+    if parts := taken.get("date-parts"):
+        return int(parts[0][0])
+    found = _YEAR.search(taken.get("literal", ""))
+    return int(found[0]) if found else None
+
+
+# --- reading
+
+
+def _not_found() -> NoReturn:
+    raise ApiError(404, "not_found")
+
+
+def _hold(db: Session, photo_id: int) -> Photo:
+    row = select(Photo).where(Photo.id == photo_id).with_for_update()
+    photo = db.scalars(row.execution_options(populate_existing=True)).one_or_none()
+    if photo is None:
+        _not_found()
+    return photo
+
+
+def find(db: Session, photo_id: int) -> Photo:
+    photo = db.get(Photo, photo_id)
+    if photo is None:
+        _not_found()
+    return photo
+
+
+def _followed(ids: Iterable[int], ends: dict[int, int]) -> list[int]:
+    """Each once, though two of them may be one person by now."""
+    return list(dict.fromkeys(ends.get(one, one) for one in ids))
+
+
+def _chosen(db: Session, photo_id: int) -> list[int]:
+    """The people as they were chosen, before any merge. In a change this is asked with the row of
+    the photo held, and has to be of now and not of when the request began."""
+    rows = select(PhotoPerson.subject_id).where(PhotoPerson.photo_id == photo_id)
+    return list(db.scalars(rows.order_by(PhotoPerson.position).with_for_update(read=True)))
+
+
+def _content(photo: Photo, people: list[int], ends: dict[int, int]) -> Content:
+    place_id = None if photo.place_id is None else ends.get(photo.place_id, photo.place_id)
+    return Content(
+        *(photo.caption, photo.credit, photo.taken, place_id, _followed(people, ends)),
+        *(photo.permission, photo.note),
+    )
+
+
+def whole(db: Session, photo: Photo) -> Whole:
+    rows = select(PhotoPerson.subject_id).where(PhotoPerson.photo_id == photo.id)
+    people = list(db.scalars(rows.order_by(PhotoPerson.position)))
+    return Whole(photo, _content(photo, people, subjects.ends(db)))
+
+
+def every(db: Session) -> list[Short]:
+    """The newest first."""
+    ends = subjects.ends(db)
+    people: dict[int, list[int]] = {}
+    in_order = select(PhotoPerson.photo_id, PhotoPerson.subject_id).order_by(PhotoPerson.position)
+    for photo_id, subject_id in db.execute(in_order):
+        people.setdefault(photo_id, []).append(subject_id)
+    # Without the notes, which can be long and are not shown on the wall.
+    rows = db.execute(
+        select(
+            *(Photo.id, Photo.revision, Photo.caption, Photo.credit, Photo.taken, Photo.place_id),
+            *(Photo.state, Photo.problem, Photo.removed_at, Photo.width, Photo.height),
+            Photo.file_name,
+        ).order_by(Photo.id.desc())
+    )
+    return [
+        Short(
+            id=row.id,
+            revision=row.revision,
+            words=words_of(row.caption)[:WORDS_LENGTH],
+            credit=row.credit,
+            year=year_of(row.taken),
+            place_id=ends.get(row.place_id, row.place_id),
+            people=_followed(people.get(row.id, ()), ends),
+            state=row.state,
+            problem=row.problem,
+            removed=row.removed_at is not None,
+            width=row.width,
+            height=row.height,
+            file_name=row.file_name,
+        )
+        for row in rows
+    ]
+
+
+def versions(db: Session, photo_id: int) -> list[tuple[PhotoVersion, Content, str | None]]:
+    """The earlier ones, newest first, each with the name of who wrote it."""
+    find(db, photo_id)
+    ends = subjects.ends(db)
+    rows = (
+        select(PhotoVersion, User.display_name)
+        .outerjoin(User, User.id == PhotoVersion.created_by)
+        .where(PhotoVersion.photo_id == photo_id)
+        .order_by(PhotoVersion.revision.desc())
+    )
+    return [
+        (
+            version,
+            Content(
+                caption=version.caption,
+                credit=version.credit,
+                taken=version.taken,
+                place_id=ends.get(version.place_id, version.place_id)
+                if version.place_id is not None
+                else None,
+                people=_followed(version.people, ends),
+                permission=version.permission,
+                note=version.note,
+            ),
+            by,
+        )
+        for version, by in db.execute(rows)
+    ]
+
+
+# --- adding and writing
+
+
+def with_key(db: Session, key: str) -> Photo | None:
+    """The one that was made with this key, as when the answer to the first try was lost."""
+    return db.scalars(select(Photo).where(Photo.made_key == key)).one_or_none()
+
+
+def add(db: Session, key: str, file: Kept, user_id: int, now: datetime) -> tuple[Photo, bool]:
+    """The photo of this file, and whether it was there before. Nothing that is written about one
+    that was there is changed."""
+    # Another request may be adding it at this moment, also with another key. This waits for that
+    # one, and then leaves its row as it is.
+    db.execute(
+        insert(Photo)
+        .values(
+            made_key=key,
+            sha256=file.sha256,
+            extension=file.extension,
+            bytes=file.bytes,
+            file_name=file.file_name,
+            state=PhotoState.WAITS,
+            revision=1,
+            caption=[],
+            credit="",
+            permission="",
+            note="",
+            created_at=now,
+            created_by=user_id,
+            updated_at=now,
+            updated_by=user_id,
+        )
+        .on_duplicate_key_update(made_key=Photo.made_key)
+    )
+    # A plain read would show the rows as they were when this request began.
+    held = select(Photo).where(Photo.sha256 == file.sha256).with_for_update()
+    photo = db.scalars(held.execution_options(populate_existing=True)).one()
+    if photo.state == PhotoState.FAULTY:
+        # The drive may have damaged the file, and what was sent now took its place.
+        photo.state, photo.problem = PhotoState.WAITS, None
+    if photo.state == PhotoState.WAITS:
+        ask_for_copies(db, user_id, now)
+    return photo, photo.made_key != key
+
+
+def save(
+    db: Session, photo_id: int, revision: int, content: Content, user_id: int, now: datetime
+) -> Photo:
+    photo = _hold(db, photo_id)
+    if photo.removed_at is not None:
+        raise ApiError(409, "photo_removed")
+    chosen, ends = _chosen(db, photo_id), subjects.ends(db)
+    before = _content(photo, chosen, ends)
+    place_id = content.place_id
+    content = replace(
+        content,
+        people=_followed(content.people, ends),
+        place_id=None if place_id is None else ends.get(place_id, place_id),
+    )
+    if before == content:
+        return photo  # also when the answer to the first try was lost
+    if photo.revision != revision:
+        raise ApiError(409, "photo_changed")
+    _need(db, set(content.people) - set(before.people), "person")
+    if content.place_id is not None and content.place_id != before.place_id:
+        _need(db, {content.place_id}, "place")
+    # Those that stay are stored as they were chosen, so that taking apart what was merged gives
+    # back who was meant.
+    by_end: dict[int, list[int]] = {}
+    for one in chosen:
+        by_end.setdefault(ends.get(one, one), []).append(one)
+    people = [one for person in content.people for one in by_end.get(person, [person])]
+    if content.place_id == before.place_id:
+        content = replace(content, place_id=photo.place_id)
+    _change(db, photo, chosen, replace(content, people=people), user_id, now)
+    return photo
+
+
+def _need(db: Session, ids: set[int], kind: str) -> None:
+    """Asked only of those that are new, so that nobody has to mend a record to save a photo."""
+    if ids:
+        there = select(Subject.id).where(Subject.id.in_(ids), Subject.kind == kind)
+        if set(db.scalars(there.with_for_update(read=True))) != ids:
+            raise ApiError(422, "bad_photo")
+
+
+def _change(
+    db: Session,
+    photo: Photo,
+    chosen: list[int],
+    content: Content,
+    user_id: int | None,
+    now: datetime,
+) -> None:
+    """Keeps what is written about it as an earlier version, and gives it the new words."""
+    db.add(
+        PhotoVersion(
+            photo_id=photo.id,
+            revision=photo.revision,
+            caption=photo.caption,
+            credit=photo.credit,
+            taken=photo.taken,
+            place_id=photo.place_id,
+            people=chosen,
+            permission=photo.permission,
+            note=photo.note,
+            created_at=photo.updated_at,
+            created_by=photo.updated_by,
+        )
+    )
+    photo.caption, photo.credit, photo.taken = content.caption, content.credit, content.taken
+    photo.place_id, photo.permission = content.place_id, content.permission
+    photo.note = content.note
+    if content.people != chosen:
+        db.execute(delete(PhotoPerson).where(PhotoPerson.photo_id == photo.id))
+        db.add_all(
+            PhotoPerson(photo_id=photo.id, subject_id=one, position=n)
+            for n, one in enumerate(content.people)
+        )
+    photo.revision += 1
+    photo.updated_at, photo.updated_by = now, user_id
+    db.flush()
+
+
+def set_removed(
+    db: Session, photo_id: int, removed: bool, user_id: int, ip: str | None, now: datetime
+) -> Photo:
+    """Hides it, or puts it back. What is written about it, and its revision, stay the same."""
+    photo = _hold(db, photo_id)
+    if (photo.removed_at is not None) != removed:
+        photo.removed_at = now if removed else None
+        action = "photo_removed" if removed else "photo_put_back"
+        record(db, action, user_id, ip, {"photo_id": str(photo.id)})
+    return photo
+
+
+# --- the smaller copies
+
+
+def ask_for_copies(db: Session, user_id: int | None, now: datetime) -> None:
+    """The worker makes those of every photo that waits."""
+    jobs.add_unless_waiting(db, PHOTOS, user_id, now)
+
+
+def look_for(
+    db: Session, data_dir: Path, photo: Photo, size: files.Size, user_id: int, now: datetime
+) -> Path | None:
+    """The copy. None if it is not made yet: then it is asked for, also if it was lost. Only for
+    who may see the photo. An ApiError with the reason if it cannot be made."""
+    if photo.state == PhotoState.FAULTY:
+        raise ApiError(409, photo.problem or "photo_damaged")
+    path = files.copy(data_dir, photo, size)
+    if path.is_file():
+        return path
+    photo = _hold(db, photo.id)
+    if photo.state == PhotoState.READY and not path.is_file():
+        photo.state = PhotoState.WAITS
+    if photo.state == PhotoState.WAITS:
+        ask_for_copies(db, user_id, now)
+    return None
+
+
+def next_waiting(db: Session) -> Photo | None:
+    waiting = select(Photo).where(Photo.state == PhotoState.WAITS).order_by(Photo.id)
+    return db.scalars(waiting.limit(1)).one_or_none()
+
+
+def copies_made(
+    db: Session, photo_id: int, width: int, height: int, said: Json, now: datetime
+) -> None:
+    """The worker made them. What the file says of itself (`caption`, `credit`, and `taken` as in
+    photos/reading.py) is written only where nothing is, and only while nobody wrote anything."""
+    photo = _hold(db, photo_id)
+    photo.state, photo.problem = PhotoState.READY, None
+    photo.width, photo.height = width, height
+    if photo.revision != 1:
+        return
+    chosen = _chosen(db, photo_id)
+    before = _content(photo, chosen, {})
+    content = clean(
+        replace(
+            before,
+            caption=before.caption or said["caption"],
+            credit=before.credit or said["credit"],
+            taken=before.taken or said["taken"],
+        )
+    )
+    if content != before:
+        # As a change of its own. A form that was opened before would otherwise write over it.
+        _change(db, photo, chosen, replace(content, people=chosen), photo.created_by, now)
+
+
+def cannot_be_shown(db: Session, photo_id: int, problem: str) -> None:
+    photo = _hold(db, photo_id)
+    photo.state, photo.problem = PhotoState.FAULTY, problem
