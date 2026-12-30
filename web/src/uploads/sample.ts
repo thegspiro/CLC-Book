@@ -51,7 +51,7 @@ export function serve(fail: (call: string) => Error | "lost" | null = () => null
         one.isGivenUp = false;
         return answer(one);
       }),
-    where: (id) => ask(`where ${id}`, null, () => answer(find(id)).received),
+    where: (id, stop) => ask(`where ${id}`, stop, () => answer(find(id)).received),
     put: (id, at, bytes, stop) =>
       ask(`put ${id} ${at}`, stop, () => {
         const one = find(id);

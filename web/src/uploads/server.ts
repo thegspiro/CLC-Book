@@ -20,6 +20,7 @@ export async function within<T>(
   };
   const timer = setTimeout(abort, ms);
   stop.addEventListener("abort", abort);
+  if (stop.aborted) abort(); // it is not told again
   try {
     return await ask(either.signal);
   } finally {
@@ -48,7 +49,9 @@ export const uploadServer = (user: string) => {
         ),
       ),
     /** How much of it is there. */
-    where: async (id: number) => (await api.get<Begun>(`/uploads/${id}`)).received,
+    where: async (id: number, stop: AbortSignal) =>
+      (await within(SHORT_MS, stop, (signal) => api.get<Begun>(`/uploads/${id}`, { signal })))
+        .received,
     put: (id: number, at: number, bytes: Uint8Array<ArrayBuffer>, stop: AbortSignal) =>
       forPiece(stop, (signal) =>
         own.putBytes<Begun>(`/uploads/${id}/file?at=${at}`, bytes, { signal }),

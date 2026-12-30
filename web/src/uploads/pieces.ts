@@ -51,7 +51,7 @@ export abstract class Pieces extends Telling<Progress> {
   /** Sends what comes at this place, or whatever has to be done before that. */
   protected abstract send(at: number, stop: AbortSignal): Promise<Taken>;
   /** How much the server has. Null if it does not know this file any more. */
-  protected abstract where(): Promise<number | null>;
+  protected abstract where(stop: AbortSignal): Promise<number | null>;
 
   /** How often it has failed since the server last took something. */
   protected get tries(): number {
@@ -120,7 +120,8 @@ export abstract class Pieces extends Telling<Progress> {
     if (code === "wrong_place" && this.#tries < MOST_TRIES) {
       this.#tries += 1;
       try {
-        const now = await this.where();
+        const now = await this.where(this.#stop.signal);
+        if (this.#stop.signal.aborted) return false;
         if (now !== null) {
           this.#say("sending", null, now);
           return true;
@@ -128,6 +129,7 @@ export abstract class Pieces extends Telling<Progress> {
         this.#say("stopped", "not_found");
         return false;
       } catch (cause) {
+        if (this.#stop.signal.aborted) return false;
         return this.#mend(cause);
       }
     }

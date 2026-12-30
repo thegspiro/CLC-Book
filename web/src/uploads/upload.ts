@@ -15,7 +15,7 @@ export class Upload extends Pieces {
   readonly #purpose: string;
   readonly #name: string;
   /** So that a file whose beginning was asked for twice is begun once. */
-  readonly #key = newId();
+  #key = newId();
   #id: number | null = null;
   /** It was begun again, and has taken nothing since. */
   #isAnew = false;
@@ -39,9 +39,15 @@ export class Upload extends Pieces {
         this.#isAnew = false;
         return now;
       } catch (error) {
+        if (error instanceof ApiError && error.code === "other_file") {
+          // What is there will never fit this file. The next try begins without it.
+          this.#server.giveUp(this.#id).catch(() => undefined);
+          this.#id = null;
+          this.#key = newId();
+        }
         // The server gives up what stood still for a week, and a restore can forget one. The file
         // is still here, so it begins again.
-        if (!isGone(error) || this.#isAnew) throw error;
+        if (!isGone(error) || this.#isAnew || stop.aborted) throw error;
         this.#isAnew = true;
       }
     const now = await this.#server.begin(this.#purpose, this.#name, this.bytes, this.#key, stop);
@@ -49,10 +55,10 @@ export class Upload extends Pieces {
     return now;
   }
 
-  protected async where(): Promise<number | null> {
+  protected async where(stop: AbortSignal): Promise<number | null> {
     if (this.#id === null) return null;
     try {
-      return await this.#server.where(this.#id);
+      return await this.#server.where(this.#id, stop);
     } catch (error) {
       if (isGone(error)) return 0; // and then it begins again
       throw error;

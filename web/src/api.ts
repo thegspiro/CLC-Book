@@ -157,7 +157,8 @@ async function send<T>(
   return track(call<T>(method, path, body, options));
 }
 
-const get = <T>(path: string) => send<T>("GET", path);
+const get = <T>(path: string, options?: Pick<Options, "signal">) =>
+  send<T>("GET", path, undefined, options);
 
 /** For reading, and for signing in and out. Whatever else changes something needs apiFor. */
 export const api = {

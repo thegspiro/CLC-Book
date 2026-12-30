@@ -128,6 +128,68 @@ test("a fault of the server is not tried for ever, as others may wait behind it"
   expect(upload.now().error).toBe("server_error");
 });
 
+test("a file that is not the one that was begun is begun anew at the next try", async () => {
+  let isOther = true;
+  const { server, all, calls } = serve((call) =>
+    isOther && call === `put 1 ${PIECE}` ? new ApiError(409, "other_file") : null,
+  );
+  const what = file("a.png", SIZE);
+  const upload = new Upload(server, "scan", what);
+  upload.go();
+  await end(upload, "stopped");
+  expect(upload.now().error).toBe("other_file");
+  expect(all[0]?.isGivenUp).toBe(true);
+  isOther = false;
+  calls.length = 0;
+  upload.go();
+  await end(upload);
+  expect(calls.slice(0, 2)).toEqual(["begin a.png", "put 2 0"]);
+  expect(upload.id).toBe(2);
+  expect(await isWhole(all[1]?.kept, what)).toBe(true);
+});
+
+test("called off while it asks where to go on, nothing more is sent", async () => {
+  const { server, calls } = serve((call) =>
+    call.startsWith("put") ? new ApiError(409, "wrong_place") : null,
+  );
+  let answer: (received: number) => void = () => undefined;
+  const where = vi.fn(
+    () =>
+      new Promise<number>((resolve) => {
+        answer = resolve;
+      }),
+  );
+  const upload = new Upload({ ...server, where }, "scan", file("a.png"));
+  upload.go();
+  await vi.waitFor(() => {
+    expect(where).toHaveBeenCalled();
+  });
+  upload.cancel();
+  answer(0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(calls).toEqual(["begin a.png", "put 1 0", "give up 1"]);
+});
+
+test("called off while a piece is on its way, it is not begun again", async () => {
+  const { server, calls } = serve();
+  let fail: (why: Error) => void = () => undefined;
+  const put = vi.fn(
+    () =>
+      new Promise<never>((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const upload = new Upload({ ...server, put }, "scan", file("a.png"));
+  upload.go();
+  await vi.waitFor(() => {
+    expect(put).toHaveBeenCalled();
+  });
+  upload.cancel();
+  fail(new ApiError(404, "not_found"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(calls).toEqual(["begin a.png", "give up 1"]);
+});
+
 test("called off, it is given up on the server too, unless it is done", async () => {
   const { server, calls } = serve((call) => (call.startsWith("put") ? offline : null));
   const upload = new Upload(server, "scan", file("a.png"));
