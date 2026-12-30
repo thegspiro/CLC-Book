@@ -136,6 +136,9 @@ ROUTES = [
     ("POST", "/{id}/remove", None, {"admin"}),
     ("POST", "/{id}/put-back", None, {"admin"}),
     ("PUT", "/edition", {"edition": "17"}, {"admin"}),
+    ("POST", "/zotero", {"items": [{"title": "Rivers"}]}, {"admin", "contributor"}),
+    ("POST", "/many", {"sources": [book(key=OTHER_KEY)]}, {"admin", "contributor"}),
+    ("GET", "/zotero", None, {"admin", "contributor"}),
 ]
 
 
@@ -436,6 +439,157 @@ def test_for_the_formatter(admin: Person) -> None:
     )
 
 
+# --- to and from Zotero
+
+RIVERS = {
+    "id": "http://zotero.org/users/1/items/AB",
+    "type": "book",
+    "title": "A History of <i>Rivers</i>",
+    "author": [{"family": "Doe", "given": "Ann"}],
+    "issued": {"date-parts": [["1998", 5]]},
+    "URL": "www.example.org",
+    "note": "in the blue box",
+}
+
+
+def look(who: Person, *items: Any) -> list[Json]:
+    found: list[Json] = who.ask("POST", "/zotero", {"items": items})["found"]
+    return found
+
+
+def chosen(found: list[Json]) -> Json:
+    """What the page sends to bring these in."""
+    return {"sources": [one["content"] | {"key": one["key"]} for one in found]}
+
+
+def test_looking_at_what_is_in_a_file(helper: Person) -> None:
+    rivers, nothing, publisher = look(helper, RIVERS, 7, {"publisher": "River Press \ud83d"})
+    key = rivers.pop("key")
+    assert rivers == {
+        "content": {
+            "kind": "book",
+            "fields": {
+                "title": "A History of Rivers",
+                "author": RIVERS["author"],
+                "issued": {"date-parts": [[1998, 5]]},
+            },
+            "note": "in the blue box",
+            "always_listed": False,
+        },
+        "title": "A History of Rivers",
+        "left_out": ["URL"],
+        "there": None,
+    }
+    none = {"key": None, "content": None, "there": None}
+    assert nothing == none | {"title": "", "left_out": []}
+    assert publisher == none | {"title": "River Press", "left_out": ["publisher"]}
+    assert helper.sources() == []
+    # It is brought in as it was shown.
+    (made,) = helper.ask("POST", "/many", {"sources": [rivers["content"] | {"key": key}]})[
+        "sources"
+    ]
+    assert {name: made[name] for name in rivers["content"]} == rivers["content"]
+    assert helper.sources() == [made]
+
+
+def test_what_is_there(admin: Person) -> None:
+    (rivers,) = admin.ask("POST", "/many", chosen(look(admin, RIVERS)))["sources"]
+    lakes = admin.add(fields={"title": "Lakes", "issued": {"date-parts": [[2001, 2]]}})
+    ponds = admin.add(OTHER_KEY, fields={"title": "Ponds"})
+    admin.ask("POST", f"/{ponds['id']}/remove")
+
+    def there(*items: Json) -> list[int | None]:
+        return [found["there"] for found in look(admin, *items)]
+
+    assert there(
+        RIVERS | {"id": "another"},
+        RIVERS | {"title": "a history of RIVERS.", "note": "", "publisher": "River Press"},
+        {"title": "“Lakes”", "issued": {"date-parts": [["2001"]]}, "type": "thesis"},
+        {"title": "ponds"},
+        {"title": "Lakes"},
+        RIVERS | {"issued": None},
+        {"publisher": "River Press"},
+    ) == [rivers["id"], rivers["id"], lakes["id"], ponds["id"], None, None, None]
+    # One that is still in the list is named before one that was removed.
+    again = admin.add("c" * 12, fields={"title": "Ponds"})
+    assert there({"title": "Ponds"}) == [again["id"]]
+    # Its key finds it also when it says something else by now.
+    admin.save(rivers, fields={"title": "Streams"})
+    assert there(RIVERS) == [rivers["id"]]
+
+
+@pytest.mark.parametrize(("path", "name"), [("/zotero", "items"), ("/many", "sources")])
+def test_how_many_at_once(admin: Person, path: str, name: str) -> None:
+    def some(count: int) -> Json:
+        return {name: [book(key=f"{number:012}") for number in range(count)]}
+
+    for body in (some(0), some(201), {name: None}, {}, some(1) | {"more": 1}):
+        admin.refused("invalid_request", "POST", path, body)
+    assert admin.sources() == []
+    answer = admin.ask("POST", path, some(200))
+    assert [len(found) for found in answer.values()] == [200]
+
+
+def test_two_of_the_same_in_one_file_become_one(admin: Person) -> None:
+    lakes = {"title": "Lakes"}
+    found = look(admin, RIVERS, lakes, RIVERS | {"id": 2})
+    one, two, three = admin.ask("POST", "/many", chosen(found))["sources"]
+    assert one == three
+    assert (one["fields"]["title"], two["fields"]["title"]) == ("A History of Rivers", "Lakes")
+    assert len(admin.sources()) == 2
+
+
+def test_the_same_file_again(admin: Person, helper: Person) -> None:
+    body = chosen(look(admin, RIVERS, {"title": "Lakes"}))
+    made = admin.ask("POST", "/many", body)
+    assert helper.ask("POST", "/many", body) == made
+    changed = admin.save(made["sources"][0], note="typed since")
+    assert admin.ask("POST", "/many", body)["sources"] == [changed, made["sources"][1]]
+    assert len(admin.sources()) == 2
+
+
+def test_the_same_file_twice_at_once(admin: Person, engine: Engine, root_engine: Engine) -> None:
+    # In both orders, so that neither waits for a source that the other is waiting to add.
+    sources = [book(key=f"{number:012}") for number in range(40)]
+
+    def adding(sent: list[Json]) -> Callable[[], Json]:
+        return lambda: admin.ask("POST", "/many", {"sources": sent})
+
+    calls = [adding(sources), adding(sources[::-1])]
+    one, two = at_once(root_engine, engine, calls, hold="users")
+    assert one["sources"] == two["sources"][::-1]
+    assert len(admin.sources()) == 40
+
+
+def test_all_or_none(admin: Person) -> None:
+    wrongs: list[Json] = [{"fields": {}}, {"kind": "scroll"}, {"note": "a\0b"}]
+    for wrong in wrongs:
+        body = {"sources": [book(key=KEY), book(key=OTHER_KEY, **wrong)]}
+        admin.refused("bad_source", "POST", "/many", body)
+    body = {"sources": [book(key=KEY), book(key="A")]}
+    admin.refused("invalid_request", "POST", "/many", body)
+    assert admin.sources() == []
+
+
+def test_the_file_for_zotero(admin: Person, helper: Person) -> None:
+    made = admin.add()
+    removed = admin.add(OTHER_KEY)
+    admin.ask("POST", f"/{removed['id']}/remove")
+    answer = helper.http.get("/api/sources/zotero")
+    assert answer.status_code == 200
+    day = datetime.now().astimezone().date()
+    assert answer.headers["Content-Type"] == "application/json"
+    assert answer.headers["Content-Disposition"] == (
+        f'attachment; filename="Sources for Zotero, {day}.json"'
+    )
+    assert answer.headers["X-Content-Type-Options"] == "nosniff"
+    assert answer.headers["Cache-Control"] == "no-store"
+    (item,) = answer.json()
+    assert item == {"id": str(made["id"]), "type": "book", "note": made["note"]} | made["fields"]
+    # What went out is found again.
+    assert look(admin, item)[0]["there"] == made["id"]
+
+
 # --- sizes, and people who go
 
 
@@ -464,6 +618,14 @@ def test_the_largest_source_is_stored_and_replaced(admin: Person, db: Session) -
     assert (source.kind, source.fields, source.note) == ("other", whole["fields"], whole["note"])
     version = db.scalars(select(SourceVersion)).one()
     assert (version.kind, version.fields, version.note) == ("book", whole["fields"], whole["note"])
+
+
+def test_looking_among_the_largest_sources(admin: Person, db: Session) -> None:
+    content = store.Content(**largest())
+    for key in (KEY, OTHER_KEY):
+        store.add(db, key, content, admin.id, datetime.now(UTC))
+    db.commit()
+    assert look(admin, RIVERS)[0]["there"] is None
 
 
 def test_the_largest_that_a_request_can_carry(admin: Person) -> None:
