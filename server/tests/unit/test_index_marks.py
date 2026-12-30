@@ -6,7 +6,16 @@ from typing import Any
 import pytest
 
 from clcbook.subjects.store import Content
-from clcbook.transfer.index_marks import UNSURE, Spot, Text, about, names_in, pointed, where_now
+from clcbook.transfer.index_marks import (
+    UNSURE,
+    Said,
+    Spot,
+    Text,
+    about,
+    names_in,
+    pointed,
+    where_now,
+)
 from clcbook.word.model import Book, IndexMark, Piece
 from clcbook.word.model import Spot as At
 from tests.unit.test_document import A, B, doc, footnote, p, source, titled
@@ -14,12 +23,15 @@ from tests.unit.test_document import A, B, doc, footnote, p, source, titled
 LONG = "The first winter in the valley was the hardest that anybody there had known. "
 
 
-def words(line: str, entry: str, only_name: bool = False) -> str | None:
-    """The words that a mark at the | is about."""
+def words(line: str, entry: str, *others: str, only_name: bool = False) -> str | None:
+    """The words that a mark at the | is about, or why it is about none."""
     offset = line.index("|")
     said = line.replace("|", "")
-    found = about(said, entry, offset, only_name=only_name)
-    return None if found is None else said[slice(*found)]
+    spots = [(said.index(one), said.index(one) + len(one)) for one in others]
+    found = about(said, entry, offset, spots, only_name=only_name)
+    if not isinstance(found, Said):
+        return f"({found})"
+    return said[found.start : found.end] + ("" if found.is_name else "?")
 
 
 @pytest.mark.parametrize(
@@ -34,31 +46,54 @@ def words(line: str, entry: str, only_name: bool = False) -> str | None:
         ("They met Dyke|.", "van Dyke, Ann", "Dyke"),
         ("Avery Jr.| came", "Avery, Thomas, Jr.", "Avery"),
         ("At the Hall| they sang", "Hill Street Hall", "Hall"),
-        ("Then Tom| came, and Avery", "Avery, Thomas", "Tom"),
-        ("Tom\u2019s| barn", "Avery, Thomas", "Tom"),
+        ("Then Tom| came, and Avery", "Avery, Thomas", "Tom?"),
+        ("Tom\u2019s| barn", "Avery, Thomas", "Tom?"),
         ("The mortar| dried", "Mortar", "mortar"),
-        ("They sang well-known| songs", "music", "well-known"),
-        ("Thomas Avery was there, and later Avery| left", "Avery, Thomas", "Avery"),
+        ("They sang well-known| songs", "music", "well-known?"),
+        ("Old Avery was there, and later Avery| left", "Avery, Thomas", "Avery"),
         ("The Mill, not the mill|", "Mill", "Mill"),
         ("Av|ery came", "Avery, Thomas", "Avery"),
-        ("They sa|ng", "music", "sang"),
-        ("They sang. |Then", "music", "sang"),
+        ("They sa|ng", "music", "sang?"),
+        ("They sang. |Then", "music", "sang?"),
         ("Šimek| came", "Simek, Zoe", "Šimek"),
         # It ends within 60 characters before the mark, or it is another word.
         ("Avery" + " " + "x" * 58 + ".|", "Avery", "Avery"),
-        ("Avery" + " " + "x" * 60 + "|", "Avery", "x" * 60),
-        ("|Avery came", "Avery", None),
-        ("... |", "Avery", None),
-        ("", "Avery", None),
+        ("Avery" + " " + "x" * 60 + "|", "Avery", "x" * 60 + "?"),
+        ("|She came", "Avery", "(start)"),
+        # The name begins right at the mark.
+        ("|Avery came", "Avery", "Avery"),
+        ("They sang, and |Thomas Avery came", "Avery, Thomas", "Thomas Avery"),
+        ("They sang.| \u201cThomas Avery came", "Avery, Thomas", "Thomas Avery"),
+        ("They sang |and Thomas Avery came", "Avery, Thomas", "sang?"),
+        # The whole name counts before the last name alone, and either way round.
+        ("Thomas Avery and the old Avery| came", "Avery, Thomas", "Thomas Avery"),
+        ("See Roe, Ann| there", "Ann Roe", "Roe, Ann"),
+        ("... |", "Avery", "(start)"),
+        ("", "Avery", "(start)"),
     ],
 )
-def test_what_a_mark_is_about(line: str, entry: str, is_about: str | None) -> None:
+def test_what_a_mark_is_about(line: str, entry: str, is_about: str) -> None:
     assert words(line or "|", entry) == is_about
 
 
 def test_beside_a_picture_only_the_name_itself_counts() -> None:
     assert words("Then Avery| came", "Avery", only_name=True) == "Avery"
-    assert words("Then she| came", "Avery", only_name=True) is None
+    assert words("Then she| came", "Avery", only_name=True) == "(start)"
+
+
+def test_a_last_name_in_the_name_of_somebody_else_does_not_count() -> None:
+    line = "Then Thomas Avery and Ruth Avery| came."
+    both = "Thomas Avery", "Ruth Avery"
+    assert words(line, "Avery, Thomas", both[1]) == "Thomas Avery"
+    assert words(line, "Avery, Ruth", both[0]) == "Ruth Avery"
+    assert words(line, "Avery, Ann", *both) == "(other)"
+    assert words("Then Ruth Avery| came.", "Avery, Ann", "Ruth Avery", only_name=True) == "(other)"
+    # One that stands alone does, also if it is further away.
+    assert words("Old Avery and Ruth Avery| came.", "Avery, Ann", "Ruth Avery") == "Avery"
+    # The same words are not a part.
+    assert words("Then Avery| came.", "Avery, Ann", "Avery") == "Avery"
+    # That there is another name says nothing of an entry that is not there at all.
+    assert words("Then Ruth Avery| came.", "ordination", "Ruth Avery") == "Avery?"
 
 
 # --- where it is now
@@ -142,11 +177,30 @@ def test_the_names_and_what_they_have() -> None:
             IndexMark(at, "", "x"),
         )
     )
-    assert [(one.name, len(one.marks), one.sees, one.lost) for one in found] == [
-        ("Avery, Thomas", 3, ["Tom"], []),
-        ("Hill Street", 0, ["Hall"], []),
-        ("Mills", 1, [], ["Mill: old"]),
-        ("mills", 1, [], []),
+    assert [(one.name, len(one.marks), one.sees, one.lost, one.also) for one in found] == [
+        ("Avery, Thomas", 3, ["Tom"], [], []),
+        ("Hill Street", 0, ["Hall"], [], []),
+        ("Mills", 1, [], ["Mill: old"], []),
+        ("mills", 1, [], [], []),
+    ]
+
+
+def test_what_has_places_of_its_own_or_says_see_also_is_no_other_name() -> None:
+    at = At(0, 1)
+    found = names_in(
+        book(
+            IndexMark(at, "hymns", see="music"),
+            IndexMark(at, "hymns"),
+            IndexMark(at, "music"),
+            IndexMark(at, "psalms", see="music", also=True),
+            IndexMark(at, "psalms", see="Music of the valley", also=True),
+            IndexMark(at, "songs", see="music"),
+        )
+    )
+    assert [(one.name, len(one.marks), one.sees, one.also) for one in found] == [
+        ("hymns", 1, [], ["music"]),
+        ("music", 1, ["songs"], []),
+        ("psalms", 0, [], ["music", "Music of the valley"]),
     ]
 
 
@@ -156,12 +210,14 @@ def test_another_name_gets_its_pointer() -> None:
         return Content("person", None, name, given, "")
 
     one = content("Avery, Thomas", ("Tom", False), ("Tommy", True))
-    assert pointed(one, ["TOM", "Tommy", "Brother Avery"]) == content(
-        "Avery, Thomas", ("Tom", True), ("Tommy", True), ("Brother Avery", True)
+    assert pointed(one, ["TOM", "Tommy", "Brother Avery"]) == (
+        content("Avery, Thomas", ("Tom", True), ("Tommy", True), ("Brother Avery", True)),
+        [],
     )
-    assert pointed(one, ["Avery, thomas", "x" * 301]) == one
+    # What it cannot have is said.
+    assert pointed(one, ["Avery, thomas", "x" * 301]) == (one, ["x" * 301])
     full = content("A", *((f"n{number}", True) for number in range(50)))
-    assert pointed(full, ["B"]) == full
+    assert pointed(full, ["B"]) == (full, ["B"])
 
 
 def test_many_marks_are_quick() -> None:
@@ -171,6 +227,6 @@ def test_many_marks_are_quick() -> None:
     was, today = Text(doc(*blocks)), Text(doc(*changed))
     for line in was.lines:
         spot = about(line.words, "Avery, Thomas", len(LONG) + 26)
-        assert spot is not None
-        assert isinstance(where_now(Spot(line, *spot), was, today), Spot)
+        assert isinstance(spot, Said)
+        assert isinstance(where_now(Spot(line, spot.start, spot.end), was, today), Spot)
     assert time.perf_counter() - started < 5

@@ -229,13 +229,13 @@ def test_what_somebody_else_is_writing_in(
     assert tagged(db, hall) == []
 
 
-def test_a_record_with_another_name_now_is_still_the_one(
+def test_a_record_with_another_name_now_is_offered_and_not_sure(
     admin: Importer, db: Session, ready: int, pieces: list[int]
 ) -> None:
     take(admin, ready, new("Avery, Thomas", "Avery, T. B."))
     found = marks(admin, ready)["Avery, Thomas"]
     subject_id = found["places"][0]["tagged"][0]
-    assert (found["subject_ids"], found["is_sure"]) == ([subject_id], True)
+    assert (found["subject_ids"], found["is_sure"]) == ([subject_id], False)
     # Merged into another, its tags are for that one.
     other = record(db, "Avery the Elder")
     db.get_one(Subject, subject_id).merged_into = other
@@ -288,6 +288,129 @@ def test_what_is_refused(admin: Importer, db: Session, ready: int) -> None:
     # But it can be another one of that name.
     known = marks(admin, ready)["Avery, Thomas"]["subject_ids"]
     assert take(admin, ready, new("Avery, Thomas", seen=known))["records"] == 1
+
+
+def brought(admin: Importer, settings: Settings, more: str) -> tuple[int, int]:
+    """The book with more in its last chapter: the import, and that chapter."""
+    ready = admin.read(settings, book_file(more))
+    return ready, admin.bring(ready)["pieces"][1]["id"]
+
+
+def test_a_tag_on_the_same_word_tells_nothing_of_another_name(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    more = par(run("They sent for Avery") + index("Avery, Thomas") + index("ordination")) + par(
+        run("It was in June") + index("ordination")
+    )
+    ready, mill = brought(admin, settings, more)
+    take(admin, ready, new("Avery, Thomas"))
+    [thomas] = marks(admin, ready)["Avery, Thomas"]["subject_ids"]
+    found = marks(admin, ready)["ordination"]
+    # He is another name in the file, so he is not even offered.
+    assert (found["subject_ids"], found["is_sure"], found["kin"]) == ([], False, [])
+    take(admin, ready, new("ordination", kind="thing", thing="subject"))
+    assert [words for one, words, _ in tagged(db, mill) if one != thomas] == ["Avery", "June"]
+
+
+def test_each_of_two_with_one_last_name_gets_the_own_name(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    more = par(
+        run("So Thomas Avery and Ruth Avery")
+        + index("Avery, Thomas")
+        + index("Avery, Ruth")
+        + index("Avery, Ann")
+        + run(" came.")
+    ) + par(run("Then came Cy Poe") + index("Poe, Dan"))
+    ready, mill = brought(admin, settings, more)
+    found = marks(admin, ready)
+    assert said(found["Avery, Thomas"]["places"])[-1] == (mill, "Thomas Avery", None)
+    assert said(found["Avery, Ruth"]["places"])[-1] == (mill, "Ruth Avery", None)
+    # Only a part of the name of another is left for her. The place is still told.
+    assert said(found["Avery, Ann"]["places"]) == [(mill, "Avery", "other")]
+    assert said(found["Poe, Dan"]["places"]) == [(mill, "Poe", None)]
+    record(db, "Poe, Cy")
+    assert said(marks(admin, ready)["Poe, Dan"]["places"]) == [(mill, "Poe", "other")]
+    assert take(admin, ready, new("Avery, Ann"), new("Poe, Dan"))["tags"] == 0
+
+
+def test_what_also_leads_to_another_is_no_other_name_of_it(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    also = field(' XE "winters" \\t "See also Avery, Thomas" ')
+    ready, _ = brought(admin, settings, par(run("Cold.") + also))
+    found = marks(admin, ready)
+    assert found["winters"]["also"] == ["Avery, Thomas"]
+    assert found["Avery, Thomas"]["sees"] == ["Tom"]
+
+
+def test_a_passage_is_not_tagged_by_itself(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    flood = field(' XE "flood, the" \\r "_Index1" ')
+    more = par(run("The water") + flood + run(" rose for nine days.")) + par(
+        flood + run("It fell.")
+    )
+    ready, mill = brought(admin, settings, more)
+    [one, other] = marks(admin, ready)["flood, the"]["places"]
+    assert said([one, other]) == [(mill, "water", "passage"), (mill, "It", "passage")]
+    assert take(admin, ready, new("flood, the", kind="thing", thing="event"))["tags"] == 0
+
+
+def test_a_tag_on_the_word_before_the_mark_is_told(admin: Importer, ready: int) -> None:
+    admin.bring(ready)
+    found = marks(admin, ready)
+    assert [one["by_word"] for one in found["Avery, Thomas"]["places"]] == [False, True]
+
+
+def test_others_with_the_same_last_name(admin: Importer, db: Session, ready: int) -> None:
+    admin.bring(ready)
+    full = record(db, "Avery, Thomas B.")
+    record(db, "Avery Hall", kind="place")
+    found = marks(admin, ready)
+    assert (found["Avery, Thomas"]["subject_ids"], found["Avery, Thomas"]["kin"]) == ([], [full])
+    assert found["Roe, Ann"]["kin"] == []
+    exact = record(db, "Avery, Thomas")
+    found = marks(admin, ready)
+    assert (found["Avery, Thomas"]["subject_ids"], found["Avery, Thomas"]["kin"]) == (
+        *([exact], [full]),
+    )
+    assert take(admin, ready, {"name": "Avery, Thomas", "subject_id": full})["tags"] == 2
+
+
+def test_single_places_can_be_left_out(
+    admin: Importer, db: Session, ready: int, pieces: list[int]
+) -> None:
+    thomas = record(db, "Avery, Thomas")
+    first, second = marks(admin, ready)["Avery, Thomas"]["places"]
+    choice = {"name": "Avery, Thomas", "subject_id": thomas}
+    assert take(admin, ready, choice | {"without": [first["number"]]})["tags"] == 1
+    assert tagged(db, pieces[0]) == [(thomas, "Tom", "music")]
+    # A tag of the same record that says something else is told apart from none.
+    admin.write(pieces[0], *refined(written(db, pieces[0]), sub="songs")["content"])
+    first, second = marks(admin, ready)["Avery, Thomas"]["places"]
+    assert (first["differs"], second["differs"], second["tagged"]) == ([], [thomas], [])
+
+
+def test_two_names_for_one_record_tag_no_words_twice(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    more = par(run("So Thomas Avery") + index("Avery, Thomas") + index("Avery") + run(" came."))
+    ready, mill = brought(admin, settings, more)
+    thomas = record(db, "Avery")
+    chosen = [{"name": name, "subject_id": thomas} for name in ("Avery", "Avery, Thomas")]
+    take(admin, ready, *chosen)
+    assert len([words for _, words, _ in tagged(db, mill) if "Avery" in words]) == 1
+
+
+def test_a_pointer_that_does_not_fit_is_told(
+    admin: Importer, db: Session, ready: int, pieces: list[int]
+) -> None:
+    thomas = record(db, "Avery, Thomas")
+    db.get_one(Subject, thomas).others = [{"name": f"n{n}", "points": True} for n in range(50)]
+    db.commit()
+    done = take(admin, ready, {"name": "Avery, Thomas", "subject_id": thomas})
+    assert (done["pointers"], done["unpointed"], done["tags"]) == (0, 1, 2)
 
 
 # --- the outline has changed since

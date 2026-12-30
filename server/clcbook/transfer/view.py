@@ -317,8 +317,11 @@ class MarkedPlaceOut(BaseModel):
     """`why` it gets no tag is in index_marks.py, and null if it can have one. Then the rest is as
     find.py has it in the text of today, with `start` and `end` as the browser counts them. If not,
     the words are those of the file, and `was_in` is what the chapter was called there. `tagged`
-    are the records for which it has a tag with this subheading already."""
+    are the records for which it has a tag with this subheading already, and `differs` those for
+    which it has only one with another. `by_word`: the name is not there, so the tag goes on the
+    word before the mark. Some that get no tag are found all the same, to be looked at."""
 
+    number: int
     sub: str
     before: str
     words: str
@@ -332,19 +335,24 @@ class MarkedPlaceOut(BaseModel):
     block: int | None
     start: int
     end: int
+    by_word: bool
     tagged: list[int]
+    differs: list[int]
 
 
 class MarkedNameOut(BaseModel):
     """`sees` lead to this name with "see". Those that are `lost` had a subheading, and no pointer
-    can have one. `is_sure` tells whether the records have exactly this name."""
+    can have one. `also` is what it leads to beside its own places, which is left out. `is_sure`
+    tells whether the records have exactly this name. `kin` are others with this last name."""
 
     name: str
     places: list[MarkedPlaceOut]
     sees: list[str]
     lost: list[str]
+    also: list[str]
     subject_ids: list[int]
     is_sure: bool
+    kin: list[int]
 
 
 class IndexMarksOut(BaseModel):
@@ -375,6 +383,7 @@ def index_marks_view(
             line = place.spot.line.line
             start, end = find.Match(line, place.spot.start, place.spot.end).place()
         return MarkedPlaceOut(
+            number=place.number,
             sub=place.sub,
             before=place.before,
             words=place.words,
@@ -388,7 +397,9 @@ def index_marks_view(
             block=line and line.block,
             start=start,
             end=end,
+            by_word=place.by_word,
             tagged=sorted(place.tagged),
+            differs=sorted(place.differs),
         )
 
     having = {place.piece_id for one in names for place in one.places if place.why is None}
@@ -404,8 +415,10 @@ def index_marks_view(
                 places=[shown(place) for place in one.places],
                 sees=one.sees,
                 lost=one.lost,
+                also=one.also,
                 subject_ids=one.subject_ids,
                 is_sure=one.is_sure,
+                kin=one.kin,
             )
             for one in names
         ],

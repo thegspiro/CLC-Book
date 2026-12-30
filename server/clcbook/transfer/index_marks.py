@@ -13,9 +13,10 @@ import re
 import unicodedata
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import lru_cache
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -40,46 +41,98 @@ AROUND = 40  # characters on each side by which a place is known in a line that 
 LEAST = 20  # so many must be there in all, as a few words can stand anywhere
 
 # Why a place gets no tag:
-#   title  it stood in the title of a chapter, where no tag can be
-#   start  no word stands before it
-#   trash  the chapter is in the trash
-#   gone   its line is not there any more, or there are several like it
-Why = Literal["title", "start", "trash", "gone"]
+#   title    it stood in the title of a chapter, where no tag can be
+#   start    no word stands before it
+#   other    of the name only a part of the name of another is there
+#   passage  it is about a passage, and where that ends is not known
+#   trash    the chapter is in the trash
+#   gone     its line is not there any more, or there are several like it
+Why = Literal["title", "start", "other", "passage", "trash", "gone"]
 
 
 # --- what a mark is about
 
 _WORDS = re.compile(r"[\w\u0300-\u036f]+(?:['\u2019-][\w\u0300-\u036f]+)*")
 _OWNER = re.compile(r"['\u2019]s\Z")
+_NOTHING_BETWEEN = re.compile(r"[\s\"'\u2018\u201c(\[]*")
 
 
-def _said_as(entry: str) -> list[str]:
-    """The entry, its last name, and the last word of that, or the last word of what is no name."""
-    family = turned(spoken(entry)).split(",")[0]
-    return [entry, family, *family.split()[-1:]]
+@dataclass(frozen=True)
+class Said:
+    """The words in a line that a mark is about. If the name is not there, it is another word."""
+
+    start: int
+    end: int
+    is_name: bool = True
+
+
+def _family(name: str) -> str:
+    return turned(spoken(name)).split(",")[0]
+
+
+@lru_cache(maxsize=4096)
+def _ways(entry: str) -> tuple[tuple[Names, Names], tuple[Names, Names]]:
+    """The whole entry, either way round, and then its last name and the last word of that, or the
+    last word of what is no name. Each as it is, and in small letters, as an entry is often written
+    with a capital that the text does not have."""
+    whole = [entry, turned(spoken(entry))]
+    last = [_family(entry), *_family(entry).split()[-1:]]
+
+    def both(names: list[str]) -> tuple[Names, Names]:
+        return Names({0: names}, {}), Names({0: [name.lower() for name in names]}, {})
+
+    return both(whole), both(last)
+
+
+def _nearest(
+    names: Names, words: str, offset: int, others: Collection[tuple[int, int]] = ()
+) -> tuple[int, int] | None:
+    """The place of a name that is nearest to the mark: before it, or beginning right at it."""
+    near: list[tuple[int, int, tuple[int, int]]] = []
+    for _, spots in names.places(words):
+        for start, end in spots:
+            if any(
+                first <= start and end <= last and last - first > end - start
+                for first, last in others
+            ):
+                continue
+            if start < offset:
+                if offset <= end + NEAR:
+                    near.append((max(offset - end, 0), 0, (start, end)))
+            elif _NOTHING_BETWEEN.fullmatch(words, offset, start):
+                near.append((start - offset, 1, (start, end)))
+    return min(near)[2] if near else None
 
 
 def about(
-    words: str, entry: str, offset: int, *, only_name: bool = False
-) -> tuple[int, int] | None:
-    """Where in the line the words are that a mark for this entry at this place is about: its name
-    or last name shortly before it, and else the one word before it."""
-    ways = _said_as(entry)
-    # An entry is often written with a capital that the text does not have.
-    for names in (ways, [way.lower() for way in ways]):
-        near = [
-            spot
-            for _, spots in Names({0: names}, {}).places(words)
-            for spot in spots
-            if spot[0] < offset <= spot[1] + NEAR
-        ]
-        if near:
-            return max(near, key=lambda spot: spot[1])
+    words: str,
+    entry: str,
+    offset: int,
+    others: Collection[tuple[int, int]] = (),
+    *,
+    only_name: bool = False,
+) -> Said | Why:
+    """What a mark for this entry at this place is about: its name, or else its last name, shortly
+    before it or right at it, and else the one word before it. `others` are the places where other
+    names stand. A last name that is a part of one of these is not meant."""
+    whole, last = _ways(entry)
+    for names, taken in ((whole, ()), (last, others)):
+        for way in names:
+            spot = _nearest(way, words, offset, taken)
+            if spot is not None:
+                return Said(*spot)
+    if others and any(_nearest(way, words, offset) for way in last):
+        return "other"
+    before = _word_before(words, offset)
+    return "start" if only_name or before is None else before
+
+
+def _word_before(words: str, offset: int) -> Said | None:
     before = [found for found in _WORDS.finditer(words) if found.start() < offset]
-    if only_name or not before:
+    if not before:
         return None
     start, end = before[-1].span()
-    return start, end - len("'s") * bool(_OWNER.search(words, start, end))
+    return Said(start, end - len("'s") * bool(_OWNER.search(words, start, end)), is_name=False)
 
 
 # --- where that is now
@@ -211,6 +264,7 @@ class Name:
     marks: list[tuple[int, IndexMark]] = field(default_factory=list)  # with their piece
     sees: list[str] = field(default_factory=list)  # the names that lead to it
     lost: list[str] = field(default_factory=list)  # those with a subheading, which none can have
+    also: list[str] = field(default_factory=list)  # what it leads to beside its own places
 
 
 def _one_line(words: str) -> str:
@@ -251,7 +305,14 @@ def names_in(book: Book) -> list[Name]:
                 sees.append((entry, clean))
             else:
                 named(entry).marks.append((index, clean))
+    own = set(found)
     for entry, mark in sees:
+        if not mark.sub and (mark.also or _key(entry) in own):
+            # A name of its own is no other name of what it leads to.
+            here = named(entry)
+            if _key(mark.see) != _key(entry) and mark.see not in here.also:
+                here.also.append(mark.see)
+            continue
         # It can lead to a subheading of another.
         main = mark.see if _key(mark.see) in found else mark.see.split(":")[0].strip()
         if not main:
@@ -266,9 +327,10 @@ def names_in(book: Book) -> list[Name]:
     return sorted(found.values(), key=lambda one: fold(one.name, False)[0])
 
 
-def pointed(content: subjects.Content, sees: Sequence[str]) -> subjects.Content:
+def pointed(content: subjects.Content, sees: Sequence[str]) -> tuple[subjects.Content, list[str]]:
     """What the record says once each of these is another name of it, with its pointer in the
-    index. One that it cannot have is left out."""
+    index, and those that it cannot have."""
+    without = []
     for name in sees:
         others = [dict(other) for other in content.others]
         if _alike(name) == _alike(content.name):
@@ -283,8 +345,8 @@ def pointed(content: subjects.Content, sees: Sequence[str]) -> subjects.Content:
                 content.kind, content.thing, content.name, others, content.note
             )
         except ValueError:
-            continue
-    return content
+            without.append(name)
+    return content, without
 
 
 def _content(subject: Subject) -> subjects.Content:
@@ -298,15 +360,18 @@ def _content(subject: Subject) -> subjects.Content:
 class PlaceNow:
     """What became of a mark, or of several that say the same of the same words."""
 
+    number: int  # of the first of its marks, among those of the name in the file
     sub: str
     before: str
     words: str  # that get the tag, or "" if it is not known which
     after: str
     was_in: str  # the title that the chapter had in Word
     why: Why | None = None
+    by_word: bool = False  # the name is not there, so it is the word before the mark
     piece_id: int | None = None
     spot: Spot | None = None
     tagged: frozenset[int] = frozenset()  # the records that have a tag here with this subheading
+    differs: frozenset[int] = frozenset()  # those that have one only with another subheading
     named: frozenset[int] = frozenset()  # those with a tag on exactly these words
 
 
@@ -316,8 +381,10 @@ class NameNow:
     places: list[PlaceNow]
     sees: list[str]
     lost: list[str]
+    also: list[str]
     subject_ids: list[int]  # the records in use that it can be
     is_sure: bool  # whether they have exactly this name
+    kin: list[int]  # the other people with this last name
 
 
 class _Outline:
@@ -440,11 +507,31 @@ class _Outline:
         return None
 
 
-def _in_word(piece: Found, text: Text, mark: IndexMark) -> tuple[Spot | None, Why | None]:
-    """The words that it was about."""
+class _Others:
+    """Where the names of others stand in a line: of the other entries in the file, and of the
+    records that are not this one."""
+
+    def __init__(self, names: Sequence[Name], records: Mapping[int, Sequence[str]]) -> None:
+        # The entries have numbers below zero.
+        entries = {-at: [one.name, *one.sees] for at, one in enumerate(names, start=1)}
+        self._names = Names({**entries, **records}, {})
+        self._places: dict[str, list[tuple[tuple[int, ...], list[tuple[int, int]]]]] = {}
+
+    def spots(self, words: str, own: frozenset[int]) -> list[tuple[int, int]]:
+        if words not in self._places:
+            self._places[words] = self._names.places(words)
+        return [
+            spot for ids, spots in self._places[words] if not own.issuperset(ids) for spot in spots
+        ]
+
+
+def _in_word(
+    piece: Found, text: Text, mark: IndexMark, others: _Others, own: frozenset[int]
+) -> tuple[Spot | None, Why | None, bool]:
+    """The words that it was about, why they get no tag, and whether it is only a word near it."""
     at = mark.at
     if at.block < 0:
-        return None, "title"
+        return None, "title", False
     row = next(
         (
             row for row in text.lines
@@ -453,13 +540,24 @@ def _in_word(piece: Found, text: Text, mark: IndexMark) -> tuple[Spot | None, Wh
         None,
     )  # fmt: skip
     if row is None:
-        return None, "start"
+        return None, "start", False
+    if mark.is_passage:
+        # The mark stands after its first word, or before it.
+        after = _WORDS.search(row.words, min(at.offset, len(row.words)))
+        said = _word_before(row.words, at.offset) or (Said(*after.span()) if after else None)
+        spot = Spot(row, said.start, said.end) if said else Spot(row, 0, 0)
+        return spot, "passage", False
     # What stood in a caption has the place of its picture, and is not about the words there.
     is_beside = any(shown.at == at and shown.caption for shown in piece.pictures)
-    span = about(row.words, mark.entry, at.offset, only_name=is_beside)
-    if span is None:
-        return Spot(row, 0, min(at.offset, len(row.words))), "start"
-    return Spot(row, *span), None
+    others_there = others.spots(row.words, own)
+    found = about(row.words, mark.entry, at.offset, others_there, only_name=is_beside)
+    if found == "other":
+        last = _ways(mark.entry)[1]
+        spot_there = next(filter(None, (_nearest(way, row.words, at.offset) for way in last)))
+        return Spot(row, *spot_there), "other", False
+    if not isinstance(found, Said):
+        return Spot(row, 0, min(at.offset, len(row.words))), found, False
+    return Spot(row, found.start, found.end), None, not found.is_name
 
 
 def _tags_at(spot: Spot) -> Iterator[tuple[Any, tuple[int, int]]]:
@@ -483,31 +581,46 @@ def _sentence(spot: Spot) -> Mention:
     return Mention(spot.line.number, spot.start, spot.end, (), spot.line.line)
 
 
-def _place(texts: _Outline, index: int, mark: IndexMark, ends: Mapping[int, int]) -> PlaceNow:
+def _place(
+    texts: _Outline,
+    index: int,
+    number: int,
+    mark: IndexMark,
+    ends: Mapping[int, int],
+    others: _Others,
+    own: frozenset[int],
+) -> PlaceNow:
     piece = texts.book.pieces[index]
-    spot, why = _in_word(piece, texts.was(index), mark)
+    spot, why, by_word = _in_word(piece, texts.was(index), mark, others, own)
     if spot is None:
         before = piece.title if why == "title" else ""
-        return PlaceNow(mark.sub, before, "", "", piece.title, why)
+        return PlaceNow(number, mark.sub, before, "", "", piece.title, why)
     sentence = _sentence(spot)
-    if why is not None:
-        return PlaceNow(mark.sub, sentence.words, "", sentence.after, piece.title, why)
+    if why == "start" or spot.start == spot.end:
+        return PlaceNow(number, mark.sub, sentence.words, "", sentence.after, piece.title, why)
     found = texts.look(index, spot)
     if isinstance(found, str):
         shown = (sentence.before, sentence.words, sentence.after)
-        return PlaceNow(mark.sub, *shown, piece.title, found)
+        # To say that it was a passage helps more than that its line is another one now.
+        reason = "passage" if why == "passage" and found == "gone" else found
+        return PlaceNow(number, mark.sub, *shown, piece.title, reason)
     today, now = found
     sentence = _sentence(now)
     tags = [(ends.get(attrs["subject_id"]), attrs["sub"], span) for attrs, span in _tags_at(now)]
+    tagged = {one for one, sub, _ in tags if one is not None and sub == mark.sub}
     return PlaceNow(
+        number,
         mark.sub,
         sentence.before,
         sentence.words,
         sentence.after,
         piece.title,
+        why,
+        by_word,
         piece_id=today.id,
         spot=now,
-        tagged=frozenset(one for one, sub, _ in tags if one is not None and sub == mark.sub),
+        tagged=frozenset(tagged),
+        differs=frozenset(one for one, _, _ in tags if one is not None and one not in tagged),
         named=frozenset(
             one for one, _, span in tags if one is not None and span == (now.start, now.end)
         ),
@@ -517,10 +630,17 @@ def _place(texts: _Outline, index: int, mark: IndexMark, ends: Mapping[int, int]
 def _each_once(places: list[PlaceNow]) -> list[PlaceNow]:
     """Two marks that say the same of the same words are one place."""
     kept: dict[Any, PlaceNow] = {}
-    for number, one in enumerate(places):
-        where: Any = number
+    for one in places:
+        where: Any = one.number
         if one.spot is not None:
-            where = (one.piece_id, one.spot.line.number, one.spot.start, one.spot.end, one.sub)
+            where = (
+                one.piece_id,
+                one.spot.line.number,
+                one.spot.start,
+                one.spot.end,
+                one.sub,
+                one.why,
+            )
         kept.setdefault(where, one)
     return list(kept.values())
 
@@ -534,20 +654,52 @@ def read(db: Session, held: Import, pieces: Mapping[int, Piece]) -> list[NameNow
     ends = in_use(db)
     exact: dict[str, set[int]] = {}
     roughly: dict[str, set[int]] = {}
+    families: dict[str, set[int]] = {}
+    records: dict[int, list[str]] = {}
     for one in subjects.every(db):
         if ends.get(one.id) == one.id:
-            for name in (one.name, *(other["name"] for other in one.others)):
+            records[one.id] = [one.name, *(other["name"] for other in one.others)]
+            for name in records[one.id]:
                 exact.setdefault(_key(name), set()).add(one.id)
                 roughly.setdefault(_key(name).lower(), set()).add(one.id)
+                if one.kind == "person" and "," in turned(spoken(name)):
+                    families.setdefault(_key(_family(name)).lower(), set()).add(one.id)
+    names = names_in(book)
+    others = _Others(names, records)
+    numbers = {_key(each.name): -at for at, each in enumerate(names, start=1)}
     result = []
-    for each in names_in(book):
-        places = _each_once([_place(texts, index, mark, ends) for index, mark in each.marks])
-        sure = exact.get(_key(each.name), set())
+    for each in names:
+        key = _key(each.name)
+        sure = exact.get(key, set())
+        nearly = roughly.get(key.lower(), set())
+        own = {numbers[one] for one in (key, *map(_key, each.sees)) if one in numbers}
+        own |= sure or nearly
+        places = _each_once(
+            [
+                _place(texts, index, number, mark, ends, others, frozenset(own))
+                for number, (index, mark) in enumerate(each.marks)
+            ]
+        )
+        ids = sure
         if not sure:
-            # It may have been given another name since, but its tags are still there.
-            sure = {subject_id for place in places for subject_id in place.named}
-        ids = sure or roughly.get(_key(each.name).lower(), set())
-        result.append(NameNow(each.name, places, each.sees, each.lost, sorted(ids), bool(sure)))
+            # It may have been given another name since. A tag on the same words can also be for
+            # another name, so it is only offered, and not if it is one that is in the file too.
+            tagged = {subject_id for place in places for subject_id in place.named}
+            theirs = {one for other in numbers if other != key for one in exact.get(other, ())}
+            ids = nearly | (tagged - theirs)
+        kin = families.get(_key(_family(each.name)).lower(), set()) - ids
+        result.append(
+            NameNow(
+                each.name,
+                places,
+                each.sees,
+                each.lost,
+                each.also,
+                subject_ids=sorted(ids),
+                is_sure=bool(sure),
+                kin=sorted(kin),
+            )
+        )
     return result
 
 
@@ -563,12 +715,14 @@ class Chosen:
     key: str = ""  # of the new one, made by the browser
     content: subjects.Content | None = None
     seen: frozenset[int] = frozenset()  # the records that were offered in place of a new one
+    without: frozenset[int] = frozenset()  # the numbers of places that are to get no tag
 
 
 @dataclass
 class Done:
     records: int = 0
     pointers: int = 0
+    unpointed: int = 0  # other names for which the record has no room
     tags: int = 0
     full: int = 0  # places that have as many tags as they can have
 
@@ -589,7 +743,8 @@ def take_over(
             raise ApiError(409, "not_possible")
         subject = _record(db, choice, name, ends, done, outline.user_id, now)
         before = _content(subject)
-        content = pointed(before, name.sees)
+        content, without = pointed(before, name.sees)
+        done.unpointed += len(without)
         if content != before:
             subjects.save(db, subject.id, subject.revision, content, outline.user_id, now)
             has = {(_alike(one["name"]), one["points"]) for one in before.others}
@@ -597,15 +752,17 @@ def take_over(
                 (_alike(one["name"]), one["points"]) not in has for one in content.others
             )
         for place in name.places:
-            if place.piece_id is None or place.spot is None or subject.id in place.tagged:
+            if place.why is not None or place.piece_id is None or place.spot is None:
+                continue
+            if subject.id in place.tagged or place.number in choice.without:
                 continue
             spot = place.spot
             tag = Tagging(spot.line.number, spot.start, spot.end, subject.id, place.sub)
             new = on_line.setdefault((place.piece_id, tag.line), [])
-            if tag in new:
-                continue
-            beside = sum(one.start < tag.end and tag.start < one.end for one in new)
-            if len(list(_tags_at(spot))) + beside >= MAX_TAGS:
+            beside = [one for one in new if one.start < tag.end and tag.start < one.end]
+            if any((one.subject_id, one.sub) == (tag.subject_id, tag.sub) for one in beside):
+                continue  # two names in the file are this record
+            if len(list(_tags_at(spot))) + len(beside) >= MAX_TAGS:
                 done.full += 1
                 continue
             new.append(tag)

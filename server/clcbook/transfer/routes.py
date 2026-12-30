@@ -34,6 +34,7 @@ MOST_BYTES = 100_000_000
 MOST_AT_ONCE = 1_000_000
 MOST_ANSWERS = 100
 MOST_NAMES = 5000  # of an index, for all of which at once something can be chosen
+MOST_PLACES = 100_000  # of one name
 
 
 class NewImport(BaseModel):
@@ -316,7 +317,7 @@ def get_index_marks(import_id: PathId, db: DbSession, user: Admin) -> view.Index
 
 class NameChoice(BaseModel):
     """What this name becomes: a record that is there, or a new one. With that come the records
-    that were offered in its place."""
+    that were offered in its place. `without` are the numbers of places that get no tag."""
 
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -324,6 +325,7 @@ class NameChoice(BaseModel):
     subject_id: PieceId | None = None
     new: NewSubject | None = None
     seen: Annotated[list[PieceId], Field(max_length=MOST_NAMES)] = []
+    without: Annotated[list[Annotated[int, Field(ge=0)]], Field(max_length=MOST_PLACES)] = []
 
     @model_validator(mode="after")
     def one_of_them(self) -> Self:
@@ -332,10 +334,11 @@ class NameChoice(BaseModel):
         return self
 
     def chosen(self) -> index_marks.Chosen:
+        without = frozenset(self.without)
         if self.new is None:
-            return index_marks.Chosen(self.name, self.subject_id)
+            return index_marks.Chosen(self.name, self.subject_id, without=without)
         content, seen = self.new.content(), frozenset(self.seen)
-        return index_marks.Chosen(self.name, None, self.new.key, content, seen)
+        return index_marks.Chosen(self.name, None, self.new.key, content, seen, without)
 
 
 class NameChoices(BaseModel):
@@ -351,10 +354,12 @@ class NameChoices(BaseModel):
 
 
 class TakenOverOut(BaseModel):
-    """How many of each were made. `full` are places that can have no more tags."""
+    """How many of each were made. `full` are places that can have no more tags, and `unpointed`
+    other names for which a record has no room."""
 
     records: int
     pointers: int
+    unpointed: int
     tags: int
     full: int
     outline: OutlineOut

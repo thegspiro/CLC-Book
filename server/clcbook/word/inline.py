@@ -79,7 +79,8 @@ _LOOKS = {
 _QUOTED = re.compile(r'"((?:\\.|[^"\\])*)"')
 _ADDRESS = re.compile(r'\s*HYPERLINK\s+"([^"]*)"', re.IGNORECASE)
 _WITHIN = re.compile(r'\\l\s*"([^"]*)"')
-_SEE = re.compile(r"^\s*see(?: also)?\s+", re.IGNORECASE)
+_SEE = re.compile(r"^\s*see(\s+also)?\s+", re.IGNORECASE)
+_PASSAGE = re.compile(r"\\r\b", re.IGNORECASE)
 
 
 @dataclass
@@ -126,9 +127,17 @@ def _index_mark(code: str) -> Indexing | None:
     if entry is None:
         return None
     main, *subs = (_plain_code(level) for level in re.split(r"(?<!\\):", entry[1]))
-    see = re.search(r'\\t\s*"((?:\\.|[^"\\])*)"', code[entry.end() :])
-    other = _SEE.sub("", _plain_code(see[1])) if see else ""
-    return Indexing(main, ", ".join(filter(None, subs)), other)
+    switches = code[entry.end() :]
+    see = re.search(r'\\t\s*"((?:\\.|[^"\\])*)"', switches)
+    other = _plain_code(see[1]) if see else ""
+    said = _SEE.match(other)
+    return Indexing(
+        entry=main,
+        sub=", ".join(filter(None, subs)),
+        see=_SEE.sub("", other),
+        also=said is not None and said[1] is not None,
+        is_passage=_PASSAGE.search(_QUOTED.sub("", switches)) is not None,
+    )
 
 
 def _plain_code(words: str) -> str:
