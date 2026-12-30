@@ -1736,7 +1736,7 @@ def test_the_routes_run_beside_other_requests(app: FastAPI) -> None:
         for route in iter_route_contexts(app.routes)
         if str(route.path).startswith(("/api/pieces", "/api/versions"))
     ]
-    assert len(found) == 10
+    assert len(found) == 12
     for route in found:
         assert isinstance(route, APIRoute)
         assert not inspect.iscoroutinefunction(route.endpoint)

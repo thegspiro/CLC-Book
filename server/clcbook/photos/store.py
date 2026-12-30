@@ -1,7 +1,7 @@
 """The photos in the database. Every change holds the row of the photo it changes."""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -9,7 +9,7 @@ from typing import Any, NoReturn
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.mysql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from clcbook.audit import record
 from clcbook.errors import ApiError
@@ -153,6 +153,12 @@ def find(db: Session, photo_id: int) -> Photo:
     if photo is None:
         _not_found()
     return photo
+
+
+def some(db: Session, ids: Collection[int]) -> dict[int, Photo]:
+    """Those of these that there are, without their notes."""
+    rows = select(Photo).where(Photo.id.in_(ids)).options(defer(Photo.note))
+    return {photo.id: photo for photo in db.scalars(rows)} if ids else {}
 
 
 def _followed(ids: Iterable[int], ends: dict[int, int]) -> list[int]:
