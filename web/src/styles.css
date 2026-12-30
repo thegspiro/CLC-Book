@@ -1995,21 +1995,31 @@ kbd {
   cursor: default;
 }
 
-/* Two of them, or one at the start: room to press between them and before it, to write there. */
+/*
+ * Two of them, or one at the start: room to press between them and before it, to write there.
+ * Behind the last one all that is below it can be pressed.
+ */
 .text > figure + figure,
-.text > figure:first-child,
-.text > .ProseMirror-gapcursor + figure {
+.text > figure + .ProseMirror-gapcursor + figure {
   margin-top: 2.75rem;
 }
 
-/* Behind the last one all that is below it can be pressed. */
+.text:has(> figure:first-child, > .ProseMirror-gapcursor:first-child) {
+  padding-top: 2.75rem;
+}
+
+.text > figure:first-child,
+.text > .ProseMirror-gapcursor:first-child + figure {
+  margin-top: 0;
+}
+
 .text figure.ProseMirror-selectednode {
   background: var(--sel);
   outline: 3px solid var(--pri);
   outline-offset: 0.375rem;
 }
 
-.photo-frame {
+.text-photo-frame {
   position: relative;
   display: block;
   width: fit-content;
@@ -2017,38 +2027,38 @@ kbd {
   margin-inline: auto;
 }
 
-.photo-half .photo-frame {
+.text-photo-half .text-photo-frame {
   max-width: 50%;
 }
 
 /* It has the shape of the photo, and is as wide as it can be. See photos/look.ts. */
-.photo-room {
+.text-photo-room {
   display: block;
   max-width: 100%;
   max-height: var(--photo-high, 72vh);
 }
 
-.photo-picture {
+.text-photo-picture {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
 
-.photo-frame.photo-waits,
-.photo-frame.photo-gone {
+.text-photo-frame.text-photo-waits,
+.text-photo-frame.text-photo-gone {
   background: var(--bg);
   outline: var(--outline);
   outline-offset: calc(-1 * var(--bw));
 }
 
-.text p.photo-says {
+.text p.text-photo-says {
   padding: 0.75rem 1rem;
   font: 1rem/1.45 var(--sans);
   text-align: center;
 }
 
-.photo-waits > .photo-says {
+.text-photo-waits > .text-photo-says {
   position: absolute;
   inset: 0;
   display: grid;
@@ -2056,11 +2066,11 @@ kbd {
   overflow: hidden;
 }
 
-.photo-frame.photo-gone {
+.text-photo-frame.text-photo-gone {
   width: 100%;
 }
 
-.text p.photo-page {
+.text p.text-photo-page {
   width: fit-content;
   margin: 0 auto 0.5rem;
   padding: 0.125rem 0.625rem;
@@ -2071,14 +2081,15 @@ kbd {
 
 .text figcaption {
   max-width: 34em;
-  margin: 0.6em auto 0;
+  margin: 0.4em auto 0;
+  padding: 0.2em 0.5em 0.3em;
   font-size: 0.9em;
   line-height: 1.45;
   text-align: center;
   unicode-bidi: plaintext;
 }
 
-.photo-credit {
+.text-photo-credit {
   color: var(--mut);
 }
 
@@ -3567,13 +3578,13 @@ a.chapter-title:hover {
 }
 
 /* A photo among the words that are compared. */
-.photo-line {
+.compared-photo {
   display: flex;
   align-items: center;
   gap: 0.75rem;
 }
 
-.photo-small {
+.compared-photo-small {
   display: grid;
   flex: none;
   place-items: center;
@@ -3585,7 +3596,7 @@ a.chapter-title:hover {
   text-align: center;
 }
 
-.photo-small img {
+.compared-photo-small img {
   display: block;
   width: 7.5rem;
   height: 5.625rem;
@@ -6016,12 +6027,12 @@ dialog .tag-new {
   border-radius: 50%;
 }
 
-.photo-caption {
+.about-caption {
   display: grid;
   gap: 0.375rem;
 }
 
-.photo-caption h3 {
+.about-caption h3 {
   margin: 0;
   font-size: 1rem;
 }

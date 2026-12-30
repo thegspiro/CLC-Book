@@ -87,7 +87,7 @@ function PhotoName({ photo }: { photo: PhotoAttrs | null }) {
 function SmallPhoto({ id }: { id: number }) {
   const [failed, setFailed] = useState(false);
   return (
-    <span className="photo-small">
+    <span className="compared-photo-small">
       {failed ? (
         "No picture yet"
       ) : (
@@ -105,7 +105,7 @@ function SmallPhoto({ id }: { id: number }) {
 }
 
 const PhotoLine = ({ photo }: { photo: PhotoAttrs | null }) => (
-  <span className="photo-line">
+  <span className="compared-photo">
     {photo !== null && <SmallPhoto key={photo.photo_id} id={photo.photo_id} />}
     <span>
       <PhotoName photo={photo} />

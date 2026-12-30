@@ -79,7 +79,7 @@ export function Editor(props: Props) {
       if (at !== null) latest.current.onMarks((at.dataset.marks ?? "").split(" "));
       const note = target instanceof Element ? target.closest<HTMLElement>("[data-note-id]") : null;
       if (note !== null) latest.current.onNote(note.dataset.noteId ?? "");
-      if (target instanceof Element && target.closest("figure.photo") !== null)
+      if (target instanceof Element && target.closest("figure.text-photo") !== null)
         latest.current.onPhoto?.();
     };
     const onMissing = (event: Event) => {

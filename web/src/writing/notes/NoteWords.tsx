@@ -105,15 +105,15 @@ interface Props {
   editable: boolean;
   /** Empty, it is not there yet, or is gone again. Any other keeps the words that it had. */
   isNew?: boolean;
-  /** Only bold and italic, as in the caption of a photo. */
-  isPlain?: boolean;
+  /** Only bold and italic, for words that have no tags and no suggestions. */
+  onlyLooks?: boolean;
   /** At every key. Each time the person comes to the field is another visit. */
   onChange: (words: Words, visit: number) => Stored;
 }
 
 /** For the words of another part, give it another key. */
 export function NoteWords(props: Props) {
-  const { label, value, editable, isPlain = false } = props;
+  const { label, value, editable, onlyLooks = false } = props;
   const id = useId();
   const host = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -134,10 +134,10 @@ export function NoteWords(props: Props) {
   useLayoutEffect(() => {
     const element = host.current;
     if (element === null) return;
-    const { value, editable, isPlain = false } = latest.current;
+    const { value, editable, onlyLooks = false } = latest.current;
     const visit = { is: 0, start: value };
     const onTag = () => {
-      if (latest.current.editable && !isPlain) setTagging(targetOf(made.state));
+      if (latest.current.editable && !onlyLooks) setTagging(targetOf(made.state));
     };
     const made = new Editor({
       element,
@@ -145,7 +145,7 @@ export function NoteWords(props: Props) {
         content: docOf(value),
         extensions: [
           ...[Doc, Paragraph, text, bold, italic],
-          ...(isPlain ? [] : [tag, suggestion]),
+          ...(onlyLooks ? [] : [tag, suggestion]),
           Keys.configure({ onTag }),
           UndoRedo,
         ],
@@ -153,7 +153,7 @@ export function NoteWords(props: Props) {
       ...{ editable, injectCSS: false, enableInputRules: false, enablePasteRules: false },
       editorProps: {
         attributes: { role: "textbox", class: "note-words-text", dir: "auto" },
-        ...inWords(),
+        ...(onlyLooks ? {} : inWords()),
         transformPastedHTML: cleanHtml,
         handlePaste: (view, _, slice) => {
           const tr = view.state.tr.replaceSelection(new Slice(inOne(slice.content), 0, 0));
@@ -253,7 +253,7 @@ export function NoteWords(props: Props) {
         <Looks
           {...{ editor, label }}
           onTag={
-            isPlain
+            onlyLooks
               ? null
               : () => {
                   if (editor !== null) setTagging(targetOf(editor.state));
@@ -320,7 +320,7 @@ function Looks(props: { editor: Editor | null; label: string; onTag: (() => void
         ? ""
         : [
             ...looks.map(({ mark }) => (editor.isActive(mark) ? mark : "")),
-            canTag(editor.state) ? "canTag" : "",
+            onTag !== null && canTag(editor.state) ? "canTag" : "",
           ].join(" "),
   );
   return (

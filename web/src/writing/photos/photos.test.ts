@@ -487,7 +487,7 @@ test("a photo has its room before the picture is there, its caption, and its cre
   expect(image?.getAttribute("loading")).toBe("lazy");
   expect(one?.querySelector("figcaption")?.textContent).toBe("The hall Photo: Ann Lee");
   expect(one?.getAttribute("aria-label")).toBe("Photo: The hall");
-  expect(two?.className).toContain("photo-half");
+  expect(two?.className).toContain("text-photo-half");
   expect(two?.querySelector("figcaption")?.innerHTML).toContain("<em>Own</em>");
   expect(three?.textContent).toBe("On a page of its own");
   expect(three?.querySelector("figcaption")?.hidden).toBe(true);

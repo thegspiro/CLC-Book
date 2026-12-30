@@ -95,7 +95,7 @@ export function PhotoPanel(props: Props) {
           {advice}
         </p>
       )}
-      <div className="photo-caption">
+      <div className="about-caption">
         <h3>Caption</h3>
         <label className="tick">
           <input
@@ -123,7 +123,7 @@ export function PhotoPanel(props: Props) {
               key={place}
               label="Caption for this place"
               isNew
-              isPlain
+              onlyLooks
               value={caption as Words}
               editable={editable}
               onChange={(given, visit) => {

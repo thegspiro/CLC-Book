@@ -50,7 +50,7 @@ const WIDE = 4_000;
  */
 function roomFor(known: KnownPhoto | "none" | null): HTMLCanvasElement {
   const { width, height } = known === null || known === "none" ? {} : known;
-  const room = element("canvas", "photo-room");
+  const room = element("canvas", "text-photo-room");
   room.setAttribute("aria-hidden", "true");
   room.width = WIDE;
   room.height = Math.max(1, Math.round((WIDE * (height || 2)) / (width || 3)));
@@ -58,9 +58,9 @@ function roomFor(known: KnownPhoto | "none" | null): HTMLCanvasElement {
 }
 
 export class PhotoView implements NodeView {
-  readonly dom = element("figure", "photo");
-  private readonly page = element("p", "photo-page", "On a page of its own");
-  private readonly frame = element("div", "photo-frame");
+  readonly dom = element("figure", "text-photo");
+  private readonly page = element("p", "text-photo-page", "On a page of its own");
+  private readonly frame = element("div", "text-photo-frame");
   private readonly caption = element("figcaption", "");
   private attrs: PhotoAttrs;
   /** What is in the frame, so that a picture that is there stays while other things change. */
@@ -99,7 +99,7 @@ export class PhotoView implements NodeView {
   private draw(): void {
     const { attrs, facts, dom } = this;
     const known = facts?.of(attrs.photo_id) ?? null;
-    dom.classList.toggle("photo-half", attrs.size === "half");
+    dom.classList.toggle("text-photo-half", attrs.size === "half");
     this.page.hidden = attrs.size !== "page";
     dom.setAttribute("aria-label", photoName(attrs, known));
     this.drawCaption(known);
@@ -118,7 +118,7 @@ export class PhotoView implements NodeView {
     const credit = known === null || known === "none" ? "" : known.credit;
     if (credit !== "") {
       if (words.length > 0) words.push(" ");
-      words.push(element("span", "photo-credit", credit));
+      words.push(element("span", "text-photo-credit", credit));
     }
     caption.replaceChildren(...words);
     caption.hidden = words.length === 0;
@@ -145,7 +145,7 @@ export class PhotoView implements NodeView {
       before?.width === known?.width &&
       before?.height === known?.height;
     if (isSame && image !== null && room !== null) return;
-    const picture = element("img", "photo-picture");
+    const picture = element("img", "text-photo-picture");
     picture.alt = ""; // the figure has its name
     picture.setAttribute("loading", "lazy");
     picture.setAttribute("decoding", "async");
@@ -156,15 +156,17 @@ export class PhotoView implements NodeView {
       facts?.again(photo_id);
     });
     picture.src = largeOf(photo_id);
-    frame.className = "photo-frame";
+    frame.className = "text-photo-frame";
     frame.replaceChildren(roomFor(known), picture);
   }
 
   /** `room`: in the room that is kept for it, or only as high as the words if there is null. */
   private say(words: string, room: KnownPhoto | "none" | null): void {
-    const said = element("p", "photo-says", words);
+    const said = element("p", "text-photo-says", words);
     const keeps = room !== null || this.facts?.of(this.attrs.photo_id) === null;
-    this.frame.className = keeps ? "photo-frame photo-waits" : "photo-frame photo-gone";
+    this.frame.className = keeps
+      ? "text-photo-frame text-photo-waits"
+      : "text-photo-frame text-photo-gone";
     this.frame.replaceChildren(...(keeps ? [roomFor(room), said] : [said]));
   }
 }
