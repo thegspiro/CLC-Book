@@ -380,8 +380,8 @@ def test_a_passage_has_a_bookmark_for_its_pages() -> None:
     [read_back] = read(io.BytesIO(data)).pieces
     assert shape(read_back.text) == ["ab", "cd", "ef"]
     assert read_back.index_marks == [
-        IndexMark(Spot(0, 1), "Barns"),
-        IndexMark(Spot(0, 1), "Doe", "youth"),
+        IndexMark(Spot(0, 1), "Barns", is_passage=True),
+        IndexMark(Spot(0, 1), "Doe", "youth", is_passage=True),
     ]
 
 
@@ -397,6 +397,7 @@ def test_a_pointer_from_a_name_that_has_pages_says_see_also() -> None:
     # As Word has it, the words are slanted and the name is not.
     slanted = [run for run in xml(data).iter("w:r") if list(run.iter("w:i"))]
     assert [next(run.iter("w:instrText")).text for run in slanted] == ["see also", "see"]
+    marks[0] = IndexMark(Spot(0), "Hall", see="Avery", also=True)
     assert back(chapter(para("a"), index_marks=marks)).pieces[0].index_marks == marks
 
 

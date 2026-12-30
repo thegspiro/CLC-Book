@@ -287,11 +287,11 @@ def test_what_the_index_prints_becomes_marks_and_an_index_that_word_makes() -> N
     [(_, note_id)] = {(at.at.block, at.at.note) for at in first if at.at.note}
     assert first == [
         IndexMark(Spot(0, 3), "Avery, Thomas"),
-        IndexMark(Spot(0, 3), "Hall", see="Avery, Thomas"),
+        IndexMark(Spot(0, 3), "Hall", see="Avery, Thomas", also=True),
         IndexMark(Spot(0, 3), "Tom Jr.", see="Avery, Thomas; Mill"),
         IndexMark(Spot(0, 17), "Avery, Thomas", "youth"),
         IndexMark(Spot(0, 6, note_id), "Avery, Thomas"),
-        IndexMark(Spot(1, 2), "Avery, Thomas", "youth"),
+        IndexMark(Spot(1, 2), "Avery, Thomas", "youth", is_passage=True),
     ]
     assert second == [IndexMark(Spot(-1, 3), "Hall"), IndexMark(Spot(0, 8), "Mill")]
     assert paragraphs(data)[-7:] == [
