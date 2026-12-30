@@ -291,8 +291,15 @@ test("a first or last letter that is put right stays in the tag, and so does a w
   expect(seen()).toEqual(["7:Tom Every|"]);
 });
 
+/** As the editor does it when the browser has changed the words. */
 const input = (text: string, from: number, to: number) => {
-  editor.view.dispatch(editor.state.tr.insertText(text, from, to).setMeta("uiEvent", "input"));
+  const { view } = editor;
+  const usual = () => view.state.tr.insertText(text, from, to).setMeta("uiEvent", "input");
+  const isDone = view.someProp("handleTextInput", (own) => own(view, from, to, text, usual));
+  if (isDone !== true) view.dispatch(usual());
+};
+const says = (inputType: string) => {
+  editor.view.dom.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true }));
 };
 const marked = () => marksOf(editor.state.doc).map(({ excerpt }) => excerpt);
 /** All that is on words, and not on a note that came to them. */
@@ -363,9 +370,6 @@ test("what the browser puts right in a word that it selected keeps the tag and t
   start(line(words("Then "), tagged("Tomas", "tom"), words(" came.")));
   over("Tomas");
   toggleMark(editor, "reEdit");
-  const says = (inputType: string) => {
-    editor.view.dom.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true }));
-  };
   for (const [from, to, text] of [
     [1, 1, "h"],
     [0, 6, "Thomas"],
@@ -387,6 +391,79 @@ test("what the browser puts right in a word that it selected keeps the tag and t
   says("insertText");
   input("N", at("Thomas"), at("Thomas", true));
   expect(seen()).toEqual([]);
+});
+
+test.each(keepsWords.slice(0, 3))(
+  "what is typed after %s that was put after selected words is not in their mark or tag",
+  (_, run) => {
+    start(line(words("Then "), tagged("Thomas Avery", "tom"), words(" tuned the piano.")));
+    over("tuned");
+    toggleMark(editor, "reEdit");
+    run();
+    type(" it");
+    over("Avery");
+    run();
+    type(" senior");
+    expect(onWords()).toEqual(["tag:Thomas Avery", "reEdit:tuned"]);
+    expect(editor.state.doc.textContent).toBe("Then Thomas Avery senior tuned it the piano.");
+  },
+);
+
+test("once a word was put right, what is pasted over a tagged name has no tag", () => {
+  start(line(tagged("Tomas", "tom"), words(" came with Rth.")));
+  select(at("Rth", true));
+  says("insertReplacementText");
+  input("u", at("Rth") + 1, at("Rth") + 1);
+  // From the menu, with no key pressed.
+  over("Tomas");
+  pasteText("Nobody");
+  expect(seen()).toEqual([]);
+  editor.commands.undo();
+  expect(seen()).toEqual(["7:Tomas|"]);
+  // Also if nothing came of it.
+  says("insertReplacementText");
+  Object.assign(document, { elementFromPoint: () => null }); // which is not in jsdom
+  editor.view.dom.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  over("Tomas");
+  input("Nobody", at("Tomas"), at("Tomas", true));
+  expect(seen()).toEqual([]);
+});
+
+test("what is put right in one editor is nothing to the other", () => {
+  start(line(tagged("Tomas", "tom"), words(" came.")));
+  const other = editor;
+  start(line(tagged("Tomas", "tom"), words(" left.")));
+  says("insertReplacementText");
+  const own = editor;
+  editor = other;
+  over("Tomas");
+  input("Nobody", at("Tomas"), at("Tomas", true));
+  expect(seen()).toEqual([]);
+  own.destroy();
+});
+
+test.each([
+  ["first", "homas", "T", 0],
+  ["last", "Thoma", "s", 5],
+])("a %s letter that the browser puts in is in the tag and the mark", (_, name, letter, offset) => {
+  for (const isSelected of [false, true]) {
+    start(line(words("Then "), tagged(name, "tom"), words(" came.")));
+    over(name);
+    toggleMark(editor, "reEdit");
+    const place = at(name) + offset;
+    select(isSelected ? at(name) : at(name, true), at(name, true));
+    says("insertReplacementText");
+    input(letter, place, place);
+    expect(seen()).toEqual(["7:Thomas|"]);
+    expect(marked()).toEqual(["Thomas"]);
+    editor.destroy();
+  }
+  // Of a word that is only partly in the tag, the letter is not.
+  start(line(tagged("Mill", "mill"), words("ton burne")));
+  select(at("ton", false) + 3);
+  says("insertReplacementText");
+  input("s", at("ton") + 3, at("ton") + 3);
+  expect(seen()).toEqual(["7:Mill|"]);
 });
 
 test("a marked word that is put right with nothing selected stays marked", () => {
