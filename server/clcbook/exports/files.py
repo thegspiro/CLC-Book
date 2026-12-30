@@ -1,4 +1,4 @@
-"""Finished files: DATA_DIR/exports/<sha256>.pdf or .docx, named by what is in them.
+"""Finished files: DATA_DIR/exports/<sha256>.pdf, .docx, or .zip, named by what is in them.
 
 Two exports that came out the same share one file. A file is first copied into a folder that
 backups leave out, so that whatever is under its own name is whole and safely on the drive.
@@ -125,6 +125,24 @@ def incoming(data_dir: Path, source: Path) -> Iterator[Incoming]:
         copy.unlink(missing_ok=True)
 
 
+@contextmanager
+def making(data_dir: Path, job_id: int, suffix: str) -> Iterator[Path]:
+    """An empty file for what is too large to be made elsewhere and copied. It goes again, unless
+    it is put in its place meanwhile. What an earlier try at the same job left goes first, because
+    this one may need the room."""
+    folder = _partial(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    for left in folder.glob(f"{job_id}-*"):
+        left.unlink(missing_ok=True)
+    handle, name = tempfile.mkstemp(dir=folder, prefix=f"{job_id}-", suffix=suffix)
+    os.close(handle)
+    path = Path(name)
+    try:
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def remove(data_dir: Path, sha256: bytes, suffix: str) -> None:
     """If it cannot be removed, it only takes up room, so that stops nothing."""
     try:
@@ -133,9 +151,8 @@ def remove(data_dir: Path, sha256: bytes, suffix: str) -> None:
         _log.warning("a file of an export stays: %s %s", type(error).__name__, error.errno)
 
 
-def download_name(title: str, kind: str, day: date, suffix: str) -> str:
-    """`Title, editing draft, 2026-12-29.pdf`, with a title that every system takes."""
-    end = f", {kind}, {day:%Y-%m-%d}{suffix}"
+def plain_name(name: str, room: int) -> str:
+    """What every system takes of a name, in at most so many bytes. It can be empty."""
     clean = "".join(
         " "
         if char in _REFUSED or unicodedata.category(char) == "Cc"
@@ -143,9 +160,13 @@ def download_name(title: str, kind: str, day: date, suffix: str) -> str:
         else ""
         if unicodedata.category(char) in ("Cf", "Cs")
         else char
-        for char in title
+        for char in name
     )
     clean = " ".join(clean.split()).lstrip(". ")
-    room = _NAME_BYTES - len(end.encode())
-    clean = clean.encode()[:room].decode(errors="ignore").strip()
-    return (clean or UNTITLED) + end
+    return clean.encode()[:room].decode(errors="ignore").strip()
+
+
+def download_name(title: str, kind: str, day: date, suffix: str) -> str:
+    """`Title, editing draft, 2026-12-29.pdf`, with a title that every system takes."""
+    end = f", {kind}, {day:%Y-%m-%d}{suffix}"
+    return (plain_name(title, _NAME_BYTES - len(end.encode())) or UNTITLED) + end

@@ -158,6 +158,7 @@ class Running:
         self._claim = claim
         self._database = database
         self._stop = stop
+        self._keep_at = time.monotonic() + KEEP_SECONDS
         self._finished = False
 
     @contextmanager
@@ -175,21 +176,27 @@ class Running:
         """The process's exit code. It is killed if it takes longer than this, if the worker is
         told to stop, or if the job is no longer its own. Nothing that it started is left."""
         started = time.monotonic()
-        keep_at = started + KEEP_SECONDS
         try:
             while True:
                 self._database.touch()
                 with suppress(subprocess.TimeoutExpired):
                     return process.wait(timeout=_POLL_SECONDS)
-                if self._stop.is_set():
-                    raise Stopped
-                now = time.monotonic()
-                if now - started >= seconds:
+                self.go_on()
+                if time.monotonic() - started >= seconds:
                     raise JobFailed("took_too_long")
-                if now >= keep_at:
-                    keep_at = now + (KEEP_SECONDS if self._kept() else LOOK_SECONDS)
         finally:
             end_group(process)
+
+    def go_on(self) -> None:
+        """For work that no process does: to be called again and again, at least every second or
+        so. Keeps the job. Raises Stopped if the worker is told to stop, or if the job is no longer
+        its own."""
+        self._database.touch()
+        if self._stop.is_set():
+            raise Stopped
+        now = time.monotonic()
+        if now >= self._keep_at:
+            self._keep_at = now + (KEEP_SECONDS if self._kept() else LOOK_SECONDS)
 
     def finish(self, store: Callable[[Session], None]) -> None:
         """Marks the job done, together with what store() writes.
@@ -266,6 +273,12 @@ def _word(running: Running) -> None:
     make_word(running)
 
 
+def _everything(running: Running) -> None:
+    from clcbook.exports.everything import make
+
+    make(running)
+
+
 def _word_import(running: Running) -> None:
     from clcbook.transfer.reading_job import make
 
@@ -277,6 +290,7 @@ Handlers = Mapping[str, Callable[[Running], None]]
 HANDLERS: Handlers = {
     Layout.DRAFT.value: _draft,
     Layout.WORD.value: _word,
+    Layout.EVERYTHING.value: _everything,
     WORD_IMPORT: _word_import,
 }
 

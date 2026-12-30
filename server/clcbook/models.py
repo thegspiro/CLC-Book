@@ -91,6 +91,7 @@ class JobState(StrEnum):
 class Layout(StrEnum):
     DRAFT = "draft"
     WORD = "word"
+    EVERYTHING = "everything"  # one zip file, for admins only
 
 
 def _values(enum: type[StrEnum]) -> list[str]:
@@ -365,9 +366,10 @@ class Job(Base):
 
 
 class Export(Base):
-    """A PDF or Word file that was asked for. What its file is comes with the end of its job.
+    """A PDF, a Word file, or one file of everything, that was asked for. What its file is comes
+    with the end of its job.
 
-    `pages` is null for a Word file: only Word knows where its pages end."""
+    `pages` is null for all but a PDF: only Word knows where the pages of a Word file end."""
 
     __tablename__ = "exports"
     __table_args__ = _TABLE
