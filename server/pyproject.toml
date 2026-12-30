@@ -12,8 +12,10 @@ dependencies = [
     "cryptography==51.0.1",
     "fastapi==0.169.1",
     "fonttools==4.69.1",
+    "pillow==13.0.0",
     "pydantic-settings==2.16.4",
     "pymysql==1.2.4",
+    "pypdfium2==5.16.1",
     "sqlalchemy==2.1.10",
     "typst==0.15.2",
     "uvicorn==0.58.0",
@@ -60,4 +62,8 @@ files = ["clcbook", "tests"]
 
 [[tool.mypy.overrides]]
 module = "fontTools.*"  # says nothing of its types
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "pypdfium2.*"
 ignore_missing_imports = true
