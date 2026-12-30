@@ -502,7 +502,19 @@ restore_says "No uploaded files were brought back"
 as_root 'mv /t/files-away /t/backup/files'
 must_restore "$good"
 if grep -q "No uploaded files" "$tmp/restore.out"; then fail "says so with the files there"; fi
-ok "files that cannot be copied back are named, and the writing is restored all the same"
+# A zip file with everything, from when backups still had them. It stays there, and is not brought
+# back. One that is on the server is left alone, and not compared with it.
+zip=exports/$(printf '%064d' 7).zip
+printf 'PK an old one' >"$backups/files/$zip"
+must_restore "$good"
+[ ! -e "$data/$zip" ] || fail "a zip file with everything was brought back"
+files "$data" | diff "$tmp/files" - >&2 || fail "the files are not the same"
+printf 'PK a new one!' >"$data/$zip"
+must_restore "$good"
+[ "$(cat "$data/$zip")" = 'PK a new one!' ] || fail "a zip file with everything was changed"
+[ -e "$backups/files/$zip" ] || fail "a file was deleted from the backups"
+rm "$data/$zip" "$backups/files/$zip"
+ok "files that cannot be copied back are named, and the writing is restored all the same; zip files stay out"
 
 # 8, cut off while it loads: by Ctrl-C, which sends INT, and by a crash
 load_held() { [ -e "$tmp/say/held" ]; }
@@ -880,6 +892,24 @@ pdf=$(cd "$data" && find . -type f -name '*.pdf')
 must_back_up
 cmp "$data/$pdf" "$backups/files/$pdf" || fail "the PDF is not backed up"
 cmp "$data/$note" "$backups/files/$note" || fail "the note is not backed up"
+# A zip file with everything is not saved, though one of the same name may be there from before. Any
+# other zip file is.
+dc stop worker >/dev/null 2>&1 # it removes one that no export has
+zip=exports/$(printf '%064d' 7).zip
+printf 'PK a new one' >"$data/$zip"
+printf 'PK' >"$data/other.zip"
+must_back_up
+[ ! -e "$backups/files/$zip" ] || fail "a zip file with everything was saved"
+cmp "$data/other.zip" "$backups/files/other.zip" || fail "another zip file is not backed up"
+if grep -q "$zip" "$backups/files-checked"; then fail "it is among the files that were checked"; fi
+printf 'PK an old and longer one' >"$backups/files/$zip"
+must_back_up
+rm "$data/$zip" # deleted in the book, and nobody misses it
+must_back_up
+status_is true null
+[ -e "$backups/files/$zip" ] || fail "a file was deleted from the backups"
+rm "$data/other.zip"
+up worker
 person delete-pdfs || fail "the PDF cannot be deleted"
 [ "$(cd "$data" && find . -type f)" = "./$note" ] || fail "not only the note: $(files "$data")"
 must_back_up
