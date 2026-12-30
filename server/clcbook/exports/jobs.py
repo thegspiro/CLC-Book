@@ -9,7 +9,7 @@ import os
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import CursorResult, and_, or_, select, update
+from sqlalchemy import CursorResult, and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from clcbook.models import Job, JobState
@@ -20,11 +20,37 @@ MAX_TRIES = 3
 UNSEEN = timedelta(minutes=2)
 
 
-def add(db: Session, kind: str, user_id: int, now: datetime) -> Job:
+def add(db: Session, kind: str, user_id: int | None, now: datetime) -> Job:
     job = Job(kind=kind, state=JobState.WAITING, created_at=now, created_by=user_id, tries=0)
     db.add(job)
     db.flush()
     return job
+
+
+def add_unless_waiting(db: Session, kind: str, user_id: int | None, now: datetime) -> None:
+    """For work that is found in the database and not in the job: one that waits does all of it.
+
+    That job is held until the caller commits, so nobody begins it before what the caller wrote
+    can be seen. One that is running does not count, as it may have looked already."""
+    waiting = (Job.kind == kind, Job.state == JobState.WAITING)
+    # Found without a lock and then locked, for the reason given in take().
+    for job_id in db.scalars(select(Job.id).where(*waiting).order_by(Job.id)).all():
+        if db.scalar(select(Job.id).where(Job.id == job_id, *waiting).with_for_update()):
+            return
+    add(db, kind, user_id, now)
+
+
+def others_wait(db: Session, kind: str) -> bool:
+    """Whether a job of another kind is waiting."""
+    waiting = select(Job.id).where(Job.kind != kind, Job.state == JobState.WAITING)
+    return db.scalar(waiting.limit(1)) is not None
+
+
+def forget_ended(db: Session, kind: str) -> None:
+    """Deletes those that are over, where nothing refers to them."""
+    ended = (Job.kind == kind, Job.state.in_((JobState.DONE, JobState.FAILED)))
+    ids = db.scalars(select(Job.id).where(*ended)).all()
+    db.execute(delete(Job).where(Job.id.in_(ids)))
 
 
 def take(db: Session, now: datetime) -> Job | None:

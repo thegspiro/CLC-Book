@@ -26,6 +26,7 @@ from clcbook.exports import jobs, leftovers
 from clcbook.exports.typesetting import end_group
 from clcbook.locks import WORKER_LOCK
 from clcbook.models import Layout
+from clcbook.photos import PHOTOS
 from clcbook.startup import schema_problem_on
 from clcbook.transfer import WORD_IMPORT
 from clcbook.uploads import store as uploads
@@ -175,6 +176,14 @@ class Running:
             self._keep(db)
             yield db
 
+    @contextmanager
+    def writing(self) -> Iterator[Session]:
+        """What is written in it is stored at its end, before the job is done. For work that can go
+        on where it was, if it is cut off. Otherwise as reading()."""
+        with self.reading() as db:
+            yield db
+            db.commit()
+
     def wait(self, process: subprocess.Popen[bytes], seconds: float) -> int:
         """The process's exit code. It is killed if it takes longer than this, if the worker is
         told to stop, or if the job is no longer its own. Nothing that it started is left."""
@@ -288,6 +297,12 @@ def _word_import(running: Running) -> None:
     make(running)
 
 
+def _photos(running: Running) -> None:
+    from clcbook.photos.job import make
+
+    make(running)
+
+
 Handlers = Mapping[str, Callable[[Running], None]]
 # What is done for each kind of job.
 HANDLERS: Handlers = {
@@ -295,6 +310,7 @@ HANDLERS: Handlers = {
     Layout.WORD.value: _word,
     Layout.EVERYTHING.value: _everything,
     WORD_IMPORT: _word_import,
+    PHOTOS: _photos,
 }
 
 
