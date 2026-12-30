@@ -10,14 +10,14 @@ The way back, in outline_steps.undo:
     moved   [id]: pieces that got a new place in a list
     order   [[place, part_id, [ids]]]: how each list that changed was ordered, but for the trash
     texts   {id: {version, after}}: the version that holds the earlier text, and a fingerprint
-            of the text this step made. No version if only a status or note in it changed:
-            no words did, so none is kept, and by_ids is the way back
+            of the text this step made. No version if only a status, a note, or tags in it
+            changed: no words did, so none is kept, and by_ids is the way back
     made    {id: {title, status, note, text}}: pieces this step made, the text as a fingerprint
     went    [[from, heading, to, heading]]: the headings that went from one piece to another, and
             their ids there; null for the title of a piece, and all before its first heading
     where   {id: [place, part_id, joined]}: where it left every piece named above
-    by_ids  another way to undo a move, a new name, status, or note, or an added section, for
-            when the texts have been written in since
+    by_ids  another way to undo a move, a new name, status, or note, an added section, or tags,
+            for when the texts have been written in since
 
 Before it changes anything, undoing checks that every piece is where the step left it and says
 what the step made it say, and that what it would go back into is there. If every text is as
@@ -37,7 +37,7 @@ a state that can no longer be reached by undoing.
 
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal, NoReturn
 
@@ -57,7 +57,7 @@ from clcbook.models import (
     User,
     VersionReason,
 )
-from clcbook.writing import find, headings
+from clcbook.writing import find, headings, mentions
 from clcbook.writing.document import (
     EMPTY,
     Block,
@@ -66,6 +66,7 @@ from clcbook.writing.document import (
     new_id,
     plain_text,
     put,
+    tag_marks,
     take,
     with_new_ids,
 )
@@ -113,6 +114,7 @@ Code = Literal[
     "import",
     "take_out",
     "replace",
+    "tag",
 ]
 Undo = dict[str, Any]
 Group = tuple[Place, int | None]
@@ -183,7 +185,8 @@ def newest_step(db: Session) -> OutlineStep | None:
 
 
 def may_undo(step: OutlineStep, user_id: int, is_admin: bool) -> bool:
-    """An admin may undo anything; a contributor, what they did themselves within a chapter."""
+    """An admin may undo anything; a contributor, what they did themselves within a chapter, and
+    the tags they put on in several at once."""
     if is_admin:
         return True
     undo = step.undo
@@ -198,7 +201,7 @@ def may_undo(step: OutlineStep, user_id: int, is_admin: bool) -> bool:
         step.user_id == user_id
         and not undo["made"]
         and not undo["order"]
-        and len(changed.keys() | undo["texts"].keys()) == 1
+        and (len(changed.keys() | undo["texts"].keys()) == 1 or step.label == "tag")
         and all(change["before"].keys() <= _OWN for change in changed.values())
     )
 
@@ -680,6 +683,35 @@ class Outline:
                 self.write(piece, text)
         self._finish("replace")
 
+    def tag(self, chosen: Mapping[int, tuple[str, Sequence[mentions.Tagging]]]) -> None:
+        """Puts these tags on in each piece, or none at all. With them comes the state in which
+        the piece was when it was looked through, as for replace()."""
+        ends = mentions.in_use(self.db)
+        made: dict[str, dict[str, int]] = {}
+        for piece_id, (state, places) in chosen.items():
+            piece = self._open(piece_id)
+            if find.state_of(piece.title, piece.revision) != state:
+                _changed_since()
+            text = text_of(piece)
+            there = {attrs["id"] for _, attrs in tag_marks(text["content"])}
+            try:
+                # One that was merged since stands for the other. If it was removed, nobody would
+                # see what they have said yes to.
+                now = [replace(one, subject_id=ends[one.subject_id]) for one in places]
+                tagged = mentions.put_tags(text, mentions.counted_here(text, now))
+            except KeyError:
+                raise ApiError(409, "subject_removed") from None
+            except IndexError:
+                not_possible()
+            self.write(piece, tagged, words_change=False)
+            made[str(piece_id)] = {
+                attrs["id"]: attrs["subject_id"]
+                for _, attrs in tag_marks(tagged["content"])
+                if attrs["id"] not in there
+            }
+        self._by_ids = {"way": "untag", "tags": made}
+        self._finish("tag")
+
     def move(
         self,
         item: Item,
@@ -1122,6 +1154,9 @@ class Outline:
         self, how: dict[str, Any], changed: dict[str, Any], went: list[list[Any]]
     ) -> None:
         """What hangs on a heading goes where that goes, and nothing else goes anywhere."""
+        if how["way"] == "untag":
+            self._untag(how["tags"])
+            return
         piece, heading_id = self.pieces[how["piece"]], how["heading"]
         text = text_of(piece)
         block = headings.find(text, heading_id)
@@ -1159,6 +1194,19 @@ class Outline:
             self._carry({(piece.id, old): (source.id, new) for old, new in ids.items()})
             self._hang_back(changed, source, ids)
         self.write(source, restored)
+
+    def _untag(self, tags: dict[str, dict[str, int]]) -> None:
+        """Takes off the tags of a step, in a text as it is now. One that was taken off since is
+        gone already. What somebody has made of one is theirs, and not of the step."""
+        for key, made in tags.items():
+            piece = self.pieces[int(key)]
+            text = text_of(piece)
+            for _, attrs in tag_marks(text["content"]):
+                subject_id = made.get(attrs["id"], attrs["subject_id"])
+                changed = attrs["subject_id"] != subject_id or attrs["sub"] or not attrs["listed"]
+                if attrs["id"] in made and changed:
+                    _changed_since()
+            self.write(piece, mentions.without_tags(text, made), words_change=False)
 
 
 def _heading_state(block: Block, names: Iterable[str]) -> dict[str, Any]:

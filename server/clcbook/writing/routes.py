@@ -16,7 +16,7 @@ from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.models import PieceKind, PieceStatus, Place, Role, User
-from clcbook.writing import find, texts
+from clcbook.writing import find, mentions, texts
 from clcbook.writing.document import HEADING_NOTE_LENGTH, DocumentError
 from clcbook.writing.headings import TITLE_LENGTH
 from clcbook.writing.outline import Item, Outline
@@ -25,11 +25,13 @@ from clcbook.writing.view import (
     FoundOut,
     MadeOut,
     MarksOut,
+    MentionsOut,
     NotesOut,
     OutlineOut,
     TagsOut,
     found_view,
     marks_view,
+    mentions_view,
     notes_view,
     outline_view,
     read,
@@ -320,6 +322,81 @@ def get_notes(db: DbSession, user: Writer) -> NotesOut:
 def get_tags(db: DbSession, user: Writer) -> TagsOut:
     """Which people, places, and things the texts are tagged with, and where."""
     return tags_view(db)
+
+
+class MentionsBody(_Request):
+    """With a record, only its places. `refused` asks for those that were said no to instead."""
+
+    subject_id: PieceId | None = None
+    refused: bool = False
+
+
+class TagPlace(_Request):
+    """As an answer to a search for mentions has it: `start` and `end` as the browser counts."""
+
+    line: Annotated[int, Field(ge=0, lt=2**31)]
+    start: Annotated[int, Field(ge=0, lt=2**31)]
+    end: Annotated[int, Field(ge=0, lt=2**31)]
+    subject_id: PieceId
+
+
+class PieceTagging(_Request):
+    piece_id: PieceId
+    state: Annotated[str, Field(max_length=64)]
+    places: Annotated[list[TagPlace], Field(min_length=1, max_length=MOST_FOUND)]
+
+
+class TagBody(_Request):
+    pieces: Annotated[list[PieceTagging], Field(min_length=1, max_length=MOST_FOUND)]
+
+    @model_validator(mode="after")
+    def each_once(self) -> Self:
+        if len({one.piece_id for one in self.pieces}) != len(self.pieces):
+            raise ValueError("a piece is named twice")
+        return self
+
+
+class RefusedPlace(_Request):
+    key: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    subject_id: PieceId
+
+
+class RefuseBody(_Request):
+    places: Annotated[list[RefusedPlace], Field(min_length=1, max_length=MOST_FOUND)]
+
+    def each(self) -> list[tuple[int, str]]:
+        return [(one.subject_id, one.key) for one in self.places]
+
+
+@texts_router.post("/mentions/find")
+def find_mentions(body: MentionsBody, db: DbSession, user: Writer) -> MentionsOut:
+    """It changes nothing. It looks for the names of all records, also when asked about one."""
+    return mentions_view(db, body.subject_id, body.refused)
+
+
+@texts_router.post("/mentions/tag")
+def tag_mentions(body: TagBody, request: Request, db: DbSession, user: Writer) -> OutlineOut:
+    chosen = {
+        one.piece_id: (
+            one.state,
+            [mentions.Tagging(at.line, at.start, at.end, at.subject_id) for at in one.places],
+        )
+        for one in body.pieces
+    }
+    return _changed(request, db, user, lambda outline: outline.tag(chosen))
+
+
+@texts_router.post("/mentions/refuse", status_code=204)
+def refuse_mentions(body: RefuseBody, db: DbSession, user: Writer) -> None:
+    try:
+        mentions.refuse(db, body.each(), user.id, datetime.now(UTC))
+    except KeyError:
+        raise ApiError(404, "not_found") from None
+
+
+@texts_router.post("/mentions/unrefuse", status_code=204)
+def unrefuse_mentions(body: RefuseBody, db: DbSession, user: Writer) -> None:
+    mentions.take_back(db, body.each())
 
 
 VERSION_NAME_LENGTH = 120
