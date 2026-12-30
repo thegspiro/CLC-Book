@@ -19,6 +19,7 @@ from tests.unit.test_document import (
     needs,
     node,
     p,
+    photo,
     private,
     source,
     stop,
@@ -87,6 +88,15 @@ def test_where_it_looks_and_in_which_order() -> None:
         ("text", " seven", A),
     ]
     assert [match.line.block for match in found] == [None, 0, 0, None, None, None, 1, 2]
+
+
+def test_the_caption_of_a_photo_is_not_looked_through_and_the_blocks_keep_their_numbers() -> None:
+    caption = [text("The hall")]
+    made = check(doc(p("a hall"), photo(caption=caption), p("the hall")))
+    found = find(Query("hall"), "", made)
+    assert [match.line.block for match in found] == [0, 1]
+    _, now = replace(Query("hall"), "room", "", made, [0, 1])
+    assert now == doc(p("a room"), photo(caption=caption), p("the room"))
 
 
 def test_a_match_goes_through_looks_notes_and_line_breaks() -> None:

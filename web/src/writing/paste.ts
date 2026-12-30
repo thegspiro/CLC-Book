@@ -1,11 +1,13 @@
 /**
  * What another program or page puts on the clipboard, with only what a text here can have: the
- * words, bold, italic, headings, lists, quotes, line breaks, and scene breaks.
+ * words, bold, italic, headings, lists, quotes, line breaks, and scene breaks. A photo only if it
+ * comes from a text here.
  */
 
 import { isId } from "./ids";
 import { FOOTNOTE_TAG, LINES_TAG, NEEDED_TAG } from "./notes/nodes";
 import { neededHtml } from "./notes/words";
+import { PHOTO_TAG, photoHtml, photoIn } from "./photos/shape";
 
 interface Look {
   bold: boolean;
@@ -28,6 +30,7 @@ type Block =
   | { type: "h"; html: string; level: number }
   | { type: "quote"; lines: string[] }
   | { type: "hr" }
+  | { type: "photo"; html: string }
   | { type: "list"; kind: Kind; items: Block[][] };
 
 const SKIPPED = new Set(
@@ -165,6 +168,13 @@ class Reader {
     if (element.matches(NEEDED_TAG)) {
       const id = element.getAttribute("data-id") ?? "";
       this.sign(neededHtml(id, element.hasAttribute("data-noted")));
+      return;
+    }
+    const photo = element.matches(PHOTO_TAG) && photoIn(element);
+    if (photo !== false) {
+      this.end();
+      this.hasBlocks = true;
+      this.blocks.push({ type: "photo", html: photoHtml(photo) });
       return;
     }
     if (styled(element, "display") === "none" || element.hasAttribute("hidden")) return;
@@ -352,7 +362,7 @@ function inItem(blocks: Block[], first = true): Block[] {
   const result = blocks.flatMap((block): Block[] => {
     if (block.type === "h") return [{ type: "p", html: block.html }];
     if (block.type === "quote") return block.lines.map((html) => ({ type: "p", html }));
-    return block.type === "hr" ? [] : [block];
+    return block.type === "hr" || block.type === "photo" ? [] : [block];
   });
   if (first && result[0]?.type !== "p") result.unshift({ type: "p", html: "" });
   return result;
@@ -372,6 +382,8 @@ function written(blocks: Block[], highest: number): string {
           return `<blockquote>${block.lines.map((line) => `<p>${line}</p>`).join("")}</blockquote>`;
         case "hr":
           return "<hr>";
+        case "photo":
+          return block.html;
         case "list": {
           const items = block.items.map((item) => `<li>${written(item, highest)}</li>`);
           return `<${block.kind}>${items.join("")}</${block.kind}>`;

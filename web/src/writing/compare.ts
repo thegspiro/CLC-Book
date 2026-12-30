@@ -1,7 +1,8 @@
 /**
  * What changed from one text to a later one, for a person to read.
  *
- * 1. Each text is a row of lines: its paragraphs, headings, and scene breaks, wherever they stand.
+ * 1. Each text is a row of lines: its paragraphs, headings, and scene breaks, wherever they stand,
+ *    and its photos.
  * 2. Sections are known by the ids of their headings. The fewest words that explain the new order
  *    are taken as moved, and are put where they are now before anything else is compared.
  * 3. Between two headings that are in both, the lines that are the same are found (align), and of
@@ -24,6 +25,7 @@ import {
   type NoteThere,
 } from "./notes/compared";
 import { plainly, type Say, type Told } from "./notes/words";
+import { captionRuns, isPhoto, sizes, type Caption, type PhotoAttrs } from "./photos/shape";
 import { schema } from "./schema";
 import { plainOf } from "./suggestions/shape";
 import { suggestionsIn } from "./suggestions/suggestion";
@@ -53,10 +55,10 @@ interface Holder {
   is: "quote" | "list" | "item";
 }
 
-/** A paragraph, a heading, or a scene break. */
+/** A paragraph, a heading, a scene break, or a photo. */
 export interface Line {
-  kind: "paragraph" | "section" | "topic" | "scene";
-  /** Its words. A line break in it is \n. */
+  kind: "paragraph" | "section" | "topic" | "scene" | "photo";
+  /** Its words. A line break in it is \n. The caption of a photo is not among them. */
   text: string;
   runs: Run[];
   /** What it stands in, from the outside in. */
@@ -69,6 +71,7 @@ export interface Line {
   marks: Mark[];
   /** Also the places where one is needed. */
   footnotes: NoteThere[];
+  photo: PhotoAttrs | null;
 }
 
 type How = "same" | "added" | "removed";
@@ -172,13 +175,16 @@ export function linesOf(text: Doc, say: Say = plainly): Line[] {
       kind:
         type === "sceneBreak"
           ? "scene"
-          : type === "heading"
-            ? attrs.level === 2
-              ? "topic"
-              : "section"
-            : "paragraph",
+          : type === "photo"
+            ? "photo"
+            : type === "heading"
+              ? attrs.level === 2
+                ? "topic"
+                : "section"
+              : "paragraph",
       ...{ text: runs.map((run) => run.text).join(""), runs, ...place, heading },
       ...{ marks: [...marks.values()], footnotes },
+      photo: type === "photo" && isPhoto(attrs) ? attrs : null,
     });
   };
   const look = (nodes: Stored[], { within, holders, sign }: Place) => {
@@ -664,9 +670,13 @@ function alike(
 const quoted = (words: string) => `“${words}”`;
 
 function placeOf({ kind, within }: Line): string {
-  const what = { paragraph: "a paragraph", section: "a section", topic: "a topic", scene: "" }[
-    kind
-  ];
+  const what = {
+    paragraph: "a paragraph",
+    section: "a section",
+    topic: "a topic",
+    scene: "",
+    photo: "",
+  }[kind];
   const last = within.at(-1);
   if (last === undefined) return what;
   return `${what} in ${{ quote: "a quote", bullets: "a list", numbers: "a numbered list" }[last]}`;
@@ -867,12 +877,45 @@ function headingNotes(old: Line, now: Line): string[] {
   ];
 }
 
+const captionOf = (caption: Caption) =>
+  captionRuns(caption)
+    .map(({ text }) => text)
+    .join("");
+function photoNotes({ photo: old }: Line, { photo: now }: Line): string[] {
+  if (old === null || now === null) return [];
+  const notes: string[] = [];
+  if (old.size !== now.size)
+    notes.push(`It was ${sizes[old.size]}, and is ${sizes[now.size]} now.`);
+  const [was, is] = [old.caption, now.caption].map((caption) => {
+    if (caption === null) return "that of the library";
+    return caption.length === 0 ? "" : quoted(captionOf(caption));
+  }) as [string, string];
+  if (was !== is)
+    notes.push(
+      was === ""
+        ? `The caption is ${is} now. There was none.`
+        : `The caption was ${was}, and is ${is === "" ? "gone" : is} now.`,
+    );
+  else if (
+    JSON.stringify(captionRuns(old.caption ?? [])) !==
+    JSON.stringify(captionRuns(now.caption ?? []))
+  )
+    notes.push("The formatting of the caption changed.");
+  return notes;
+}
+
 // --- all of it
+
+/** What two lines that are the same have in common. No words of a text have this sign in them. */
+function sameAs({ kind, text, photo }: Line): string {
+  if (kind === "photo") return `\0${photo?.photo_id ?? ""}`;
+  return kind === "scene" ? "\0" : text;
+}
 
 /** So many words must be the same for a paragraph to be told as moved. */
 const MOVED_WORDS = 4;
-const canMove = ({ text, heading }: Line) =>
-  heading === null && (text.length > 30 || wordsIn(text) >= MOVED_WORDS);
+const canMove = ({ text, heading, photo }: Line) =>
+  photo !== null || (heading === null && (text.length > 30 || wordsIn(text) >= MOVED_WORDS));
 
 /**
  * `part` tells which of the two is only a part of the other, as the versions of a chapter are that
@@ -893,8 +936,7 @@ export function compare(
 
   // The lines that are the same, or are the same heading.
   const keys = new Map<string, number>();
-  const row = (lines: readonly Line[]) =>
-    lines.map(({ kind, text }) => keyOf(keys, kind === "scene" ? "\0" : text));
+  const row = (lines: readonly Line[]) => lines.map((line) => keyOf(keys, sameAs(line)));
   const [rowA, rowB] = [row(a), row(b)];
   const inB = new Map(b.flatMap(({ heading }, y) => (heading === null ? [] : [[heading.id, y]])));
   const pairs: Pair[] = [];
@@ -912,16 +954,17 @@ export function compare(
   });
   between(a.length, b.length);
 
-  // Paragraphs that stand somewhere else now.
+  // Paragraphs and photos that stand somewhere else now.
   const [pairedA, pairedB] = [new Set(pairs.map(([x]) => x)), new Set(pairs.map(([, y]) => y))];
   const gone = new Map<string, number[]>();
   a.forEach((line, x) => {
-    if (!pairedA.has(x) && canMove(line)) gone.set(line.text, [...(gone.get(line.text) ?? []), x]);
+    if (pairedA.has(x) || !canMove(line)) return;
+    gone.set(sameAs(line), [...(gone.get(sameAs(line)) ?? []), x]);
   });
   const movedFrom = new Map<number, number>();
   b.forEach((line, y) => {
     if (pairedB.has(y) || !canMove(line)) return;
-    const x = gone.get(line.text)?.shift();
+    const x = gone.get(sameAs(line))?.shift();
     if (x !== undefined) movedFrom.set(y, x);
   });
   const isLeft = new Set(movedFrom.values());
@@ -968,7 +1011,11 @@ export function compare(
           notes.push("Only spaces or line breaks changed.");
       }
     }
-    notes.push(...headingNotes(first, line), ...marks.notes(olds, nows));
+    notes.push(
+      ...headingNotes(first, line),
+      ...photoNotes(first, line),
+      ...marks.notes(olds, nows),
+    );
     notes.push(...marks.places(olds, nows, stayed));
     notes.push(...footnotes.notes(olds, nows, false, stayedBetween(stayed)));
     lineWas.set(nows.at(-1) as Line, olds.at(-1) as Line);

@@ -364,7 +364,7 @@ def photographed(admin: Maker, settings: Settings, make_all: Make) -> dict[str, 
     uploads.path_of(settings.data_dir, hashlib.sha256(gone).digest(), "jpg").unlink()
     blocks = [in_text(letter, photo) for letter, photo in zip("abcde", found.values(), strict=True)]
     admin.chapter("One", p("wordone"))
-    admin.put_text(admin.add("Two"), doc(p("wordtwo"), *blocks, p("wordlast")))
+    admin.chapter("Two", p("wordtwo"), *blocks, p("wordlast"))
     return found
 
 

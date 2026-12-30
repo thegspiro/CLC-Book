@@ -28,6 +28,7 @@ from tests.unit.test_document import (
     needs,
     node,
     p,
+    photo,
     private,
     section_mark,
     source,
@@ -139,6 +140,14 @@ def test_each_kind_of_block() -> None:
         {"t": "break"},
         {"t": "p", "runs": []},
     ]
+
+
+def test_a_photo_that_prints_nothing_leaves_no_block() -> None:
+    caption = [text("The hall")]
+    assert one(photo(caption=caption), p("a"), photo(3, "k" * 12)) == [
+        {"t": "p", "runs": [run("a")]}
+    ]
+    assert one(photo(caption=caption)) == []
 
 
 def test_nothing_private_is_in_it_and_what_it_had_divided_is_one() -> None:

@@ -43,6 +43,7 @@ router = APIRouter(prefix="/api/outline")
 texts_router = APIRouter(prefix="/api")
 Writer = Annotated[User, require(Role.ADMIN, Role.CONTRIBUTOR)]
 Admin = Annotated[User, require(Role.ADMIN)]
+TextReader = Writer  # who may read a text, and so gets the photos that it shows
 
 
 def _storable(note: str) -> str:
@@ -461,7 +462,7 @@ def _version_name(name: str) -> str:
 
 
 @texts_router.get("/pieces/{piece_id}")
-def get_piece(piece_id: PathId, db: DbSession, user: Writer) -> texts.PieceTextOut:
+def get_piece(piece_id: PathId, db: DbSession, user: TextReader) -> texts.PieceTextOut:
     return texts.read_piece(db, _person(user), piece_id, datetime.now(UTC))
 
 

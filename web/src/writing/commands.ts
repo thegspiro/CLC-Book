@@ -10,12 +10,13 @@ import type { Node, NodeType, ResolvedPos } from "@tiptap/pm/model";
 import { liftListItem, sinkListItem, wrapRangeInList } from "@tiptap/pm/schema-list";
 import {
   NodeSelection,
-  Selection,
+  type Selection,
   TextSelection,
   type Command,
   type Transaction,
 } from "@tiptap/pm/state";
 import { canJoin, liftTarget } from "@tiptap/pm/transform";
+import { lineBeside } from "./cursor";
 import { keepMarks } from "./marking";
 import { HEADING_NOTE_LENGTH, noteOf } from "./notes";
 import { toAfterNote } from "./notes/commands";
@@ -274,12 +275,9 @@ export function typeIn(editor: Editor, words: string): void {
   if (words === "") return;
   const { view } = editor;
   const { selection } = view.state;
-  // Next to a scene break it may be the break itself, which the words would replace.
-  if (!(selection instanceof TextSelection)) {
-    const { $to } = selection;
-    const near = Selection.findFrom($to, 1, true) ?? Selection.findFrom($to, -1, true);
-    if (near !== null) view.dispatch(view.state.tr.setSelection(near));
-  }
+  // Next to a scene break or a photo it may be that itself, which the words would replace.
+  if (!(selection instanceof TextSelection))
+    view.dispatch(view.state.tr.setSelection(lineBeside(selection)));
   view.dispatch(closeHistory(view.state.tr));
   for (const [index, line] of words.split("\n").entries()) {
     if (index > 0) {

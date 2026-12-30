@@ -1985,6 +1985,19 @@ kbd {
   border-radius: 0.25rem;
 }
 
+/* A photo, as far as it is only its caption. */
+.text figure {
+  border: 2px solid var(--ctl);
+  border-radius: 0.25rem;
+  padding: 0.75em 1em;
+  text-align: center;
+}
+
+.text figure.ProseMirror-selectednode {
+  background: var(--sel);
+  outline: 2px solid var(--pri);
+}
+
 /* The private marks. What each view shows of them is decided here, and not in the editor. */
 
 .stop {

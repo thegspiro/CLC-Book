@@ -23,6 +23,7 @@ from clcbook.writing.document import (
     cited,
     marks,
     needed,
+    photos,
     sections,
     suggestions,
     tags,
@@ -229,6 +230,15 @@ class TagsOut(BaseModel):
     """Every chapter and page outside the trash, in the order of the outline."""
 
     pieces: list[PieceTagsOut]
+
+
+class UsedOut(BaseModel):
+    """A place of a photo: `block_id` is its own id, and `section_id` the section or topic it is
+    under."""
+
+    piece_id: int
+    block_id: str
+    section_id: str | None
 
 
 class MatchOut(BaseModel):
@@ -677,6 +687,17 @@ def tags_view(db: Session) -> TagsOut:
             for piece in _in_order(db)
         ]
     )
+
+
+def used_view(db: Session) -> dict[int, list[UsedOut]]:
+    """Where each photo stands, in the order of the outline, also one that was removed since. Read
+    from the texts, as all of these are."""
+    found: dict[int, list[UsedOut]] = {}
+    for piece in _in_order(db):
+        for one in photos(piece.text or EMPTY):
+            place = UsedOut(piece_id=piece.id, block_id=one.id, section_id=one.section_id)
+            found.setdefault(one.photo_id, []).append(place)
+    return found
 
 
 def read(db: Session, now: datetime) -> list[Piece] | None:

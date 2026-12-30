@@ -31,6 +31,7 @@ from tests.unit.test_document import (
     needs,
     node,
     p,
+    photo,
     random_text,
     source,
     stop,
@@ -48,6 +49,11 @@ def found(names: dict[int, list[str]], *blocks: Any, ends: dict[int, int] | None
     """Each place with its words and whom they can be."""
     made = check(doc(*blocks))
     return [(one.words, *one.subject_ids) for one in look(Names(names, ends or {}), "", made)]
+
+
+def test_nobody_is_found_in_the_caption_of_a_photo() -> None:
+    blocks = [photo(caption=[text("Ann in the hall")]), p("Ann came.")]
+    assert found({1: ["Ann"]}, *blocks) == [("Ann", 1)]
 
 
 @pytest.mark.parametrize(

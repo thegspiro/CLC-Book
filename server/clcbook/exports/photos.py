@@ -13,7 +13,7 @@ import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from clcbook.exports.typesetting import PHOTOS, Photo, Run
 
@@ -97,18 +97,21 @@ class Placed:
 
 def placed(pieces: Iterable[Piece], library: Library) -> list[Placed]:
     """Every photo in these pieces, in the order of the book, also those that do not print."""
-    found: list[Placed] = []
-    for number, piece in enumerate(pieces):
-        section_id: str | None = None
-        for block in (piece.text or {"content": []})["content"]:
-            attrs = block.get("attrs", {})
-            if block["type"] == "heading":
-                section_id = attrs["id"]
-            elif block["type"] == "photo":
-                photo_id = attrs["photo_id"]
-                its = (attrs["size"], attrs["caption"], library.get(photo_id))
-                found.append(Placed(number, section_id, attrs["id"], photo_id, *its))
-    return found
+    from clcbook.writing import document
+
+    return [
+        Placed(
+            piece=number,
+            section_id=one.section_id,
+            id=one.id,
+            photo_id=one.photo_id,
+            size=cast(Size, one.size),
+            own_caption=one.caption,
+            record=library.get(one.photo_id),
+        )
+        for number, piece in enumerate(pieces)
+        for one in document.photos(piece.text or {"content": []})
+    ]
 
 
 def in_index(printed: Sequence[Placed]) -> list[OfPhoto]:

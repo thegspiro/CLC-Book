@@ -302,6 +302,12 @@ def read_piece(db: Session, person: Person, piece_id: int, now: datetime) -> Pie
     return _view(db, _find(db, piece_id, now, with_text=True), person, now)
 
 
+def read_text(db: Session, piece_id: int, now: datetime) -> dict[str, Any]:
+    text = _find(db, piece_id, now, with_text=True).text
+    assert text is not None
+    return text
+
+
 def open_piece(
     db: Session, person: Person, piece_id: int, device: str, take: bool, now: datetime
 ) -> OpenedOut:

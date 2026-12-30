@@ -167,6 +167,11 @@ def test_typsts_own_signs_print_as_typed_everywhere(tmp_path: Path, look: str, t
     assert boxes(pdf) == 0
 
 
+def test_a_chapter_with_nothing_to_print_is_its_title(tmp_path: Path) -> None:
+    """Such as one that has only a photo, as long as photos are passed over."""
+    assert "Alone" in body(draft(tmp_path, book(chapter(1, "Alone"), chapter(2, "Next", p("a")))))
+
+
 def test_spaces_tabs_and_new_lines_in_a_text_keep_the_words_apart(tmp_path: Path) -> None:
     pdf = draft(tmp_path, book(chapter(1, "One\ntwo", p("tab\there new\nline sep\u2028arated"))))
     assert "One two" in body(pdf)

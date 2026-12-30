@@ -93,16 +93,23 @@ export function names(): Plugin {
   return plugin;
 }
 
-/** Of two with one id, the one that had it before keeps it, and a copy gets its own. */
-export function noteIds(tr: Transaction, before: EditorState, done: readonly Transaction[]): void {
-  const all = allNotes(tr.doc);
+type Found = { node: Node; pos: number }[];
+
+/** Of two of these with one id, the one that had it before keeps it, and a copy gets its own. */
+export function ownIds(
+  allIn: (doc: Node) => Found,
+  tr: Transaction,
+  before: EditorState,
+  done: readonly Transaction[],
+): void {
+  const all = allIn(tr.doc);
   const count = new Map<unknown, number>();
   for (const { node } of all) count.set(node.attrs.id, (count.get(node.attrs.id) ?? 0) + 1);
   if (count.size === all.length) return;
   const keepers = new Map<unknown, number>();
-  for (const { node, pos } of allNotes(before.doc)) {
+  for (const { node, pos } of allIn(before.doc)) {
     const { id } = node.attrs;
-    if ((count.get(id) ?? 0) < 2) continue;
+    if ((count.get(id) ?? 0) < 2 || keepers.has(id)) continue;
     let at: number | null = pos;
     for (const { mapping } of done) {
       if (at === null) break;
