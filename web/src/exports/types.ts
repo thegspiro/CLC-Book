@@ -22,6 +22,8 @@ export interface Pdf {
   /** Null for the whole book, and for what `only` names. */
   pieces: { id: number; title: string }[] | null;
   only: Only | null;
+  /** Of everything: the originals of the photos were left out. */
+  without_photos?: boolean;
   /** Null if nobody had a published name then, or it was made before there were any. */
   names: Names | null;
   /** Of a PDF only: those of a Word file only Word knows. */
@@ -29,6 +31,16 @@ export interface Pdf {
   bytes: number | null;
   notices: string[];
   may_delete: boolean;
+}
+
+/** About how large the file of everything will be, in bytes. */
+export interface SizeOfAll {
+  bytes: number;
+  photos: number;
+  /** How much of it their originals are. */
+  photo_bytes: number;
+  /** What the drive has for it. */
+  room: number;
 }
 
 export interface PdfList {

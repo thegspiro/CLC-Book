@@ -57,8 +57,10 @@ export function contentsOf({
   layout,
   pieces,
   only,
-}: Pick<Pdf, "layout" | "pieces" | "only">): string {
-  if (layout === "everything") return "Everything";
+  without_photos,
+}: Pick<Pdf, "layout" | "pieces" | "only" | "without_photos">): string {
+  if (layout === "everything")
+    return without_photos === true ? "Everything, without the photos" : "Everything";
   if (only !== null)
     return {
       ...{ index: "The index", bibliography: "The bibliography" },
