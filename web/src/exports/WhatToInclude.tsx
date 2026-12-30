@@ -16,6 +16,7 @@ const names: readonly (readonly [Choice["what"], string])[] = [
   ["whole", "The whole book"],
   ["some", "Only some chapters"],
   ["bibliography", "Only the bibliography"],
+  ["index", "Only the index"],
 ];
 // Of each person, for as long as the page is open: Review leads away from it and back.
 const choices = new Map<string, Choice>();
@@ -58,10 +59,11 @@ export function groupsOf(outline: OutlineData): Group[] {
   return groups.filter(({ pieces }) => pieces.length > 0);
 }
 
-export const onlyOf = ({ what }: Choice): Only | null => (what === "bibliography" ? what : null);
+export const onlyOf = ({ what }: Choice): Only | null =>
+  what === "whole" || what === "some" ? null : what;
 
-/** In the order of the book, and without what is no longer there. The bibliography is that of the
- * whole book. */
+/** In the order of the book, and without what is no longer there. The bibliography and the index are
+ * those of the whole book. */
 export function useScope(outline: OutlineData | null, { what, pieces }: Choice): Scope {
   return useMemo(() => {
     if (what !== "some") return null;
@@ -75,12 +77,16 @@ export function WhatToInclude(props: {
   choice: Choice;
   onChoose: (choice: Choice) => void;
   labelledBy: string;
+  hasIndex: boolean;
 }) {
-  const { outline, choice, onChoose, labelledBy } = props;
+  const { outline, choice, onChoose, labelledBy, hasIndex } = props;
   const { what, pieces } = choice;
   const isSome = what === "some";
   const id = useId();
   const groups = useMemo(() => (outline === null ? [] : groupsOf(outline)), [outline]);
+  // A Word file has no index yet. What was chosen stays, also if the last tag is gone meanwhile.
+  const isOffered = (one: Choice["what"]) =>
+    one !== "index" || what === one || (hasIndex && choice.kind === "draft");
   const toggle = (piece: number) => {
     const next = new Set(pieces);
     if (!next.delete(piece)) next.add(piece);
@@ -89,19 +95,21 @@ export function WhatToInclude(props: {
   return (
     <>
       <fieldset className="plain" aria-labelledby={labelledBy}>
-        {names.map(([one, name]) => (
-          <label key={one} className="tick">
-            <input
-              type="radio"
-              name={id}
-              checked={what === one}
-              onChange={() => {
-                onChoose({ ...choice, what: one });
-              }}
-            />
-            {name}
-          </label>
-        ))}
+        {names
+          .filter(([one]) => isOffered(one))
+          .map(([one, name]) => (
+            <label key={one} className="tick">
+              <input
+                type="radio"
+                name={id}
+                checked={what === one}
+                onChange={() => {
+                  onChoose({ ...choice, what: one });
+                }}
+              />
+              {name}
+            </label>
+          ))}
       </fieldset>
       {isSome && outline === null && (
         <p className="loading" role="status">
@@ -147,31 +155,38 @@ const kinds: readonly (readonly [Kind, string, string])[] = [
   ],
 ];
 
-export function WhatToMake(props: { choice: Choice; onChoose: (choice: Choice) => void }) {
-  const { choice, onChoose } = props;
+export function WhatToMake(props: {
+  choice: Choice;
+  onChoose: (choice: Choice) => void;
+  hasIndex: boolean;
+}) {
+  const { choice, onChoose, hasIndex } = props;
   const id = useId();
   return (
     <fieldset className="plain">
       <legend>What to make</legend>
-      {kinds.map(([kind, name, about]) => (
-        <div key={kind}>
-          <label className="tick">
-            <input
-              type="radio"
-              name={id}
-              aria-describedby={`${id}-${kind}`}
-              checked={choice.kind === kind}
-              onChange={() => {
-                onChoose({ ...choice, kind });
-              }}
-            />
-            {name}
-          </label>
-          <p id={`${id}-${kind}`} className="quiet tick-about">
-            {about}
-          </p>
-        </div>
-      ))}
+      {kinds
+        .filter(([kind]) => kind === "draft" || choice.what !== "index")
+        .map(([kind, name, about]) => (
+          <div key={kind}>
+            <label className="tick">
+              <input
+                type="radio"
+                name={id}
+                aria-describedby={`${id}-${kind}`}
+                checked={choice.kind === kind}
+                onChange={() => {
+                  onChoose({ ...choice, kind });
+                }}
+              />
+              {name}
+            </label>
+            <p id={`${id}-${kind}`} className="quiet tick-about">
+              {about}
+              {kind === "word" && hasIndex && " The index is not in it yet."}
+            </p>
+          </div>
+        ))}
     </fieldset>
   );
 }

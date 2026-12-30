@@ -55,7 +55,7 @@ export function contentsOf({
   only,
 }: Pick<Pdf, "layout" | "pieces" | "only">): string {
   if (layout === "everything") return "Everything";
-  if (only === "bibliography") return "The bibliography";
+  if (only !== null) return only === "index" ? "The index" : "The bibliography";
   return pieces === null ? "The whole book" : listed(pieces.map(({ title }) => titled(title)));
 }
 
@@ -100,6 +100,14 @@ const wordsFor: Record<string, (count: number) => string> = {
     n === 1
       ? "1 place cites a source that is not there. It prints as [source missing]."
       : `${count(n)} places cite a source that is not there. They print as [source missing].`,
+  subject_removed: (n) =>
+    n === 1
+      ? "1 place is tagged with a person, place, or thing that was removed. The index leaves it out."
+      : `${count(n)} places are tagged with a person, place, or thing that was removed. The index leaves them out.`,
+  subject_missing: (n) =>
+    n === 1
+      ? "1 place is tagged with a person, place, or thing that is not there. The index leaves it out."
+      : `${count(n)} places are tagged with a person, place, or thing that is not there. The index leaves them out.`,
   unsure_note: (n) => `${counted(n, "footnote")} you are not sure of`,
   nothing_written: (n) =>
     n === 1
@@ -115,11 +123,14 @@ function missing(characters: string[]): string {
 }
 
 /**
- * One line for each check, in the server's order. The two kinds of marks share one. Word takes a
- * character that its font does not have from another font, so there none is missing.
+ * Not said of a Word file. Word takes a character that its font does not have from another font,
+ * and the file has no index yet.
  */
+const notInWord = new Set(["missing_characters", "subject_removed", "subject_missing"]);
+
+/** One line for each check, in the server's order. The two kinds of marks share one. */
 export function checkLines(all: readonly Check[], kind: Kind = "draft"): CheckLine[] {
-  const checks = all.filter(({ code }) => kind !== "word" || code !== "missing_characters");
+  const checks = all.filter(({ code }) => kind !== "word" || !notInWord.has(code));
   const back = checks.find(({ code }) => code === "come_back");
   const edit = checks.find(({ code }) => code === "re_edit");
   const lines: CheckLine[] = [];
@@ -179,8 +190,9 @@ export function excerptOf(excerpt: string, code: string): string {
 
 /** "1. A rented hall, Finding a home" */
 export function placeName(outline: OutlineData | null, place: CheckPlace): string {
-  const { piece_id, heading_id, source_id, title } = place;
-  if (piece_id === null) return source_id === null ? "The title page" : titled(title);
+  const { piece_id, heading_id, source_id, subject_id, title } = place;
+  if (piece_id === null)
+    return source_id === null && subject_id === null ? "The title page" : titled(title);
   const entry = outline === null ? undefined : findPiece(outline, piece_id)?.entry;
   const name = entry === undefined || isPart(entry) ? titled(title) : numbered(entry);
   if (heading_id === null || outline === null) return name;

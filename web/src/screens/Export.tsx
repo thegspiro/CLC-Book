@@ -11,6 +11,7 @@ import { NotSavedYet } from "../exports/NotSavedYet";
 import { Past } from "../exports/Past";
 import { askedFor, type BookLayout as Layouts, type BookLook, type Pdf } from "../exports/types";
 import { useBookLayout } from "../exports/useBookLayout";
+import { useChecks } from "../exports/useChecks";
 import { useExports } from "../exports/useExports";
 import { useStay } from "../exports/useStay";
 import { onlyOf, useChoice, useScope, WhatToInclude, WhatToMake } from "../exports/WhatToInclude";
@@ -71,6 +72,11 @@ export function Export() {
     if (!busy) setSaves(saves + 1);
   }
 
+  // What was on its way may be saved now, and is in the book then.
+  const now = `${news.waiting.map(({ piece }) => piece).join()} ${saves}`;
+  const looked = useChecks(scope, only, now);
+  const { hasIndex } = looked;
+
   const make = () =>
     void making.run(async () => {
       const body = { layout: choice.kind, ...askedFor(scope, only) };
@@ -115,22 +121,17 @@ export function Export() {
         )}
         <WaitingWords />
         <div className="export-columns">
-          <Checks
-            {...{ scope, only, outline }}
-            kind={choice.kind}
-            // What was on its way may be saved now, and is in the book then.
-            now={`${news.waiting.map(({ piece }) => piece).join()} ${saves}`}
-          />
+          <Checks {...{ scope, outline, looked }} kind={choice.kind} />
           <section className="export-part export-choice" aria-labelledby={id}>
             <h2 id={id}>What to include</h2>
-            <WhatToInclude {...{ outline, choice }} labelledBy={id} onChoose={choose} />
+            <WhatToInclude {...{ outline, choice, hasIndex }} labelledBy={id} onChoose={choose} />
             {choice.what === "some" && outline === null && error !== null && (
               <Notice tone="error">
                 <p>{error}</p>
                 <Button onClick={() => void reload()}>Try again</Button>
               </Notice>
             )}
-            <WhatToMake choice={choice} onChoose={choose} />
+            <WhatToMake {...{ choice, hasIndex }} onChoose={choose} />
             <Button kind="main" busy={making.busy} onClick={start}>
               Make {name}
             </Button>
