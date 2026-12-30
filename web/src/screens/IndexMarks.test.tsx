@@ -27,7 +27,7 @@ const name = (called: string, more: Partial<MarkedName> = {}): MarkedName => ({
   ...{ subject_ids: [], is_sure: false },
   ...more,
 });
-const marks = (...names: MarkedName[]): IndexMarks => ({ ...file, names });
+const marks = (...names: MarkedName[]): IndexMarks => ({ ...file, names, open: [] });
 const ruth = name("Avery, Ruth", {
   places: [place("Ruth Avery"), place("Ruth", { sub: "youth" }), lost("gone")],
   sees: ["Ruthie"],
@@ -161,6 +161,32 @@ test("it asks first, then makes them, and one undo takes the tags off", async ()
   await screen.findByText(/^The tags are off again\. The people, places, and things stay/);
   expect(server.bodies["POST /outline/undo"]).toEqual({ step_id: 9 });
   await row("Avery, Ruth");
+});
+
+test("tags that were changed since stay, and that is said", async () => {
+  const server = await open(marks(ruth));
+  await row("Avery, Ruth");
+  server.routes[TAKE] = took;
+  press("Add 1 name");
+  fireEvent.click(screen.getByRole("button", { name: "Add it" }));
+  await screen.findByText(/^1 new name in your list/);
+  server.routes["POST /outline/undo"] = { ...sample(), tags_left: 2 };
+  press("Undo");
+  await screen.findByText(
+    "2 tags stay, because they were changed since. Any others are off again. The people, places, and things stay in your list.",
+  );
+});
+
+test("a chapter that is open is named before, and one that somebody writes in stops it", async () => {
+  const hall = { id: 11, title: "A rented hall", chapter: 1 };
+  const server = await open({ ...marks(ruth), open: [{ ...hall, mine: true }] });
+  await screen.findByText(/^You have “A rented hall” open for writing in another window/);
+  server.routes[TAKE] = { error: "still_writing", piece_id: 11, status: 409 };
+  press("Add 1 name");
+  fireEvent.click(screen.getByRole("button", { name: "Add it" }));
+  await screen.findByText(
+    "Nothing was done, because someone else is writing in “A rented hall”. Try again when they have paused.",
+  );
 });
 
 test("a name that is said is turned round for a person only", async () => {

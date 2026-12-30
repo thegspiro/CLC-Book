@@ -2,6 +2,7 @@
 
 import type { ToText } from "../find/links";
 import { linkToText } from "../find/links";
+import type { OpenPiece } from "../mentions/types";
 import { alike } from "../subjects/form";
 import type { Content, Subject, Thing } from "../subjects/types";
 import { turned } from "../subjects/words";
@@ -48,6 +49,8 @@ export interface WordFile {
 }
 export interface IndexMarks extends WordFile {
   names: MarkedName[];
+  /** The chapters with places that are open for writing. */
+  open: OpenPiece[];
 }
 
 /** What a name becomes: a record with this number, or something new. "" is nothing for now. */

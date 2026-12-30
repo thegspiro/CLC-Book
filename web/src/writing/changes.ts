@@ -17,6 +17,7 @@ import {
   trashed,
 } from "./tree";
 import type { Item, OutlineData, Status, StepCode, Target } from "./types";
+import { count } from "./words";
 
 type Was = "was not" | "may not have been";
 
@@ -33,8 +34,11 @@ export interface Change {
   failed: (was: Was) => string;
   /** Whether it has been made after all, when its answer was lost. */
   made: (before: OutlineData, now: OutlineData) => boolean;
-  /** For a code that means something special here. It gets the outline as it now is. */
-  why?: (code: string, now: OutlineData | null) => string | undefined;
+  /**
+   * For a code that means something special here. It gets the outline as it now is, and the piece
+   * that the server has named.
+   */
+  why?: (code: string, now: OutlineData | null, piece: number | null) => string | undefined;
 }
 
 const quoted = (title: string) => `“${titled(title)}”`;
@@ -214,6 +218,13 @@ interface Line {
   end: number;
 }
 
+/** "Nothing was tagged, because someone else is writing in “The hall”." */
+function whileWriting(nothing: string, now: OutlineData | null, piece: number | null): string {
+  const found = now === null || piece === null ? null : findPiece(now, piece);
+  const where = found === null ? "one of the chapters" : quoted(found.entry.title);
+  return `${nothing}, because someone else is writing in ${where}. Try again when they have paused.`;
+}
+
 /** A tag on each of these places, in all the texts at once. All of them or none. */
 export function tag(places: Yes[]): Change {
   const pieces = new Map<number, { state: string; places: (Line & { subject_id: number })[] }>();
@@ -236,7 +247,8 @@ export function tag(places: Yes[]): Change {
     send: (api) => api.post<OutlineData>("/mentions/tag", body),
     failed: (was) => `${places.length === 1 ? "The tag" : "The tags"} ${was} put on.`,
     made: (before, now) => isNewStep(before, now, "tag"),
-    why: (code) => whys[code],
+    why: (code, now, piece) =>
+      code === "still_writing" ? whileWriting("Nothing was tagged", now, piece) : whys[code],
   };
 }
 
@@ -273,12 +285,43 @@ export function takeOver(
     },
     failed: (was) => `The people, places, and things ${was} added.`,
     made: (before, now) => isNewStep(before, now, "tag"),
-    why: (code) => whys[code],
+    why: (code, now, piece) =>
+      code === "still_writing" ? whileWriting("Nothing was done", now, piece) : whys[code],
   };
 }
 
+/** The newest step, as the outline tells it. */
+export interface Step {
+  id: number;
+  code: StepCode;
+}
+
+/** What is said if somebody has made more of some tags, so that these stay. Null if none do. */
+export function tagsLeft({ tags_left: left }: OutlineData): string | null {
+  if (left === undefined || left === null || left === 0) return null;
+  const stay =
+    left === 1 ? "1 tag stays, because it was" : `${count(left)} tags stay, because they were`;
+  return `${stay} changed since. Any others are off again.`;
+}
+
+/** Tags come off wherever they are now, so nothing that was written since is in the way. */
+const undoTags = (step: Step): Change => ({
+  ...request("post", "/undo", { step_id: step.id }),
+  failed: (was) => `The tags ${was} taken off.`,
+  made: (_, now) => (now.can_undo?.id ?? 0) < step.id,
+  why: (code, now, piece) => {
+    if (code === "still_writing") return whileWriting("The tags were not taken off", now, piece);
+    return code === "changed_since"
+      ? "The tags were not taken off, because something else was changed or undone in the meantime. The outline shows what can be undone now."
+      : undefined;
+  },
+});
+
 /** Only this step, so that the server never undoes another one in its place. */
-export const undo = (step: { id: number }): Change => ({
+export const undo = (step: Step): Change =>
+  step.code === "tag" ? undoTags(step) : undoOther(step);
+
+const undoOther = (step: Step): Change => ({
   ...request("post", "/undo", { step_id: step.id }),
   failed: (was) => `The last change ${was} undone.`,
   // An older one is the newest again.

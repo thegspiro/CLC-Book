@@ -115,13 +115,13 @@ for (const [width, height] of [
     await expect(count(page)).toHaveText("2 places in 2 chapters");
     await page.reload();
     await expect(count(page)).toHaveText("2 places in 2 chapters");
-    await page.getByLabel("Show those I said no to").check();
+    await page.getByLabel("Show those that were said no to").check();
     await expect(count(page)).toHaveText("1 place in 1 chapter");
     await isFine("said-no");
     await page.getByRole("button", { name: "Ask me again" }).click();
-    await expect(count(page)).toHaveText("There is no place that you said no to.");
+    await expect(count(page)).toHaveText("There is no place that was said no to.");
     await isFine("none");
-    await page.getByLabel("Show those I said no to").uncheck();
+    await page.getByLabel("Show those that were said no to").uncheck();
     await expect(count(page)).toHaveText("3 places in 2 chapters");
 
     // Into the text, and back to the same place.
@@ -185,6 +185,81 @@ test("the outline can undo it too, and a chapter that was written in since keeps
   await expect(text(page)).toContainText("It passed.");
   await page.goto("/people/mentions");
   await expect(yes(page, /So Tom wrote/)).toBeVisible();
+});
+
+test("a tag that was changed since stays when the others are taken off", async ({ page }) => {
+  await page.goto("/people/mentions");
+  await yes(page, /piano came to Hill Street Hall/)
+    .nth(1)
+    .click();
+  await expect(page.getByText(/^“Hill Street Hall” is tagged for/)).toBeVisible();
+  await page.goto("/write/1");
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  await text(page).getByText("Hill Street Hall", { exact: true }).click();
+  if ((page.viewportSize()?.width ?? 1280) < 1088)
+    await page
+      .getByRole("button", { name: isPhone(page) ? "Details" : "Show details", exact: true })
+      .click();
+  await page
+    .getByRole("region", { name: "Tag: Hill Street Hall" })
+    .getByLabel("Subheading")
+    .fill("the piano");
+  await expect(page.getByText("All changes saved")).toBeVisible();
+  if (isPhone(page)) await page.keyboard.press("Escape"); // the details are a dialog there
+  await toOutline(page);
+  await page.getByRole("button", { name: "Undo tags" }).click();
+  await expect(
+    page.getByText("1 tag stays, because it was changed since. Any others are off again."),
+  ).toBeVisible();
+  if (folder) await page.screenshot({ path: `${folder}/10-one-stays.png` });
+  await expect(page.getByRole("button", { name: "Undo tags" })).toHaveCount(0);
+});
+
+test("a chapter that is open in another window is named before a yes", async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  await other.goto("/write/2");
+  await expect(text(other)).toHaveAttribute("contenteditable", "true");
+  for (const width of [390, 820, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/people/mentions?of=${ids[1]}`);
+    await expect(count(page)).toHaveText("1 place in 1 chapter");
+    await expect(page.getByText(/open for writing/)).toHaveCount(0);
+    await page.goto(`/people/mentions?of=${ids[0]}`);
+    await expect(page.getByText(/^You have “A quiet year” open for writing/)).toBeVisible();
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    for (const scheme of ["light", "dark", "contrast"]) {
+      await page.evaluate((one) => (document.documentElement.dataset.scheme = one), scheme);
+      expect(await axeViolations(page), scheme).toEqual([]);
+      if (folder)
+        await page.screenshot({
+          path: `${folder}/11-open-${scheme}-${width}.png`,
+          fullPage: true,
+        });
+    }
+  }
+  await other.goto("/people");
+  // It is asked again by itself.
+  await expect(page.getByText(/open for writing/)).toHaveCount(0, { timeout: 25_000 });
+  await yes(page, /So Tom wrote/).click();
+  await expect(page.getByText("“Tom” is tagged for “Avery, Thomas”.")).toBeVisible();
+});
+
+test("places that wait for a longer name are counted on the page of a record", async ({ page }) => {
+  await addPeople(page, [...people, { kind: "person", name: "Ask Avery" }]);
+  for (const width of [390, 820, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/people/mentions?of=${ids[1]}`);
+    await expect(count(page)).toHaveText("There is no place to ask about now for “Avery, Ruth”.");
+    await expect(page.getByText(/^2 places wait, because/)).toBeVisible();
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    expect(await axeViolations(page)).toEqual([]);
+    if (folder) await page.screenshot({ path: `${folder}/12-waits-${width}.png` });
+  }
+  await page.getByRole("link", { name: "Go to all mentions" }).click();
+  await expect(count(page)).toHaveText("5 places in 2 chapters");
 });
 
 test("words that were not sent yet are named, as a chapter without them is looked through", async ({

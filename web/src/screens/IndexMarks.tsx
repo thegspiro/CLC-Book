@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, NavigationType, useNavigationType, useSearchParams } from "react-router";
 import { useAction } from "../action";
+import { OpenPieces } from "../mentions/OpenPieces";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
 import { useSubjects } from "../subjects/SubjectsProvider";
@@ -138,6 +139,7 @@ export function IndexMarks() {
           <Names
             key={marks.id}
             {...{ marks, subjects }}
+            onLook={() => void load.current()}
             onChanged={async () => {
               await Promise.all([load.current(), readSubjects()]);
             }}
@@ -148,8 +150,14 @@ export function IndexMarks() {
   );
 }
 
-function Names(props: { marks: Marks; subjects: Subject[]; onChanged: () => Promise<void> }) {
-  const { marks, subjects, onChanged } = props;
+function Names(props: {
+  marks: Marks;
+  subjects: Subject[];
+  /** To read the marks again. */
+  onLook: () => void;
+  onChanged: () => Promise<void>;
+}) {
+  const { marks, subjects, onLook, onChanged } = props;
   const { user_key } = useMe();
   const { change, error: failure, uncertain, reload, clearError } = useOutline();
   const [kept, setKept] = useState(() => keptFor(user_key, marks.id));
@@ -160,7 +168,7 @@ function Names(props: { marks: Marks; subjects: Subject[]; onChanged: () => Prom
   };
   const [asks, setAsks] = useState<NameChoice[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [news, setNews] = useState<{ words: string; step: { id: number } | null } | null>(null);
+  const [news, setNews] = useState<{ words: string; step: changes.Step | null } | null>(null);
   const [isNothing, setNothing] = useState(false);
   const [isOpen, setOpen] = useState(false);
   const line = useRef<HTMLHeadingElement>(null);
@@ -220,14 +228,17 @@ function Names(props: { marks: Marks; subjects: Subject[]; onChanged: () => Prom
     setBusy(false);
     line.current?.focus();
   };
-  const undo = async (step: { id: number }) => {
+  const undo = async (step: changes.Step) => {
     setNews(null);
     setBusy(true);
-    if ((await change(changes.undo(step))) !== null)
+    const outcome = await change(changes.undo(step));
+    if (outcome !== null) {
+      const tags = changes.tagsLeft(outcome.after) ?? "The tags are off again.";
       setNews({
-        words: "The tags are off again. The people, places, and things stay in your list.",
+        words: `${tags} The people, places, and things stay in your list.`,
         step: null,
       });
+    }
     await onChanged();
     setBusy(false);
     line.current?.focus();
@@ -267,6 +278,7 @@ function Names(props: { marks: Marks; subjects: Subject[]; onChanged: () => Prom
         into your list of people, places, and things, and its places in the book get a tag for it.
         No word of the book changes.
       </p>
+      <OpenPieces open={marks.open} onLook={onLook} />
       <section className="import-part">
         <h2 ref={line} tabIndex={-1} className="import-count">
           {open.length === 0

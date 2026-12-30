@@ -137,6 +137,33 @@ for (const [width, height] of [
     expect(await text(page).innerText()).toBe(words);
   });
 
+test("a chapter that is open in another window is named before the tags", async ({
+  page,
+  context,
+  setupUrl,
+  book,
+}) => {
+  test.setTimeout(90_000);
+  await setUp(page, setupUrl);
+  await bringIn(page, book);
+  await page.goto("/people/index-marks");
+  await row(page, "Avery, Thomas").getByRole("button", { name: "Show the places" }).click();
+  const link = row(page, "Avery, Thomas").getByRole("link").first();
+  const other = await context.newPage();
+  await other.goto((await link.getAttribute("href")) ?? "");
+  await expect(text(other)).toHaveAttribute("contenteditable", "true");
+  for (const width of [390, 820, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.reload();
+    await expect(page.getByText(/^You have “.+” open for writing in another window/)).toBeVisible();
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    expect(await axeViolations(page)).toEqual([]);
+    if (folder) await page.screenshot({ path: `${folder}/open-marks-${width}.png` });
+  }
+  await other.goto("/people");
+  await expect(page.getByText(/open for writing/)).toHaveCount(0, { timeout: 25_000 });
+});
+
 test("one undo takes the tags off, and doing it again makes nobody twice", async ({
   page,
   setupUrl,

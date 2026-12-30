@@ -34,10 +34,21 @@ export interface PieceMentions {
   mentions: Mention[];
 }
 
+/** A chapter that is open for writing, in another window of one's own or by somebody else. */
+export interface OpenPiece {
+  id: number;
+  title: string;
+  chapter: number | null;
+  mine: boolean;
+}
+
 export interface Mentions {
   total: number;
   shown: number;
+  /** For one record: its places that are part of a longer name of another one. */
+  waiting: number;
   pieces: PieceMentions[];
+  open: OpenPiece[];
 }
 
 /** One place, with the piece that it is in. */

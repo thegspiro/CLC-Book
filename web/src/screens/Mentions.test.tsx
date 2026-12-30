@@ -27,7 +27,8 @@ const inPiece = (id: number, title: string, mentions: Mention[], state = `s${id}
 });
 const found = (...pieces: PieceMentions[]): Mentions => {
   const total = pieces.reduce((sum, { count }) => sum + count, 0);
-  return { total, shown: total, pieces: pieces.filter(({ count }) => count > 0) };
+  const rest = { waiting: 0, open: [] };
+  return { total, shown: total, pieces: pieces.filter(({ count }) => count > 0), ...rest };
 };
 const first = mention(1, "Thomas Avery", [thomas.id]);
 const both = mention(3, "Avery", [thomas.id, ruth.id]);
@@ -218,6 +219,55 @@ test("an answer that is refused brings the place back, with the reason", async (
   });
 });
 
+test("tags that were changed since stay when a yes is undone, and that is said", async () => {
+  const server = await open();
+  await screen.findByText("3 places in 2 chapters");
+  server.routes[TAG] = tagged();
+  press(/^Yes/, 0);
+  await screen.findByText(/is tagged for/);
+  server.routes[UNDO] = { error: "changed_since", status: 409 };
+  press("Undo");
+  await screen.findByText(/^The tags were not taken off, because something else was changed/);
+  press("Close");
+  press(/^Yes/, 0);
+  await screen.findByText(/is tagged for/);
+  server.routes[UNDO] = { ...sample(), tags_left: 1 };
+  press("Undo");
+  await screen.findByText("1 tag stays, because it was changed since. Any others are off again.");
+});
+
+test("the chapter that somebody else is writing in is named, before and after a yes", async () => {
+  const hall = { id: 11, title: "A rented hall", chapter: 1 };
+  const server = await open({ ...list, open: [{ ...hall, mine: false }] });
+  await screen.findByText(/^Someone else is writing in “A rented hall”\./);
+  server.routes[TAG] = { error: "still_writing", piece_id: 11, status: 409 };
+  press(/^Yes/, 0);
+  await screen.findByText(
+    "Nothing was tagged, because someone else is writing in “A rented hall”. Try again when they have paused.",
+  );
+});
+
+test("an own window that has a chapter open is warned of until it is closed", async () => {
+  const one = { id: 11, title: "A rented hall", chapter: 1, mine: true };
+  const two = { id: 12, title: "Breaking ground", chapter: 2, mine: true };
+  const server = await open({ ...list, open: [one, two] });
+  await screen.findByText(/^You have “A rented hall”, “Breaking ground” open for writing/);
+  server.routes[FIND] = list;
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(screen.queryByText(/open for writing/)).toBeNull();
+  });
+  expect(rows()).toHaveLength(3);
+});
+
+test("places that wait for a longer name are counted, with a way to all mentions", async () => {
+  await open({ ...found(), waiting: 2 }, thomas.id);
+  await screen.findByText("There is no place to ask about now for “Avery, Thomas”.");
+  expect(screen.getByText(/^2 places wait, because the name there is part of/)).toBeTruthy();
+  const link = screen.getByRole("link", { name: "Go to all mentions" });
+  expect(link.getAttribute("href")).toBe("/people/mentions");
+});
+
 test("those that were said no to can be asked about again", async () => {
   const server = await open((body: unknown) =>
     (body as { refused: boolean }).refused
@@ -225,7 +275,7 @@ test("those that were said no to can be asked about again", async () => {
       : found(inPiece(12, "Breaking ground", [note])),
   );
   await screen.findByText("1 place in 1 chapter");
-  fireEvent.click(screen.getByLabelText("Show those I said no to"));
+  fireEvent.click(screen.getByLabelText("Show those that were said no to"));
   await waitFor(() => {
     expect(rows()).toEqual(["Then Avery came 3.The first gathering"]);
   });
@@ -236,7 +286,7 @@ test("those that were said no to can be asked about again", async () => {
   expect(server.bodies[AGAIN]).toEqual({
     places: [thomas.id, ruth.id].map((subject_id) => ({ key: both.key, subject_id })),
   });
-  expect(screen.getByText("There is no place that you said no to.")).toBeTruthy();
+  expect(screen.getByText("There is no place that was said no to.")).toBeTruthy();
 });
 
 test("for one record all places of one name can be answered at once, after a question", async () => {
@@ -286,6 +336,35 @@ test("for one record all places of one name can be answered at once, after a que
   });
   // The other names are there again.
   expect(rows()).toHaveLength(2);
+});
+
+test("the question for all places closes with a word if they are others by then", async () => {
+  const again = mention(4, "Avery", [thomas.id]);
+  const hall = { id: 11, title: "A rented hall", chapter: 1, mine: true };
+  const all = { ...found(inPiece(11, "A rented hall", [both, again])), open: [hall] };
+  const server = await open(all, thomas.id);
+  await screen.findByText("2 places in 1 chapter");
+  press("Yes to all 2 places with “Avery”");
+  // Read again, and the same.
+  server.routes[FIND] = { ...all, open: [] };
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(screen.queryByText(/open for writing/)).toBeNull();
+  });
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+
+  server.routes[FIND] = all;
+  press("No", 0);
+  await screen.findByText(/open for writing/);
+  press("Yes to all 2 places with “Avery”");
+  const other = mention(5, "Avery", [thomas.id]);
+  server.routes[FIND] = found(inPiece(11, "A rented hall", [both, again, other]));
+  fireEvent(document, new Event("visibilitychange"));
+  await screen.findByText(/^Nothing was tagged yet, because the places with “Avery” have changed/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(server.count(TAG)).toBe(0);
+  expect(rows()).toHaveLength(3);
 });
 
 test("a merged record leads to the one that took it up, and a removed one is not looked for", async () => {

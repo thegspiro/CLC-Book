@@ -9,7 +9,7 @@ import { spotsOf, type Answer, type Mentions } from "./types";
 export interface News {
   words: string;
   /** What Undo takes back, if anything. */
-  undo: { step: { id: number } | null; refused: Answer[] } | null;
+  undo: { step: changes.Step | null; refused: Answer[] } | null;
 }
 
 interface List {
@@ -92,7 +92,7 @@ export function useMentions(
     const no = all.filter(({ say }) => say === "no");
     const again = all.filter(({ say }) => say === "again");
     const said: string[] = [];
-    let step: { id: number } | null = null;
+    let step: changes.Step | null = null;
     let isRefused = false;
     try {
       if (no.length > 0) {
@@ -163,8 +163,12 @@ export function useMentions(
     inLine(async () => {
       try {
         if (no.length > 0) await own.post("/mentions/unrefuse", placesOf(no));
-        if (step === null || (await change(changes.undo(step))) !== null)
-          setNews({ words: "That is taken back.", undo: null });
+        const outcome = step === null ? null : await change(changes.undo(step));
+        if (step === null || outcome !== null) {
+          const left = outcome === null ? null : changes.tagsLeft(outcome.after);
+          const more = no.length > 0 ? " You are asked again where you said no." : "";
+          setNews({ words: left === null ? "That is taken back." : left + more, undo: null });
+        }
       } catch (cause) {
         fail(cause, "an answer");
       }
@@ -184,6 +188,13 @@ export function useMentions(
     busy: sending > 0,
     answer,
     undo,
+    /** Reads the list again, and leaves what is said. */
+    look: () => {
+      setTurn((now) => now + 1);
+    },
+    tell: (words: string) => {
+      setNews({ words, undo: null });
+    },
     again: () => {
       setFailed(null);
       setTurn((now) => now + 1);

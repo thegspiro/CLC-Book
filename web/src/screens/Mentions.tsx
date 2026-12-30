@@ -2,8 +2,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { Link, NavigationType, useNavigationType, useSearchParams } from "react-router";
 import { untilEnterIsUp } from "../held";
 import { keepOpened, openedBy } from "../mentions/opened";
+import { OpenPieces } from "../mentions/OpenPieces";
 import { Places } from "../mentions/Places";
-import { spotsOf, type Answer, type Spot } from "../mentions/types";
+import { spotsOf, type Answer, type OpenPiece, type Spot } from "../mentions/types";
 import { useMentions } from "../mentions/useMentions";
 import { placesIn } from "../mentions/words";
 import { YesToAll } from "../mentions/YesToAll";
@@ -60,6 +61,9 @@ export function Mentions() {
   );
 }
 
+const none: OpenPiece[] = [];
+const idsOf = (spots: Spot[]) => spots.map(({ id }) => id).join(" ");
+
 /** The names as they stand in the text, each with its places, the most frequent first. */
 function namesIn(spots: Spot[]) {
   const names = new Map<string, { words: string; spots: Spot[] }>();
@@ -79,7 +83,8 @@ function Look({ about, subjects }: { about: Subject | null; subjects: Subject[] 
   const { reload: readSubjects } = useSubjects();
   const [refused, setRefused] = useState(false);
   const [name, setName] = useState("");
-  const [asks, setAsks] = useState(false);
+  /** All places of a name, as they were when the button for them was pressed. */
+  const [asks, setAsks] = useState<{ key: string; words: string; spots: Spot[] } | null>(null);
   const byId = useMemo(() => new Map(subjects.map((one) => [one.id, one])), [subjects]);
   const subjectOf = (id: number) => byId.get(id) ?? null;
   const id = about?.id ?? null;
@@ -93,7 +98,15 @@ function Look({ about, subjects }: { about: Subject | null; subjects: Subject[] 
   const open = every.filter((spot) => !answered.has(spot.id));
   const groups = namesIn(open);
   // Once all of a name are answered, the others are shown again.
-  const group = groups.get(name) ?? (groups.size === 1 ? [...groups.values()][0] : undefined);
+  const key = groups.has(name) ? name : groups.size === 1 ? [...groups.keys()][0] : undefined;
+  const group = key === undefined ? undefined : groups.get(key);
+  // A yes is only for what the question was about.
+  if (asks !== null && idsOf(asks.spots) !== idsOf(groups.get(asks.key)?.spots ?? [])) {
+    setAsks(null);
+    mentions.tell(
+      `Nothing was tagged yet, because the places with “${asks.words}” have changed in the meantime. These are the places as they are now.`,
+    );
+  }
   const spots = groups.has(name) && group !== undefined ? group.spots : open;
   const pieces = new Map<number, Spot[]>();
   for (const spot of spots) pieces.set(spot.piece.id, [...(pieces.get(spot.piece.id) ?? []), spot]);
@@ -151,8 +164,9 @@ function Look({ about, subjects }: { about: Subject | null; subjects: Subject[] 
     if (open.length === 0) {
       if (isCut) return "Looking for more";
       const whose = about === null ? "" : ` for “${about.name}”`;
-      return refused
-        ? `There is no place that you said no to${whose}.`
+      if (refused) return `There is no place that was said no to${whose}.`;
+      return found.waiting > 0
+        ? `There is no place to ask about now${whose}.`
         : `There is no place left to ask about${whose}.`;
     }
     const total = found.total - (every.length - open.length);
@@ -183,7 +197,7 @@ function Look({ about, subjects }: { about: Subject | null; subjects: Subject[] 
           <>
             <p className="mentions-about">
               {refused
-                ? "Here you said that the name is about someone or something else. Press Ask me again to have a place back among the others."
+                ? "Here the answer was no: the name is about someone or something else. Press Ask me again to have a place back among the others."
                 : `These are the places in the book that have ${about === null ? "a name from your list" : "one of its names"} and no tag for it. A yes puts a tag on the name, for the index. It changes no word. After a no, you are not asked about that place again.`}
             </p>
             <div className="mentions-how">
@@ -197,7 +211,7 @@ function Look({ about, subjects }: { about: Subject | null; subjects: Subject[] 
                     isAnswered.current = false;
                   }}
                 />
-                Show those I said no to
+                Show those that were said no to
               </label>
               {about !== null && groups.size > 1 && (
                 <div className="field">
@@ -235,17 +249,32 @@ function Look({ about, subjects }: { about: Subject | null; subjects: Subject[] 
             <p ref={line} tabIndex={-1} className="find-count" role="status">
               {say()}
             </p>
-            {about !== null && !refused && group !== undefined && group.spots.length > 1 && (
-              <div className="actions">
-                <Button
-                  onClick={() => {
-                    setAsks(true);
-                  }}
-                >
-                  Yes to all {counted(group.spots.length, "place")} with “{group.words}”
-                </Button>
-              </div>
+            {about !== null && !refused && found !== null && found.waiting > 0 && (
+              <p className="mentions-about">
+                {found.waiting === 1
+                  ? "1 place waits, because the name there is part of a longer name that somebody or something else has. You are asked about it only if the answer to the longer one is no. "
+                  : `${count(found.waiting)} places wait, because the name there is part of a longer name that somebody or something else has. You are asked about them only if the answer to the longer ones is no. `}
+                <Link to="/people/mentions" className="link">
+                  Go to all mentions
+                </Link>
+              </p>
             )}
+            {!refused && <OpenPieces open={found?.open ?? none} onLook={mentions.look} />}
+            {about !== null &&
+              !refused &&
+              key !== undefined &&
+              group !== undefined &&
+              group.spots.length > 1 && (
+                <div className="actions">
+                  <Button
+                    onClick={() => {
+                      setAsks({ key, ...group });
+                    }}
+                  >
+                    Yes to all {counted(group.spots.length, "place")} with “{group.words}”
+                  </Button>
+                </div>
+              )}
             {[...pieces].map(([piece, own]) => (
               <Places
                 key={piece}
@@ -261,16 +290,16 @@ function Look({ about, subjects }: { about: Subject | null; subjects: Subject[] 
           </>
         )}
       </div>
-      {asks && about !== null && group !== undefined && (
+      {asks !== null && about !== null && (
         <YesToAll
-          {...{ spots: group.spots, words: group.words, subject: about, subjectOf }}
+          {...{ spots: asks.spots, words: asks.words, subject: about, subjectOf }}
           onYes={() => {
-            setAsks(false);
+            setAsks(null);
             setName(""); // then the others are shown
-            answer(group.spots.map((spot) => ({ say: "yes", spot, subject_id: about.id })));
+            answer(asks.spots.map((spot) => ({ say: "yes", spot, subject_id: about.id })));
           }}
           onClose={() => {
-            setAsks(false);
+            setAsks(null);
           }}
         />
       )}

@@ -115,7 +115,7 @@ export function Find() {
     }
     again();
   };
-  const undo = async (step: { id: number }) => {
+  const undo = async (step: changes.Step) => {
     const outcome = await change(changes.undo(step));
     setNews(outcome === null ? null : { words: "The words are back as they were.", step: null });
     count.current?.focus();
