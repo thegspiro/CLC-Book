@@ -110,7 +110,7 @@ test("the places lead into the text, and those without a tag say why", async () 
 test("it asks first, then makes them, and one undo takes the tags off", async () => {
   const server = await open(marks(ruth, known, mortar));
   await choose("Mortar", "subject");
-  press("Make 3 names");
+  press("Add 3 names");
   const ask = within(screen.getByRole("dialog"));
   expect(ask.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
     "1 new person",
@@ -128,7 +128,7 @@ test("it asks first, then makes them, and one undo takes the tags off", async ()
   server.routes[READ] = marks({
     ...{ ...ruth, places: tagged, subject_ids: [made.id], is_sure: true },
   });
-  fireEvent.click(ask.getByRole("button", { name: "Make them" }));
+  fireEvent.click(ask.getByRole("button", { name: "Add them" }));
   await screen.findByText(
     /^1 new name in your list, 3 tags in the chapters, and 1 other name with a pointer\./,
   );
@@ -171,16 +171,16 @@ test("a name that is said is turned round for a person only", async () => {
   expect((await row("Ann Roe")).queryByText(/^It goes into your list/)).toBeNull();
   await choose("Ann Roe", "person");
   server.routes[TAKE] = { status: 409, error: "changed_since" };
-  press("Make 1 name");
-  fireEvent.click(screen.getByRole("button", { name: "Make it" }));
+  press("Add 1 name");
+  fireEvent.click(screen.getByRole("button", { name: "Add it" }));
   await screen.findByText(/^Nothing was done, because your list was changed in the meantime/);
   const first = server.bodies[TAKE] as { names: { new: { key: string; name: string } }[] };
   expect(first.names[0]?.new.name).toBe("Roe, Ann");
   // The same try once more has the same key, so that nothing is made twice.
   server.routes[TAKE] = took;
   press("Close");
-  press("Make 1 name");
-  fireEvent.click(screen.getByRole("button", { name: "Make it" }));
+  press("Add 1 name");
+  fireEvent.click(screen.getByRole("button", { name: "Add it" }));
   await screen.findByText(/^1 new name in your list/);
   expect(server.bodies[TAKE]).toEqual(first);
 });
@@ -188,7 +188,7 @@ test("a name that is said is turned round for a person only", async () => {
 test("with nothing chosen there is nothing to make", async () => {
   const server = await open(marks(mortar));
   await row("Mortar");
-  press("Make the names");
+  press("Add the names");
   await screen.findByText("Choose first what at least one name is.");
   expect(server.count(TAKE)).toBe(0);
 });

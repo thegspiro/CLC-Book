@@ -271,7 +271,7 @@ export function takeOver(
       onDone(done);
       return outline;
     },
-    failed: (was) => `The people, places, and things ${was} made.`,
+    failed: (was) => `The people, places, and things ${was} added.`,
     made: (before, now) => isNewStep(before, now, "tag"),
     why: (code) => whys[code],
   };

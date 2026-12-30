@@ -236,7 +236,7 @@ function Names(props: { marks: Marks; subjects: Subject[]; onChanged: () => Prom
   const go = (
     <div className="actions">
       <Button kind="main" busy={busy} onClick={ask}>
-        {chosen.length === 0 ? "Make the names" : `Make ${counted(chosen.length, "name")}`}
+        {chosen.length === 0 ? "Add the names" : `Add ${counted(chosen.length, "name")}`}
       </Button>
       {isNothing && chosen.length === 0 && (
         <p role="alert" className="field-error">
@@ -594,7 +594,7 @@ function Asks(props: {
   ] as const;
   const isOne = choices.length === 1;
   return (
-    <Dialog calm title={isOne ? "Make this name?" : "Make these names?"} onClose={onClose}>
+    <Dialog calm title={isOne ? "Add this name?" : "Add these names?"} onClose={onClose}>
       <ul className="import-open">
         {all.flatMap(([many, words]) => (many > 0 ? [<li key={words}>{words}</li>] : []))}
       </ul>
@@ -605,7 +605,7 @@ function Asks(props: {
       <div className="actions">
         <Button onClick={onClose}>Cancel</Button>
         <Button kind="main" onClick={onYes}>
-          {isOne ? "Make it" : "Make them"}
+          {isOne ? "Add it" : "Add them"}
         </Button>
       </div>
     </Dialog>

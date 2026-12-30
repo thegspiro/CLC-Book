@@ -6533,7 +6533,7 @@ dialog:has(> .import-form) {
   align-items: center;
 }
 
-.index-marks:has(~ .float) {
+.index-marks:has(.float) {
   padding-bottom: 14rem;
 }
 
