@@ -39,6 +39,17 @@ def unlink(who: Person, link_id: int) -> list[Json]:
     return found
 
 
+def take_off(who: Person, link_id: int) -> list[Json]:
+    """Answers with the rows as they were stored, which Undo sends."""
+    found: list[Json] = who.ask("DELETE", f"/links/{link_id}")["taken"]
+    return found
+
+
+def put_back(who: Person, taken: list[Json]) -> list[Json]:
+    found: list[Json] = who.ask("POST", "/links/put-back", {"links": taken})["links"]
+    return found
+
+
 def rows(who: Person) -> int:
     who.db.rollback()
     return who.db.scalar(select(func.count()).select_from(SubjectLink)) or 0
@@ -51,6 +62,7 @@ def test_who_may(app: FastAPI, db: Session, admin: Person, helper: Person) -> No
         ("GET", "/links", None),
         ("POST", "/links", body(one, two)),
         ("DELETE", "/links/1", None),
+        ("POST", "/links/put-back", {"links": []}),
     ):
         assert client(app).request(method, f"/api/subjects{path}", json=sent).status_code == 401
         reviewer.refused("not_allowed", method, path, sent)
@@ -141,6 +153,62 @@ def test_no_merge_makes_someone_their_own_grandparent(admin: Person) -> None:
     admin.merge(two, one)  # a link to themselves is only not shown
     assert said(links(admin)) == [(one["id"], three["id"], "parent", "")]
     admin.merge(other, one)
+
+
+def test_undo_puts_back_what_was_stored(admin: Person) -> None:
+    avery, tom, child = admin.named("Avery", "Tom", "Child")
+    link(admin, tom, child)
+    link(admin, avery, child)
+    admin.merge(tom, avery)
+    taken = take_off(admin, links(admin)[0]["id"])
+    assert said(taken) == [(one["id"], child["id"], "parent", "") for one in (tom, avery)]
+    assert take_off(admin, 1) == []  # it is gone already
+    for _ in range(2):  # as after a lost answer
+        assert said(put_back(admin, taken)) == [(avery["id"], child["id"], "parent", "")]
+        assert rows(admin) == 2
+    # Taken apart, each has their own again, also if it was put back only then.
+    taken = take_off(admin, links(admin)[0]["id"])
+    admin.do("unmerge", tom)
+    assert sorted(said(put_back(admin, taken))) == [
+        (one["id"], child["id"], "parent", "") for one in (avery, tom)
+    ]
+
+
+def test_undo_asks_for_no_people_but_makes_no_circle(admin: Person) -> None:
+    one, two, three = admin.named("One", "Two", "Three")
+    (made,) = link(admin, one, two)
+    taken = take_off(admin, made["id"])
+    two = admin.save(two, kind="place")
+    assert said(put_back(admin, taken)) == [(one["id"], two["id"], "parent", "")]
+    taken = take_off(admin, links(admin)[0]["id"])
+    two = admin.save(two, kind="person")
+    link(admin, two, three)
+    link(admin, three, one)
+    before = links(admin)
+    admin.refused("parent_circle", "POST", "/links/put-back", {"links": taken})
+    # Nor do those that are put back together, and then none is.
+    four, five = admin.named("Four", "Five")
+    circle = [body(four, five), body(five, four)]
+    admin.refused("parent_circle", "POST", "/links/put-back", {"links": circle})
+    assert links(admin) == before
+
+
+def test_what_cannot_be_put_back(admin: Person) -> None:
+    one, two = admin.named("One", "Two")
+    (made,) = link(admin, one, two, "other", "aunt of")
+    taken = take_off(admin, made["id"])
+    before = link(admin, one, two, "other", "godmother of")
+    for code, wrong in (
+        ("link_exists", taken[0]),
+        ("cannot_link", body(one, one)),
+        ("not_found", body(one, two) | {"to_id": two["id"] + 1}),
+        ("bad_subject", body(one, two, "cousin")),
+        ("invalid_request", {"id": 1}),
+    ):
+        admin.refused(code, "POST", "/links/put-back", {"links": [wrong]})
+    many = [body(one, two)] * 1001
+    admin.refused("invalid_request", "POST", "/links/put-back", {"links": many})
+    assert links(admin) == before
 
 
 def linking(who: Person, *given: Any) -> Callable[[], Any]:

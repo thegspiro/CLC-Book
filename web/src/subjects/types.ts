@@ -71,6 +71,9 @@ export interface FamilyLink {
   words: string;
 }
 
+/** A link as it was made. One of the two may be merged into another since. */
+export type StoredLink = Omit<FamilyLink, "id">;
+
 /** The tags of one text, in its order. */
 export interface TaggedPiece {
   piece_id: number;

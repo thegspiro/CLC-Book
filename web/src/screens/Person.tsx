@@ -157,7 +157,7 @@ function One(props: {
 }) {
   const { subject, all, done, onDone, outdated } = props;
   const { user_key, role } = useMe();
-  const { putBack, remove, unmerge, tell } = useSubjects();
+  const { putBack, remove, unmerge, tell } = useSubjects(false);
   const { busy, error, run } = useAction();
   const navigate = useNavigate();
   const [merges, setMerges] = useState(false);

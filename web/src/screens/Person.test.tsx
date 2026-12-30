@@ -1,13 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vitest";
 import { App } from "../App";
-import { rivers, sourcesModel } from "../sources/sample";
+import { cafe, rivers, sourcesModel } from "../sources/sample";
 import { titleOf } from "../sources/words";
 import { draftsOf, forgetHere } from "../subjects/drafts";
 import {
   gone,
   hill,
   known,
+  link,
   some,
   subject,
   subjectsModel,
@@ -15,7 +16,7 @@ import {
   tommy,
   zoe,
 } from "../subjects/sample";
-import type { Subject } from "../subjects/types";
+import type { FamilyLink, Subject } from "../subjects/types";
 import { fakeServer, me } from "../testing";
 
 const site = { public_origin: "https://book.example.org" };
@@ -23,9 +24,14 @@ const contributor = { ...me, role: "contributor" };
 
 beforeEach(forgetHere);
 
-async function open(at: number | "new", start: Subject[] = some, who: object = me) {
+async function open(
+  at: number | "new",
+  start: Subject[] = some,
+  who: object = me,
+  links: FamilyLink[] = [],
+) {
   history.replaceState(null, "", `/people/${at}`);
-  const model = subjectsModel(start);
+  const model = subjectsModel(start, links);
   const server = fakeServer({
     "GET /me": who,
     "POST /auth/sign-out": null,
@@ -340,6 +346,63 @@ test("a fact names its source from the library, and leads there", async () => {
   });
   click("Earlier versions");
   expect(await screen.findByText(new RegExp(`Source: ${titleOf(rivers)}.*12–14`))).toBeTruthy();
+});
+
+test("the pages are those of the source, so they go when it is another one", async () => {
+  await open(known.id, [known]);
+  const choose = async (at: typeof rivers) => {
+    click(/^(Name its source|Choose another source) for Born$/);
+    const dialog = within(screen.getByRole("dialog", { name: "Which source says so?" }));
+    fireEvent.click(await dialog.findByRole("option", { name: new RegExp(titleOf(at)) }));
+  };
+  const pages = () => group("Born").getByLabelText<HTMLInputElement>("Pages").value;
+  await choose(rivers);
+  put("Born", "Pages", "12–14");
+  await choose(rivers);
+  expect(pages()).toBe("12–14");
+  await choose(cafe);
+  expect(pages()).toBe("");
+});
+
+test("the list is read once for a page that is opened directly", async () => {
+  const { server } = await open(thomas.id);
+  await screen.findByText("No text names them yet.");
+  await settle();
+  expect(server.count("GET /subjects")).toBe(1);
+});
+
+const familyStays = /^Family links show on the one that stays\./;
+const wouldHave = /would then have a family/;
+
+test("before a merge it is said what becomes of family links, if there are any", async () => {
+  const place = { ...hill, name: "Hill Street Hall" };
+  await open(zoe.id, [thomas, zoe, place, gone], me, [link(gone, zoe, "parent")]);
+  click("Merge with another");
+  click(/^Avery, Thomas/);
+  expect(await screen.findByText(familyStays)).toBeTruthy();
+  expect(screen.queryByText(wouldHave)).toBeNull();
+  click("Choose another");
+  click(/^Hill Street Hall/);
+  expect(screen.queryByText(wouldHave)).toBeNull();
+  click("The other way around");
+  expect(
+    screen.getByText(/“Hill Street Hall” is a place, and would then have a family/),
+  ).toBeTruthy();
+});
+
+test("a merge without family links says nothing of them", async () => {
+  const { server } = await open(zoe.id);
+  await waitFor(() => {
+    expect(server.count("GET /subjects/links")).toBe(1);
+  });
+  click("Merge with another");
+  click(/^Hill Street Hall/);
+  await waitFor(() => {
+    expect(server.count("GET /subjects/links")).toBe(2);
+  });
+  await settle();
+  expect(screen.queryByText(familyStays)).toBeNull();
+  expect(screen.queryByText(wouldHave)).toBeNull();
 });
 
 test("a source that is no longer there takes nothing of the fact with it", async () => {

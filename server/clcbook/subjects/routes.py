@@ -64,10 +64,19 @@ class NewLink(_Request):
     words: str
 
 
+class LinksBack(_Request):
+    # As many as can read the same after merges, and far more.
+    links: Annotated[list[NewLink], Field(max_length=1000)]
+
+
 class LinksOut(BaseModel):
     """All there are, between those that the records were merged into."""
 
     links: list[links.Link]
+
+
+class TakenOut(LinksOut):
+    taken: list[links.Stored]  # to be sent again if it is undone
 
 
 class SubjectOut(BaseModel):
@@ -131,19 +140,31 @@ def list_links(db: DbSession, user: Writer) -> LinksOut:
     return LinksOut(links=links.every(db))
 
 
-@router.post("/links")
-def add_link(body: NewLink, db: DbSession, user: Writer) -> LinksOut:
+def _clean_words(link: NewLink) -> str:
     try:
-        words = links.clean_words(body.kind, body.words)
+        return links.clean_words(link.kind, link.words)
     except ValueError:
         raise ApiError(422, "bad_subject") from None
-    links.add(db, body.from_id, body.to_id, body.kind, words)
+
+
+@router.post("/links")
+def add_link(body: NewLink, db: DbSession, user: Writer) -> LinksOut:
+    links.add(db, body.from_id, body.to_id, body.kind, _clean_words(body))
     return LinksOut(links=links.every(db))
 
 
 @router.delete("/links/{link_id}")
-def remove_link(link_id: PathId, db: DbSession, user: Writer) -> LinksOut:
-    links.remove(db, link_id)
+def remove_link(link_id: PathId, db: DbSession, user: Writer) -> TakenOut:
+    taken = links.remove(db, link_id)
+    return TakenOut(links=links.every(db), taken=taken)
+
+
+@router.post("/links/put-back")
+def put_links_back(body: LinksBack, db: DbSession, user: Writer) -> LinksOut:
+    taken = [
+        links.Stored(one.from_id, one.to_id, one.kind, _clean_words(one)) for one in body.links
+    ]
+    links.put_back(db, taken)
     return LinksOut(links=links.every(db))
 
 

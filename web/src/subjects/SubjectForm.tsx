@@ -112,7 +112,8 @@ export function SubjectForm({ form, onChange, problems, onSource }: Props) {
           }}
         />
         <p id={`${id}-story-help`} className={problems.has("story") ? "field-error" : "quiet"}>
-          {problems.get("story") ?? "As long as you like. It is only for you, and never printed."}
+          {problems.get("story") ??
+            "There is room for about 100,000 characters. It is only for you, and never printed."}
         </p>
       </div>
       <div className="field">

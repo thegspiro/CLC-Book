@@ -245,6 +245,13 @@ for (const [width, height] of sizes)
     await expect(dialog).toHaveCount(0);
     await expect(family.getByRole("listitem")).toHaveCount(2);
 
+    await button("Merge with another").click();
+    await dialog.getByRole("button", { name: /^Springfield/ }).click();
+    await button("The other way around").click();
+    await expect(dialog.getByText(/is a place, and would then have a family\.$/)).toBeVisible();
+    await isFine("merge");
+    await button("Cancel").click();
+
     // From the other side, where nobody is made a parent of their own parent.
     await family.getByRole("link", { name: "van Avery, Joan" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("van Avery, Joan");

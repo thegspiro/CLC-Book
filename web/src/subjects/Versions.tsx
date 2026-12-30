@@ -8,7 +8,7 @@ import { differences } from "./words";
 
 /** How a record was before each change. */
 export function Versions({ subject, isChanged }: { subject: Subject; isChanged: boolean }) {
-  const { versions, save, reload } = useSubjects();
+  const { versions, save, reload } = useSubjects(false);
   const [read, setRead] = useState<Version[]>([]);
   const nameOf = useSourceNames([subject, ...read]);
   return (

@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import { useAction } from "../action";
 import { useSingleEnter } from "../held";
 import { messageFor } from "../messages";
-import { useMe } from "../session";
+import { codeOf, isEnded, useMe } from "../session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Field } from "../ui/Field";
@@ -14,7 +14,7 @@ import { Finder, Maker } from "../writing/tags/TagDialog";
 import { endIn } from "./search";
 import { subjectsServer } from "./server";
 import { useSubjects } from "./SubjectsProvider";
-import type { FamilyLink, Subject } from "./types";
+import type { FamilyLink, StoredLink, Subject } from "./types";
 import { useReading } from "./useReading";
 import { spoken, turned } from "./words";
 
@@ -86,7 +86,7 @@ interface Props {
 
 export function Family({ subject, all }: Props) {
   const { user_key } = useMe();
-  const { reload } = useSubjects();
+  const { reload } = useSubjects(false);
   const [server] = useState(() => subjectsServer(user_key));
   // A merge changes between whom the links are.
   const merged = all.flatMap(({ id, merged_into }) => (merged_into === null ? [] : [id])).join();
@@ -101,21 +101,41 @@ export function Family({ subject, all }: Props) {
   const { busy, error, run } = useAction();
   const [adding, setAdding] = useState<Relation | null>(null);
   /** What was taken off last. */
-  const [taken, setTaken] = useState<{ link: FamilyLink; words: string } | null>(null);
+  const [taken, setTaken] = useState<{ links: StoredLink[]; words: string } | null>(null);
   const undo = useRef<HTMLDivElement>(null);
   // The button that was pressed is gone by then.
   useEffect(() => {
     if (taken !== null) undo.current?.querySelector("button")?.focus();
   }, [taken]);
   const add = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const toStart = () => (add.current?.querySelector("button") ?? title.current)?.focus();
+  /** What was refused may be so because of what someone did in another place. */
+  const orAgain = async <T,>(work: Promise<T>): Promise<T> => {
+    try {
+      return await work;
+    } catch (cause) {
+      if (!isEnded(codeOf(cause))) {
+        again();
+        void reload();
+      }
+      throw cause;
+    }
+  };
   const relatives = relativesOf(data ?? [], all, subject.id);
   const canChange = !subject.removed;
   // Someone may have said since that it is no person. The links are still there to be seen.
-  if (relatives.length === 0 && taken === null && (subject.kind !== "person" || !canChange))
+  if (
+    relatives.length === 0 &&
+    taken === null &&
+    (subject.kind !== "person" || (!canChange && data !== null))
+  )
     return null;
   return (
     <section className="source-cited" aria-labelledby="family-title">
-      <h2 id="family-title">Family</h2>
+      <h2 ref={title} id="family-title" tabIndex={-1}>
+        Family
+      </h2>
       {hasFailed && (
         <div className="source-claims-failed">
           <p>
@@ -126,6 +146,7 @@ export function Family({ subject, all }: Props) {
           <Button onClick={again}>Try again</Button>
         </div>
       )}
+      {data === null && !hasFailed && <p className="quiet">Looking for the family</p>}
       {relatives.length > 0 && (
         <ul>
           {relatives.map((one) => (
@@ -145,8 +166,10 @@ export function Family({ subject, all }: Props) {
                   aria-disabled={busy || undefined}
                   onClick={() =>
                     void run(async () => {
-                      put((await server.unlink(one.link.id)).links);
-                      setTaken({ link: one.link, words: inWords(one) });
+                      const { links, taken } = await orAgain(server.unlink(one.link.id));
+                      put(links);
+                      setTaken({ links: taken, words: inWords(one) });
+                      if (taken.length === 0) toStart();
                     })
                   }
                 >
@@ -161,21 +184,23 @@ export function Family({ subject, all }: Props) {
         {taken !== null && (
           <p>
             <span dir="auto">{`“${taken.words}” was taken off.`}</span>
-            <button
-              type="button"
-              className="link-button"
-              aria-disabled={busy || undefined}
-              onClick={() =>
-                void run(async () => {
-                  const { from_id, to_id, kind, words } = taken.link;
-                  put((await server.link({ from_id, to_id, kind, words })).links);
-                  setTaken(null);
-                  add.current?.querySelector("button")?.focus();
-                })
-              }
-            >
-              Undo
-            </button>
+            {/* None if someone else took it off a moment before. */}
+            {taken.links.length > 0 && (
+              <button
+                type="button"
+                className="link-button"
+                aria-disabled={busy || undefined}
+                onClick={() =>
+                  void run(async () => {
+                    put((await orAgain(server.putLinksBack(taken.links))).links);
+                    setTaken(null);
+                    toStart();
+                  })
+                }
+              >
+                Undo
+              </button>
+            )}
           </p>
         )}
       </div>
@@ -208,7 +233,7 @@ export function Family({ subject, all }: Props) {
           relation={adding}
           subject={subject}
           onAdd={async (link) => {
-            put((await server.link(link)).links);
+            put((await orAgain(server.link(link))).links);
             setTaken(null);
             setAdding(null);
           }}
@@ -224,7 +249,7 @@ export function Family({ subject, all }: Props) {
 function AddRelative(props: {
   relation: Relation;
   subject: Subject;
-  onAdd: (link: Omit<FamilyLink, "id">) => Promise<void>;
+  onAdd: (link: StoredLink) => Promise<void>;
   onClose: () => void;
 }) {
   const { relation, subject, onAdd, onClose } = props;

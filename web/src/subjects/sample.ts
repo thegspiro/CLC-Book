@@ -1,6 +1,6 @@
 /** Made-up records for the tests, and a stand-in for the part of the server that keeps them. */
 
-import type { Content, FamilyLink, Subject, Version } from "./types";
+import type { Content, FamilyLink, StoredLink, Subject, Version } from "./types";
 import { isSame } from "./words";
 
 let ids = 0;
@@ -75,14 +75,23 @@ export function subjectsModel(start: Subject[] = some, links: FamilyLink[] = [])
   };
   routes["GET /subjects/links"] = () => ({ links: now.links });
   routes["POST /subjects/links"] = (body) => {
-    now.links = [...now.links, { id: ++ids, ...(body as Omit<FamilyLink, "id">) }];
+    now.links = [...now.links, { id: ++ids, ...(body as StoredLink) }];
     return { links: now.links };
   };
   for (const { id } of links)
     routes[`DELETE /subjects/links/${id}`] = () => {
+      const taken = now.links.filter((one) => one.id === id);
       now.links = now.links.filter((one) => one.id !== id);
-      return { links: now.links };
+      return {
+        links: now.links,
+        taken: taken.map(({ from_id, to_id, kind, words }) => ({ from_id, to_id, kind, words })),
+      };
     };
+  routes["POST /subjects/links/put-back"] = (body) => {
+    const back = (body as { links: StoredLink[] }).links;
+    now.links = [...now.links, ...back.map((one) => ({ id: ++ids, ...one }))];
+    return { links: now.links };
+  };
   routes["GET /tags"] = { pieces: [] };
   const put = (id: number, change: Partial<Subject>) => {
     const one = { ...find(id), ...change };

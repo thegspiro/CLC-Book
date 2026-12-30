@@ -61,7 +61,7 @@ export const messages = {
   link_exists:
     "These two have a link with other words already. Take that one off first, then add this one.",
   parent_circle:
-    "Someone would then be a parent of their own parent, directly or through others, so nothing was changed. Look at the family of both of them.",
+    "Someone would then be a parent of their own parent, directly or through others, so nothing was changed. Take off the parent or child link that is wrong on one of their pages, then try again.",
   note_too_long:
     "Together, their private notes are longer than there is room for. Shorten the notes of one of them first.",
   facts_too_long:

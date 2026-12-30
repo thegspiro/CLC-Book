@@ -140,10 +140,54 @@ test("a link that is taken off can be brought back", async () => {
   await waitFor(async () => {
     expect(await lines()).toHaveLength(3);
   });
-  expect(server.bodies["POST /subjects/links"]).toEqual({
-    ...{ from_id: ruth.id, to_id: thomas.id, kind: "parent", words: "" },
+  // As it was stored, which may name one who was merged since.
+  expect(server.bodies["POST /subjects/links/put-back"]).toEqual({
+    links: [{ from_id: ruth.id, to_id: thomas.id, kind: "parent", words: "" }],
   });
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+test("the family is read again when a change was refused", async () => {
+  const { server, now } = await open(thomas.id, links);
+  await screen.findByRole("button", { name: "Take off Child of Avery, Ruth" });
+  const refused = { status: 409, error: "parent_circle" };
+  click("Take off Child of Avery, Ruth");
+  await screen.findByRole("button", { name: "Undo" });
+  server.routes["POST /subjects/links/put-back"] = refused;
+  now.links = links.slice(2); // someone else took another one off
+  click("Undo");
+  expect(
+    await screen.findByText(/^Someone would then be .*Take off the parent or child/),
+  ).toBeTruthy();
+  await isSaid("Married to Poe, Cy removed");
+  server.routes[`DELETE /subjects/links/${links[2]?.id}`] = { status: 500, error: "server_error" };
+  now.links = links.slice(1);
+  click(/^Take off Married/);
+  await isSaid("Married to Poe, Cy removed", "Godfather of Šimek, Zoë");
+  server.routes["POST /subjects/links"] = refused;
+  now.links = links;
+  click("Child");
+  fireEvent.click(await screen.findByRole("option", { name: /Avery, Ruth/ }));
+  await waitFor(async () => {
+    expect(await lines()).toHaveLength(3);
+  });
+});
+
+test("while the family is read the page says so", async () => {
+  history.replaceState(null, "", `/people/${thomas.id}`);
+  let answer: (links: object) => void = () => undefined;
+  fakeServer({
+    ...{ "GET /me": me, ...sourcesModel().routes, ...subjectsModel(all).routes },
+    "GET /subjects/links": () => new Promise<object>((resolve) => (answer = resolve)),
+  });
+  render(<App origin={site.public_origin} site={site} />);
+  const box = within(await family());
+  expect(box.getByText("Looking for the family")).toBeTruthy();
+  await waitFor(() => {
+    answer({ links });
+    expect(box.queryByText("Looking for the family")).toBeNull();
+  });
+  expect(await lines()).toHaveLength(3);
 });
 
 test("a family that cannot be read says so, and is asked for again", async () => {

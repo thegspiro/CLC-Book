@@ -81,7 +81,7 @@ interface EditorProps extends Props {
 function Editor(props: EditorProps) {
   const { subject, keptFor, begun, isElsewhere, own, onDraft, onMade, children } = props;
   const { role } = useMe();
-  const { add, save, reload } = useSubjects();
+  const { add, save, reload } = useSubjects(false);
   const editor = useEditor({
     ...{ way, keptFor, begun, own, onDraft, onMade },
     one: subject,
@@ -137,7 +137,10 @@ function Editor(props: EditorProps) {
           <SourcePicker
             onDone={({ source_id }) => {
               const facts = form.facts.map((one) =>
-                one.id === asks ? { ...one, source_id } : one,
+                one.id !== asks
+                  ? one
+                  : // The pages are those of the source that was there.
+                    { ...one, source_id, pages: one.source_id === source_id ? one.pages : "" },
               );
               setAsks(null);
               setNamed({ fact: asks });

@@ -1,7 +1,7 @@
 /** What the screens ask of the server about people, places, and things, for one person. */
 
 import { apiFor } from "../api";
-import type { Content, FamilyLink, Subject, TaggedPiece, Version } from "./types";
+import type { Content, FamilyLink, StoredLink, Subject, TaggedPiece, Version } from "./types";
 
 interface Links {
   links: FamilyLink[];
@@ -25,8 +25,10 @@ export function subjectsServer(userKey: string) {
     // Each of these answers with all links that there are then.
     links: () => api.get<Links>("/subjects/links"),
     /** The same again adds nothing. */
-    link: (link: Omit<FamilyLink, "id">) => api.post<Links>("/subjects/links", link),
-    unlink: (id: number) => api.delete<Links>(`/subjects/links/${id}`),
+    link: (link: StoredLink) => api.post<Links>("/subjects/links", link),
+    /** Says also what it took off, for putLinksBack. */
+    unlink: (id: number) => api.delete<Links & { taken: StoredLink[] }>(`/subjects/links/${id}`),
+    putLinksBack: (links: StoredLink[]) => api.post<Links>("/subjects/links/put-back", { links }),
     /** Every tag in the book, and in what is beside it. */
     tags: () => api.get<{ pieces: TaggedPiece[] }>("/tags"),
   };

@@ -35,6 +35,16 @@ class Link:
         return self.from_id, self.to_id, self.kind
 
 
+@dataclass(frozen=True)
+class Stored:
+    """A link as it was made, before any merge."""
+
+    from_id: int
+    to_id: int
+    kind: str
+    words: str
+
+
 def clean_words(kind: str, words: str) -> str:
     """A ValueError if this is no link."""
     words = str(clean_field("title", words))
@@ -69,12 +79,16 @@ def _held(db: Session, ends: dict[int, int]) -> list[Link]:
     return [_read(row, ends) for row in rows]
 
 
+def _ends(merged: dict[int, int | None]) -> dict[int, int]:
+    return store.follow({one: into for one, into in merged.items() if into is not None})
+
+
 def add(db: Session, from_id: int, to_id: int, kind: str, words: str) -> None:
     """Links the two, or leaves the link that says so already."""
     merged = store.hold_all(db)
     if not {from_id, to_id} <= merged.keys():
         raise ApiError(404, "not_found")
-    ends = store.follow({one: into for one, into in merged.items() if into is not None})
+    ends = _ends(merged)
     new = _read(SubjectLink(id=0, from_id=from_id, to_id=to_id, kind=kind, words=words), ends)
     kinds = select(Subject.kind).where(Subject.id.in_((new.from_id, new.to_id)))
     if new.from_id == new.to_id or set(db.scalars(kinds.with_for_update())) != {"person"}:
@@ -85,21 +99,62 @@ def add(db: Session, from_id: int, to_id: int, kind: str, words: str) -> None:
         return
     if there:
         raise ApiError(409, "link_exists")
-    if kind == "parent" and new.from_id in _descendants(new.to_id, links):
-        raise ApiError(409, "parent_circle")
+    _refuse_circle(new, links)
     db.add(SubjectLink(from_id=new.from_id, to_id=new.to_id, kind=kind, words=words))
     db.flush()
 
 
-def remove(db: Session, link_id: int) -> None:
-    """With those that read the same since a merge, or it would still be there."""
+def remove(db: Session, link_id: int) -> list[Stored]:
+    """With those that read the same since a merge, or it would still be there. Answers with all
+    that it took off, for put_back."""
     merged = store.hold_all(db)
-    ends = store.follow({one: into for one, into in merged.items() if into is not None})
+    ends = _ends(merged)
     links = _held(db, ends)
     gone = next((link for link in links if link.id == link_id), None)
-    if gone is not None:
-        same = [link.id for link in links if (link.pair(), link.words) == (gone.pair(), gone.words)]
-        db.execute(delete(SubjectLink).where(SubjectLink.id.in_(same)))
+    if gone is None:
+        return []
+    same = [link.id for link in links if (link.pair(), link.words) == (gone.pair(), gone.words)]
+    these = SubjectLink.id.in_(same)
+    rows = db.scalars(select(SubjectLink).where(these).order_by(SubjectLink.id).with_for_update())
+    taken = [Stored(row.from_id, row.to_id, row.kind, row.words) for row in rows]
+    db.execute(delete(SubjectLink).where(these))
+    return taken
+
+
+def put_back(db: Session, taken: Iterable[Stored]) -> None:
+    """Exactly as they were stored: one of the two may be merged into another now, or be apart from
+    it again, and may no longer be a person. Those that are there already stay as they are."""
+    merged = store.hold_all(db)
+    ends = _ends(merged)
+    links = _held(db, ends)
+    rows = select(SubjectLink).order_by(SubjectLink.id).with_for_update()
+    there = {(row.from_id, row.to_id, row.kind): row.words for row in db.scalars(rows)}
+    for one in taken:
+        if not {one.from_id, one.to_id} <= merged.keys():
+            raise ApiError(404, "not_found")
+        if one.from_id == one.to_id:
+            raise ApiError(409, "cannot_link")
+        key = (one.from_id, one.to_id, one.kind)
+        if key in there:
+            if there[key] != one.words:
+                raise ApiError(409, "link_exists")
+            continue
+        there[key] = one.words
+        row = SubjectLink(from_id=one.from_id, to_id=one.to_id, kind=one.kind, words=one.words)
+        new = _read(row, ends)
+        _refuse_circle(new, links)
+        links.append(new)
+        db.add(row)
+    db.flush()
+
+
+def _refuse_circle(new: Link, links: list[Link]) -> None:
+    if (
+        new.kind == "parent"
+        and new.from_id != new.to_id  # two of one person, which is not shown
+        and new.from_id in _descendants(new.to_id, links)
+    ):
+        raise ApiError(409, "parent_circle")
 
 
 def check_merge(db: Session, subject_id: int) -> None:
@@ -107,7 +162,7 @@ def check_merge(db: Session, subject_id: int) -> None:
     their own parent now."""
     db.flush()
     merged = store.hold_all(db)
-    ends = store.follow({one: into for one, into in merged.items() if into is not None})
+    ends = _ends(merged)
     end = ends.get(subject_id, subject_id)
     if end in _descendants(end, _held(db, ends)):
         raise ApiError(409, "parent_circle")
