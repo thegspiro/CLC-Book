@@ -1,39 +1,24 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { lantern, thomas } from "./sample";
 import type { Content } from "./types";
 import { differences, isSame, kindOf, spoken, turned } from "./words";
 
-test.each([
-  ["Thomas Avery", "Avery, Thomas"],
-  ["  Thomas   B.  Avery ", "Avery, Thomas B."],
-  ["Mary-Ann Doe-Roe", "Doe-Roe, Mary-Ann"],
-  ["Anna van der Berg", "van der Berg, Anna"],
-  ["Mary Van Dyke", "Van Dyke, Mary"],
-  ["Juan de la Cruz", "de la Cruz, Juan"],
-  ["Zoë de Šimek", "de Šimek, Zoë"],
-  ["Thomas Avery Jr.", "Avery, Thomas, Jr."],
-  ["Thomas Avery, Jr.", "Avery, Thomas, Jr."],
-  ["Thomas Avery III", "Avery, Thomas, III"],
-  ["Anna van Dyke Sr", "van Dyke, Anna, Sr"],
-])("%s stands in the index as %s, and is said the same way again", (said, listed) => {
-  expect(turned(said)).toBe(listed);
-  expect(spoken(listed)).toBe(said.replace(/\s+/g, " ").trim().replace(", Jr.", " Jr."));
+interface Case {
+  name: string;
+  spoken: string;
+  turned: string;
+}
+// The server finds mentions by the same rules, and reads the same cases.
+const cases = JSON.parse(readFileSync("../shared/subjects/name-cases.json", "utf8")) as Case[];
+
+test.each(cases)("“$name” is said “$spoken” and listed “$turned”", ({ name, ...wanted }) => {
+  expect({ spoken: spoken(name), turned: turned(name) }).toEqual(wanted);
 });
 
-test.each([
-  ...["", "Thomas", "Avery, Thomas", "Avery, Thomas, Jr.", "Doe, Ann, of Springfield"],
-  ...["Van Dyke", "de la Cruz", "Avery Jr.", "Avery, Jr.", "Henry VIII", "Thomas Avery, D.D."],
-  ...["Catherine of Springfield", "Thomas the Elder", "Thomas Avery (the baker)"],
-])("“%s” is not turned", (name) => {
-  expect(turned(name)).toBe(name);
+test("a name that is turned loses the spaces that it has too many", () => {
+  expect(turned("  Thomas   B.  Avery ")).toBe("Avery, Thomas B.");
 });
-
-test.each([...["", "Thomas", "Thomas Avery", "Avery, Jr.", "Doe, Ann, of Springfield", "Avery,"]])(
-  "“%s” is said as it is",
-  (name) => {
-    expect(spoken(name)).toBe(name);
-  },
-);
 
 test("a thing is called by its own kind", () => {
   expect(kindOf(thomas)).toBe("Person");

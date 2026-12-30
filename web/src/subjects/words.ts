@@ -15,18 +15,29 @@ export const thingLabels: Record<Thing, string> = {
 export const kindOf = ({ kind, thing }: Pick<Content, "kind" | "thing">): string =>
   thing === null ? kindLabels[kind] : thingLabels[thing];
 
-const SUFFIX = /^(?:[JS]r\.?|II|III|IV|VI{0,3}|IX)$/;
-/** What belongs to the last name after it, as in "van Dyke" and "de la Cruz". */
-const PARTICLE = /^(?:v[ao]n|de[lrn]?|della|d[aiou]|dos|l[ae]|te[nr]|zu[mr]?|st\.?)$/i;
+// The server finds mentions by the same rules: see shared/subjects/name-cases.json.
+const SUFFIX = /^(?:[JS]r\.?|[JS]R\.?|[js]r\.?|II|III|IV|VI{0,3}|IX)$/;
+/** What belongs to the last name after it, as in "van Dyke" and "de los Santos". */
+const PARTICLE = /^(?:v[ao]n|de[lrn]?|della|d[aiou]|dos|l[ae]|l[ao]s|te[nr]|zu[mr]?|st\.?)$/i;
+/** What stands after a whole name, without its dots. */
+const DEGREE = /^(?:MD|DDS|DVM|RN|PhD|EdD|JD|LLD|DD|ThD|ThM|STD|DMin|MDiv|BD|BA|BS|MA|MS|MBA|Esq)$/;
 
 const wordsIn = (name: string) => name.trim().split(/\s+/).filter(Boolean);
+
+/** "Thomas Avery Jr." for "Thomas Avery, Jr.": what comes after the comma is no first name. */
+const withoutComma = (name: string) => {
+  const at = name.lastIndexOf(",");
+  return at > 0 && SUFFIX.test(name.slice(at + 1).trim())
+    ? `${name.slice(0, at)} ${name.slice(at + 1)}`
+    : name;
+};
 
 /**
  * The name of a person as the index has it: "Avery, Thomas" for "Thomas Avery". A name that is so
  * already, or that says itself no last name, stays as it is.
  */
 export function turned(name: string): string {
-  const said = wordsIn(name.replace(/,(?=\s*(?:[JS]r\.?)\s*$)/, ""));
+  const said = wordsIn(withoutComma(name));
   const suffix = said.length > 1 && SUFFIX.test(said.at(-1) ?? "") ? said.pop() : undefined;
   // "Catherine of Springfield" has no last name, and what is in brackets is none.
   if (said.length < 2 || said.some((word) => /^(?:of|the)$|[,()]/i.test(word))) return name;
@@ -42,7 +53,11 @@ export function spoken(name: string): string {
   const [last = "", first = "", suffix, ...more] = name.split(",").map((part) => part.trim());
   if (last === "" || first === "" || SUFFIX.test(first) || more.length > 0) return name;
   if (suffix !== undefined && !SUFFIX.test(suffix)) return name;
-  return [first, last, suffix].filter(Boolean).join(" ");
+  // "Ann Lee, M.D." is said so already, but in "Lee, M.D." these are the letters of first names.
+  if (DEGREE.test(first.replace(/[.\s]/g, "")) && turned(last) !== last) return name;
+  const given = wordsIn(first);
+  const its = suffix ?? (given.length > 1 && SUFFIX.test(given.at(-1) ?? "") ? given.pop() : "");
+  return [...given, last, its].filter(Boolean).join(" ");
 }
 
 const otherWords = (others: OtherName[]) =>
