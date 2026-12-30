@@ -46,6 +46,11 @@ def _room() -> Iterator[None]:
         raise
 
 
+def _need_room(data_dir: Path, count: int) -> None:
+    if shutil.disk_usage(data_dir).free < count + _LEFT_FREE:
+        raise ApiError(507, "no_room")
+
+
 def _held(which: Select[Upload]) -> Select[Upload]:
     """Also read as it is now, and not as it was when the transaction began."""
     return which.with_for_update().execution_options(populate_existing=True)
@@ -96,8 +101,7 @@ def add(
         raise ApiError(413, "too_big")
     mine = select(Upload).where(Upload.created_by == user.id, Upload.key == key)
     if db.scalars(mine).one_or_none() is None:
-        if shutil.disk_usage(data_dir).free < size + _LEFT_FREE:
-            raise ApiError(507, "no_room")
+        _need_room(data_dir, size)
         # Another request may be adding it at this moment. This waits for that one, and then
         # leaves its row as it is.
         db.execute(
@@ -115,6 +119,10 @@ def add(
     found = db.scalars(_held(mine)).one()
     if (found.purpose, found.bytes) != (purpose, size):
         raise ApiError(409, "other_file")
+    if found.created_at == now:
+        # This request made it. Its number can have been given out before, if the table was made
+        # anew or the database alone was put back, and the file of that time may still be there.
+        files.drop(data_dir, found.id)
     if found.given_up_at is not None:
         found.given_up_at = None
         found.created_at = now
@@ -141,8 +149,11 @@ def receive(
     purpose = uploads.purposes.get(found.purpose)
     if purpose is None:  # it was begun by another version of the server
         raise ApiError(404, "not_found")
-    if at + len(chunk) > found.bytes:
-        raise ApiError(409, "wrong_place", received=files.received(data_dir, found.id))
+    here, end = files.received(data_dir, found.id), at + len(chunk)
+    if end > found.bytes:
+        raise ApiError(409, "wrong_place", received=here)
+    if at <= here < end:
+        _need_room(data_dir, end - here)
     with _room():
         size = files.append(data_dir, found.id, at, chunk)
         is_whole = size == found.bytes

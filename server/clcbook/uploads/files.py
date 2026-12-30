@@ -1,7 +1,8 @@
 """The large files on the drive: DATA_DIR/kept/<sha256>.<extension>, named by what is in them.
 
-Nothing changes or deletes one. Until a file is whole it stands in a folder that backups leave
-out, under the number of its upload, and never under the name that it came with.
+Nothing changes or deletes one, but one that the drive has damaged is mended when the same file is
+sent again. Until a file is whole it stands in a folder that backups leave out, under the number of
+its upload, and never under the name that it came with.
 
 What can be made again from a kept file, such as a smaller copy of a photo, belongs in
 DATA_DIR/made/. Backups and restores leave that folder out: ops/backup/common.sh.
@@ -100,8 +101,20 @@ def beginning(data_dir: Path, upload_id: int, count: int = BEGINNING) -> bytes:
         return file.read(count)
 
 
+def _is_whole(kept: Path, size: int, sha256: bytes) -> bool:
+    """False too for one that the drive has damaged. The good one then takes its place."""
+    try:
+        if kept.stat().st_size != size:
+            return False
+        with kept.open("rb") as file:
+            return hashlib.file_digest(file, "sha256").digest() == sha256
+    except OSError:  # not there, or it cannot be read
+        return False
+
+
 def keep(data_dir: Path, upload_id: int, extension: str) -> bytes:
-    """Gives the whole file its name, unless there is an equal one. Its sha256.
+    """Gives the whole file its name, unless there is an equal one. That one is read, to
+    be sure. The sha256 of both.
 
     What was sent stays under its number as well, as a second name of the same file, until drop()
     is called. So nothing has to be sent again if the database does not take the sha256.
@@ -112,10 +125,8 @@ def keep(data_dir: Path, upload_id: int, extension: str) -> bytes:
         os.fsync(file.fileno())
         size = file.seek(0, os.SEEK_END)
     kept = path_of(data_dir, sha256, extension)
-    with suppress(FileNotFoundError):
-        # One of another length was damaged by the drive, and this one takes its place.
-        if kept.stat().st_size == size:
-            return sha256
+    if _is_whole(kept, size, sha256):
+        return sha256
     second = _second(data_dir, upload_id)
     second.unlink(missing_ok=True)
     try:

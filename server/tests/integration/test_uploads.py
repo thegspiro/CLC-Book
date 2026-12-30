@@ -323,6 +323,43 @@ def test_no_room(
     assert admin.put(upload_id, 8, b"abcd")["done"]
 
 
+def test_the_drive_is_never_filled_to_its_end(
+    admin: Sender, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The database may be on it. It can fill up while a file is being sent."""
+    upload_id = admin.begin(12)["id"]
+    admin.put(upload_id, 0, PNG)
+    free = SimpleNamespace(free=100_000_003)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: free)
+    assert admin.put(upload_id, 8, b"abcd", 507) == {"error": "no_room"}
+    assert admin.put(upload_id, 9, b"bcd", 409)["error"] == "wrong_place"
+    assert admin.put(upload_id, 0, PNG)["received"] == 8  # what is there takes no room
+    assert admin.put(upload_id, 8, b"abc")["received"] == 11
+    free.free = 0
+    files.append(settings.data_dir, upload_id, 11, b"d")
+    assert admin.put(upload_id, 12, b"")["done"]
+
+
+def test_what_is_left_under_a_number_that_comes_again_is_not_gone_on_with(
+    admin: Sender, db: Session, settings: Settings
+) -> None:
+    """As after the table was made anew, or after the database alone was put back."""
+    before, content = PNG + b"A" * 992, PNG + b"B" * 992
+    first = admin.begin(1000)["id"]
+    admin.put(first, 0, before[:900])
+    db.execute(text("DELETE FROM uploads"))
+    db.commit()
+    db.execute(text(f"ALTER TABLE uploads AUTO_INCREMENT = {first}"))
+    db.commit()
+    assert admin.begin(1000, OTHER_KEY) == {"id": first, "received": 0, "done": False}
+    assert stored(settings) == set()
+    admin.put(first, 0, content[:900])
+    assert admin.begin(1000, OTHER_KEY)["received"] == 900  # asked for again, nothing goes
+    assert admin.put(first, 900, content[900:])["done"]
+    assert stored(settings) == {kept(content)}
+    assert row(db, first).sha256 == hashlib.sha256(content).digest()
+
+
 # --- giving up, and taking
 
 

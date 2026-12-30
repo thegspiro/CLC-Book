@@ -77,6 +77,17 @@ def test_one_that_a_failing_drive_cut_short_is_made_whole(data: Path) -> None:
     assert kept.read_bytes() == b"abcd"
 
 
+def test_one_that_is_damaged_and_as_long_as_before_is_made_whole(data: Path) -> None:
+    files.append(data, 7, 0, b"abcd")
+    kept = files.path_of(data, files.keep(data, 7, "png"), "png")
+    files.drop(data, 7)
+    kept.write_bytes(b"abXd")
+    files.append(data, 8, 0, b"abcd")
+    files.keep(data, 8, "png")
+    files.drop(data, 8)
+    assert kept.read_bytes() == b"abcd"
+
+
 def test_a_drive_without_second_names(data: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*_: Any) -> None:
         raise PermissionError(errno.EPERM, "no links here")
