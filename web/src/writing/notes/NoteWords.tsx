@@ -7,13 +7,15 @@ import { EditorState, Plugin, TextSelection } from "@tiptap/pm/state";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { WordsPart } from "../../../../citations/src/types.ts";
 import { forReaders, keysOf } from "../../keyNames";
-import { anew, notBeside } from "../markLook";
+import { anew, notBeside, startBeside } from "../markLook";
 import { cleanHtml } from "../paste";
+import { written } from "../put";
 import { bold, italic, tag, text } from "../schema";
 import { LEFT_MS, sentWords, type Stored } from "../sent";
 import { inWords } from "../tags/clipboard";
-import { canTag, tagWords, targetOf, type Target } from "../tags/commands";
-import { TagDialog, TOO_MANY } from "../tags/TagDialog";
+import { canTag, isStill, tagWords, targetOf, type Target } from "../tags/commands";
+import { tagsIn } from "../tags/reading";
+import { CHANGED, TagDialog, TOO_MANY } from "../tags/TagDialog";
 import { newVisit } from "../visits";
 import { TAG_KEYS } from "../views";
 
@@ -42,6 +44,7 @@ const Keys = Extension.create<{ onTag: () => void }>({
   name: "noteKeys",
   addProseMirrorPlugins: () => [
     anew,
+    written,
     new Plugin({ appendTransaction: (_done, _before, state) => notBeside(state) }),
   ],
   addKeyboardShortcuts() {
@@ -83,6 +86,8 @@ function keyOf(words: Words): string {
 }
 
 const TAG_GONE = "This text was opened in another place, so nothing was tagged.";
+
+const NOT_TAKEN = "The footnote could not be changed, so nothing was tagged.";
 
 interface Props {
   label: string;
@@ -135,14 +140,16 @@ export function NoteWords(props: Props) {
       ...{ editable, injectCSS: false, enableInputRules: false, enablePasteRules: false },
       editorProps: {
         attributes: { role: "textbox", class: "note-words-text", dir: "auto" },
-        ...inWords,
+        ...inWords(),
         transformPastedHTML: cleanHtml,
         handlePaste: (view, _, slice) => {
-          view.dispatch(view.state.tr.replaceSelection(new Slice(inOne(slice.content), 0, 0)));
+          const tr = view.state.tr.replaceSelection(new Slice(inOne(slice.content), 0, 0));
+          view.dispatch(tr.setMeta("paste", true).setMeta("uiEvent", "paste"));
           return true;
         },
       },
     });
+    startBeside(made);
     const read = (): Words => (inOne(made.state.doc.content).toJSON() as Words | null) ?? [];
     /** With what is in the text, and the cursor where it was then. */
     let good = made.state;
@@ -246,9 +253,13 @@ export function NoteWords(props: Props) {
           }}
           onPick={({ id }) => {
             if (editor === null || editor.isDestroyed || !editor.isEditable) return TAG_GONE;
+            if (!isStill(editor.state, tagging)) return CHANGED;
             ownVisit.current?.();
-            if (tagWords(editor, tagging, id) === null) return TOO_MANY;
+            const tag = tagWords(editor, tagging, id);
+            if (tag === null) return TOO_MANY;
             ownVisit.current?.();
+            // What the text did not take is out of the field again by now.
+            if (!tagsIn(editor.state.doc.content).has(tag)) return NOT_TAKEN;
             setTagging(null);
             return null;
           }}
@@ -275,6 +286,7 @@ function show(editor: Editor, words: Words): void {
   const at = Math.min(state.selection.head, doc.content.size);
   const selection = TextSelection.near(doc.resolve(at), -1);
   view.updateState(EditorState.create({ doc, selection, plugins: state.plugins }));
+  startBeside(editor);
 }
 
 function Looks(props: { editor: Editor | null; label: string; onTag: () => void }) {

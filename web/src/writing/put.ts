@@ -1,0 +1,187 @@
+/**
+ * Which private marks and tags words have that are typed or pasted: beside marked words, inside of
+ * them, or in their place. Both editors use it, that of the text and that of a footnote's words.
+ */
+
+import { isHistoryTransaction } from "@tiptap/pm/history";
+import { Fragment, Slice, type Mark, type Node, type ResolvedPos } from "@tiptap/pm/model";
+import { Plugin, type EditorState, type Transaction } from "@tiptap/pm/state";
+import type { EditorProps } from "@tiptap/pm/view";
+import { kindOf } from "./marking";
+import { tagMarks } from "./tags/reading";
+import { MAX_TAGS, TAG } from "./tags/shape";
+
+const isTag = (mark: Mark) => mark.type.name === TAG;
+const isOwn = (mark: Mark) => isTag(mark) || kindOf(mark) !== null;
+/** The private marks on it, and the tags. */
+export const ownOn = (node: Node | null) => node?.marks.filter(isOwn) ?? [];
+
+/** Whether words that are not from here to there have it too. */
+function isElsewhere(doc: Node, mark: Mark, from: number, to: number): boolean {
+  let found = false;
+  doc.descendants((node, pos) => {
+    if (found) return false;
+    if (node.isText && mark.isInSet(node.marks)) found = pos < from || pos + node.nodeSize > to;
+    return true;
+  });
+  return found;
+}
+
+/**
+ * What the words have that come in the place of these: what was on all of them, spaces aside. A tag
+ * only if some of its words are left, as one whose words are all gone is gone with them.
+ */
+export function keptOver(doc: Node, from: number, to: number): Mark[] {
+  const words: Node[] = [];
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isText) return;
+    const own = (node.text ?? "").slice(Math.max(0, from - pos), to - pos);
+    if (own.trim() !== "") words.push(node);
+  });
+  return ownOn(words[0] ?? null).filter(
+    (mark) =>
+      words.every((node) => mark.isInSet(node.marks)) &&
+      (!isTag(mark) || isElsewhere(doc, mark, from, to)),
+  );
+}
+
+/** Whether words were put in the place of what was selected with the keys, and not by a paste. */
+export function isTypedOver(tr: Transaction, before: EditorState, state: EditorState): boolean {
+  const { from, empty } = before.selection;
+  const { $head, empty: isCursor } = state.selection;
+  const isPaste = ["paste", "drop", "cut"].includes(tr.getMeta("uiEvent") as string);
+  return !empty && isCursor && !isPaste && $head.pos > from && $head.parent.isTextblock;
+}
+
+/** Takes from what was typed over other words what was only on some of those. */
+function overSelected(before: EditorState, state: EditorState, tr: Transaction): void {
+  const { from, to } = before.selection;
+  const { $head } = state.selection;
+  const start = Math.max(from, $head.start());
+  if (start >= $head.pos) return;
+  const kept = keptOver(before.doc, from, to);
+  const were: Mark[] = [];
+  before.doc.nodesBetween(from, to, (node) => {
+    were.push(...ownOn(node));
+  });
+  for (const mark of were) if (!mark.isInSet(kept)) tr.removeMark(start, $head.pos, mark);
+  for (const mark of kept) tr.addMark(start, $head.pos, mark);
+}
+
+/**
+ * What comes to stand within a tagged word is in the tag, and so is what is put in the place of a
+ * part of one, also when the cursor stands after the word, where what is typed is not. What a
+ * browser or keyboard puts right with nothing selected keeps the tag, even if it is all of it.
+ */
+function within(
+  done: readonly Transaction[],
+  before: EditorState,
+  { doc }: EditorState,
+  tr: Transaction,
+) {
+  const isPutRight = before.selection.empty;
+  for (const [index, { mapping, docs }] of done.entries())
+    mapping.maps.forEach((map, at) => {
+      map.forEach((oldFrom, oldTo, start, end) => {
+        if (end === start) return;
+        const rest = [mapping.slice(at + 1), ...done.slice(index + 1).map((one) => one.mapping)];
+        const [from, to] = rest.reduce<[number, number]>(
+          ([from, to], one) => [one.map(from, 1), one.map(to, -1)],
+          [start, end],
+        );
+        if (to <= from || to > doc.content.size) return;
+        const [$from, $to] = [doc.resolve(from), doc.resolve(to)];
+        if (!$from.sameParent($to) || !$from.parent.isTextblock) return;
+        const after = $to.nodeAfter;
+        const all = tagMarks($from.nodeBefore).filter(
+          (mark) => after !== null && mark.isInSet(after.marks),
+        );
+        const old = docs[at];
+        if (oldTo > oldFrom && old?.resolve(oldFrom).parent.isTextblock === true) {
+          const isInLine = old.resolve(oldFrom).sameParent(old.resolve(oldTo));
+          if (isInLine) all.push(...putRight(old, oldFrom, oldTo, isPutRight));
+        }
+        doc.nodesBetween(from, to, (node, pos) => {
+          if (!node.isInline) return;
+          const more = all.filter((mark) => !mark.isInSet(node.marks));
+          if (tagMarks(node).length + more.length > MAX_TAGS) return;
+          for (const mark of more)
+            tr.addMark(Math.max(from, pos), Math.min(to, pos + node.nodeSize), mark);
+        });
+      });
+    });
+}
+
+function putRight(old: Node, from: number, to: number, isPutRight: boolean): Mark[] {
+  if (!isPutRight) return keptOver(old, from, to).filter(isTag);
+  const words: Node[] = [];
+  old.nodesBetween(from, to, (node) => {
+    if (node.isText) words.push(node);
+  });
+  return tagMarks(words[0] ?? null).filter((mark) =>
+    words.every((node) => mark.isInSet(node.marks)),
+  );
+}
+
+export const written = new Plugin({
+  appendTransaction: (done, before, state) => {
+    if (!done.some((one) => one.docChanged) || done.some(isHistoryTransaction)) return null;
+    const { tr } = state;
+    within(done, before, state, tr);
+    const [first] = done;
+    if (first !== undefined && isTypedOver(first, before, state)) overSelected(before, state, tr);
+    return tr.docChanged ? tr : null;
+  },
+});
+
+// --- plain words from the clipboard
+
+/** What plain words have that are put here: as if they were typed, and never of a line beside. */
+function marksHere({ doc, selection, storedMarks }: EditorState, $at: ResolvedPos, lines: number) {
+  const { from, to, empty } = selection;
+  const looks = $at.marks().filter((mark) => !isOwn(mark));
+  // Dropped by another program, it is not where the cursor is.
+  if ($at.pos === from && !empty) return [...looks, ...keptOver(doc, from, to)];
+  if ($at.pos === from && lines === 1) return storedMarks ?? $at.marks();
+  const inside = ownOn($at.nodeBefore).filter(
+    (mark) => $at.nodeAfter !== null && mark.isInSet($at.nodeAfter.marks),
+  );
+  return [...looks, ...inside];
+}
+
+/**
+ * For words with no look of their own. The editor would give them all that is on the letter
+ * before the cursor. `isPlain` is asked about what is pasted right after it was read.
+ */
+export function plainPaste() {
+  let wasRead = false;
+  const props: Pick<EditorProps, "clipboardTextParser"> = {
+    clipboardTextParser: (text, $context, _isPlain, { state }) => {
+      wasRead = true;
+      const lines = text.split(/(?:\r\n?|\n)+/);
+      const { schema } = state;
+      const marks = marksHere(state, $context, lines.length);
+      const all = lines.map((line) =>
+        schema.node(
+          "paragraph",
+          null,
+          line === ""
+            ? undefined
+            : schema.text(
+                line,
+                marks.reduce<readonly Mark[]>((set, mark) => mark.addToSet(set), []),
+              ),
+        ),
+      );
+      return Slice.maxOpen(Fragment.from(all));
+    },
+  };
+  return {
+    props,
+    isPlain: () => {
+      const was = wasRead;
+      wasRead = false;
+      return was;
+    },
+  };
+}

@@ -4,7 +4,7 @@
  * nothing in the editor. The site's policy allows no style attributes, so all of it is classes.
  */
 
-import { Extension } from "@tiptap/core";
+import { Extension, type Editor } from "@tiptap/core";
 import { isHistoryTransaction } from "@tiptap/pm/history";
 import { Fragment, Slice, type Mark, type Node } from "@tiptap/pm/model";
 import { Plugin, type EditorState, type Transaction } from "@tiptap/pm/state";
@@ -14,10 +14,11 @@ import { kinds, privateKinds, type PrivateKind } from "./kinds";
 import { isWhole, kindOf, markedLines, sectionMarks, type MarkedLine } from "./marking";
 import { NOTED } from "./notes";
 import { withNewIds } from "./notes/clipboard";
+import { isTypedOver, keptOver, ownOn, plainPaste, written } from "./put";
 import { placeAt } from "./reading";
 import { onlyIds, renamedTags, saidByTags, withTagsAgain } from "./tags/clipboard";
 import { tagLook } from "./tags/look";
-import { tagMarks, tagsAround, tagsIn } from "./tags/reading";
+import { tagsAround, tagsIn } from "./tags/reading";
 import { TAG } from "./tags/shape";
 import { allTaken, cuts, cutWith, noteTaken, setPasted, take } from "./taken";
 
@@ -364,11 +365,13 @@ function pastedHere(slice: Slice, { state, dom }: EditorView): Slice {
  */
 function moving() {
   let how: "copy" | "cut" | "drag" = "copy";
+  const plain = plainPaste();
   const will = (next: typeof how) => () => {
     how = next;
     return false;
   };
   return {
+    ...plain.props,
     handleDOMEvents: {
       copy: will("copy"),
       cut: will("cut"),
@@ -386,6 +389,7 @@ function moving() {
       return withoutNotes(own, was);
     },
     transformPasted: (slice: Slice, view: EditorView) => {
+      if (plain.isPlain()) return slice;
       if (view.dragging === null) return pastedHere(slice, view);
       // Dropped, it is still at its old place too, until the next moment.
       const own = how === "drag" ? slice : rewritten(slice, { gone: everything });
@@ -399,15 +403,12 @@ function moving() {
 
 // --- typing
 
-/** The private marks on it, and the tags. */
-const ownOn = (node: Node | null) =>
-  node === null ? [] : [...node.marks.filter((mark) => kindOf(mark) !== null), ...tagMarks(node)];
 const byId = (marks: readonly Mark[], { type, attrs: { id } }: Mark) =>
   marks.find((mark) => mark.type === type && mark.attrs.id === id);
 
 /**
  * The marks of words that are being written anew: what was selected had them, and all that is
- * typed in its place is to have them too, until the cursor goes elsewhere.
+ * typed in its place is to have them too, until the cursor goes elsewhere. See keptOver.
  */
 export const anew: Plugin<readonly Mark[]> = new Plugin<readonly Mark[]>({
   state: {
@@ -419,11 +420,10 @@ export const anew: Plugin<readonly Mark[]> = new Plugin<readonly Mark[]>({
       const own = ownOn($head.nodeBefore);
       const { from, to, head } = before.selection;
       if (from !== to) {
-        const ids = new Set<unknown>();
-        before.doc.nodesBetween(from, to, (node) => {
-          for (const { attrs } of ownOn(node)) ids.add(attrs.id);
-        });
-        return own.filter(({ attrs }) => ids.has(attrs.id));
+        const kept = keptOver(before.doc, from, to);
+        return isTypedOver(tr, before, state)
+          ? kept
+          : kept.filter((mark) => byId(own, mark) !== undefined);
       }
       if (tr.mapping.map(head) !== $head.pos) return [];
       // All of it may have been taken back, letter by letter.
@@ -458,6 +458,12 @@ export function notBeside(state: EditorState): Transaction | null {
   return tr.setStoredMarks(more.reduce<readonly Mark[]>((all, mark) => mark.addToSet(all), kept));
 }
 
+/** For a text that was only just opened: what is typed first is beside its first words too. */
+export function startBeside({ state, view }: Editor): void {
+  const tr = notBeside(state);
+  if (tr !== null) view.dispatch(tr);
+}
+
 export const MarkLook = Extension.create({
   name: "markLook",
   addProseMirrorPlugins: () => {
@@ -474,6 +480,6 @@ export const MarkLook = Extension.create({
       },
       props: { decorations: (state) => plugin.getState(state), ...moving() },
     });
-    return [anew, tagLook(), plugin];
+    return [anew, written, tagLook(), plugin];
   },
 });

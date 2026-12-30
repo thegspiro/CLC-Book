@@ -67,8 +67,10 @@ const over = (text: string) => {
   select(at(text), at(text, true));
 };
 const type = (text: string) => {
-  for (const letter of text) editor.view.dispatch(editor.state.tr.insertText(letter));
+  for (const letter of text)
+    editor.view.dispatch(editor.state.tr.insertText(letter).setMeta("uiEvent", "input"));
 };
+const pasteText = (text: string) => editor.view.pasteText(text);
 const key = (name: string) =>
   editor.view.someProp("handleKeyDown", (handle) =>
     handle(editor.view, new KeyboardEvent("keydown", { key: name })),
@@ -180,16 +182,113 @@ test("a letter that a keyboard puts right inside a name is in the tag", () => {
   expect(seen()).toEqual(["7:Thomas|"]);
 });
 
-test("a name that is written anew in the place of a tagged one stays tagged", () => {
+test("typed over, a whole tag goes, and one of which some words are left stays", () => {
   start(p("Then Tomas Avery came."));
   tagOver("Tomas Avery");
   over("Tomas Avery");
-  type("Thomas Avery");
-  expect(seen()).toEqual(["7:Thomas Avery|"]);
+  type("Nobody");
+  expect(seen()).toEqual([]);
+  editor.commands.undo();
+  expect(seen()).toEqual(["7:Tomas Avery|"]);
+  over("Tomas");
+  type("Tom");
+  expect(seen()).toEqual(["7:Tom Avery|"]);
+  over("Avery");
+  type("Ellison");
+  expect(seen()).toEqual(["7:Tom Ellison|"]);
   select(at("came"));
-  select(at("Avery", true));
+  select(at("Ellison", true));
   type("s");
+  expect(seen()).toEqual(["7:Tom Ellison|"]);
+});
+
+test("a sentence that begins with a tagged or marked name is not, once it is typed or pasted over", () => {
+  start(line(tagged("Tom", "tom"), words(" tuned the piano.")), p("The end."));
+  over("Tom");
+  toggleMark(editor, "reEdit");
+  for (const put of [type, pasteText]) {
+    select(1, at(" tuned the piano.") + 17);
+    put("They sang.");
+    expect(editor.state.doc.firstChild?.toJSON()).toEqual(p("They sang."));
+    type(" On and on.");
+    expect(editor.state.doc.firstChild?.toJSON()).toEqual(p("They sang. On and on."));
+    while (seen().length === 0) editor.commands.undo();
+  }
+});
+
+test("marked words stay marked with all that is typed in their place, with a space after them", () => {
+  start(p("They sang until dark."));
+  over("sang");
+  toggleMark(editor, "reEdit");
+  select(at("sang"), at("until"));
+  type("ate ");
+  expect(marksOf(editor.state.doc).map(({ excerpt }) => excerpt)).toEqual(["ate "]);
+});
+
+test.each([
+  ["before", 0, ["7:Tom|"]],
+  ["after", 3, ["7:Tom|"]],
+  ["inside", 1, ["7:TX and Yom|"], ["7:TX|Yom|"]],
+])("plain words pasted %s a tagged name", (_where, offset, one, several = one) => {
+  for (const isPrivate of [false, true]) {
+    start(line(words("So "), tagged("Tom", "tom"), words(" left.")));
+    if (isPrivate) {
+      over("Tom");
+      toggleMark(editor, "reEdit");
+    }
+    const [reEdit] = marksOf(editor.state.doc);
+    const marked = () => {
+      const found: string[] = [];
+      editor.state.doc.descendants((node) => {
+        if (node.marks.some(({ attrs }) => attrs.id === reEdit?.id)) found.push(node.text ?? "");
+      });
+      return isPrivate ? [`7:${found.join("|")}|`] : seen();
+    };
+    select(at("Tom") + offset);
+    pasteText("X and Y");
+    expect([seen(), marked()]).toEqual([one, one]);
+    editor.commands.undo();
+    select(at("Tom") + offset);
+    pasteText("X\nY");
+    expect(editor.state.doc.childCount).toBe(2);
+    expect([seen(), marked()]).toEqual([several, several]);
+    editor.destroy();
+  }
+  start(p("x"));
+});
+
+test("plain words pasted over a tag: over all of it they have none, over a part they have it", () => {
+  start(line(words("So "), tagged("Tom Avery", "tom"), words(" left.")));
+  over("Avery");
+  pasteText("Ellison");
+  expect(seen()).toEqual(["7:Tom Ellison|"]);
+  over("Tom Ellison");
+  pasteText("Nobody\nat all");
+  expect(seen()).toEqual([]);
+});
+
+test("the first letters in a text that begins with a tagged name are not tagged", () => {
+  start(line(tagged("Tom", "tom"), words(" left.")));
+  type("Old ");
+  expect(seen()).toEqual(["7:Tom|"]);
+  expect(editor.state.doc.textContent).toBe("Old Tom left.");
+});
+
+test("a first or last letter that is put right stays in the tag, and so does a word", () => {
+  start(line(words("Then "), tagged("Thomas Averi", "tom"), words(" came.")));
+  const put = (text: string, from: number, to: number) => {
+    editor.view.dispatch(editor.state.tr.insertText(text, from, to));
+  };
+  select(at("Averi", true));
+  put("y", at("Averi", true) - 1, at("Averi", true));
   expect(seen()).toEqual(["7:Thomas Avery|"]);
+  select(at("Thomas"));
+  put("t", at("Thomas"), at("Thomas") + 1);
+  expect(seen()).toEqual(["7:thomas Avery|"]);
+  // By the browser, with nothing selected.
+  select(at("Avery", true));
+  put("Tom Every", at("thomas"), at("Avery", true));
+  expect(seen()).toEqual(["7:Tom Every|"]);
 });
 
 test("a name in a longer passage, and two on the same words: one taken off leaves the other", () => {
@@ -429,7 +528,8 @@ test("what is cut in the words of a footnote and pasted in the text is tagged th
   const one = schema.nodeFromJSON(line(tagged("Avery", "one", { subject_id: 12, sub: "years" })));
   const slice = new Slice(one.content, 0, 0);
   const { view } = editor;
-  const copied = inWords.transformCopied?.call(undefined, slice, view) ?? slice;
+  const props = inWords();
+  const copied = props.transformCopied?.call(undefined, slice, view) ?? slice;
   const html = copied.content.firstChild?.marks[0]?.attrs;
   expect(html).toEqual({ id: "one000000000", subject_id: 0, sub: "", listed: true });
   select(1);
@@ -439,7 +539,7 @@ test("what is cut in the words of a footnote and pasted in the text is tagged th
     { id: "one000000000", subject_id: 12, sub: "years" },
     { subject_id: 12, sub: "years" },
   ]);
-  const again = inWords.transformPasted?.call(undefined, copied, view, false) ?? slice;
+  const again = props.transformPasted?.call(undefined, copied, view, false) ?? slice;
   // It is there already, so it is another one.
   expect(again.content.firstChild?.marks[0]?.attrs).toMatchObject({ subject_id: 12, sub: "years" });
   expect(again.content.firstChild?.marks[0]?.attrs.id).not.toBe("one000000000");

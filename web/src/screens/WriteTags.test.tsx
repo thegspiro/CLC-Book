@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import "../screens/Write"; // or it would be loaded while the clock of the tests stands still
 import { gone, some, subjectsModel, thomas, tommy } from "../subjects/sample";
-import { fakeServer, me, setWidth } from "../testing";
+import { fakeServer, me, setDeviceFinger, setWidth } from "../testing";
 import { sample } from "../writing/sample";
 import { block, footnote, heading, line, said, words } from "../writing/sampleText";
 import { tagsOf } from "../writing/tags/reading";
@@ -186,6 +186,128 @@ test("a new person has the name turned round, and one try after another makes on
   expect((await all())[0]?.subject_id).toBe(model.now.subjects[1]?.id);
 });
 
+/** The answer to "Save and tag" waits until it is let go. */
+function held() {
+  let letGo: () => void = () => undefined;
+  const waits = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  const { model, server } = open();
+  const make = model.routes["POST /subjects"] as (body: unknown) => object;
+  server.routes["POST /subjects"] = async (body) => {
+    const made = make(body);
+    await waits;
+    return made;
+  };
+  return { model, letGo };
+}
+test.each(["Cancel", "Back to the list"])(
+  "an answer that comes after %s tags nothing",
+  async (way) => {
+    const { model, letGo } = held();
+    await goTo("piano", true);
+    fireEvent.click(button("Tag"));
+    await settle();
+    fireEvent.click(dialog().getByRole("button", { name: "New place" }));
+    fireEvent.click(dialog().getByRole("button", { name: "Save and tag" }));
+    await settle();
+    if (way === "Cancel") {
+      // By its Escape, twice: there is no such button on the form.
+      fireEvent.click(dialog().getByRole("button", { name: "Back to the list" }));
+      fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    } else fireEvent.click(dialog().getByRole("button", { name: way }));
+    letGo();
+    await settle(400);
+    expect(model.now.subjects.at(-1)?.name).toBe("piano");
+    expect((await all()).map(({ excerpt }) => excerpt)).toEqual(["Tom", "Avery"]);
+    expect(screen.queryByRole("dialog") === null).toBe(way === "Cancel");
+  },
+);
+
+test("words that have changed since are not tagged, and it says so", async () => {
+  open();
+  await goTo("Thomas Avery", true);
+  fireEvent.click(button("Tag"));
+  await settle();
+  const { view } = await editor();
+  act(() => {
+    view.dispatch(view.state.tr.insertText("Oh. ", 1));
+  });
+  fireEvent.keyDown(dialog().getByRole("combobox"), { key: "Enter" });
+  await settle();
+  expect(dialog().getByRole("alert").textContent).toMatch(/have changed/);
+  expect((await all()).map(({ excerpt }) => excerpt)).toEqual(["Tom", "Avery"]);
+});
+
+test("a lost answer, and then Back, or the dialog closed and opened: still one record", async () => {
+  const { server, model } = open({}, [gone]);
+  const make = model.routes["POST /subjects"] as (body: unknown) => object;
+  let isLost = true;
+  server.routes["POST /subjects"] = (body) => {
+    const made = make(body);
+    return isLost ? { error: "unavailable", status: 503 } : made;
+  };
+  const press = (name: string) => {
+    fireEvent.click(dialog().getByRole("button", { name }));
+  };
+  const read = () => server.count("GET /subjects");
+  await goTo("Thomas Avery", true);
+  fireEvent.click(button("Tag"));
+  await settle();
+  press("New person");
+  const before = read();
+  press("Save and tag");
+  await settle();
+  expect(read()).toBe(before + 1);
+  press("Back to the list");
+  // It was made after all, and is there to choose.
+  expect(dialog().getAllByRole("option")).toHaveLength(1);
+  press("New person");
+  press("Save and tag");
+  await settle();
+  press("Back to the list");
+  press("Cancel");
+  fireEvent.click(button("Tag"));
+  await settle();
+  isLost = false;
+  press("New person");
+  press("Save and tag");
+  await settle();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(model.now.subjects.map((one) => one.name)).toEqual(["Poe, Cy", "Avery, Thomas"]);
+  // Once that has succeeded, another with the same name is another person.
+  await goTo("piano", true);
+  fireEvent.click(button("Tag"));
+  await settle();
+  fireEvent.change(dialog().getByRole("combobox"), { target: { value: "Thomas Avery" } });
+  press("New person");
+  press("Save and tag");
+  await settle();
+  expect(model.now.subjects).toHaveLength(3);
+});
+
+test("with nothing typed none is chosen until an arrow is pressed", async () => {
+  open();
+  await goTo("piano", true);
+  fireEvent.click(button("Tag"));
+  await settle();
+  const field = dialog().getByRole("combobox");
+  const chosen = () =>
+    dialog()
+      .queryAllByRole("option")
+      .findIndex((one) => one.getAttribute("aria-selected") === "true");
+  fireEvent.change(field, { target: { value: "" } });
+  expect(chosen()).toBe(-1);
+  expect(field.hasAttribute("aria-activedescendant")).toBe(false);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  expect(chosen()).toBe(dialog().getAllByRole("option").length - 1);
+  fireEvent.change(field, { target: { value: " " } });
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(chosen()).toBe(0);
+});
+
 test("a new thing says what kind of thing it is", async () => {
   const { model } = open();
   await goTo("piano", true);
@@ -325,6 +447,25 @@ test("on a phone it is in the menu of styles in Writing, and a button in Editing
   fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
   fireEvent.click(button("Editing"));
   expect(button("Tag")).toBeTruthy();
+});
+
+test("with a finger there is room: Tag in the menu below 68rem, the text size in the details above", async () => {
+  setDeviceFinger(true);
+  setWidth(56);
+  open();
+  await goTo("piano", true);
+  expect(screen.queryByRole("button", { name: "Tag" })).toBeNull();
+  act(() => {
+    setWidth(80);
+  });
+  expect(button("Tag")).toBeTruthy();
+  expect(details().getByRole("group", { name: "Text size" })).toBeTruthy();
+  expect(screen.getAllByRole("group", { name: "Text size" })).toHaveLength(1);
+  act(() => {
+    setWidth(100);
+  });
+  expect(details().queryByRole("group", { name: "Text size" })).toBeNull();
+  expect(screen.getAllByRole("group", { name: "Text size" })).toHaveLength(1);
 });
 
 test("records that cannot be read are asked for again", async () => {

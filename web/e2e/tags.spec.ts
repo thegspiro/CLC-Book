@@ -110,13 +110,14 @@ const stored = async (page: Page, piece = 3) => {
   return pieces.find(({ piece_id }) => piece_id === piece)?.tags ?? [];
 };
 const pressTag = async (page: Page) => {
-  const isNarrow = (page.viewportSize()?.width ?? 1280) < 480;
-  if (isNarrow) {
+  const button = page.getByRole("button", { name: "Tag", exact: true });
+  // Where there is no room for it, it is in the menu of styles.
+  if (!(await button.isVisible())) {
     await page.getByRole("button", { name: /^Style/ }).click();
     const item = page.getByRole("menuitem", { name: /^Tag/ });
     expect((await item.boundingBox())?.x).toBeGreaterThanOrEqual(0);
     await item.click();
-  } else await page.getByRole("button", { name: "Tag", exact: true }).click();
+  } else await button.click();
   await expect(find(page)).toBeFocused();
 };
 const showDetails = async (page: Page) => {
@@ -238,6 +239,142 @@ test("a word that is put together letter by letter at an edge is not in the tag"
   await page.keyboard.press("ArrowRight");
   await compose("h");
   expect(await tags(page)).toEqual([`${thomas}:Thom|`]);
+});
+
+test("a word that is put together in the place of a tagged name", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium can be told to put a word together.");
+  const [thomas] = ids;
+  const cdp = await page.context().newCDPSession(page);
+  const compose = async (word: string) => {
+    for (let length = 1; length <= word.length; length++) {
+      await cdp.send("Input.imeSetComposition", {
+        ...{ text: word.slice(0, length), selectionStart: length, selectionEnd: length },
+      });
+      await page.waitForTimeout(30);
+    }
+    await cdp.send("Input.insertText", { text: word });
+    await page.waitForTimeout(100);
+  };
+  await go(page, "Tom", "before");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  await compose("im");
+  await expect(text(page)).toContainText("Tim tuned it");
+  expect(await tags(page)).toEqual([`${thomas}:Tim|`]);
+  await go(page, "Tim");
+  await compose("Nobody");
+  await expect(text(page)).toContainText("Nobody tuned it");
+  expect(await tags(page)).toEqual([]);
+});
+
+test("typed over with the keys, a tag goes with the last of its words, and undo brings it back", async ({
+  page,
+}) => {
+  const [thomas] = ids;
+  await go(page, "To");
+  await page.keyboard.type("Ti");
+  expect(await tags(page)).toEqual([`${thomas}:Tim|`]);
+  // So that what follows is a step of its own to undo.
+  await page.waitForTimeout(600);
+  await go(page, "Tim");
+  await page.keyboard.type("They");
+  await expect(text(page)).toContainText("They tuned it");
+  expect(await tags(page)).toEqual([]);
+  await page.keyboard.press("ControlOrMeta+z");
+  expect(await tags(page)).toEqual([`${thomas}:Tim|`]);
+});
+
+test("plain words that are pasted beside a tagged name are not tagged", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(browserName === "webkit", without.clipboard);
+  const [thomas] = ids;
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText(" and Ruth\nThey"));
+  await go(page, "Tom", "after");
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(text(page)).toContainText("Tom and Ruth");
+  expect(await tags(page)).toEqual([`${thomas}:Tom|`]);
+});
+
+test("the first letters in a chapter that begins with a tagged name are not tagged", async ({
+  page,
+  stack,
+  isMobile,
+}) => {
+  const [thomas = 0] = ids;
+  await page.goto("/outline");
+  const first = block("doc", line(tagged("Tom", "first", thomas), words(" was early.")));
+  await writeBook(stack.database, [
+    { id: 90, kind: "chapter", title: "All of it", words: 3, text: first },
+  ]);
+  await open(page, 90);
+  await intoText(page, isMobile);
+  await page.keyboard.type("Old ");
+  await expect(text(page)).toContainText("Old Tom was early.");
+  expect(await tags(page)).toEqual([`${thomas}:Tom|`]);
+});
+
+test("20,000 words with 2,000 tags open soon, and a key stays under 50 ms", async ({
+  page,
+  stack,
+  browserName,
+}) => {
+  test.skip(browserName === "webkit", without.speed);
+  test.setTimeout(120_000);
+  await page.goto("/outline");
+  let number = 0;
+  const name = () => tagged("Tom", `t${number}x`, ids[number++ % ids.length] ?? 0);
+  const long = Array.from({ length: 20 }, (_, section) => [
+    heading(1, `Part ${section + 1}`, `part${section}`),
+    ...Array.from({ length: 20 }, () =>
+      line(
+        ...Array.from({ length: 5 }, () => [
+          name(),
+          words(" carried all the chairs in and out again. "),
+        ]).flat(),
+      ),
+    ),
+  ]).flat();
+  await writeBook(stack.database, [
+    { id: 90, kind: "chapter", title: "All of it", words: 20_000, text: block("doc", ...long) },
+  ]);
+  const from = Date.now();
+  await open(page, 90);
+  const opened = Date.now() - from;
+  await text(page).locator("p").nth(120).locator("[data-tag]").first().click();
+  await expect(region(page, /^Tag: /).first()).toBeVisible();
+  // From each key until the browser has drawn what it did.
+  await page.evaluate(() => {
+    const times: number[] = [];
+    Object.assign(window, { times });
+    document.addEventListener(
+      "keydown",
+      ({ timeStamp }) => {
+        requestAnimationFrame(() => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = () => times.push(performance.now() - timeStamp);
+          channel.port2.postMessage(null);
+        });
+      },
+      { capture: true },
+    );
+  });
+  await page.keyboard.type("They sang until it was dark, and then a while longer. ".repeat(4), {
+    delay: 60,
+  });
+  const times = await page.evaluate(() => (window as unknown as { times: number[] }).times);
+  times.sort((a, b) => a - b);
+  const at = (part: number) => Math.round(times[Math.floor(times.length * part)] ?? 0);
+  process.stdout.write(
+    `opened in ${opened} ms, a key: middle ${at(0.5)} ms, 95 in 100 ${at(0.95)} ms\n`,
+  );
+  expect(opened).toBeLessThan(5_000);
+  expect(times.length).toBeGreaterThan(200);
+  expect(at(0.95)).toBeLessThan(50);
 });
 
 test("two tags on the same words, and one over three paragraphs: one off leaves the other", async ({
@@ -504,6 +641,12 @@ for (const width of [390, 820, 1280])
     await dialog(hand).getByRole("option").first().click();
     await expect(dialog(hand)).toHaveCount(0);
     await look("text", text(hand));
+    if (width > 390)
+      for (const view of ["Editing", "Writing"]) {
+        await hand.getByRole("button", { name: view, exact: true }).click();
+        const bar = await hand.locator(".tools").boundingBox();
+        expect(bar?.height, `one row in ${view}`).toBeLessThan(70);
+      }
     await go(hand, "Street Hall", "before");
     await showDetails(hand);
     await expect(region(hand, /^Tag: /)).toHaveCount(2);

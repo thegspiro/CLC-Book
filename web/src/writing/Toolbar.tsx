@@ -118,8 +118,11 @@ export function Toolbar(
     },
   });
   const isEditing = view === "editing";
-  // On most phones there is no room for it beside the others in Writing.
-  const hasTag = useMedia("(width >= 30rem)") || isEditing;
+  // On most phones there is no room for it beside the others in Writing, nor on a tablet that is
+  // held upright, which has Undo there too.
+  const hasFinger = useMedia("(any-pointer: coarse)");
+  const [isWide, isWider] = [useMedia("(width >= 30rem)"), useMedia("(width >= 68rem)")];
+  const hasTag = isEditing || isWider || (isWide && !hasFinger);
   // Another view has other buttons, and begins with the first.
   const [shown, setShown] = useState(view);
   if (shown !== view) {

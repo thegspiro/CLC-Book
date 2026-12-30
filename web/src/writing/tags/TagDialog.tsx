@@ -31,6 +31,15 @@ const NAME_MOST = 300;
 export const TOO_MANY =
   "These words have as many tags as they can have. Take one of them off first.";
 
+export const CHANGED =
+  "The words have changed since you opened this, so nothing was tagged. Press Cancel, select them, and tag them again.";
+
+/**
+ * Of each kind the record whose answer was lost, by the name that its form began with. It may
+ * have been made. The same try once more, also from another dialog, then makes no second one.
+ */
+const lost = new Map<Kind, { name: string; key: string }>();
+
 /** The name in the words that were selected, or "" if they are more than a name. */
 const nameIn = (words: string) => {
   const name = words
@@ -108,17 +117,20 @@ function Finder(props: {
 }) {
   const { subjects, typed, setTyped, busy, failed, onAgain, onPick, onMake, onClose } = props;
   const id = useId();
-  /** The one that Enter takes. Without one it is the first. */
+  /** The one that Enter takes. Without one it is the first, if there is a name to go by. */
   const [marked, setMarked] = useState<number | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const all = useMemo(() => subjects?.filter(isListed) ?? [], [subjects]);
   const found = useMemo(() => searchSubjects(all, typed), [all, typed]);
   const shown = found.slice(0, MOST);
-  const at = Math.max(
-    0,
-    shown.findIndex((subject) => subject.id === marked),
-  );
+  // One that is gone from the list gives its place to no other.
+  const at =
+    marked === null
+      ? typed.trim() === "" || shown.length === 0
+        ? -1
+        : 0
+      : shown.findIndex((subject) => subject.id === marked);
   // So that another name can be typed at once in the place of what was selected.
   useEffect(() => {
     field.current?.focus();
@@ -135,7 +147,7 @@ function Finder(props: {
       if (shown[at] !== undefined) onPick(shown[at]);
       return;
     }
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1 }[event.key];
+    const to = { ArrowDown: at + 1, ArrowUp: Math.max(at, 0) - 1 }[event.key];
     if (to === undefined) return;
     event.preventDefault();
     setMarked(shown[(to + shown.length) % shown.length]?.id ?? null);
@@ -165,7 +177,7 @@ function Finder(props: {
           aria-expanded={shown.length > 0}
           aria-controls={`${id}-list`}
           aria-autocomplete="list"
-          aria-activedescendant={shown.length > 0 ? `${id}-${at}` : undefined}
+          aria-activedescendant={at !== -1 ? `${id}-${at}` : undefined}
           aria-describedby={`${id}-say`}
           value={typed}
           onChange={(event) => {
@@ -242,17 +254,26 @@ function Maker(props: {
   onMade: (subject: Subject) => void;
 }) {
   const { kind, onBack, onMade } = props;
-  const { add, save } = useSubjects(false);
+  const { add, save, reload } = useSubjects(false);
   const id = useId();
   const [name, setName] = useState(props.name);
   const [thing, setThing] = useState<Thing>("organization");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** The same for each try, so that an answer that was lost makes no second record. */
-  const [key] = useState(newId);
+  const [key] = useState(() => {
+    const before = lost.get(kind);
+    return before?.name === props.name ? before.key : newId();
+  });
   const form = useRef<HTMLFormElement>(null);
+  /** An answer after the form was left tags nothing: the text may be another one by then. */
+  const isLeft = useRef(false);
   useEffect(() => {
+    isLeft.current = false;
     form.current?.querySelector("input")?.focus();
+    return () => {
+      isLeft.current = true;
+    };
   }, []);
   const make = async () => {
     const content: Content = {
@@ -264,13 +285,18 @@ function Maker(props: {
       return;
     }
     setBusy(true);
+    lost.set(kind, { name: props.name, key });
     try {
       let made = await add(key, content);
-      // It may have been made by a try before this one, with another name.
-      if (!isSame(made, content)) made = await save(made.id, made.revision, content);
-      onMade(made);
+      // It may have been made by a try before this one, with another name, and be written on since.
+      const { others, note } = made;
+      if (!isSame(made, { ...content, others, note }))
+        made = await save(made.id, made.revision, { ...content, others, note });
+      if (lost.get(kind)?.key === key) lost.delete(kind);
+      if (!isLeft.current) onMade(made);
     } catch (cause) {
       setError(messageFor(codeOf(cause)));
+      void reload(); // it may be in the list by now
     } finally {
       setBusy(false);
     }

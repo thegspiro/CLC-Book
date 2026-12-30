@@ -171,6 +171,8 @@ function WritePiece({ id }: { id: number }) {
   const isWide = useMedia("(width >= 48rem)");
   const fits: Record<Side, boolean> = { chapters: isWide, details: useMedia("(width >= 68rem)") };
   const hasFinger = useMedia("(any-pointer: coarse)");
+  // With Undo and Tag there is no room for the text size over the page. The details have it then.
+  const hasSize = useMedia("(width >= 90rem)") || !hasFinger;
   const page = useRef<HTMLDivElement>(null);
   const started = useRef<Element | null>(null);
   const pressed = useRef<Side | null>(null);
@@ -774,6 +776,12 @@ function WritePiece({ id }: { id: number }) {
       Earlier versions
     </a>
   );
+  const size = (
+    <div className="about-line">
+      <span>Text size</span>
+      <TextSize />
+    </div>
+  );
   const toggle = (side: Side, on: boolean) => {
     if (fits[side]) showPanel(side, on);
     else setSheet(side);
@@ -815,7 +823,7 @@ function WritePiece({ id }: { id: number }) {
               onTag={tags.begin}
             />
             {hasFinger && <UndoButtons editor={editor} editable={editable} />}
-            {fits.details && <TextSize />}
+            {fits.details && hasSize && <TextSize />}
             <ViewSwitch view={view} onView={setView} />
             {bringBack("details")}
           </div>
@@ -958,6 +966,7 @@ function WritePiece({ id }: { id: number }) {
               </div>
               {panel}
               {toVersions}
+              {!hasSize && size}
             </section>
           )}
         </div>
@@ -1010,10 +1019,7 @@ function WritePiece({ id }: { id: number }) {
             <div className="contents" {...staying}>
               {panel}
               {toVersions}
-              <div className="about-line">
-                <span>Text size</span>
-                <TextSize />
-              </div>
+              {size}
             </div>
           </Dialog>
         )}

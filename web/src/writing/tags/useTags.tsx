@@ -9,9 +9,9 @@ import { useSubjects } from "../../subjects/SubjectsProvider";
 import { useOnce } from "../../useOnce";
 import type { Place } from "../reading";
 import { notesOf } from "../notes/numbers";
-import { changeTag, removeTag, tagWords, targetOf, type Target } from "./commands";
+import { changeTag, isStill, removeTag, tagWords, targetOf, type Target } from "./commands";
 import { tagsOf, type TagPlace } from "./reading";
-import { TagDialog, TOO_MANY } from "./TagDialog";
+import { CHANGED, TagDialog, TOO_MANY } from "./TagDialog";
 import { nameOf, TagPanel } from "./TagPanel";
 import type { TagAttrs } from "./shape";
 
@@ -133,6 +133,7 @@ export function useTags(about: About) {
       onPick={({ id }) => {
         const { editor: at, target, tag } = begun;
         if (at !== editor || at.isDestroyed || !at.isEditable) return ELSEWHERE;
+        if (target !== null && !isStill(at.state, target)) return CHANGED;
         const isDone =
           tag === null ? tagWords(at, target, id) !== null : changeTag(at, tag, { subject_id: id });
         if (!isDone) return tag === null ? TOO_MANY : ELSEWHERE;

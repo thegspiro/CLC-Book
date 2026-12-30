@@ -43,6 +43,10 @@ export function targetOf(state: EditorState): Target | null {
 
 export const canTag = (state: EditorState) => targetOf(state) !== null;
 
+/** Whether the same words are there still, or something was changed before them or in them. */
+export const isStill = (state: EditorState, { from, to, words }: Target) =>
+  to <= state.doc.content.size && between(state, from, to) === words;
+
 /**
  * Puts a tag for this record there, beside any that are there already. Its id. Null if there are
  * no words, or if they have as many tags as they can.
