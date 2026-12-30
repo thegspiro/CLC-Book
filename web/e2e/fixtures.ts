@@ -14,6 +14,7 @@ import {
 } from "@playwright/test";
 import { preview } from "vite";
 import { run, sql, until } from "./run";
+import { pressSignOut } from "./screen";
 
 const web = fileURLToPath(new URL("..", import.meta.url));
 const server = fileURLToPath(new URL("../../server", import.meta.url));
@@ -306,7 +307,7 @@ export async function saveCode(page: Page): Promise<string> {
 
 export async function setUpAndSignOut(page: Page, setupUrl: string): Promise<string> {
   const shown = await setUp(page, setupUrl);
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await pressSignOut(page);
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
   return shown;
 }

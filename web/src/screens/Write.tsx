@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
@@ -924,9 +924,26 @@ function WritePiece({ id }: { id: number }) {
             }}
           >
             <nav aria-label="Chapters" className="sheet-chapters">
-              <ToOutline />
+              {isWide ? (
+                <ToOutline />
+              ) : (
+                // The bar of a phone has no links to the other parts.
+                <div className="sheet-areas">
+                  <ToOutline />
+                  <Link className="link link-tall" to="/sources">
+                    Sources
+                  </Link>
+                  {may(role, "work in a chapter") && (
+                    <Link className="link link-tall" to="/export">
+                      Export
+                    </Link>
+                  )}
+                  <Link className="link link-tall" to="/settings">
+                    Settings
+                  </Link>
+                </div>
+              )}
               {list}
-              {!isWide && <ButtonLink to="/settings">Settings</ButtonLink>}
             </nav>
           </Dialog>
         )}
