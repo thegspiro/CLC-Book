@@ -6,6 +6,7 @@ import { BackupsProvider } from "./backups";
 import { BackupSettings } from "./screens/BackupStatus";
 import { LastPiece } from "./screens/LastPiece";
 import { Find } from "./screens/Find";
+import { Mentions } from "./screens/Mentions";
 import { NotFound } from "./screens/NotFound";
 import { Outdated } from "./screens/Outdated";
 import { Outline } from "./screens/Outline";
@@ -50,6 +51,9 @@ const ExportLook = lazy(() =>
 );
 const Import = lazy(() =>
   import("./screens/Import").then(({ Import }) => ({ default: Import }), outdated),
+);
+const IndexMarks = lazy(() =>
+  import("./screens/IndexMarks").then(({ IndexMarks }) => ({ default: IndexMarks }), outdated),
 );
 const Zotero = lazy(() =>
   import("./screens/Zotero").then(({ Zotero }) => ({ default: Zotero }), outdated),
@@ -188,6 +192,17 @@ function Pages() {
                       <Route path="/people">
                         <Route index element={<People />} />
                         <Route path="new" element={<AddPerson />} />
+                        <Route path="mentions" element={<Mentions />} />
+                        {state.me.role === "admin" && (
+                          <Route
+                            path="index-marks"
+                            element={
+                              <Suspense fallback={<Loading />}>
+                                <IndexMarks />
+                              </Suspense>
+                            }
+                          />
+                        )}
                         <Route path=":subjectId" element={<PersonPage />} />
                       </Route>
                     )}

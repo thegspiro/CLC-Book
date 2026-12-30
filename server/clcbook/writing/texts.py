@@ -23,7 +23,6 @@ words are still taken for it, and are listed with the piece that it is in.
 
 import secrets
 import unicodedata
-from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
 
@@ -41,18 +40,14 @@ from clcbook.writing.hidden import holder_of, is_hidden, settled
 from clcbook.writing.outline import chapters, is_expired, not_found, not_possible
 from clcbook.writing.pieces import (
     Checked,
+    Person,
     change_text,
     checked,
     end_editing,
+    idle_since,
     keep_version,
     lock_outline,
 )
-
-# Not heard of for this long, an editor does not count as open: a device that was switched off
-# must not stand in the way.
-OPEN_FOR = timedelta(minutes=2)
-# Except to a contributor when it is someone else's, who may only be thinking.
-OPEN_FOR_OTHERS = timedelta(minutes=15)
 
 VERSION_EVERY = timedelta(minutes=10)
 # Sooner than that, a text is kept before a save takes something out of it, if much of it is in no
@@ -64,14 +59,6 @@ KEEP_BEFORE_A_CUT = ((200, 200), (50, 500), (1, 1_000))
 SAME_UNSENT_AMONG = 20
 KEEP_ALL_FOR = timedelta(days=30)
 DEVICE_LENGTH = 80
-
-
-@dataclass(frozen=True)
-class Person:
-    """Who asks. Read before the row is held, which begins a new transaction."""
-
-    id: int
-    is_admin: bool
 
 
 class EditingOut(BaseModel):
@@ -257,18 +244,9 @@ def _holds(piece: Piece, person: Person, token: str | None) -> bool:
     )
 
 
-def _idle(piece: Piece, person: Person, now: datetime) -> timedelta | None:
-    """How long since the editor was heard of, or None if it does not count as open to them."""
-    if piece.editor_hash is None or piece.editor_id is None or piece.editor_seen_at is None:
-        return None
-    idle = max(now - piece.editor_seen_at, timedelta(0))
-    may_take = person.is_admin or piece.editor_id == person.id
-    return idle if idle < (OPEN_FOR if may_take else OPEN_FOR_OTHERS) else None
-
-
 def _make_way(piece: Piece, person: Person, take: bool, now: datetime) -> None:
     """Refuses if it is open and this person may not take it over, or has not said they want to."""
-    if _idle(piece, person, now) is None:
+    if idle_since(piece, person, now) is None:
         return
     if not take:
         raise ApiError(409, "open_elsewhere")
@@ -293,7 +271,7 @@ def _view(db: Session, piece: Piece, person: Person, now: datetime) -> PieceText
         every = db.scalars(select(Piece).options(defer(Piece.text), defer(Piece.note)))
         numbers = {chapter.id: n for n, chapter in enumerate(chapters(every), start=1)}
         number = numbers.get(piece.id)
-    idle = _idle(piece, person, now)
+    idle = idle_since(piece, person, now)
     editing = None
     if idle is not None:
         editing = EditingOut(

@@ -3,13 +3,16 @@
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** The piece that it is about, if the server names one. */
+  readonly piece: number | null;
 
   /** Status 0 is no answer at all. */
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, piece: number | null = null) {
     super(`${status} ${code}`);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.piece = piece;
   }
 }
 
@@ -80,6 +83,7 @@ function refusal({ status }: Response, answer: unknown): ApiError {
   return new ApiError(
     status,
     named && typeof answer.error === "string" ? answer.error : codeFor(status),
+    named && "piece_id" in answer && typeof answer.piece_id === "number" ? answer.piece_id : null,
   );
 }
 

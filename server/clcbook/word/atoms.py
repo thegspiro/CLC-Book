@@ -21,6 +21,8 @@ class Indexing:
     entry: str
     sub: str
     see: str
+    also: bool
+    is_passage: bool
 
 
 @dataclass(frozen=True)

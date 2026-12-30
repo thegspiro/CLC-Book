@@ -275,6 +275,31 @@ def test_marks_and_tags_at_random_come_off_as_it_was_said() -> None:
                     chosen=[n for n in range(many) if rng.random() < 0.7])  # fmt: skip
 
 
+def test_a_private_mark_goes_from_a_line_break_too() -> None:
+    mark = private("reEdit")
+    line = p("a ", text("Avery", mark), node("hardBreak") | {"marks": [mark]}, "came")
+    assert swapped("Avery", "", line) == doc(p("a ", node("hardBreak"), "came"))
+    assert swapped("a Avery", "He", line) == doc(p("He", node("hardBreak"), "came"))
+    # While some of its words are left, it stays there as well.
+    more = p("a ", text("Avery he", mark), node("hardBreak") | {"marks": [mark]}, "came")
+    assert private_ids(swapped("a Avery", "So", more)) == {M}
+
+
+def test_a_tag_on_signs_alone_is_said_to_come_off() -> None:
+    line = p("a", text(", ", AVERY), "b ", text("\u2014", TOM), " c")
+    before = check(doc(line))
+    assert [one.tags for one in comes_off(before, find(Query("a, b"), "", before), "x")] == [[T]]
+    assert swapped("a, b", "x", line) == doc(p("x ", text("\u2014", TOM), " c"))
+    # A part of the signs is left.
+    dots = p("a", text("...", AVERY), " b")
+    assert tag_ids(swapped("a.", "x", dots)) == {T}
+
+
+def test_an_owner_is_counted_once() -> None:
+    line = p("The ", text("as\u2019s", AVERY), " of it")
+    assert swapped("s", "z", line) == doc(p("The ", text("az\u2019z", AVERY), " of it"))
+
+
 def test_in_a_footnote() -> None:
     note = footnote("Hall, ", source(prefix="see hall", suffix=""), "hall")
     _, after = replace(Query("hall"), "room", "", check(doc(p("x", note))), [0, 1, 2])

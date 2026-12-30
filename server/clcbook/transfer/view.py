@@ -4,17 +4,22 @@ The texts are not in it, only what a person needs to see of them.
 """
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from clcbook.models import Import
+from clcbook.models import Piece as InBook
 from clcbook.transfer import files
 from clcbook.transfer.answers import Answers
+from clcbook.transfer.index_marks import NamesNow, PlaceNow, Why
 from clcbook.transfer.saved import Saved
 from clcbook.word.model import Picture, Piece
 from clcbook.word.pieces import words_in
+from clcbook.writing import find
 from clcbook.writing.document import (
     EXCERPT_LENGTH,
     FOOTNOTE_LENGTH,
@@ -26,6 +31,9 @@ from clcbook.writing.document import (
     textblocks,
     typed_in,
 )
+from clcbook.writing.outline import chapters
+from clcbook.writing.pieces import Person
+from clcbook.writing.view import OpenPieceOut, open_view
 
 SHARP = 300  # dots for each inch, which a printer asks for
 _ROUNDED = 0.5  # what Word may have rounded away
@@ -292,3 +300,130 @@ def _own_doubts(pieces: list[Piece]) -> Iterator[DoubtOut]:
         for note in notes(piece.text["content"]):
             if note["type"] == "footnote" and len(words := typed_in(note)) > FOOTNOTE_LENGTH:
                 yield DoubtOut(kind="long_note", words=words[:EXCERPT_LENGTH], piece=index)
+
+
+# --- the marks for the index
+
+
+class MarkedPieceOut(BaseModel):
+    """`chapter` is its number, if it is a chapter."""
+
+    id: int
+    title: str
+    chapter: int | None
+
+
+class MarkedPlaceOut(BaseModel):
+    """`why` it gets no tag is in index_marks.py, and null if it can have one. Then the rest is as
+    find.py has it in the text of today, with `start` and `end` as the browser counts them. If not,
+    the words are those of the file, and `was_in` is what the chapter was called there. `tagged`
+    are the records for which it has a tag with this subheading already, and `differs` those for
+    which it has only one with another. `by_word`: the name is not there, so the tag goes on the
+    word before the mark. Some that get no tag are found all the same, to be looked at."""
+
+    number: int
+    sub: str
+    before: str
+    words: str
+    after: str
+    was_in: str
+    why: Why | None
+    piece: MarkedPieceOut | None
+    where: find.Where | None
+    heading_id: str | None
+    note_id: str | None
+    block: int | None
+    start: int
+    end: int
+    by_word: bool
+    tagged: list[int]
+    differs: list[int]
+
+
+class MarkedNameOut(BaseModel):
+    """`sees` lead to this name with "see". Those that are `lost` had a subheading, and no pointer
+    can have one. `also` is what it leads to beside its own places, which is left out. `is_sure`
+    tells whether the records have exactly this name. `kin` are others with this last name."""
+
+    name: str
+    places: list[MarkedPlaceOut]
+    sees: list[str]
+    lost: list[str]
+    also: list[str]
+    subject_ids: list[int]
+    is_sure: bool
+    kin: list[int]
+
+
+class IndexMarksOut(BaseModel):
+    """`open` are those of the pieces with places that are open for writing. Without
+    `tells_passages`, a mark for a passage looks like any other."""
+
+    id: int
+    file_name: str
+    tells_passages: bool
+    names: list[MarkedNameOut]
+    open: list[OpenPieceOut]
+
+
+def index_marks_view(
+    held: Import,
+    found: NamesNow,
+    pieces: Mapping[int, InBook],
+    person: Person,
+    now: datetime,
+) -> IndexMarksOut:
+    numbers = {piece.id: n for n, piece in enumerate(chapters(pieces.values()), start=1)}
+
+    def shown(place: PlaceNow) -> MarkedPlaceOut:
+        piece = line = None
+        start = end = 0
+        if place.piece_id is not None and place.spot is not None:
+            title = pieces[place.piece_id].title
+            number = numbers.get(place.piece_id)
+            piece = MarkedPieceOut(id=place.piece_id, title=title, chapter=number)
+            line = place.spot.line.line
+            start, end = find.Match(line, place.spot.start, place.spot.end).place()
+        return MarkedPlaceOut(
+            number=place.number,
+            sub=place.sub,
+            before=place.before,
+            words=place.words,
+            after=place.after,
+            was_in=place.was_in,
+            why=place.why,
+            piece=piece,
+            where=line and line.where,
+            heading_id=line and line.section_id,
+            note_id=line and line.note_id,
+            block=line and line.block,
+            start=start,
+            end=end,
+            by_word=place.by_word,
+            tagged=sorted(place.tagged),
+            differs=sorted(place.differs),
+        )
+
+    names = found.names
+    having = {place.piece_id for one in names for place in one.places if place.why is None}
+    return IndexMarksOut(
+        open=open_view(
+            [piece for piece in pieces.values() if piece.id in having], numbers, person, now
+        ),
+        id=held.id,
+        file_name=held.file_name,
+        tells_passages=found.tells_passages,
+        names=[
+            MarkedNameOut(
+                name=one.name,
+                places=[shown(place) for place in one.places],
+                sees=one.sees,
+                lost=one.lost,
+                also=one.also,
+                subject_ids=one.subject_ids,
+                is_sure=one.is_sure,
+                kin=one.kin,
+            )
+            for one in names
+        ],
+    )

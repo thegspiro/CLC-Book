@@ -229,10 +229,17 @@ function One(props: {
     <div className="source">
       <div className="source-head">
         {back}
-        {isAdmin && !removed && !isMerged && (
-          <Button busy={busy} onClick={() => void takeOut()}>
-            Remove
-          </Button>
+        {!removed && !isMerged && (
+          <div className="people-ways">
+            <Link className="link link-tall" to={`/people/mentions?of=${id}`}>
+              Find mentions
+            </Link>
+            {isAdmin && (
+              <Button busy={busy} onClick={() => void takeOut()}>
+                Remove
+              </Button>
+            )}
+          </div>
         )}
       </div>
       <Title about={`${id}`}>{name}</Title>

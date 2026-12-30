@@ -318,6 +318,14 @@ test("undo names what it undoes, and is not there when there is nothing", async 
   expect(document.activeElement).not.toBe(document.body);
 });
 
+test("tags that were changed since stay when they are undone, and that is said", async () => {
+  const server = await open({ ...sample(), can_undo: { id: 5, code: "tag" } });
+  server.routes["POST /outline/undo"] = { ...sample(), tags_left: 1 };
+  click("Undo tags");
+  await screen.findByText("1 tag stays, because it was changed since. Any others are off again.");
+  expect(said()).toBe("");
+});
+
 test("a change that fails goes back, and says so once", async () => {
   const server = await open();
   server.routes["POST /outline/move"] = { error: "not_possible", status: 409 };
