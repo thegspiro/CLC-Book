@@ -4,6 +4,7 @@
  */
 
 import { Fragment, Slice, type Node } from "@tiptap/pm/model";
+import { isApple } from "../../keyNames";
 import type { EditorProps } from "@tiptap/pm/view";
 import { newId } from "../ids";
 import { plainPaste } from "../put";
@@ -80,7 +81,15 @@ export function inWords(): EditorProps {
   };
   return {
     ...plain.props,
-    handleDOMEvents: { copy: will(true), cut: will(false), dragstart: will(false) },
+    handleDOMEvents: {
+      copy: will(true),
+      cut: will(false),
+      dragstart: will(false),
+      drop: (_, event) => {
+        isCopy = isApple ? event.altKey : event.ctrlKey;
+        return false;
+      },
+    },
     transformCopied: (slice) => {
       const sizes = [...tagsIn(slice.content)].map(([id, { size }]) => [id, size] as const);
       const cut = Object.fromEntries(sizes);
@@ -91,7 +100,8 @@ export function inWords(): EditorProps {
       if (plain.isPlain()) return slice;
       const there = tagsIn(state.doc.content);
       // Dropped, it is still at its old place too, until the next moment.
-      const own = dragging === null ? renamedSuggestions(slice, state) : slice;
+      const moved = isCopy ? withoutSuggestions(slice) : slice;
+      const own = dragging === null ? renamedSuggestions(slice, state) : moved;
       return renamedTags(
         withTagsAgain(own, there, () => undefined),
         (id) => there.has(id),

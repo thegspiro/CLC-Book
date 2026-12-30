@@ -3,7 +3,7 @@
 import type { Editor } from "@tiptap/core";
 import type { Mark, ResolvedPos } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
-import { isWhole, kindOf, markWords } from "../marking";
+import { isWhole, keepNotes, kindOf, markWords, spotsOf } from "../marking";
 import { send } from "../notes/commands";
 import { cleanParts, type Part } from "../notes/shape";
 import type { NoteRun } from "../notes/words";
@@ -76,6 +76,13 @@ const between = <One>(
 
 const isMark = (one: Mark, other: Mark) => one.eq(other);
 
+const privateOf = (marks: readonly Mark[]) =>
+  marks.flatMap((mark) => {
+    const kind = kindOf(mark);
+    const { id, note } = mark.attrs as { id: string; note: string };
+    return kind === null ? [] : [{ kind, id, note }];
+  });
+
 /** In a paragraph that is marked whole, new words are marked too. */
 const ofAll = ($at: ResolvedPos) =>
   [...ownOn($at.nodeBefore), ...ownOn($at.nodeAfter)].filter((mark) => {
@@ -122,6 +129,8 @@ function putIn(tr: Transaction, suggestion: Suggestion): void {
   const earlier = going.filter((range) => !isAfter(range));
   for (const [from, to] of earlier.toReversed()) tr.delete(from, to);
   const start = earlier.reduce((sum, [from, to]) => sum - (to - from), at);
+  /** Those that are one with another now, which has their notes. */
+  const merged = new Set<string>();
   for (const { own: mark, from, to } of text === "" ? [] : own.toReversed()) {
     const kind = kindOf(mark);
     const range = [start + from, start + to] as const;
@@ -132,8 +141,15 @@ function putIn(tr: Transaction, suggestion: Suggestion): void {
     if (kind !== null && isTaken) {
       const { id, note } = mark.attrs as { id: string; note: string };
       markWords(tr, kind, ...range, { id, kind, note });
+      for (const { type, attrs } of there) {
+        const other = attrs.id as string;
+        if (type === mark.type && spotsOf(tr.doc, other).length === 0) merged.add(other);
+      }
     } else tr.addMark(...range, mark);
   }
+  // One may have been only on what went, or on words that have no room for its note.
+  const single = privateOf(own.map((one) => one.own)).filter(({ id }) => !merged.has(id));
+  keepNotes(tr, single, start + text.length);
 }
 
 /**
@@ -267,7 +283,9 @@ function decide(editor: Editor, chosen: readonly Suggestion[], how: How): number
   // A footnote says something, or there is none.
   for (const pos of emptied) {
     const at = tr.mapping.map(pos);
+    const own = privateOf(ownOn(tr.doc.nodeAt(at)));
     tr.delete(at, at + 1);
+    keepNotes(tr, own, at);
     takeOutEmpty(tr, tr.doc.resolve(at).start());
   }
   if (count > 0) send(editor, tr.setMeta(DECIDED, true));

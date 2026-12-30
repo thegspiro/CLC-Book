@@ -70,7 +70,11 @@ import { SaidAloud, SaveState } from "../writing/SaveState";
 import type { SaveState as State } from "../writing/saving";
 import { SidePanel, useSettled, type About } from "../writing/SidePanel";
 import { FocusBar, TextSize, Toolbar, UndoButtons, ViewSwitch } from "../writing/Toolbar";
-import { SuggestionBar, useSuggestions } from "../writing/suggestions/SuggestionBar";
+import {
+  FIRST_SUGGESTED,
+  SuggestionBar,
+  useSuggestions,
+} from "../writing/suggestions/SuggestionBar";
 import { suggestionsIn } from "../writing/suggestions/suggestion";
 import { useTags } from "../writing/tags/useTags";
 import { takeFor } from "../writing/taken";
@@ -321,15 +325,18 @@ function WritePiece({ id }: { id: number }) {
   /** Once, when the text is there: to the place asked for, or where it was left. */
   const arrive = (made: TextEditor) => {
     const { doc, tr } = made.state;
+    const isToFirst = hash === `#${FIRST_SUGGESTED}`;
+    const first = isToFirst ? suggestionsIn(doc)[0]?.to : undefined;
     const asked = hash === "" ? null : positionOf(doc, hash.slice(1));
     const mark = hash === "" || asked !== null ? null : placeOf(doc, hash.slice(1));
     const spot = passage === null ? null : rangeOf(doc, passage);
     const isTitle = passage?.block === null;
     if (passage !== null && !isTitle && spot === null) setNotice(WORDS_GONE);
-    else if (hash !== "" && spot === null && asked === null && mark === null) setNotice(LINK_GONE);
+    else if (hash !== "" && !isToFirst && spot === null && asked === null && mark === null)
+      setNotice(LINK_GONE);
     const { size } = doc.content;
     const last = placeIn(user_key, { piece: id, revision: here.revision(), size });
-    const place = asked === null ? (mark ?? (isTitle ? 0 : last) ?? 0) : asked + 1;
+    const place = asked === null ? (mark ?? first ?? (isTitle ? 0 : last) ?? 0) : asked + 1;
     const at = spot === null ? place : spot.to;
     tr.setSelection(TextSelection.near(doc.resolve(at), spot === null ? 1 : -1));
     made.view.dispatch(spot === null ? tr : showFound(tr, spot));

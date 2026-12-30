@@ -51,10 +51,17 @@ function named(text: string): string | null {
 
 /** So much of a long one is said at its start, and as much at its end. */
 const EDGE = 30;
+/** Cut between words if there is a space so near, and else within one. */
+const NEAR = 12;
 function short(text: string): string {
   const letters = Array.from(text);
   if (letters.length <= 2 * EDGE + 10) return text;
-  return `${letters.slice(0, EDGE).join("").trimEnd()} … ${letters.slice(-EDGE).join("").trimStart()}`;
+  const from = letters.lastIndexOf(" ", EDGE);
+  const to = letters.indexOf(" ", letters.length - EDGE - 1);
+  const start = letters.slice(0, from >= EDGE - NEAR ? from : EDGE).join("");
+  const isNear = to !== -1 && to <= letters.length - EDGE + NEAR;
+  const end = letters.slice(isNear ? to : -EDGE).join("");
+  return `${start.trimEnd()} … ${end.trimStart()}`;
 }
 
 /** Bold and italics, where they are other ones than before. */

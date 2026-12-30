@@ -129,3 +129,40 @@ test("suggested words stay when something is written beside them, and go when th
   act(() => void editor.commands.undo());
   expect(sent()).toContain('"suggestion"');
 });
+
+test.each([
+  ["moved, it goes along", false, 1],
+  ["copied, the original keeps it, and the copy has none", true, 1],
+])("suggested words that are dragged: %s", (_, isCopy, count) => {
+  const attrs = {
+    id: "new000000000",
+    by: "",
+    was: "Tom",
+    words: [{ type: "text", text: "Thomas" }],
+  };
+  const { editor, select } = show([
+    { type: "text", text: "Tom", marks: [{ type: "suggestion", attrs }] },
+    { type: "text", text: " said so" },
+  ] as unknown as Words);
+  const { view } = editor;
+  select(1, 4);
+  const slice = view.state.selection.content();
+  // jsdom knows of no places on the screen, so what is dropped is put there by hand.
+  const drop = (event: Event) => {
+    view.someProp("handleDOMEvents", (on) => on.drop?.(view, event as DragEvent));
+    view.dragging = { slice, move: !isCopy };
+    let own = slice;
+    view.someProp("transformPasted", (change) => void (own = change(own, view, false)));
+    const { tr } = view.state;
+    const end = tr.doc.content.size - 1;
+    tr.insert(end, own.content.firstChild?.content ?? own.content);
+    if (!isCopy) tr.delete(1, 4);
+    act(() => {
+      view.dispatch(tr.setMeta("uiEvent", "drop"));
+    });
+  };
+  drop(new MouseEvent("drop", { ctrlKey: isCopy }));
+  const all = JSON.stringify(editor.state.doc.toJSON());
+  expect(editor.state.doc.textContent).toBe(isCopy ? "Tom said soTom" : " said soTom");
+  expect(all.match(/"suggestion"/g)).toHaveLength(count);
+});

@@ -481,6 +481,116 @@ test("no note of a private mark is lost when one word comes for two", () => {
   expect(marksOf(doc())).toMatchObject([{ excerpt: "barn", note: "Which red?\nWhose?" }]);
 });
 
+const reEdit = (id: string, note = ""): Mark => ({ ...like(id, note), type: "reEdit" });
+const comeBack = (id: string, note = ""): Mark => ({ ...like(id, note), type: "comeBack" });
+/** The places to come back to, with their notes. */
+const stops = () =>
+  marksOf(doc())
+    .filter(({ on }) => on === "place")
+    .map(({ id, note }) => [id.replace(/0+$/, ""), note]);
+
+test("the note of a private mark whose words are only taken away stays in their place", () => {
+  start(
+    heading(1, "One", "h1"),
+    p("The ", for_("old ", "", "one", like("a", "Which?")), "mill"),
+    p(for_("All of it.", "", "two", comeBack("b"))),
+    p("A ", for_("small ", "", "three", like("c")), "barn"),
+    p("A ", for_("small ", "", "four", reEdit("d")), "barn"),
+    p("A ", for_("red ", "", "five", reEdit("e", "Too many"), like("f", "Good")), "barn"),
+    // It stands on other words too, so nothing of it is lost.
+    p("A ", for_("big ", "", "six", like("g", "Big?")), on("barn", like("g", "Big?"))),
+  );
+  const before = doc().toJSON() as object;
+  expect(acceptAll(editor)).toBe(6);
+  expect(reads()).toEqual(["One", "The !mill", "!", "A barn", "A barn", "A !!barn", "A barn"]);
+  expect(stops().sort()).toEqual([
+    ["a", "Which?"],
+    ["b", ""],
+    ["e", "Too many"],
+    ["f", "Good"],
+  ]);
+  expect(marksOf(doc()).filter(({ on }) => on === "words")).toMatchObject([
+    { excerpt: "barn", note: "Big?" },
+  ]);
+  undo();
+  expect(doc().toJSON()).toEqual(before);
+  expect(accept(editor, the("one"))).toBe(true);
+  expect(stops()).toEqual([["a", "Which?"]]);
+});
+
+test("one mark on words that all go, in several places, leaves one place to come back to", () => {
+  start(
+    p(
+      "A ",
+      for_("b ", "", "one", like("a", "Why?")),
+      "c ",
+      for_("d ", "", "two", like("a", "Why?")),
+      "e",
+    ),
+  );
+  acceptAll(editor);
+  expect(reads()).toEqual(["A !c e"]);
+  expect(stops()).toEqual([["a", "Why?"]]);
+});
+
+test("a private mark on a footnote that goes with its words leaves its note", () => {
+  const note = footnote("fn", said(for_("No.")));
+  start(p("They sang", marked(note, comeBack("a", "Ask Tom")), "."));
+  acceptAll(editor);
+  expect(reads()).toEqual(["They sang!."]);
+  expect(stops()).toEqual([["a", "Ask Tom"]]);
+});
+
+test("two notes that are too long for one mark are both kept", () => {
+  const [red, whose] = ["r".repeat(1_500), "w".repeat(1_500)];
+  const own = mark("one", "red mill", "barn");
+  start(
+    p(
+      "A ",
+      on("red", like("red", red), own),
+      on(" ", own),
+      on("mill", like("mill", whose), own),
+      ".",
+    ),
+  );
+  acceptAll(editor);
+  expect(
+    marksOf(doc())
+      .map(({ note }) => note)
+      .sort(),
+  ).toEqual([red, whose]);
+  expect(reads()).toEqual(["A barn!."]);
+  undo();
+  expect(marksOf(doc())).toHaveLength(2);
+});
+
+test("of three marks on one new word the notes are in one, and none is there twice", () => {
+  const own = mark("one", "old red mill", "barn");
+  start(
+    p(
+      ...[on("old ", like("a", "A"), own), on("red ", like("b", "B"), own)],
+      on("mill", like("c", "C"), own),
+    ),
+  );
+  acceptAll(editor);
+  expect(reads()).toEqual(["barn"]);
+  expect(marksOf(doc())).toMatchObject([{ excerpt: "barn", note: "A\nB\nC" }]);
+});
+
+test("one id twice in the same line is for neither of them", () => {
+  start(p(for_("teh", "the"), " and ", for_("teh", "the")));
+  expect(ids()).toEqual([]);
+});
+
+test("one that is live again as the other with its id went is drawn", () => {
+  start(p(for_("a", "b", "one")), p(for_("c", "d", "two")), p(for_("c", "d", "two")));
+  expect(editor.view.dom.querySelectorAll("ins")).toHaveLength(1);
+  const { tr } = editor.state;
+  editor.view.dispatch(tr.delete(doc().child(0).nodeSize, doc().child(0).nodeSize * 2));
+  expect(ids()).toEqual(["one", "two"]);
+  expect(editor.view.dom.querySelectorAll("ins")).toHaveLength(2);
+});
+
 test("a private mark is only on the words that it was on, if they are there again", () => {
   const own = mark("one", "the old mill", "an old barn");
   start(p(on("the ", own), on("old", like("liked"), own), on(" mill", own)));

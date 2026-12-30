@@ -129,7 +129,7 @@ test("Enter again and again goes through all, and the end is said and has the fo
   expect(document.activeElement?.textContent).toBe("No more suggested changes in this chapter");
   expect(spoken()).toContain("Rejected. No more suggested changes in this chapter");
   await waitFor(() => {
-    expect(bar().getByRole("link").getAttribute("href")).toBe("/write/13");
+    expect(bar().getByRole("link").getAttribute("href")).toBe("/write/13#suggested");
   });
   const now = JSON.stringify((await editor()).state.doc.toJSON());
   expect(now).toContain("They receive a piano.");

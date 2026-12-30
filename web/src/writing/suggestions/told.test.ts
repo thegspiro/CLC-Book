@@ -56,6 +56,13 @@ describe("in words", () => {
   });
 });
 
+test("a long one is cut between words, if there is a space near", () => {
+  const long = "They carried all of the old chairs in and out of the rented hall again and again.";
+  expect(told(plain(long), [])).toBe(
+    "Take out “They carried all of the old … rented hall again and again.”",
+  );
+});
+
 test("what goes and what comes are told apart", () => {
   expect(tellOf({ gone: plain("ie"), words: plain("ei"), before: "rec", after: "ve" })).toEqual([
     { text: "“rec" },

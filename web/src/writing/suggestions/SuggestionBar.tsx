@@ -31,6 +31,9 @@ const words = { accept: "Accept", reject: "Reject" } as const;
 const done = { accept: "Accepted", reject: "Rejected" } as const;
 const NONE_LEFT = "No more suggested changes in this chapter";
 
+/** At the end of an address: to the first of them, whichever it is. No id is as short. */
+export const FIRST_SUGGESTED = "suggested";
+
 /** What the text says of them, as one string, so that a letter typed elsewhere changes nothing. */
 function useOf(editor: Editor | null, read: (editor: Editor) => string): string {
   const subscribe = useCallback(
@@ -253,7 +256,7 @@ export function SuggestionBar(props: {
               {NONE_LEFT}
             </b>
             {next !== null ? (
-              <Link className="link" to={`/write/${next.piece_id}`}>
+              <Link className="link" to={`/write/${next.piece_id}#${FIRST_SUGGESTED}`}>
                 {`More in ${next.title}`}
               </Link>
             ) : (

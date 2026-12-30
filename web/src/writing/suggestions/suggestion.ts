@@ -144,7 +144,8 @@ function inCommon(old: readonly Letter[], now: readonly Letter[], isAhead: boole
   const found = one(most);
   const more = other(most - found);
   const common: Range = isAhead ? [more, found] : [found, more];
-  // The letter that added words stand on stays also if it looks different by now.
+  // The letter that added words stand on stays also if it looks different by now. An italic "I"
+  // for which there is a plain "I am" is the same to see, so its look stays then too.
   if (old.length === 1 && now.length > 1 && found + more === 0) {
     if (now[0]?.char === old[0]?.char) return [1, 0];
     if (now.at(-1)?.char === old[0]?.char) return [0, 1];

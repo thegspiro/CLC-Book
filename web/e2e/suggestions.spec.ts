@@ -65,9 +65,10 @@ const book = smallBook.map((piece) =>
     ? { ...piece, text: chapter, words: 1600, sections: [] }
     : piece.id === 6
       ? {
-          ...{ ...piece, words: 5, sections: [] },
+          ...{ ...piece, words: 670, sections: [] },
           text: block(
             "doc",
+            ...filler(14),
             line(words("The "), change("rooof", "roof", "six"), words(" leaked.")),
           ),
         }
@@ -222,6 +223,9 @@ test("from the keyboard alone, one after another to the end, and to the next cha
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/write\/6$/);
   await head(page, "Suggested change 1 of 1");
+  // It is far down there, and the chapter was never opened before.
+  await expect(text(page).locator(".suggested-now").first()).toBeInViewport();
+  expect(await isClear(page)).toBe("clear");
 });
 
 test("Next and Previous go to each, clear of the bar, and the cursor chooses too", async ({
