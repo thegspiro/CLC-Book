@@ -513,6 +513,19 @@ test("opened in a second tab while it is restored: that one reads, and then goes
 test("left while it is restored: what came of it is said on the page that is there", async ({
   page,
 }) => {
+  // Safari may measure the notice later than other browsers. Here that can be put off.
+  await page.addInitScript(() => {
+    const Real = window.ResizeObserver;
+    window.ResizeObserver = class extends Real {
+      constructor(told: ResizeObserverCallback) {
+        super((entries, observer) => {
+          const late = Number(document.documentElement.dataset.late ?? 0);
+          if (late === 0) told(entries, observer);
+          else setTimeout(told, late, entries, observer);
+        });
+      }
+    };
+  });
   await page.goto("/write/3/versions?version=70");
   const restore = await heldRestore(page);
   await restore.start();
@@ -567,6 +580,13 @@ test("left while it is restored: what came of it is said on the page that is the
       }
   };
   await turn("as it comes");
+  await page.evaluate(() => {
+    document.documentElement.dataset.late = "100";
+  });
+  await turn("the notice measured late");
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.late;
+  });
   // In Safari a scroll in the new size can come before the word that it is new.
   await page.evaluate(() => {
     window.addEventListener("resize", () => window.dispatchEvent(new Event("scroll")));
@@ -859,10 +879,16 @@ test("of a version only the title and the text are printed, and of a comparison 
 
 test("after midnight the days have their new names, and the focus and the place stay", async ({
   page,
+  stack,
 }) => {
   test.skip(isPhone(page), without.sides);
   const late = new Date();
   late.setUTCHours(23, 59, 0, 0);
+  // Just after midnight, what was written three minutes ago is not of the day of this clock.
+  const day = quoted(late.toISOString().slice(0, 10));
+  await sql(
+    `USE ${stack.database}; UPDATE piece_versions SET created_at = ${day} WHERE id = 90; UPDATE piece_versions SET created_at = ${day} - INTERVAL 12 HOUR WHERE id = 89;`,
+  );
   await page.clock.install({ time: late });
   await page.goto("/write/3/versions?version=70");
   await expect(page.getByRole("region", { name: /^Yesterday/ })).toBeVisible();
