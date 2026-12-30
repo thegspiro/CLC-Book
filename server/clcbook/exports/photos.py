@@ -5,14 +5,15 @@ FOLDER/photos from FOLDER/originals.json, which has the original of each file an
 its longer side may have. If a photo brings that process down, the next one goes on after it.
 """
 
+import errno
 import json
 import math
+import resource
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-
-from PIL import Image
 
 from clcbook.exports.typesetting import PHOTOS, Photo, Run
 
@@ -40,7 +41,7 @@ _NO_ROOM = 3  # the code with which the process ends if the drive is full
 @dataclass(frozen=True)
 class Record:
     """What a book needs of a photo in the library. `width` and `height` are 0 if nobody could read
-    it. `original` is null then too, and if its file is gone."""
+    it. `is_faulty`: it cannot be read, or its file is gone."""
 
     caption: list[Json]
     credit: str
@@ -181,6 +182,8 @@ def originals(printed: Iterable[Placed]) -> dict[str, Json]:
 def as_pdf(picture: Path, target: Path) -> tuple[int, int]:
     """The JPEG as it is, on a page of its own. Typst takes that over without looking into it. A
     JPEG it would unpack and keep, and 300 photos would take gigabytes of memory."""
+    from PIL import Image  # as everything that opens a picture: never in the server
+
     with Image.open(picture) as opened:  # reads only what stands before the picture
         (width, height), colors = opened.size, _COLORS[opened.mode]
         if opened.format != "JPEG":
@@ -284,3 +287,31 @@ def shape_of(folder: Path, path: str) -> tuple[int, int]:
     """In pixels, as it was made."""
     width, height = _sign(folder, path).with_suffix(".size").read_text().split()
     return int(width), int(height)
+
+
+def main(folder: Path) -> int:
+    from clcbook.photos import making
+    from clcbook.photos.reading import PhotoError
+
+    # What a photo needs beyond that ends this process alone, and not another on the machine.
+    resource.setrlimit(resource.RLIMIT_DATA, (making.MOST_MEMORY, making.MOST_MEMORY))
+    for path, its in json.loads((folder / "originals.json").read_text(encoding="utf-8")).items():
+        target = _in(folder, path)
+        try:
+            made = making.printable(Path(its["file"]), target.with_suffix(".jpg"), its["longest"])
+            part = target.with_suffix(".part")
+            size = as_pdf(made, part)
+            target.with_suffix(".size").write_text(f"{size[0]} {size[1]}")
+            made.unlink()
+            part.replace(target)  # last, as this says that it is done
+        except PhotoError:
+            _sign(folder, path).touch()
+        except OSError as error:
+            if error.errno in (errno.ENOSPC, errno.EDQUOT):
+                return _NO_ROOM
+            _sign(folder, path).touch()  # its file is gone, or may not be read
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(Path(sys.argv[1])))

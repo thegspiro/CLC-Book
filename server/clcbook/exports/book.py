@@ -20,10 +20,22 @@ from clcbook.exports.characters import missing
 from clcbook.exports.looks import DEFAULT_LOOK, DEFAULT_PAGE_SIZE
 from clcbook.exports.printed import printed_strings, strings
 from clcbook.exports.typesetting import Block, Book, Json, Kind, Note, Only, Photo, Run, Text
-from clcbook.models import NAMES_NOTE, BookLayout, Piece, PieceKind, Place, Source, Subject
+from clcbook.models import (
+    NAMES_NOTE,
+    BookLayout,
+    PhotoPerson,
+    PhotoState,
+    Piece,
+    PieceKind,
+    Place,
+    Source,
+    Subject,
+)
+from clcbook.models import Photo as LibraryPhoto
 from clcbook.sources import store
 from clcbook.sources.fields import NAMES
 from clcbook.subjects.links import Link
+from clcbook.uploads.files import path_of
 from clcbook.writing.document import (
     EXCERPT_LENGTH,
     Doc,
@@ -77,7 +89,32 @@ def read_pieces(db: Session, *, with_texts: bool) -> list[Piece]:
 
 def read_photos(db: Session, data_dir: Path) -> photos.Library:
     """What a book needs of each photo in the library."""
-    return {}  # until there is one
+    people: dict[int, list[int]] = {}
+    in_order = select(PhotoPerson.photo_id, PhotoPerson.subject_id).order_by(PhotoPerson.position)
+    for photo_id, subject_id in db.execute(in_order):
+        people.setdefault(photo_id, []).append(subject_id)
+    rows = db.execute(
+        select(
+            *(LibraryPhoto.id, LibraryPhoto.caption, LibraryPhoto.credit, LibraryPhoto.state),
+            *(LibraryPhoto.width, LibraryPhoto.height, LibraryPhoto.removed_at),
+            *(LibraryPhoto.sha256, LibraryPhoto.extension),
+        )
+    )
+    found: dict[int, photos.Record] = {}
+    for row in rows:
+        # Also of one that still waits for its copies.
+        original = path_of(data_dir, row.sha256, row.extension)
+        found[row.id] = photos.Record(
+            caption=row.caption,
+            credit=row.credit,
+            width=row.width or 0,
+            height=row.height or 0,
+            people=tuple(people.get(row.id, ())),
+            original=original,
+            is_removed=row.removed_at is not None,
+            is_faulty=row.state == PhotoState.FAULTY or not original.is_file(),
+        )
+    return found
 
 
 def citations_state(db: Session) -> tuple[str, int, int]:

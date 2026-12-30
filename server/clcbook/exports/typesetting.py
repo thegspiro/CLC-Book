@@ -401,30 +401,32 @@ def _asked(compiler: typst.Compiler, label: str) -> Any:
 
 def _make_pictures(folder: Path, book: Book) -> int:
     """Puts the photos into the folder. One that cannot be read has no path from here on, and is a
-    box. How many these are."""
+    box, as is one of which that was known before. How many boxes there are."""
     from clcbook.exports import photos  # which needs this module
 
-    wanted = book.pop("originals", {})
-    if not wanted:
+    if "originals" not in book:  # this book shows no photos
         return 0
+    wanted = book.pop("originals")
 
     def run(folder: Path) -> int:
         # In the group of this process, as a layout is.
         return _run_beside(photos.__name__, str(folder))
 
     try:
-        faulty = photos.prepare(folder, wanted, run)
+        faulty = photos.prepare(folder, wanted, run) if wanted else set()
     except photos.NoRoom:
         raise _Failed("no_room", "no room for the photos") from None
+    boxes = 0
     for piece in book["pieces"]:
         for block in piece["blocks"]:
-            if block["t"] != "photo" or block["path"] is None:
+            if block["t"] != "photo":
                 continue
-            if block["path"] in faulty:
+            if block["path"] is None or block["path"] in faulty:
                 block["path"] = None
+                boxes += 1
             elif 1 == block["width"] == block["height"]:  # nobody knew its shape
                 block["width"], block["height"] = photos.shape_of(folder, block["path"])
-    return len(faulty)
+    return boxes
 
 
 def _run_beside(module: str, *given: str) -> int:

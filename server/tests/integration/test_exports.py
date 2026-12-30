@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 from pypdf import PdfReader
 from sqlalchemy import Engine, select, text, update
 from sqlalchemy.exc import OperationalError
@@ -39,6 +40,7 @@ from clcbook.subjects import links
 from clcbook.subjects import store as subjects
 from clcbook.transfer import files as sent_files
 from clcbook.transfer import saved
+from clcbook.uploads import files as uploads
 from clcbook.word.model import Book as WordBook
 from clcbook.word.reader import read
 from clcbook.writing.document import count_words, notes, plain_text, typed_in
@@ -48,7 +50,9 @@ from tests.integration.test_outline import everything as all_pieces
 from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_worker import Worker
 from tests.pdfs import fonts, page_texts, squash
-from tests.unit.test_book import NEEDED
+from tests.photo_files import CORNERS, ORIENTATION, drawn, exif, laid_down
+from tests.photo_files import saved as photo_file
+from tests.unit.test_book import NEEDED, in_text
 from tests.unit.test_document import A, doc, footnote, h, p, private, source, stop, tag
 from tests.unit.test_document import text as words_of
 from tests.unit.test_facts import facts, row
@@ -308,6 +312,131 @@ def test_what_a_list_of_photos_belongs_to(admin: Maker, pieces: dict[str, int]) 
     # There is none in the book. A list of none is left out, as an index of nothing is.
     admin.refuse("no_photos", "POST", "", {**whole, "only": "photos"})
     assert admin.call("POST", "", {**whole, "photo_list": True}, 201)["photo_list"] is True
+
+
+def add_photo(who: Maker, content: bytes, caption: str = "", **more: Any) -> int:
+    """Sends a file and describes it, as the page of the photos does."""
+
+    def go(method: str, path: str, body: Json) -> Json:
+        answer = who.http.request(method, path, json=body)
+        assert answer.status_code == 200, answer.text
+        found: Json = answer.json()
+        return found
+
+    sent = {"purpose": "photo", "file_name": "SECRETFILE.jpg", "bytes": len(content)}
+    upload_id = go("POST", "/api/uploads", sent | {"key": next(KEYS)})["id"]
+    assert who.http.put(f"/api/uploads/{upload_id}/file?at=0", content=content).status_code == 200
+    photo = go("POST", "/api/photos", {"key": next(KEYS), "upload_id": upload_id})["photo"]
+    names = ("credit", "taken", "place_id", "people", "permission", "note")
+    said = {name: photo[name] for name in ("revision", *names)}
+    said |= {"caption": [words_of(caption)] if caption else [], "note": "SECRETNOTE"} | more
+    return int(go("PUT", f"/api/photos/{photo['id']}", said)["id"])
+
+
+def pictures_in(pdf: PdfReader) -> list[tuple[int, Image.Image]]:
+    """With the page that each is on."""
+    return [
+        (number, one.image.convert("RGB"))
+        for number, page in enumerate(pdf.pages, start=1)
+        for one in page.images
+        if one.image is not None
+    ]
+
+
+@pytest.fixture
+def photographed(admin: Maker, settings: Settings, make_all: Make) -> dict[str, int]:
+    """A chapter with five photos: one that lies on its side, one for printers, one that is damaged,
+    one whose file is gone and one that was removed."""
+    ann = add_subject(admin, "Berg, Ann")
+    side = photo_file(laid_down(drawn(600, 400), 6), exif=exif({ORIENTATION: 6}))
+    cmyk = photo_file(drawn(500, 400).convert("CMYK"))
+    gone, removed = photo_file(drawn(300, 200)), photo_file(drawn(320, 200))
+    found = {
+        "side": add_photo(admin, side, "The mill", credit="A. Lens", people=[ann]),
+        "cmyk": add_photo(admin, cmyk, "The barn"),
+        "damaged": add_photo(admin, side[:3000], "The well"),
+        "gone": add_photo(admin, gone, "The yard"),
+        "removed": add_photo(admin, removed, "The dog"),
+    }
+    make_all()  # the copies that are shown, so that the job of the photos is over
+    answer = admin.http.post(f"/api/photos/{found['removed']}/remove")
+    assert answer.status_code == 200, answer.text
+    uploads.path_of(settings.data_dir, hashlib.sha256(gone).digest(), "jpg").unlink()
+    blocks = [in_text(letter, photo) for letter, photo in zip("abcde", found.values(), strict=True)]
+    admin.chapter("One", p("wordone"))
+    admin.put_text(admin.add("Two"), doc(p("wordtwo"), *blocks, p("wordlast")))
+    return found
+
+
+def test_the_photos_of_a_reading_copy(
+    admin: Maker, photographed: dict[str, int], make_all: Make, settings: Settings
+) -> None:
+    before = stored(settings)
+    body = {"layout": "reading", "piece_ids": None, "photo_list": True}
+    whole = int(admin.call("POST", "", body, 201)["id"])
+    alone = int(admin.call("POST", "", body | {"photo_list": False, "only": "photos"}, 201)["id"])
+    edited = ask(admin, photo_list=True)
+    make_all()
+    made = admin.listed()[whole]
+    assert made["state"] == "done" and made["photo_list"] is True
+    # The damaged one and the one whose file is gone are said, and leave the book as it is.
+    assert made["notices"] == ["photo_unread:2"]
+    pdf = admin.pdf(whole)
+    printed = [squash(each) for each in page_texts(pdf)]
+    every = "".join(printed)
+    assert "SECRET" not in every and "Thedog" not in every
+    shown = pictures_in(pdf)
+    assert [one.size for _, one in shown] == [(600, 400), (500, 400)]
+    for _, one in shown:  # upright and in color
+        width, height = one.size
+        corners = ((9, 9), (width - 9, 9), (9, height - 9), (width - 9, height - 9))
+        for at, color in zip(corners, CORNERS, strict=True):
+            seen = one.getpixel(at)
+            assert isinstance(seen, tuple)
+            # Printers' colors are other ones than those of a screen.
+            assert max(abs(a - b) for a, b in zip(seen, color, strict=True)) < 90, (at, seen)
+    page = shown[0][0]
+    assert "Themill" in printed[page - 1] and "A.Lens" in printed[page - 1]
+    listing, _ = [each for each in printed if "Themill" in each]
+    assert re.search(rf"Themill[ .]*{page}", listing)
+    assert f"Berg,Ann,{page}" in printed[-1]
+    assert [squash(each) for each in page_texts(admin.pdf(alone))] == [listing]
+    draft_ = admin.pdf(edited)
+    assert not pictures_in(draft_)
+    assert "Thewell" in squash("".join(page_texts(draft_)))
+    # Nothing but the three files is there now: the pictures were made on the drive and are gone.
+    assert len(stored(settings)) == len(before) + 3
+
+
+def test_what_is_checked_of_the_photos(admin: Maker, photographed: dict[str, int]) -> None:
+    body = {"piece_ids": None}
+    checks = {one["code"]: one for one in admin.call("POST", "/checks", body)["checks"]}
+    assert {code: one["count"] for code, one in checks.items() if code.startswith("photo")} == {
+        **{"photo_removed": 1, "photo_faulty": 2, "photo_small": 3}
+    }
+    [removed] = checks["photo_removed"]["places"]
+    assert removed["excerpt"] == "The dog"
+
+
+def test_who_is_in_a_photo_has_the_published_name(
+    admin: Maker, photographed: dict[str, int], make_all: Make
+) -> None:
+    [ann] = [one for one in subjects.every(admin.db) if one.name == "Berg, Ann"]
+    publish(admin, ann.id, "Marsh, Ruth")
+    copy = ask(admin, layout="reading", names="published")
+    make_all()
+    every = squash("".join(page_texts(admin.pdf(copy))))
+    assert "Marsh,Ruth,4" in every and "Berg" not in every
+
+
+def test_the_pictures_of_a_copy_that_was_cut_off_go(
+    admin: Maker, start_worker: Work, settings: Settings
+) -> None:
+    folder = settings.data_dir / PARTIAL / f"{10**9}-left"
+    (folder / "photos").mkdir(parents=True)
+    (folder / "photos" / "1.pdf").write_bytes(b"x")
+    start_worker()
+    wait_until(lambda: not folder.exists())
 
 
 def test_nothing_private_is_printed(admin: Maker, make_all: Make) -> None:

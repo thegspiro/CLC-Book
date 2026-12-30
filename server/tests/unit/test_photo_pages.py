@@ -17,6 +17,7 @@ import pytest
 from pypdf import PageObject, PdfReader
 from pypdf.generic import ContentStream
 
+from clcbook.exports import photos
 from clcbook.exports.photos import NoRoom, as_pdf, prepare, shortened
 from clcbook.exports.typesetting import (
     PHOTOS,
@@ -32,6 +33,8 @@ from clcbook.exports.typesetting import (
 )
 from tests.drawn import grainy, jpeg
 from tests.pdfs import boxes, chunks, lines, page_of, page_texts, squash
+from tests.photo_files import ORIENTATION, drawn, exif, laid_down
+from tests.photo_files import saved as photo_file
 from tests.unit.test_typesetting import (
     LEFT,
     SENTENCE,
@@ -324,6 +327,38 @@ def test_a_photo_that_brings_its_process_down_is_left_out_and_no_other(tmp_path:
 def test_a_full_drive_is_no_fault_of_the_photo(tmp_path: Path) -> None:
     with pytest.raises(NoRoom):
         prepare(tmp_path, asks_for("a"), lambda _: 3)
+
+
+def test_the_process_makes_what_it_can_and_never_writes_to_the_original(tmp_path: Path) -> None:
+    good, torn = tmp_path / "good.jpg", tmp_path / "torn.jpg"
+    good.write_bytes(photo_file(laid_down(drawn(300, 200), 6), exif=exif({ORIENTATION: 6})))
+    torn.write_bytes(good.read_bytes()[:700])
+    before = [(path.read_bytes(), path.stat().st_mtime_ns) for path in (good, torn)]
+    wanted: dict[str, Json] = {
+        f"/{PHOTOS}/{name}.pdf": {"file": str(tmp_path / f"{name}.jpg"), "longest": 150}
+        for name in ("torn", "gone", "good")
+    }
+
+    def run(folder: Path) -> int:
+        given = [sys.executable, "-m", photos.__name__, str(folder)]
+        return subprocess.run(given, check=False).returncode
+
+    work = tmp_path / "work"
+    work.mkdir()
+    faulty = prepare(work, wanted, run)
+    assert faulty == {f"/{PHOTOS}/torn.pdf", f"/{PHOTOS}/gone.pdf"}
+    assert photos.shape_of(work, f"/{PHOTOS}/good.pdf") == (150, 100)  # upright, and smaller
+    assert not list(work.rglob("*.jpg")) and not list(work.rglob("*.part"))
+    assert before == [(path.read_bytes(), path.stat().st_mtime_ns) for path in (good, torn)]
+
+
+def test_the_server_and_the_worker_open_no_picture() -> None:
+    """Only processes that can be ended do."""
+    code = (
+        "import sys, clcbook.app, clcbook.exports.worker, clcbook.exports.draft\n"
+        "assert not {'PIL', 'pillow_heif', 'clcbook.photos.making'} & set(sys.modules)"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 # --- where the pages end
