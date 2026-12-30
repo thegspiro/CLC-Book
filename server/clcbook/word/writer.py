@@ -58,11 +58,13 @@ _SAME_DATE = (1980, 1, 1, 0, 0, 0)
 
 @dataclass(frozen=True)
 class TitlePage:
-    """The first page of a book. It has no number, and what is empty leaves no gap."""
+    """The first page of a book. It has no number, and what is empty leaves no gap. The note is on
+    a page of its own after it, which has none either."""
 
     title: str
     subtitle: str = ""
     author: str = ""
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -331,6 +333,8 @@ class _Writer:
             for style, words in (("Subtitle", item.subtitle), ("Author", item.author)):
                 if words.strip():
                     self.add(style, _run(words))
+            if item.note.strip():
+                self.add("BookNote", _run(item.note), "<w:pageBreakBefore/>")
         elif isinstance(item, PartTitle):
             self.add("PartTitle", _run(item.title))
         elif isinstance(item, Contents):

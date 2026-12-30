@@ -58,6 +58,7 @@ class Left:
     piece: int | None = None
     section_id: str | None = None
     source_id: int | None = None
+    is_in_index: bool = False
 
 
 @dataclass
@@ -308,7 +309,9 @@ def change(
                 if (spot.subject_id, tag.sub) not in subs:
                     subs.add((spot.subject_id, tag.sub))
                     its = (tag.sub[:EXCERPT_LENGTH], number, tag.section_id)
-                    result.left.append(Left("name_out_of_reach", spot.subject_id, *its))
+                    result.left.append(
+                        Left("name_out_of_reach", spot.subject_id, *its, is_in_index=True)
+                    )
     return result
 
 
@@ -434,4 +437,4 @@ def _taken(people: _People) -> Iterator[Left]:
                 said.setdefault(_key(spoken(name)), set()).add(one.id)
     for one in people.changed.values():
         if one.removed_at is None and said[_key(spoken(one.published))] - {one.id}:
-            yield Left("stand_in_taken", one.id, one.published)
+            yield Left("stand_in_taken", one.id, one.published, is_in_index=True)

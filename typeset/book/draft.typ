@@ -54,6 +54,9 @@
   }
 })
 
+#let names-note = book.at("names_note", default: "")
+#let note-page = quiet(block(say(names-note)))
+
 #let number-width = 2.2em
 
 #let contents-line(piece, index) = {
@@ -115,6 +118,7 @@
 #{
   let parts = ()
   if has-title-page { parts.push(title-page) }
+  if has-title-page and names-note.trim() != "" { parts.push(note-page) }
   if book.contents and not alone { parts.push(contents) }
   for (index, piece) in pieces.enumerate() { parts.push(piece-page(piece, index, 0.4in, gap)) }
   if has-index { parts.last() += index }

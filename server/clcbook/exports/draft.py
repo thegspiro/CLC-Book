@@ -10,13 +10,14 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from clcbook.exports import files, typesetting
+from clcbook.exports import files, stand_ins, typesetting
 from clcbook.exports.book import PieceNotFound, chosen, read_layout, read_pieces, to_book
 from clcbook.exports.typesetting import Book, Kind, Typeset, TypesettingError
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Export
 from clcbook.sources import store
 from clcbook.subjects import store as subject_store
+from clcbook.writing.mentions import refusals
 
 MOST_SECONDS = 600.0
 
@@ -74,9 +75,15 @@ def read_book(db: Session, job_id: int, kind: Kind) -> Book:
         raise JobFailed("pieces_gone") from None
     # The day in the time zone of TZ, as for every date that is printed.
     today, library = date.today(), store.for_formatter(db)
+    layout, subjects, names_note = read_layout(db), subject_store.every(db), ""
+    if scope.get("names") == "published":  # older ones do not say, and have the real names
+        changed = stand_ins.change(entries, subjects, refusals(db, subject_store.ends(db)))
+        entries, subjects = changed.entries, changed.subjects
+        names_note = layout.names_note if whole and changed.is_changed else ""
     return to_book(
-        *(entries, read_layout(db), today, library),
-        subjects=subject_store.every(db),
+        *(entries, layout, today, library),
+        subjects=subjects,
+        names_note=names_note,
         whole=whole,
         only=only,
         for_word=kind == "word",
