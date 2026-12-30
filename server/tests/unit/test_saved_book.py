@@ -41,7 +41,10 @@ def full_book() -> Book:
             shot(b"one", crop=(0.1, 0, 0.25, 1.0), caption=[words_of(HARD)], credit="By me"),
             shot(b"two", description=HARD, original="C:\\made-up\\two.png"),
         ],
-        index_marks=[IndexMark(Spot(0, 4), "Doe, Jane", "youth", "Roe"), IndexMark(Spot(-1), "x")],
+        index_marks=[
+            IndexMark(Spot(0, 4), "Doe, Jane", "youth", "Roe", also=True),
+            IndexMark(Spot(-1), "x", is_passage=True),
+        ],
         links=[
             Link(Spot(0, 2, A), "page 9", "page", piece=1, to=Spot(2, 7)),
             Link(Spot(0), "here", "web", "https://example.org/"),
@@ -104,3 +107,11 @@ def test_the_pictures_are_not_in_it_and_the_same_book_is_the_same_bytes() -> Non
         "data" not in each for piece in whole["book"]["pieces"] for each in piece["pictures"]
     )
     assert saved.picture_names(blob) == ["a.png"]
+
+
+def test_a_book_from_before_all_was_kept_of_an_index_mark() -> None:
+    whole = json.loads(gzip.decompress(saved.dump(full_book(), [], [], [])))
+    for mark in whole["book"]["pieces"][0]["index_marks"]:
+        del mark["also"], mark["is_passage"]
+    old = saved.load(gzip.compress(json.dumps(whole).encode())).book.pieces[0].index_marks
+    assert old == [IndexMark(Spot(0, 4), "Doe, Jane", "youth", "Roe"), IndexMark(Spot(-1), "x")]

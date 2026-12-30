@@ -16,6 +16,7 @@ from clcbook.exports.typesetting import Book, Kind, Typeset, TypesettingError
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Export
 from clcbook.sources import store
+from clcbook.subjects import store as subject_store
 
 MOST_SECONDS = 600.0
 
@@ -32,7 +33,7 @@ def _make(running: Running, kind: Kind, name_of_file: str) -> None:
     with failures(), tempfile.TemporaryDirectory(prefix="clcbook-") as name:
         files.clear_left_behind(running.data_dir)
         with running.reading() as db:
-            book = read_book(db, running.job_id)
+            book = read_book(db, running.job_id, kind)
         folder = Path(name)
         made = typeset(running, folder, book, kind)
         with files.incoming(running.data_dir, folder / name_of_file) as file:
@@ -63,7 +64,7 @@ def finish(running: Running, file: files.Incoming, pages: int | None, notices: l
     running.finish(store)
 
 
-def read_book(db: Session, job_id: int) -> Book:
+def read_book(db: Session, job_id: int, kind: Kind) -> Book:
     scope = db.scalars(select(Export.scope).where(Export.job_id == job_id)).one()
     whole, only = scope["pieces"] is None, scope.get("only")
     piece_ids = None if whole else [piece["id"] for piece in scope["pieces"]]
@@ -73,7 +74,13 @@ def read_book(db: Session, job_id: int) -> Book:
         raise JobFailed("pieces_gone") from None
     # The day in the time zone of TZ, as for every date that is printed.
     today, library = date.today(), store.for_formatter(db)
-    return to_book(entries, read_layout(db), today, library, whole=whole, only=only)
+    return to_book(
+        *(entries, read_layout(db), today, library),
+        subjects=subject_store.every(db),
+        whole=whole,
+        only=only,
+        for_word=kind == "word",
+    )
 
 
 @contextmanager

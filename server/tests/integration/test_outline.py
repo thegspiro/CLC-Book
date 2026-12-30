@@ -178,7 +178,7 @@ def order(outline: Json, place: str = "body") -> list[Any]:
 def timeless(outline: Json) -> Json:
     """The outline without what a change and its undo rightly leave changed."""
     kept = json.loads(json.dumps(outline))
-    del kept["can_undo"], kept["put_back_in"], kept["made"]
+    del kept["can_undo"], kept["put_back_in"], kept["tags_left"], kept["made"]
 
     def clean(entry: Json) -> None:
         for name in ("revision", "updated_at", "trashed_at", "removed_at"):
@@ -292,6 +292,7 @@ def test_an_empty_outline(admin: Writer) -> None:
         "can_undo": None,
         "totals": {"words": 0, "chapters": 0, "come_back": 0},
         "put_back_in": None,
+        "tags_left": None,
         "made": None,
     }
 

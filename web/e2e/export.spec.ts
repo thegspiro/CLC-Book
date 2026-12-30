@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { markedBook, smallBook, writeBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { line, words } from "../src/writing/sampleText";
+import { addPeople } from "./people";
 import { run, sql } from "./run";
 import { addSources } from "./sources";
 
@@ -95,6 +96,15 @@ test("only some, Review, and the way back", async ({ page, setupUrl, stack }) =>
   await expect(page.getByText(/There are none yet/)).toBeVisible();
 });
 
+/** The text of a Word file as it is stored. */
+async function readWord(path: string): Promise<string> {
+  const script = [
+    "import sys, zipfile",
+    "print(zipfile.ZipFile(sys.argv[1]).read('word/document.xml').decode())",
+  ].join("\n");
+  return run(python, ["-I", "-c", script, path]);
+}
+
 test("a Word file, with its note and the way to it", async ({ page, setupUrl, stack }) => {
   await setUp(page, setupUrl);
   await writeBook(stack.database, markedBook);
@@ -108,11 +118,7 @@ test("a Word file, with its note and the way to it", async ({ page, setupUrl, st
     page.getByRole("link", { name: /^Download/ }).click(),
   ]);
   expect(file.suggestedFilename()).toMatch(/Word file, \d{4}-\d\d-\d\d\.docx$/);
-  const script = [
-    "import sys, zipfile",
-    "print(zipfile.ZipFile(sys.argv[1]).read('word/document.xml').decode())",
-  ].join("\n");
-  const inside = await run(python, ["-I", "-c", script, await file.path()]);
+  const inside = await readWord(await file.path());
   expect(inside).toContain("On a wet Sunday");
   expect(inside).not.toContain("Say who doubted it"); // a private note
 });
@@ -298,6 +304,96 @@ test("a cited source is in its footnote and in the bibliography, which can be ma
   expect(alone.text).toContain("Lunde, Thomas. Rented Rooms.");
   expect(alone.text).not.toContain("Eleven people");
   expect(alone.text).not.toContain(note);
+});
+
+test("a tagged chapter gives an index, which can be made alone", async ({
+  page,
+  setupUrl,
+  stack,
+}) => {
+  test.setTimeout(90_000);
+  await setUp(page, setupUrl);
+  const [thomas = 0, ruth = 0] = await addPeople(page, [
+    { kind: "person", name: "Avery, Thomas", others: [{ name: "Tom", points: true }] },
+    { kind: "person", name: "Ellison, Ruth", note: "Ask her sister." },
+  ]);
+  const tagged = (text: string, id: string, subject_id: number, sub = "") => ({
+    ...{ type: "text", text },
+    marks: [{ type: "tag", attrs: { id: id.padEnd(12, "0"), subject_id, sub, listed: true } }],
+  });
+  await writeBook(stack.database, [{ id: 1, kind: "chapter", title: "A rented hall", words: 8 }]);
+  const onlyIndex = page.getByRole("radio", { name: "Only the index" });
+  await page.goto("/export");
+  await expect(page.getByRole("radio", { name: "Only the bibliography" })).toBeVisible();
+  await expect(onlyIndex).toHaveCount(0);
+
+  await sql(`USE ${stack.database}; DELETE FROM pieces;`);
+  await writeBook(stack.database, [
+    {
+      ...{ id: 1, kind: "chapter", title: "A rented hall", words: 8 },
+      text: {
+        type: "doc",
+        content: [
+          line(words("Eleven people carried chairs with "), tagged("Tom", "tom", thomas)),
+          line(tagged("Ruth", "ruth", ruth, "her piano"), words(" played until dark.")),
+        ],
+      },
+    },
+  ]);
+  const read = async () => {
+    const { name, text } = await download(page);
+    return { name, text: text.replace(/\s+/g, " ") };
+  };
+  await page.reload();
+  await expect(onlyIndex).toBeVisible();
+  await page.getByRole("button", { name: "Make PDF" }).click();
+  await expect(pdfs(page).getByText(/\d+ pages, /)).toBeVisible({ timeout: 30_000 });
+  const whole = await read();
+  expect(whole.text).toContain("Eleven people carried chairs");
+  expect(whole.text).toContain("Tom, see Avery, Thomas");
+  expect(whole.text).not.toContain("Ask her sister"); // a private note
+  const [entry = ""] = /Avery, Thomas,? \d+/.exec(whole.text) ?? [];
+  expect(entry).not.toBe("");
+  expect(whole.text).toMatch(/Ellison, Ruth her piano,? \d+/);
+
+  // Word makes its own, from marks in the text.
+  await page.getByRole("radio", { name: "Word file" }).check();
+  await expect(page.getByText(/Word makes the index when you open the file\./)).toBeVisible();
+  await page.getByRole("button", { name: "Make Word file" }).click();
+  await expect(pdfs(page).getByText(/^Word file, /)).toBeVisible();
+  await expect(pdfs(page).getByText("Being made")).toHaveCount(0, { timeout: 30_000 });
+  const [word] = await Promise.all([
+    page.waitForEvent("download"),
+    page
+      .getByRole("link", { name: /^Download/ })
+      .first()
+      .click(),
+  ]);
+  const inWord = (await readWord(await word.path())).replace(/<[^>]+>/g, "");
+  expect(inWord).toContain('XE "Avery, Thomas"');
+  expect(inWord).toContain('XE "Tom" \\t "see Avery, Thomas"');
+  expect(inWord).toContain('XE "Ellison, Ruth:her piano"');
+  expect(inWord).toContain("INDEX");
+
+  // Removed, it is left out, and that is said first and leads to the place.
+  const headers = { Origin: new URL(page.url()).origin };
+  const removed = await page.request.post(`/api/subjects/${ruth}/remove`, { headers });
+  expect(removed.ok()).toBe(true);
+  await page.reload();
+  await onlyIndex.check();
+  await expect(page.getByRole("radio", { name: "Word file" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Review ?1 tag is for/ })).toHaveAttribute(
+    "href",
+    "/write/1",
+  );
+  await page.getByRole("button", { name: "Make PDF" }).click();
+  await expect(pdfs(page).getByText("The index", { exact: true })).toBeVisible();
+  await expect(pdfs(page).getByText("Being made")).toHaveCount(0, { timeout: 30_000 });
+  const alone = await read();
+  expect(alone.name).toMatch(/index, \d{4}-\d\d-\d\d\.pdf$/);
+  expect(alone.text).toContain(entry); // with the page of the whole book
+  expect(alone.text).not.toContain("Ellison");
+  expect(alone.text).not.toContain("Eleven people");
 });
 
 test("a missing character in a source that is only listed always leads to that source", async ({

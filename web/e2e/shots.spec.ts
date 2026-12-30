@@ -610,15 +610,23 @@ for (const scheme of ["Light", "Dark", "High contrast"])
 
       // What the server says only now and then.
       const places = [
-        { piece_id: null, heading_id: null, source_id: null, title: "", excerpt: "漢 字 א" },
+        {
+          piece_id: null,
+          heading_id: null,
+          source_id: null,
+          subject_id: null,
+          title: "",
+          excerpt: "漢 字 א",
+        },
       ];
       const one = {
-        ...{ piece_id: 6, heading_id: null, source_id: null },
+        ...{ piece_id: 6, heading_id: null, source_id: null, subject_id: null },
         ...{ title: "The new building", excerpt: "" },
       };
       await page.route("**/api/exports/checks", (route) =>
         route.fulfill({
           json: {
+            has_index: false,
             checks: [
               { code: "source_needed", count: 1, places: [one] },
               { code: "missing_characters", count: 1, places },
@@ -660,10 +668,17 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await shot("delete", false);
       await page.getByRole("button", { name: "Keep it" }).click();
 
-      const beside = { piece_id: 3, heading_id: null, source_id: 7, title: "A rented hall" };
+      const beside = {
+        piece_id: 3,
+        heading_id: null,
+        source_id: 7,
+        subject_id: null,
+        title: "A rented hall",
+      };
       await page.route("**/api/exports/checks", (route) =>
         route.fulfill({
           json: {
+            has_index: false,
             checks: [
               {
                 ...{ code: "source_removed", count: 2 },

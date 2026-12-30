@@ -54,22 +54,164 @@
 // would be in the file, where a search meets it. What is too long for years is left alone.
 #let range = regex("[^\\s—–-]*\\p{N}(?:–\\p{N}[^\\s—–-]*)+")
 
+// A mark for the index has a number and prints nothing. But Typst sets the letters on its two sides
+// without what the font has for that pair, and a line that is a little longer can end elsewhere.
+// One that may be on the page after the one where its word begins tells how wide that word is.
+#let mark(number, late: none) = {
+  [#metadata(number)<mark>]
+  if late != none { [#metadata((mark: number, width: late))<late>] }
+}
+
 // The words as content. A note that follows them goes into the box of the years it stands on,
-// because a line can end after a box.
-#let placed(s, note: none) = {
-  if not s.contains(range) and not s.contains(may-break) { return [#s#note] }
+// because a line can end after a box. Each of the marks has the byte that it stands before, its
+// number, and how wide its word is if it may be late. A mark in a box goes behind it, because a line can end before a box too.
+#let placed(s, note: none, marks: ()) = {
+  if marks.len() == 0 and not s.contains(range) and not s.contains(may-break) { return [#s#note] }
   let pieces = split(s, address).map(((it, is-address)) => {
     if is-address { ((it, false),) } else { split(it, range) }
   }).join().filter(((it, _)) => it != "")
+  let put(marks) = marks.map(((_, number, late)) => mark(number, late: late)).join()
+  if pieces.len() == 0 { return [#put(marks)#note] }
+  let part(from, to) = s.slice(from, to).split(may-break).join(box())
+  let start = 0
   for (index, (it, is-range)) in pieces.enumerate() {
-    let boxed = is-range and it.len() <= 40
-    let it = it.split(may-break).join(box())
-    if index + 1 == pieces.len() { it += note }
-    if boxed { box(it) } else { it }
+    let is-last = index + 1 == pieces.len()
+    let note = if is-last { note }
+    let end = start + it.len()
+    let here = marks.filter(((at, ..)) => start <= at and (at < end or is-last))
+    if is-range and it.len() <= 40 {
+      box(part(start, end) + note)
+      put(here)
+    } else {
+      let from = start
+      for one in here.sorted(key: ((at, ..)) => at) {
+        if one.first() > from { part(from, one.first()) }
+        put((one,))
+        from = one.first()
+      }
+      part(from, end) + note
+    }
+    start = end
   }
 }
 
 #let say(s, note: none) = placed(words(s), note: note)
+
+// Marks that are in their word, however far that moves its letters: see late-marks().
+#let early = book.at("early_marks", default: ())
+
+// The rest of a word or the one after a space, and the beginning of the next.
+#let near = regex("^\\s*\\S*\\s*\\S{0,4}")
+
+// Where a mark stands: the byte before it, and if that may be on the page after the one where its
+// word begins, how wide that is, or none. `style` is how the words are set, and `goes-on` whether a
+// space comes after them.
+//
+// It has to be on the page of its word, and no letter should move, or hardly. For a beginning that
+// is behind the first letter or the second, since no line ends before these. Where the font has
+// something for these pairs, it is behind the space after the word, where it still is on the line
+// of the word, or behind a later letter. But if the word is divided over a page, that is one page
+// late. A mark before the space would count that space, and one before the word could be on the
+// line above.
+//
+// The end of a passage has its place behind the space too, or before one of the last two letters,
+// which are never on a line by themselves.
+//
+// Only what is near is looked at: the words may be a long paragraph with many marks. `from` is a
+// byte some way before the place.
+#let still(s, from, at, number, is-end, style, goes-on) = {
+  let before = s.slice(from, at).clusters()
+  let after = s.slice(at).match(near).text.clusters()
+  let is-space(it) = it.trim() == ""
+  let divides(it) = it in ("-", "‐", "–", "—", "/", may-break)
+  let in-word(it) = not is-space(it) and not divides(it)
+  let is-letter(it) = it.contains(regex("[\\p{L}\\p{N}]"))
+  // Not at a space of the words themselves.
+  if is-end {
+    while before.len() > 0 and is-space(before.last()) { after.insert(0, before.pop()) }
+  } else {
+    while after.len() > 0 and is-space(after.first()) { before.push(after.remove(0)) }
+  }
+  // How far the letters on its two sides move.
+  let moved(before, after) = {
+    // A space at the edge of what is measured would not count.
+    let (before, after) = ("n" + before.last(), after.first() + "n")
+    let set-apart = measure(style([#before#metadata(none)#after])).width
+    calc.abs((measure(style(before + after)).width - set-apart).pt())
+  }
+  let length(before) = from + before.join(default: "").len()
+
+  // The places in the word, up to so many letters: how far each moves what is beside it, its byte,
+  // and whether it may be late.
+  let places(most) = {
+    let found = ()
+    let letters = 0
+    let (left, right) = (before, after)
+    while letters < most {
+      let from = if is-end { left } else { right }
+      if from.len() == 0 { break }
+      let next = if is-end { from.last() } else { from.first() }
+      if not in-word(next) { break }
+      if is-end { right.insert(0, left.pop()) } else { left.push(right.remove(0)) }
+      if is-letter(next) { letters += 1 }
+      if letters == 0 or left.len() == 0 or right.len() == 0 { continue }
+      if in-word(left.last()) and not is-space(right.first()) {
+        found.push((moved(left, right), length(left), letters > 2))
+      }
+    }
+    found.sorted(key: ((far, ..)) => far)
+  }
+  if not is-end {
+    let best = places(2).at(0, default: none)
+    if best != none and (best.first() < 0.001 or number in early) { return (best.at(1), none) }
+    // A line can end behind a dash that begins it, and what stands there is still on that line.
+    if number in early { return (length(before + after.slice(0, 1)), none) }
+  }
+
+  // Behind the space after the word, or behind the last of these words.
+  let rest = after.position(is-space)
+  let word = after.slice(0, rest)
+  let next = if rest != none { after.slice(rest).position(it => not is-space(it)) }
+  let is-late = not is-end and (word.len() > 3 or word.any(divides))
+  let found = ()
+  if next != none {
+    let (before, after) = (before + after.slice(0, rest + next), after.slice(rest + next))
+    found.push((moved(before, after), length(before), is-late))
+  } else if rest != none or not goes-on { found.push((0, s.len(), is-late)) }
+  let is-good = found.len() > 0 and found.first().first() < 0.001
+  // The end of a passage is not put off to that space for less, or if a line can end before it.
+  if is-end and (not is-good or word.any(divides)) { (found, is-good) = ((), false) }
+  if not is-good {
+    found += places(if is-end { 2 } else { after.len() })
+  }
+  let best = found.sorted(key: ((far, ..)) => far).at(0, default: none)
+  if best == none { return (if is-end { length(before) } else { s.len() }, none) }
+  let (_, at, is-late) = best
+  (at, if is-late { measure(style(word.join())).width })
+}
+
+// As say(), with marks for the index: after how many characters each stands, its number, and
+// whether it is an end. In a context, given how the words are set, they are where hardly anything
+// moves.
+#let say-marked(s, marks, note: none, style: none, goes-on: false) = {
+  let s = words(s)
+  // The byte at which each character begins, and the end. What holds a place is none of them.
+  let bytes = ()
+  let at = 0
+  for one in s.codepoints() {
+    if one != may-break { bytes.push(at) }
+    at += one.len()
+  }
+  bytes.push(at)
+  placed(s, note: note, marks: marks.map(((after, number, is-end)) => {
+    let after = calc.min(after, bytes.len() - 1)
+    let at = bytes.at(after)
+    let (at, late) = if style == none { (at, none) } else {
+      still(s, bytes.at(calc.max(0, after - 40)), at, number, is-end, style, goes-on)
+    }
+    (at, number, late)
+  }))
+}
 
 // A title is one line of words, wherever it was broken.
 #let title-words(s) = s.replace(regex("\\s+"), " ").trim()
@@ -91,23 +233,40 @@
   style(placed(each.join(" ")))
 })
 
+// Only what the formatter of citations writes has the first three of these.
+#let styled(run, it) = {
+  if run.at("sc", default: false) { it = smallcaps(it) }
+  if run.at("sup", default: false) { it = super(it) }
+  if run.at("sub", default: false) { it = sub(it) }
+  if run.b { it = strong(it) }
+  if run.i { it = emph(it) }
+  it
+}
+
+// A note in which something is tagged has a label with the number of its mark, which stands where
+// the note is printed.
+#let noted(run, runs) = {
+  let it = footnote(runs(run.runs))
+  if "mark" in run { [#it#label("mark-" + str(run.mark))] } else { it }
+}
+
 // In a heading, `aside` keeps its notes out of the bookmark: Typst takes no words for that from
-// what it can only make in its place.
-#let runs(all, aside: it => it) = {
+// what it can only make in its place. So the words of a heading are in no context.
+#let runs(all, aside: it => it, in-context: false) = {
   let last = " " // the character before, and nothing needs a space at the beginning
   for (index, run) in all.enumerate() {
     let after-text = index > 0 and all.at(index - 1).t == "text"
     if run.t == "text" {
       let next = all.at(index + 1, default: (t: none))
-      let it = say(run.s, note: if next.t == "note" { aside(footnote(runs(next.runs))) })
-      // Only what the formatter of citations writes has these.
-      if run.at("sc", default: false) { it = smallcaps(it) }
-      if run.at("sup", default: false) { it = super(it) }
-      if run.at("sub", default: false) { it = sub(it) }
-      if run.b { it = strong(it) }
-      if run.i { it = emph(it) }
+      let note = if next.t == "note" { aside(noted(next, runs)) }
+      let marks = run.at("marks", default: ())
+      let goes-on = next.t == "needed" or (next.t == "text" and next.s.trim(at: start) != next.s)
+      styled(run, if marks.len() == 0 {
+        say(run.s, note: note)
+      } else {
+        say-marked(run.s, marks, note: note, style: if in-context { it => styled(run, it) }, goes-on: goes-on)
+      })
       if run.s != "" { last = run.s.clusters().last() }
-      it
     } else if run.t == "br" {
       last = " "
       linebreak()
@@ -116,7 +275,7 @@
       if last.trim() != "" { " " }
       "[source needed]"
     } else if run.t == "note" and not after-text {
-      aside(footnote(runs(run.runs)))
+      aside(noted(run, runs))
     }
   }
 }
@@ -164,7 +323,8 @@
     set text(size: sizes.note)
     set par(leading: 0.55em, spacing: 0.55em, first-line-indent: (amount: 1em, all: true))
     set par.line(numbering: none)
-    par[#(str(number) + ". ")#it.note.body]
+    let own = it.note.at("label", default: none)
+    par[#if own != none { mark(int(str(own).trim("mark-"))) }#(str(number) + ". ")#it.note.body]
   }
 
   set enum(tight: false, spacing: gap, numbering: "1.", full: false, indent: 0.4em, body-indent: 0.6em)
@@ -196,7 +356,10 @@
   let apart(it) = if gap == none { it } else { block(width: 100%, above: gap, below: gap, it) }
   for one in all {
     if one.t == "p" {
-      if has-words(one.runs) { par(runs(one.runs)) }
+      if has-words(one.runs) {
+        let is-marked = one.runs.any(run => "marks" in run)
+        par(if is-marked { context runs(one.runs, in-context: true) } else { runs(one.runs) })
+      }
     } else if one.t == "h" {
       if has-words(one.runs) { heading(level: one.level + 1, runs(one.runs, aside: it => context it)) }
     } else if one.t == "quote" {
@@ -243,5 +406,6 @@
   } else { title-words(title-of(piece)) }
   counter(footnote).update(0)
   [#heading(level: 1, name)#place-of(index)]
+  piece.at("marks", default: ()).map(mark).join()
   blocks(piece.blocks, gap)
 }

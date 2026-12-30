@@ -17,6 +17,7 @@ from tests.integration.test_migrating_sources import source, stops_after
 from tests.integration.test_migrations import (
     EXPECTED_TABLES,
     LINK_TABLES,
+    MENTION_TABLES,
     SUBJECT_TABLES,
     schema_differences,
     tables,
@@ -24,7 +25,7 @@ from tests.integration.test_migrations import (
 )
 
 THIS, BEFORE = "0009", "0008"
-EARLIER_TABLES = EXPECTED_TABLES - set(SUBJECT_TABLES) - set(LINK_TABLES)
+EARLIER_TABLES = EXPECTED_TABLES - set(SUBJECT_TABLES) - set(MENTION_TABLES) - set(LINK_TABLES)
 CONTENT: dict[str, Any] = {
     "kind": "person",
     "thing": None,

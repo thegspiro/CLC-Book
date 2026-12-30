@@ -337,7 +337,8 @@ sql "SET NAMES utf8mb4;
     INSERT INTO subject_versions (subject_id, revision, kind, name, others, note, facts, created_at,
         created_by) SELECT id, 1, kind, 'Avery', others, note, facts, created_at, 1 FROM subjects
         WHERE id = 2;
-    INSERT INTO subject_links (from_id, to_id, kind, words) VALUES (2, 1, 'other', 'νονά 😀')"
+    INSERT INTO subject_links (from_id, to_id, kind, words) VALUES (2, 1, 'other', 'νονά 😀');
+    INSERT INTO mention_refusals VALUES (1, REPEAT('a', 64), NOW(6), 1)"
 person pdf 2 || fail "no PDF is made"
 person pdfs >"$tmp/pdfs"
 must_back_up
@@ -655,7 +656,7 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
-    DROP TABLE subject_links, subject_versions, subjects, import_answers, imports, exports, jobs,
+    DROP TABLE mention_refusals, subject_links, subject_versions, subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions, sources;
     UPDATE alembic_version SET version_num = '0002'"
 # A day long past here and in 12: on the day of $good, this backup would take its place.
@@ -680,7 +681,7 @@ up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From before there were any texts. A page of those that were written since is still open.
-sql "DROP TABLE subject_links, subject_versions, subjects, import_answers, imports, exports, jobs,
+sql "DROP TABLE mention_refusals, subject_links, subject_versions, subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions, sources, outline_steps, piece_versions,
         pieces;
     UPDATE alembic_version SET version_num = '0001'"
@@ -697,7 +698,7 @@ up api web
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
 sql "DELETE FROM source_versions; DELETE FROM sources;
-    DROP TABLE subject_links, subject_versions, subjects, import_answers, imports, exports, jobs,
+    DROP TABLE mention_refusals, subject_links, subject_versions, subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions;
     UPDATE alembic_version SET version_num = '0003'"
 must_back_up
@@ -1148,7 +1149,7 @@ go_on_writing
 sql "DROP TABLE source_versions, sources"
 restored_anew
 go_on_writing
-sql "DROP TABLE subject_links, subject_versions, subjects"
+sql "DROP TABLE mention_refusals, subject_links, subject_versions, subjects"
 restored_anew
 ok "a second restore gives new numbers and ids, also if the clock stands still or goes back"
 
@@ -1241,7 +1242,7 @@ refused "$good" "highest-number is a folder"
 as_root 'rmdir /t/backup/highest-number'
 # A backup from before there were any texts, on a new server whose clock is at its beginning.
 # Nothing there tells of a high number, but the update has to see that this was a restore.
-sql "DROP TABLE subject_links, subject_versions, subjects, import_answers, imports, exports, jobs,
+sql "DROP TABLE mention_refusals, subject_links, subject_versions, subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions, sources, outline_steps, piece_versions,
         pieces;
     UPDATE alembic_version SET version_num = '0001'"

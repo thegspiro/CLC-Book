@@ -55,7 +55,7 @@ export function contentsOf({
   only,
 }: Pick<Pdf, "layout" | "pieces" | "only">): string {
   if (layout === "everything") return "Everything";
-  if (only === "bibliography") return "The bibliography";
+  if (only !== null) return only === "index" ? "The index" : "The bibliography";
   return pieces === null ? "The whole book" : listed(pieces.map(({ title }) => titled(title)));
 }
 
@@ -64,6 +64,8 @@ export function noticeOf(notice: string): string {
   const [code = "", number] = notice.split(":");
   if (code === "check_pages")
     return "Look over the page numbers in the contents before you rely on them.";
+  if (code === "check_index")
+    return "Look over the page numbers in the index before you rely on them.";
   if (code === "file_missing")
     return Number(number) === 1
       ? "1 file is missing from it, because the server could not find or read it. “Read me” in the zip file says which one. It may still be in the backups."
@@ -100,6 +102,14 @@ const wordsFor: Record<string, (count: number) => string> = {
     n === 1
       ? "1 place cites a source that is not there. It prints as [source missing]."
       : `${count(n)} places cite a source that is not there. They print as [source missing].`,
+  subject_removed: (n) =>
+    n === 1
+      ? "1 tag is for a person, place, or thing that was removed. The index leaves it out."
+      : `${count(n)} tags are for people, places, or things that were removed. The index leaves them out.`,
+  subject_missing: (n) =>
+    n === 1
+      ? "1 tag is for a person, place, or thing that is not there. The index leaves it out."
+      : `${count(n)} tags are for people, places, or things that are not there. The index leaves them out.`,
   unsure_note: (n) => `${counted(n, "footnote")} you are not sure of`,
   nothing_written: (n) =>
     n === 1
@@ -114,12 +124,38 @@ function missing(characters: string[]): string {
   return `${count(characters.length)} characters that this look does not have. Each would print as an empty box. Another look may have them.`;
 }
 
-/**
- * One line for each check, in the server's order. The two kinds of marks share one. Word takes a
- * character that its font does not have from another font, so there none is missing.
- */
+const MOST_NAMES = 3;
+
+/** Names the records whose entries in the index look the same. */
+function sameName(places: readonly CheckPlace[], kind: Kind): string {
+  const each = new Map<string, string>();
+  for (const { title } of places) {
+    const alike = title.toLowerCase().trim().replace(/\s+/g, " ");
+    if (!each.has(alike)) each.set(alike, `“${title.trim()}”`);
+  }
+  const names = [...each.values()];
+  const more = names.length - MOST_NAMES;
+  const said = [...names.slice(0, MOST_NAMES), ...(more > 0 ? [`${count(more)} more`] : [])];
+  const which =
+    said.length < 2 ? said.join("") : `${said.slice(0, -1).join("; ")} and ${said.at(-1) ?? ""}`;
+  return kind === "word"
+    ? `More than one person, place, or thing in the index has the same name: ${which}. Word makes one entry of them.`
+    : `More than one person, place, or thing in the index has the same name: ${which}. Nobody can tell their entries apart.`;
+}
+
+/** Those whose name another has too, letter for letter. Only of these does Word make one entry. */
+function equalNames(places: readonly CheckPlace[]): CheckPlace[] {
+  return places.filter(({ title }, at) =>
+    places.some((other, index) => index !== at && other.title === title),
+  );
+}
+
+/** Not said of a Word file. Word takes a character that its font does not have from another font. */
+const notInWord = "missing_characters";
+
+/** One line for each check, in the server's order. The two kinds of marks share one. */
 export function checkLines(all: readonly Check[], kind: Kind = "draft"): CheckLine[] {
-  const checks = all.filter(({ code }) => kind !== "word" || code !== "missing_characters");
+  const checks = all.filter(({ code }) => kind !== "word" || code !== notInWord);
   const back = checks.find(({ code }) => code === "come_back");
   const edit = checks.find(({ code }) => code === "re_edit");
   const lines: CheckLine[] = [];
@@ -141,8 +177,13 @@ export function checkLines(all: readonly Check[], kind: Kind = "draft"): CheckLi
       places: [...named(back, "To come back to"), ...named(edit, "To re-edit")],
     });
   }
-  for (const { code, count: all, places } of checks) {
+  for (const check of checks) {
+    const { code } = check;
     if (code === "come_back" || code === "re_edit") continue;
+    const places =
+      code === "same_name" && kind === "word" ? equalNames(check.places) : check.places;
+    const all = places === check.places ? check.count : places.length;
+    if (all === 0) continue;
     const characters =
       code === "missing_characters"
         ? [...new Set(places.flatMap(({ excerpt }) => excerpt.split(" ").filter(Boolean)))]
@@ -152,7 +193,9 @@ export function checkLines(all: readonly Check[], kind: Kind = "draft"): CheckLi
       words:
         characters.length > 0
           ? missing(characters)
-          : (wordsFor[code]?.(all) ?? `${counted(all, "place")} to look at`),
+          : code === "same_name"
+            ? sameName(places, kind)
+            : (wordsFor[code]?.(all) ?? `${counted(all, "place")} to look at`),
       places: places.map((place) => ({
         ...{ ...place, about: null },
         excerpt: excerptOf(place.excerpt, code),
@@ -179,8 +222,9 @@ export function excerptOf(excerpt: string, code: string): string {
 
 /** "1. A rented hall, Finding a home" */
 export function placeName(outline: OutlineData | null, place: CheckPlace): string {
-  const { piece_id, heading_id, source_id, title } = place;
-  if (piece_id === null) return source_id === null ? "The title page" : titled(title);
+  const { piece_id, heading_id, source_id, subject_id, title } = place;
+  if (piece_id === null)
+    return source_id === null && subject_id === null ? "The title page" : titled(title);
   const entry = outline === null ? undefined : findPiece(outline, piece_id)?.entry;
   const name = entry === undefined || isPart(entry) ? titled(title) : numbered(entry);
   if (heading_id === null || outline === null) return name;

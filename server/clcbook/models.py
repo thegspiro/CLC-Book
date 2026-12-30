@@ -382,6 +382,22 @@ class SubjectVersion(Base):
     created_by: Mapped[int | None] = _user_or_null()
 
 
+class MentionRefusal(Base):
+    """A place in the texts that names this record, and that somebody said is about another. The
+    key is made of the words there: see clcbook/writing/mentions.py."""
+
+    __tablename__ = "mention_refusals"
+    __table_args__ = _TABLE
+
+    # Also of one that was merged since. It then counts for the one that took it up, as a tag does.
+    subject_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("subjects.id", ondelete="CASCADE"), primary_key=True
+    )
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    refused_at: Mapped[datetime]
+    refused_by: Mapped[int | None] = _user_or_null()
+
+
 class SubjectLink(Base):
     """How one person is related to another. See subjects/links.py."""
 

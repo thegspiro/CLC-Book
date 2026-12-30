@@ -14,7 +14,7 @@ import { kinds, privateKinds, type PrivateKind } from "./kinds";
 import { isWhole, kindOf, markedLines, sectionMarks, type MarkedLine } from "./marking";
 import { NOTED } from "./notes";
 import { withNewIds } from "./notes/clipboard";
-import { isTypedOver, keptOver, ownOn, plainPaste, written } from "./put";
+import { isTakenOut, isTypedOver, keptOver, ownOn, plainPaste, written } from "./put";
 import { placeAt } from "./reading";
 import { onlyIds, renamedTags, saidByTags, withTagsAgain } from "./tags/clipboard";
 import { tagLook } from "./tags/look";
@@ -420,6 +420,7 @@ export const anew: Plugin<readonly Mark[]> = new Plugin<readonly Mark[]>({
       const own = ownOn($head.nodeBefore);
       const { from, to, head } = before.selection;
       if (from !== to) {
+        if (!isTakenOut(tr, before)) return [];
         const kept = keptOver(before.doc, from, to);
         return isTypedOver(tr, before, state)
           ? kept

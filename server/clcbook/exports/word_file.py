@@ -3,23 +3,34 @@
 It is made from the same data as the PDF, after the formatter of citations has put the footnotes
 and the bibliography into words. So both say the same, and nothing private is in either.
 
+Only the index is one that Word makes. It is given the names, and marks in the text where they are.
+
 This runs in the process of typesetting.py, which holds nothing of the database.
 """
 
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from clcbook.exports.looks import PAGE_SIZES
 from clcbook.word import writer
-from clcbook.word.model import Piece
+from clcbook.word.model import IndexMark, IndexPassage, Piece, Spot
 from clcbook.word.templates import Layout
-from clcbook.word.writer import Bibliography, Contents, Item, PartTitle, TitlePage
+from clcbook.word.writer import Bibliography, Contents, Index, Item, PartTitle, TitlePage
 from clcbook.writing.document import Node
 
 if TYPE_CHECKING:  # that module needs this one
     from clcbook.exports import typesetting
-    from clcbook.exports.typesetting import Block, Book, Run
+    from clcbook.exports.typesetting import (
+        Block,
+        Book,
+        IndexEntry,
+        IndexPlace,
+        Note,
+        NoteSpot,
+        Run,
+    )
 
 _INCH = 72
 
@@ -60,6 +71,8 @@ _PAGES: Mapping[str, _Page] = {
     "7x10": _Page(1.05, 0.8, 0.95, 0.95, 1.07),
 }
 _FIRST_LINE = 1.4  # how far it is set in, in the size of the letters
+_FIRST_WORD = re.compile(r"\s*\S+")
+_COUNTED = re.compile("\r\n|[^\u200b]", re.DOTALL)
 
 
 def write(book: Book) -> bytes:
@@ -96,18 +109,21 @@ def _items(book: Book) -> Iterator[Item]:
             yield TitlePage(book["title"], book["subtitle"], book["author"])
         if book["contents"]:
             yield Contents("Contents")
-        yield from map(_piece, book["pieces"])
+        yield from map(_piece, book["pieces"], _index_marks(book), strict=True)
     if book["bibliography"]:
         yield Bibliography("Bibliography", [_nodes(entry) for entry in book["bibliography"]])
+    if book["index"] and not book["bibliography_only"]:
+        yield Index("Index", [line for entry in book["index"] for line in _index_lines(entry)])
 
 
-def _piece(piece: typesetting.Piece) -> Item:
+def _piece(piece: typesetting.Piece, index_marks: list[IndexMark]) -> Item:
     title, number = piece["title"], piece["number"]
     if piece["kind"] == "part":
         # Word numbers the chapters by itself, but a part has its number in its words.
         return PartTitle(f"Part {number}. {title}".strip())
     text = {"type": "doc", "content": _blocks(piece["blocks"])}
-    return Piece("body" if piece["kind"] == "chapter" else "front", title, text, number)
+    place: Literal["body", "front"] = "body" if piece["kind"] == "chapter" else "front"
+    return Piece(place, title, text, number, index_marks=index_marks)
 
 
 def _blocks(blocks: list[Block]) -> list[Node]:
@@ -161,6 +177,117 @@ def _nodes(runs: list[Run]) -> list[Node]:
                 nodes.append({"type": "sourceNeeded"})
             case "note":
                 parts = [{"type": "words", "content": _nodes(run["runs"])}]
-                # Its id is for whoever has other words for it, and here they are all in it.
-                nodes.append({"type": "footnote", "attrs": {"id": "", "parts": parts}})
+                # Its id is for whoever has other words for it, and here they are all in it. A mark
+                # for the index finds it by that too.
+                nodes.append({"type": "footnote", "attrs": {"id": _id_of(run), "parts": parts}})
     return nodes
+
+
+def _id_of(note: Note) -> str:
+    return str(note["spots"][0]["mark"]) if "spots" in note else ""
+
+
+# --- the index
+
+
+def _index_marks(book: Book) -> list[list[IndexMark]]:
+    """Those of each piece. Word finds out on which page each is, and puts the names in order."""
+    pieces = book["pieces"]
+    at = {mark: (n, spot) for n, piece in enumerate(pieces) for mark, spot in _spots(piece)}
+    # Each once, although two tags in one note can say the same.
+    found: list[dict[IndexMark, None]] = [{} for _ in pieces]
+
+    def add(place: IndexPlace, name: str, sub: str = "", see: str = "") -> None:
+        number, spot = at[place["mark"]]
+        mark = IndexMark(spot, name, sub, see)
+        if place["end"] is not None and not see:
+            end = at[place["end"]][1]
+            # If none of its lines prints, its end went to the line before, and is no end.
+            if (end.block, end.offset) > (spot.block, spot.offset):
+                mark = IndexPassage(spot, name, sub, end=end)
+        found[number][mark] = None
+
+    first: dict[str, IndexPlace] = {}  # where each name is first
+    for entry in book["index"]:
+        places = [*entry["places"], *(place for sub in entry["subs"] for place in sub["places"])]
+        if places:
+            first.setdefault(entry["name"], min(places, key=lambda place: place["mark"]))
+        for place in entry["places"]:
+            add(place, entry["name"])
+        for sub in entry["subs"]:
+            for place in sub["places"]:
+                add(place, entry["name"], sub["words"])
+    for entry in book["index"]:
+        if entry["points_to"]:
+            # It prints no page, and so stands where the name is that it leads to.
+            add(first[entry["points_to"][0]], entry["name"], see="; ".join(entry["points_to"]))
+    return [list(marks) for marks in found]
+
+
+def _spots(piece: typesetting.Piece) -> Iterator[tuple[int, Spot]]:
+    """Each mark in it, and where it is."""
+    for mark in piece.get("marks", []):
+        yield mark, Spot(-1, len(piece["title"]))
+    for number, runs in enumerate(_lines(piece["blocks"])):
+        offset = 0
+        for run in runs:
+            if run["t"] == "text":
+                for at, mark, _ in run.get("marks", []):
+                    yield mark, Spot(number, offset + _characters(run["s"], at))
+                offset += len(run["s"])
+            elif run["t"] == "br":
+                offset += 1
+            elif run["t"] == "note":
+                for spot in run.get("spots", []):
+                    yield spot["mark"], Spot(number, _in_note(run, spot), _id_of(run))
+
+
+def _in_note(note: Note, spot: NoteSpot) -> int:
+    """How many characters of the finished note stand before the mark. If the words that it is about
+    are not there as they were typed, it stands after the first word."""
+    said = "".join(run["s"] for run in note["runs"] if run["t"] == "text")
+    after = 0
+    for part in spot["parts"]:
+        begins = said.find(part.strip(), after)
+        after = max(after, begins + len(part.strip()))
+    part, at = spot["parts"][-1], spot["at"]
+    if begins >= 0:
+        return begins + at - (len(part) - len(part.lstrip()))
+    word = part[:at].split()[-1:]
+    begins = said.find(word[0]) if word else -1
+    if begins >= 0:
+        return begins + len(word[0])
+    first = _FIRST_WORD.match(said)
+    return first.end() if first else 0
+
+
+def _lines(blocks: list[Block]) -> Iterator[list[Run]]:
+    """The runs of each paragraph and heading, also of those that do not print."""
+    for block in blocks:
+        match block["t"]:
+            case "p" | "h":
+                yield block["runs"]
+            case "quote":
+                yield from _lines(block["blocks"])
+            case "list":
+                for item in block["items"]:
+                    yield from _lines(item)
+
+
+def _characters(words: str, count: int) -> int:
+    """How many characters stand before a mark, which counts them as add_mark() does."""
+    ends = [found.end() for found in _COUNTED.finditer(words)]
+    return ends[count - 1] if count else 0
+
+
+def _index_lines(entry: IndexEntry) -> Iterator[tuple[int, str]]:
+    """What stands there until Word has made its own, without the pages."""
+    see = "; ".join(entry["points_to"])
+    if not entry["places"] and not entry["subs"]:
+        yield 1, f"{entry['name']}, see {see}"
+        return
+    yield 1, entry["name"]
+    for sub in entry["subs"]:
+        yield 2, sub["words"]
+    if see:
+        yield 2, f"see also {see}"

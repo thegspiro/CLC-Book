@@ -1,10 +1,11 @@
-"""Errors that reach the browser as {"error": code}."""
+"""Errors that reach the browser as {"error": code}, some with the piece that it is about."""
 
 
 class ApiError(Exception):
     """Raise to answer a request with this status and code."""
 
-    def __init__(self, status: int, code: str) -> None:
+    def __init__(self, status: int, code: str, piece_id: int | None = None) -> None:
         super().__init__(status, code)
         self.status = status
         self.code = code
+        self.piece_id = piece_id

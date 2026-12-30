@@ -28,7 +28,7 @@ export function whenOf(at: number, now = Date.now()): string {
 const quoted = (title: string) => `“${titled(title)}”`;
 
 /** The first three, and how many more there are. */
-function namesOf(titles: string[]): string {
+export function namesOf(titles: string[]): string {
   const names = [...new Set(titles)].map(quoted);
   const more = names.length - 3;
   if (more > 0) return `${names.slice(0, 3).join(", ")}, and ${more} more`;

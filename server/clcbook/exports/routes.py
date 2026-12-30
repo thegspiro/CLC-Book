@@ -29,6 +29,7 @@ from clcbook.exports.book import (
     checks,
     chosen,
     citations_state,
+    has_index,
     listed,
     read_layout,
     read_pieces,
@@ -40,6 +41,7 @@ from clcbook.exports.looks import LOOKS, PAGE_SIZES
 from clcbook.exports.pictures import Pictures, Shown
 from clcbook.models import BookLayout, Export, Job, JobState, Layout, Role, User
 from clcbook.sources import store
+from clcbook.subjects import store as subject_store
 from clcbook.writing.headings import TITLE_LENGTH
 from clcbook.writing.routes import Admin, PathId, PieceId, Writer
 
@@ -88,7 +90,7 @@ class WhatToCheck(_Request):
     @model_validator(mode="after")
     def _is_of_the_whole_book(self) -> Self:
         if self.only is not None and self.piece_ids is not None:
-            raise ValueError("only the whole book has a bibliography")
+            raise ValueError("only the whole book has a bibliography and an index")
         return self
 
 
@@ -99,6 +101,12 @@ class NewExport(WhatToCheck):
     def _everything_has_no_choices(self) -> Self:
         if self.layout == "everything" and (self.piece_ids is not None or self.only is not None):
             raise ValueError("everything is not a part")
+        return self
+
+    @model_validator(mode="after")
+    def _the_index_alone_is_a_pdf(self) -> Self:
+        if self.layout == "word" and self.only == "index":
+            raise ValueError("Word makes the index from the pages of the whole book")
         return self
 
 
@@ -132,7 +140,8 @@ class ChosenPiece(BaseModel):
 class ExportOut(BaseModel):
     """`title` is the book's when it was asked for. `pieces` is null for the whole book, and
     `only` names the one part of it that was made. `pages` is null for all but a
-    PDF. `notices` has check_pages, or file_missing:2 if so many files were not on the drive."""
+    PDF. `notices` has check_pages, check_index, or file_missing:2 if so many files were not on the
+    drive."""
 
     id: int
     layout: Layout
@@ -157,7 +166,10 @@ class ExportsOut(BaseModel):
 
 
 class ChecksOut(BaseModel):
+    """`has_index`: something in the book is tagged for the index, whatever was chosen."""
+
     checks: list[Check]
+    has_index: bool
 
 
 class LayoutOut(BaseModel):
@@ -332,6 +344,10 @@ def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
         _chosen(db, None, with_texts=True), store.every(db)
     ):
         raise ApiError(409, "no_bibliography")
+    if body.only == "index" and not has_index(
+        _chosen(db, None, with_texts=True), subject_store.every(db)
+    ):
+        raise ApiError(409, "no_index")
     # One at a time from here on, or two could both be the tenth. The row is the one that a change
     # of the outline holds too (writing/pieces.py), and each has it for a moment only. What is
     # read after it is new, because the transaction before is ended first.
@@ -361,9 +377,12 @@ def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
 def check_book(body: WhatToCheck, db: DbSession, user: Writer) -> ChecksOut:
     """What to look at before a file is made. It changes nothing."""
     entries = _chosen(db, body.piece_ids, with_texts=True)
-    layout, sources = read_layout(db), store.every(db)
+    layout, sources, subjects = read_layout(db), store.every(db), subject_store.every(db)
     whole = body.piece_ids is None
-    return ChecksOut(checks=checks(entries, layout, sources, whole=whole, only=body.only))
+    return ChecksOut(
+        checks=checks(entries, layout, sources, subjects, whole=whole, only=body.only),
+        has_index=has_index(entries if whole else _chosen(db, None, with_texts=True), subjects),
+    )
 
 
 @router.get("/{export_id}/file", response_class=FileResponse)

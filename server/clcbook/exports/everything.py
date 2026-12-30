@@ -98,7 +98,7 @@ def make(running: Running) -> None:
     with failures(), tempfile.TemporaryDirectory(prefix="clcbook-") as name:
         files.clear_left_behind(data_dir)
         with running.reading() as db:
-            book, loose = read_book(db, running.job_id), _read_loose(db)
+            book, loose = read_book(db, running.job_id, "word"), _read_loose(db)
             sources, brought, people = _read_sources(db), _read_brought(db), _read_people(db)
 
         def word_file(what: str, its_book: Book) -> Path:
@@ -328,7 +328,9 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
     parts = [
         "This file holds the book, what is beside it, its sources, its people and places, and the "
         "Word files that were sent to the site, as all of it was when the file was made.",
-        f"{title}.docx\nThe book, with its footnotes and bibliography, to open in Word.",
+        f"{title}.docx\nThe book, with its footnotes, bibliography, and index, to open in Word. "
+        "When Word asks whether to update the fields, choose Yes. Then the contents and the index "
+        "get their page numbers.",
     ]
     if contents.loose:
         parts.append(

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
 import { forgetHere } from "../subjects/drafts";
@@ -169,4 +169,23 @@ test("one that was merged is found through the one that has its name now", async
   await open([{ ...thomas, others: [{ name: "Avery, Tommy", points: false }] }, tommy]);
   search("tommy");
   expect(names()).toEqual(["Avery, Thomas"]);
+});
+
+test("the marks of a Word file are offered to whoever brought one in", async () => {
+  const name = "Index marks from Word";
+  const imports = [{ id: 7, file_name: "My book.docx" }];
+  const { server } = await open([]);
+  expect(screen.queryByRole("link", { name })).toBeNull();
+  server.routes["GET /imports/in-the-book"] = { imports };
+  cleanup();
+  // Also as the first thing to do, before there is anybody in the list.
+  history.replaceState(null, "", "/people");
+  render(<App origin={site.public_origin} site={site} />);
+  const link = await screen.findByRole("link", { name });
+  expect(link.getAttribute("href")).toBe("/people/index-marks");
+});
+
+test("a contributor is not asked about Word files", async () => {
+  const { server } = await open(some, { ...me, role: "contributor" });
+  expect(server.count("GET /imports/in-the-book")).toBe(0);
 });

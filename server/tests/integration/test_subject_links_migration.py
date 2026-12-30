@@ -20,7 +20,7 @@ from tests.integration.test_migrations import (
 )
 from tests.integration.test_subjects_migration import CONTENT, subject
 
-THIS, BEFORE = "0011", "0009"
+THIS, BEFORE = "0011", "0010"
 EARLIER_TABLES = EXPECTED_TABLES - set(LINK_TABLES)
 
 

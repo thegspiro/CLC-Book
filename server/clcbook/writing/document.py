@@ -604,15 +604,23 @@ def needed(doc: Doc) -> list[Needed]:
 def last_sentence(words: str) -> str:
     """The last sentence, or what there is of it. Rather too much of it than too little."""
     words = words.strip()
-    start = 0
+    return words[max(_sentence_ends(words), default=0) :]
+
+
+def first_sentence(words: str) -> str:
+    """The rest of the sentence that goes on here."""
+    return words[: next(_sentence_ends(words), None)].rstrip()
+
+
+def _sentence_ends(words: str) -> Iterator[int]:
+    """Where the next sentence begins after each."""
     for end in _SENTENCE_END.finditer(words):
         word, sign = end.groups()
         after = words[end.end()]
         # Not after "Dr." or "St.", or where it goes on as in "ca. 1900".
         is_short = sign == "." and len(word) <= 3 and word[:1].isupper()
         if not (is_short or after.islower() or after.isdigit()):
-            start = end.end()
-    return words[start:]
+            yield end.end()
 
 
 @dataclass

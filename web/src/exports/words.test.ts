@@ -15,7 +15,7 @@ import {
 } from "./words";
 
 const place = (piece_id: number | null, excerpt = "", heading_id: string | null = null) => ({
-  ...{ piece_id, heading_id, source_id: null, excerpt, title: "A rented hall" },
+  ...{ piece_id, heading_id, source_id: null, subject_id: null, excerpt, title: "A rented hall" },
 });
 const check = (code: string, count: number, places = [place(11)]): Check => ({
   ...{ code, count, places },
@@ -50,6 +50,36 @@ test("every other check has a line of its own", () => {
     "2 places cite a source that was removed from your list. They still print.",
     "1,200 places cite a source that is not there. They print as [source missing].",
   ]);
+  expect(lines(check("subject_removed", 1), check("subject_missing", 2))).toEqual([
+    "1 tag is for a person, place, or thing that was removed. The index leaves it out.",
+    "2 tags are for people, places, or things that are not there. The index leaves them out.",
+  ]);
+  const named = (...titles: string[]) =>
+    check(
+      "same_name",
+      titles.length,
+      titles.map((title) => ({ ...place(null), title })),
+    );
+  expect(lines(named("Smith, John", "smith,  John "))).toEqual([
+    "More than one person, place, or thing in the index has the same name: “Smith, John”. Nobody can tell their entries apart.",
+  ]);
+  expect(
+    checkLines([named("Hall", "Hall", "Mill", "Mill", "Oak", "Oak", "Elm", "Elm")], "word"),
+  ).toMatchObject([
+    {
+      words:
+        "More than one person, place, or thing in the index has the same name: “Hall”; “Mill”; “Oak” and 1 more. Word makes one entry of them.",
+    },
+  ]);
+  // Word tells names apart that differ in a capital.
+  expect(checkLines([named("Smith, John", "smith, John")], "word")).toEqual([]);
+  expect(checkLines([named("Smith, John", "smith, John", "Hall", "Hall")], "word")).toMatchObject([
+    {
+      count: 2,
+      words:
+        "More than one person, place, or thing in the index has the same name: “Hall”. Word makes one entry of them.",
+    },
+  ]);
   // One that this page does not know yet is still said.
   expect(lines(check("something_new", 4))).toEqual(["4 places to look at"]);
 });
@@ -73,6 +103,7 @@ test("a place is named as it is in the outline", () => {
   // A source that no footnote cites, and one that a footnote cites.
   const source = { source_id: 7, title: "Rented Rooms" };
   expect(placeName(book, { ...place(null), ...source })).toBe("Rented Rooms");
+  expect(placeName(book, { ...place(null), subject_id: 5, title: "Avery" })).toBe("Avery");
   expect(placeName(book, { ...place(11), source_id: 7 })).toBe("1. A rented hall");
 });
 
@@ -100,6 +131,7 @@ test("names and sizes", () => {
   expect(contentsOf(whole)).toBe("The whole book");
   expect(contentsOf({ ...whole, pieces: [{ id: 1, title: " " }] })).toBe("Untitled");
   expect(contentsOf({ ...whole, only: "bibliography" })).toBe("The bibliography");
+  expect(contentsOf({ ...whole, only: "index" })).toBe("The index");
   expect(contentsOf({ ...whole, layout: "everything" })).toBe("Everything");
 });
 
@@ -117,6 +149,7 @@ test("what is missing or damaged in the file of everything is counted, and where
     "1,200 files in it are damaged: they are no longer the same as when they were sent. “Read me” in the zip file says which ones. They may still be whole in the backups.",
   );
   expect(noticeOf("check_pages")).toMatch(/^Look over the page numbers/);
+  expect(noticeOf("check_index")).toMatch(/^Look over the page numbers in the index/);
   expect(noticeOf("something_new")).toMatch(/^Look it over/);
 });
 
