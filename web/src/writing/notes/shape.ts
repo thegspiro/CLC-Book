@@ -7,6 +7,7 @@ import type { Footnote as FootnoteAttrs, Part } from "../../../../citations/src/
 import { isId } from "../ids";
 import { isKind } from "../kinds";
 import { MARK_NOTE_LENGTH } from "../notes";
+import { isPhoto } from "../photos/shape";
 import { areSuggestions, SUGGESTION } from "../suggestions/shape";
 import { areTags, TAG } from "../tags/shape";
 import { has, isList, isText, lengthOf, type Things } from "../values";
@@ -92,8 +93,8 @@ const isMark = (value: unknown, name: "type" | "kind"): boolean => {
 };
 
 /**
- * Throws if a text, as it is stored, has a note, a mark, a tag, or a suggestion with something in it
- * that is not known here. The editor would leave that out in silence, and the next save would lose it.
+ * Throws if a text, as it is stored, has a note, a photo, a mark, a tag, or a suggestion with
+ * something in it that is not known here. The editor would leave that out in silence, and the next save would lose it.
  */
 export function checkNotes(node: object): void {
   const { type, content, marks } = node as { type?: unknown; content?: unknown; marks?: unknown };
@@ -103,7 +104,10 @@ export function checkNotes(node: object): void {
       (areTags(marks) && areSuggestions(marks) && marks.every((mark) => isMark(mark, "type")))) &&
     (!isList(ofSection) || ofSection.every((mark) => isMark(mark, "kind")));
   if (!isKnown) throw new RangeError("There is a mark that is not known here");
-  if (type === "footnote" || type === "sourceNeeded") {
+  if (type === "photo") {
+    if (!has(node, "type", "attrs") || !isPhoto(node.attrs))
+      throw new RangeError("There is more, or less, in a photo than is known here");
+  } else if (type === "footnote" || type === "sourceNeeded") {
     const isRight =
       (has(node, "type", "attrs") || has(node, "type", "attrs", "marks")) &&
       (type === "footnote" ? isFootnote(node.attrs) : isNeeded(node.attrs)) &&

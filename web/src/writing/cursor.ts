@@ -5,6 +5,7 @@
  */
 
 import { Extension, type Editor } from "@tiptap/core";
+import { GapCursor } from "@tiptap/pm/gapcursor";
 import { NodeSelection, Plugin, Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
@@ -49,13 +50,24 @@ export function elementAt({ view, state }: Editor): Element | null {
   return node instanceof Element ? node : node.parentElement;
 }
 
-/** A scene break at the start is selected, and a letter would take its place. */
+/**
+ * Where letters can go next to what is selected: the nearest line, or behind all that is there if
+ * it is nothing but photos and scene breaks.
+ */
+export function lineBeside({ $from, $to }: Selection): Selection {
+  const doc = $to.doc;
+  return (
+    Selection.findFrom($to, 1, true) ??
+    Selection.findFrom($from, -1, true) ??
+    new GapCursor(doc.resolve(doc.content.size))
+  );
+}
+
+/** A scene break or photo at the start is selected, and a letter would take its place. */
 function toLine(view: EditorView): void {
   const { selection, tr } = view.state;
   if (!(selection instanceof NodeSelection) || selection.node.isInline) return;
-  const { $from } = selection;
-  const line = Selection.findFrom($from, 1, true) ?? Selection.findFrom($from, -1, true);
-  if (line !== null) view.dispatch(tr.setSelection(line));
+  view.dispatch(tr.setSelection(lineBeside(selection)));
 }
 
 /**

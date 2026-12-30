@@ -12,6 +12,7 @@ import {
   type NoteRun,
   type Say,
 } from "./notes/words";
+import { isPhoto, photoHtml, photoWords, type PhotoAttrs } from "./photos/shape";
 import { withoutSuggestions } from "./suggestions/shape";
 import { withoutTags } from "./tags/shape";
 import { take, takeFor } from "./taken";
@@ -21,7 +22,7 @@ interface Part {
   type?: string;
   text?: string;
   content?: Part[];
-  attrs?: { level?: number } | FootnoteAttrs | NeededAttrs;
+  attrs?: { level?: number } | FootnoteAttrs | NeededAttrs | PhotoAttrs;
   marks?: { type: string }[];
 }
 
@@ -46,8 +47,9 @@ function notesOf(text: Doc, say: Say) {
 export function plainWords(text: Doc, say = plainly): string {
   const notes = notesOf(text, say);
   const paragraphs: string[] = [];
-  const look = ({ content = [] }: Part) => {
-    if (content.some(({ type = "" }) => INLINE.has(type)))
+  const look = ({ type, attrs, content = [] }: Part) => {
+    if (type === "photo") paragraphs.push(photoWords(attrs));
+    else if (content.some(({ type = "" }) => INLINE.has(type)))
       paragraphs.push(
         content
           .map((one) => {
@@ -98,6 +100,7 @@ function written(node: Part, notes: ReturnType<typeof notesOf>, kept: Private): 
     );
   if (type === "hardBreak") return "<br>";
   if (type === "sceneBreak") return "<hr>";
+  if (type === "photo" && isPhoto(attrs)) return photoHtml(attrs);
   const tag =
     type === "heading" ? ("level" in attrs && attrs.level === 2 ? "h3" : "h2") : TAGS[type];
   if (tag === undefined) throw new Error(`no ${type} here`);

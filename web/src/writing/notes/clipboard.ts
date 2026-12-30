@@ -6,6 +6,7 @@
 import { Fragment, Slice, DOMSerializer, type Node } from "@tiptap/pm/model";
 import { Plugin, type EditorState } from "@tiptap/pm/state";
 import { newId } from "../ids";
+import { photoWords } from "../photos/shape";
 import { FOOTNOTE_TAG } from "./nodes";
 import { isNote, notesOf } from "./numbers";
 import type { FootnoteAttrs } from "./shape";
@@ -85,7 +86,8 @@ export function clipboard(base: DOMSerializer, storage: NoteStorage): Plugin {
         const notes = numbered(content, state);
         if (notes.length === 0) return "";
         let at = 0;
-        const words = content.textBetween(0, content.size, "\n\n", ({ type }) => {
+        const words = content.textBetween(0, content.size, "\n\n", ({ type, attrs }) => {
+          if (type.name === "photo") return photoWords(attrs);
           if (type.name === "footnote") return `[${notes[at++]?.number ?? "?"}]`;
           return type.name === "hardBreak" ? "\n" : "";
         });

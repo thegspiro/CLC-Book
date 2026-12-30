@@ -6,7 +6,7 @@ import { Fragment, type Node } from "@tiptap/pm/model";
 import { Plugin, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { isId, newId } from "./ids";
 import { headingsThatWent } from "./moving";
-import { noteIds } from "./notes/numbers";
+import { allNotes, ownIds } from "./notes/numbers";
 import { suggestionIds } from "./suggestions/repair";
 import { DECIDED } from "./suggestions/shape";
 import { tagIds } from "./tags/repair";
@@ -72,6 +72,14 @@ function headings(doc: Node): { id: unknown; pos: number }[] {
   const found: { id: unknown; pos: number }[] = [];
   doc.forEach((node, pos) => {
     if (node.type.name === "heading") found.push({ id: node.attrs.id, pos });
+  });
+  return found;
+}
+
+function photosIn(doc: Node): { node: Node; pos: number }[] {
+  const found: { node: Node; pos: number }[] = [];
+  doc.forEach((node, pos) => {
+    if (node.type.name === "photo") found.push({ node, pos });
   });
   return found;
 }
@@ -203,7 +211,8 @@ export const Repair = Extension.create({
         if (!isUndo && !isDecided) headingsThatWent(tr, before, done);
         headingIds(tr, before, done);
         privateIds(tr);
-        noteIds(tr, before, done);
+        ownIds(allNotes, tr, before, done);
+        ownIds(photosIn, tr, before, done);
         tagIds(tr);
         if (has("deep")) deepLists(tr);
         if (has("broken")) brokenText(tr);
