@@ -11,7 +11,8 @@ import { toggleMark } from "./marking";
 import { MarkIcon, seenIn } from "./Marks";
 import { CiteMenu, type Cited } from "./notes/CiteMenu";
 import { useFacts, type Fact } from "./useFacts";
-import { CITE_KEYS, views, type View } from "./views";
+import { useMedia } from "../useMedia";
+import { CITE_KEYS, TAG_KEYS, views, type View } from "./views";
 
 interface Style {
   name: string;
@@ -46,6 +47,7 @@ const styles: Style[][] = [
   ],
 ];
 const SCENE_KEYS = "Ctrl+Shift+Enter";
+const TAG_NAME = "Tag a person, place, or thing";
 const looks = [
   { name: "Bold", keys: "Ctrl+B", mark: "bold", show: <span className="tool-bold">B</span> },
   { name: "Italic", keys: "Ctrl+I", mark: "italic", show: <span className="tool-italic">I</span> },
@@ -72,9 +74,14 @@ const withKeys = (name: string, keys: string) => ({
  * key. The arrows go from button to button, and Escape to the text.
  */
 export function Toolbar(
-  props: Props & { view: View; onStop: () => void; onCite: (what: Cited) => void },
+  props: Props & {
+    view: View;
+    onStop: () => void;
+    onCite: (what: Cited) => void;
+    onTag: () => void;
+  },
 ) {
-  const { editor, editable, view, onStop, onCite } = props;
+  const { editor, editable, view, onStop, onCite, onTag } = props;
   const is = useFacts(editor);
   const [current, setCurrent] = useState(0);
   const [listsKeys, setListsKeys] = useState(false);
@@ -111,6 +118,8 @@ export function Toolbar(
     },
   });
   const isEditing = view === "editing";
+  // On most phones there is no room for it beside the others in Writing.
+  const hasTag = useMedia("(width >= 30rem)") || isEditing;
   // Another view has other buttons, and begins with the first.
   const [shown, setShown] = useState(view);
   if (shown !== view) {
@@ -135,7 +144,12 @@ export function Toolbar(
           onSelect: choose(one === style && one !== body ? () => undefined : one.run),
         })),
       ),
-      [{ label: "Scene break", keys: SCENE_KEYS, onSelect: choose(addSceneBreak) }],
+      [
+        { label: "Scene break", keys: SCENE_KEYS, onSelect: choose(addSceneBreak) },
+        ...(hasTag || !is("canTag")
+          ? []
+          : [{ label: TAG_NAME, keys: TAG_KEYS, onSelect: choose(onTag) }]),
+      ],
       [
         {
           label: "Keyboard shortcuts",
@@ -147,6 +161,15 @@ export function Toolbar(
     ];
   };
 
+  const tag = (index: number) => (
+    <button
+      className="tool tool-tag"
+      {...withKeys(TAG_NAME, TAG_KEYS)}
+      {...tool(index, onTag, is("canTag"))}
+    >
+      Tag
+    </button>
+  );
   const cite = (index: number) => (
     <CiteMenu {...{ editor, editable, onCite }} tabIndex={index === current ? 0 : -1} />
   );
@@ -185,6 +208,7 @@ export function Toolbar(
             );
           })}
           {cite(seenIn(view).length)}
+          {tag(seenIn(view).length + 1)}
         </>
       ) : (
         <>
@@ -211,11 +235,12 @@ export function Toolbar(
             <Icon name="down" />
           </Menu>
           {cite(looks.length + 1)}
+          {hasTag && tag(looks.length + 2)}
           <button
             className="tool tool-stop"
             aria-label="Stop here"
             {...withKeys("Stop here", STOP_KEYS)}
-            {...tool(looks.length + 2, onStop)}
+            {...tool(looks.length + (hasTag ? 3 : 2), onStop)}
           >
             <MarkIcon kind="comeBack" />
             <span className="tool-name">Stop here</span>
@@ -249,6 +274,7 @@ function KeyList({ onClose }: { onClose: () => void }) {
         ["Scene break", SCENE_KEYS],
         ["New line in the same paragraph", "Shift+Enter"],
         ["Cite a source", CITE_KEYS],
+        [TAG_NAME, TAG_KEYS],
         ["Undo", "Ctrl+Z"],
         ["Redo", "Ctrl+Shift+Z"],
       ],

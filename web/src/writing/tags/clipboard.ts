@@ -4,8 +4,9 @@
  */
 
 import { Fragment, Slice, type Node } from "@tiptap/pm/model";
+import type { EditorProps } from "@tiptap/pm/view";
 import { newId } from "../ids";
-import { tagTaken } from "../taken";
+import { tagTaken, take } from "../taken";
 import { attrsOf, partsOf, tagsIn } from "./reading";
 import { KEPT, tagsInParts, withTagsInParts, type TagAttrs } from "./shape";
 
@@ -66,3 +67,19 @@ export function withTagsAgain(
     return tag === undefined ? null : { ...tag, id };
   });
 }
+
+/** For the words of a footnote. Whether an id is in the text too, the text itself sees to. */
+export const inWords: Pick<EditorProps, "transformCopied" | "transformPasted"> = {
+  transformCopied: (slice) => {
+    const cut = Object.fromEntries([...tagsIn(slice.content)].map(([id, { size }]) => [id, size]));
+    if (Object.keys(cut).length > 0) take({ notes: {}, tags: saidByTags(slice), cut, pasted: {} });
+    return onlyIds(slice);
+  },
+  transformPasted: (slice, { state }) => {
+    const there = tagsIn(state.doc.content);
+    return renamedTags(
+      withTagsAgain(slice, there, () => undefined),
+      (id) => there.has(id),
+    );
+  },
+};

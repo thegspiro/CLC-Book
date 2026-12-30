@@ -409,7 +409,7 @@ const byId = (marks: readonly Mark[], { type, attrs: { id } }: Mark) =>
  * The marks of words that are being written anew: what was selected had them, and all that is
  * typed in its place is to have them too, until the cursor goes elsewhere.
  */
-const anew: Plugin<readonly Mark[]> = new Plugin<readonly Mark[]>({
+export const anew: Plugin<readonly Mark[]> = new Plugin<readonly Mark[]>({
   state: {
     init: () => [],
     apply: (tr, marks, before, state) => {
@@ -437,7 +437,7 @@ const anew: Plugin<readonly Mark[]> = new Plugin<readonly Mark[]>({
  * What is typed beside marked words is not marked. In a paragraph that is marked whole, it is. In
  * the middle of a tag that goes over several paragraphs, it is tagged.
  */
-function notBeside(state: EditorState): Transaction | null {
+export function notBeside(state: EditorState): Transaction | null {
   const { selection, storedMarks, tr } = state;
   if (storedMarks !== null || !selection.empty) return null;
   const { $head } = selection;

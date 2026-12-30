@@ -69,6 +69,7 @@ import { SaidAloud, SaveState } from "../writing/SaveState";
 import type { SaveState as State } from "../writing/saving";
 import { SidePanel, useSettled, type About } from "../writing/SidePanel";
 import { FocusBar, TextSize, Toolbar, UndoButtons, ViewSwitch } from "../writing/Toolbar";
+import { useTags } from "../writing/tags/useTags";
 import { takeFor } from "../writing/taken";
 import { everyPiece, findPiece, isPart, numbered, rowsOf, titled } from "../writing/tree";
 import { addressOf, isField, isIn, typedAhead } from "../writing/typedAhead";
@@ -100,6 +101,8 @@ const FOLLOW_MS = 150;
 
 const LINK_GONE = "What this link led to is not in the text any more.";
 const NOTES_MISSING = "The private notes stayed in the browser where you cut or copied this.";
+const TAGS_MISSING =
+  "The tags of people and places stayed in the browser where you cut or copied this.";
 
 /** So long a link waits for the last save, so that the next page already knows of it. */
 const LEAVE_MS = 1_500;
@@ -599,15 +602,34 @@ function WritePiece({ id }: { id: number }) {
     toText();
   };
   const notes = useNotes(editor);
+  const tags = useTags({
+    ...{ userKey: user_key, piece: id, editor, editable, text, place },
+    onGo: (tag) => {
+      stay();
+      flushSync(() => {
+        setSheet(null);
+      });
+      jump(tag);
+    },
+    onChanged: () => {
+      settle.current();
+    },
+    onLeave: () => {
+      if (!hasFinger) toText();
+    },
+  });
   const isAsked = (mark: MarkPlace) => mark.id === asked;
   const isOfSection = ofSection.some(isAsked);
   const marksHere = isOfSection ? [] : atCursor;
   const noteHere = isOfSection || atCursor.some(isAsked) ? null : noteIn(text, place.note);
+  const tagsHere = isOfSection || isFocus ? false : tags.panel;
   const [only] = marksHere;
   const detailsTitle =
     (newNote.panel === null ? noteHere?.title : newNote.title) ??
     (only === undefined
-      ? headingTitle
+      ? tagsHere === false
+        ? headingTitle
+        : tags.title
       : marksHere.length === 1
         ? titleOf(only)
         : "Your marks here");
@@ -639,6 +661,7 @@ function WritePiece({ id }: { id: number }) {
     cite: () => {
       cite("source");
     },
+    tag: tags.begin,
   });
   // Focus takes the button away that was pressed with a key, and so does leaving it.
   const wasFocus = useRef(isFocus);
@@ -653,8 +676,8 @@ function WritePiece({ id }: { id: number }) {
   const said = useMemo(() => {
     const line = notes.lines.find(({ id }) => id === place.note);
     const its = line === undefined ? "" : `Footnote ${line.number}. ${wordsOf(line.runs)}`;
-    return `${its} ${spoken(heard)}`.trim();
-  }, [heardOf, place.note]);
+    return `${its} ${spoken(heard)} ${isFocus ? "" : tags.said}`.trim();
+  }, [heardOf, place.note, tags.said, isFocus]);
 
   // --- the screen
 
@@ -676,7 +699,7 @@ function WritePiece({ id }: { id: number }) {
   const panel =
     newNote.panel !== null ? (
       newNote.panel
-    ) : noteHere !== null || marksHere.length > 0 ? (
+    ) : noteHere !== null || marksHere.length > 0 || tagsHere !== false ? (
       <>
         {noteHere !== null && editor !== null && text !== null && place.note !== null && (
           <NotePanel
@@ -695,6 +718,7 @@ function WritePiece({ id }: { id: number }) {
         {marksHere.length > 0 && (
           <MarkPanel marks={marksHere} title={about.title} {...markActions} />
         )}
+        {tagsHere}
       </>
     ) : (
       piece !== null && (
@@ -772,7 +796,10 @@ function WritePiece({ id }: { id: number }) {
         {isWide && !isFocus && (
           <div className="tools">
             {bringBack("chapters")}
-            <Toolbar {...{ editor, editable, view, onStop: stop, onCite: cite }} />
+            <Toolbar
+              {...{ editor, editable, view, onStop: stop, onCite: cite }}
+              onTag={tags.begin}
+            />
             {hasFinger && <UndoButtons editor={editor} editable={editable} />}
             {fits.details && <TextSize />}
             <ViewSwitch view={view} onView={setView} />
@@ -839,8 +866,8 @@ function WritePiece({ id }: { id: number }) {
                   if (editor !== null) ask(editor, note);
                   if (!isShown("details") || isFocus) setSheet("details");
                 }}
-                onNotesMissing={() => {
-                  setNotice(NOTES_MISSING);
+                onNotesMissing={(what) => {
+                  setNotice(what === "tags" ? TAGS_MISSING : NOTES_MISSING);
                 }}
                 onReady={ready}
               />
@@ -857,7 +884,10 @@ function WritePiece({ id }: { id: number }) {
         </div>
         {!isWide && !isFocus && (
           <div className="tools-below">
-            <Toolbar {...{ editor, editable, view, onStop: stop, onCite: cite }} />
+            <Toolbar
+              {...{ editor, editable, view, onStop: stop, onCite: cite }}
+              onTag={tags.begin}
+            />
             <ViewSwitch view={view} onView={setView} />
           </div>
         )}
@@ -969,6 +999,11 @@ function WritePiece({ id }: { id: number }) {
         {cites && editor !== null && (
           <div className="contents" {...staying}>
             <CiteDialog {...{ editor, editable, onClose: backToText }} />
+          </div>
+        )}
+        {tags.dialog !== false && (
+          <div className="contents" {...staying}>
+            {tags.dialog}
           </div>
         )}
         {stripped !== undefined && (isFocus || !isShown("details")) && sheet === null && (

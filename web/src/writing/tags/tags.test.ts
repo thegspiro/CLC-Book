@@ -2,6 +2,7 @@
 
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
+import { Slice } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { toClipboard } from "../../testing";
@@ -13,9 +14,12 @@ import { marksOf, placeOf, toggleMark } from "../marking";
 import { changeNote } from "../notes/commands";
 import { allNotes } from "../notes/numbers";
 import type { FootnoteAttrs } from "../notes/shape";
+import { cleanHtml } from "../paste";
 import { placeAt } from "../reading";
+import { schema } from "../schema";
 import { block, footnote, heading, line, said, words } from "../sampleText";
 import { takeFor } from "../taken";
+import { inWords } from "./clipboard";
 import { canTag, changeTag, removeTag, tagWords, targetOf } from "./commands";
 import { tagsOf } from "./reading";
 import { MAX_TAGS, type TagAttrs } from "./shape";
@@ -351,6 +355,18 @@ test("a tag of which nothing is known here goes, with no word, and the page tell
   expect(told).toEqual(["tags"]);
 });
 
+test("a browser that puts styles on what was copied here takes no tag away", () => {
+  start(p("Then Avery came."), p("Last"));
+  const id = tagOver("Avery", 12) ?? "";
+  const html = cutOver("Avery").replace("<span", '<span style="color: red"');
+  select(at("Last"));
+  paste(html);
+  expect(all()).toMatchObject([{ id, subject_id: 12, excerpt: "Avery" }]);
+  expect(cleanHtml(`<b>a <span data-tag="${id}">b</span></b> <span data-tag="x">c</span>`)).toBe(
+    `<strong>a </strong><span data-tag="${id}"><strong>b</strong></span> c`,
+  );
+});
+
 test("no page can put a tag on the clipboard by itself", () => {
   start(p("Last"));
   select(1);
@@ -406,6 +422,27 @@ test("a footnote that is copied has other tags for the same records, and cut the
   select(at("Last", true));
   paste(cut);
   expect(all().map(({ id }) => id)).toEqual([second?.id, first?.id]);
+});
+
+test("what is cut in the words of a footnote and pasted in the text is tagged there", () => {
+  start(p("Last"));
+  const one = schema.nodeFromJSON(line(tagged("Avery", "one", { subject_id: 12, sub: "years" })));
+  const slice = new Slice(one.content, 0, 0);
+  const { view } = editor;
+  const copied = inWords.transformCopied?.call(undefined, slice, view) ?? slice;
+  const html = copied.content.firstChild?.marks[0]?.attrs;
+  expect(html).toEqual({ id: "one000000000", subject_id: 0, sub: "", listed: true });
+  select(1);
+  for (let time = 0; time < 2; time++)
+    paste('<p data-pm-slice="1 1 []"><span data-tag="one000000000">Avery</span></p>');
+  expect(all()).toMatchObject([
+    { id: "one000000000", subject_id: 12, sub: "years" },
+    { subject_id: 12, sub: "years" },
+  ]);
+  const again = inWords.transformPasted?.call(undefined, copied, view, false) ?? slice;
+  // It is there already, so it is another one.
+  expect(again.content.firstChild?.marks[0]?.attrs).toMatchObject({ subject_id: 12, sub: "years" });
+  expect(again.content.firstChild?.marks[0]?.attrs.id).not.toBe("one000000000");
 });
 
 test("an id that is in the text and in a footnote stays in the text", () => {
