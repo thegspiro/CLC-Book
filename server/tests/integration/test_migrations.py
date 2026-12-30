@@ -80,7 +80,7 @@ def test_upgrade_finishes_after_stopping_halfway(alembic: Alembic, engine: Engin
 
 
 def test_upgrade_adds_indexes_that_are_missing(alembic: Alembic, engine: Engine) -> None:
-    alembic.upgrade("head")
+    alembic.upgrade("0001")
     with engine.begin() as connection:
         # As if the run had stopped between a table and its indexes.
         connection.execute(text("DROP INDEX ix_login_sessions_expires_at ON login_sessions"))
@@ -351,7 +351,7 @@ def test_the_writing_upgrade_finishes_after_stopping_between_tables(
 def test_the_writing_upgrade_adds_indexes_that_are_missing(
     alembic: Alembic, engine: Engine
 ) -> None:
-    alembic.upgrade("head")
+    alembic.upgrade("0002")
     with engine.begin() as connection:
         # As if the run had stopped between each table and its index. The second table then
         # has the index that MySQL makes by itself for the foreign key.

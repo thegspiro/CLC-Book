@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from clcbook.exports import jobs
 from clcbook.models import Import, ImportAnswer, User
-from tests.integration.conftest import HEAD, NOW, Alembic
+from tests.integration.conftest import NOW, Alembic
 from tests.integration.test_exports_migration import (
     BEFORE,
     add_export,
@@ -113,7 +113,7 @@ def test_the_downgrade_refuses_to_discard_an_import(
     with pytest.raises(RuntimeError, match="ALLOW_DATA_LOSS"):
         alembic.downgrade("0006")
     assert tables(engine) == AT_0006 | set(IMPORT_TABLES)
-    assert version_number(engine) == HEAD
+    assert version_number(engine) == "0007"  # those after it had nothing to lose
     monkeypatch.setenv("ALLOW_DATA_LOSS", "yes")
     alembic.downgrade("0006")
     assert tables(engine) == AT_0006
