@@ -103,7 +103,14 @@ export function People() {
       <div className="sources people">
         <div className="sources-head">
           <Title>{area}</Title>
-          {all.length > 0 && add}
+          {all.length > 0 && (
+            <div className="people-ways">
+              <Link className="link link-tall" to="/people/mentions">
+                Find mentions
+              </Link>
+              {add}
+            </div>
+          )}
         </div>
         {error !== null && (
           <Notice tone="attention">

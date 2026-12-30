@@ -203,6 +203,42 @@ export const replace = (asked: Replacing): Change => ({
       : undefined,
 });
 
+interface Yes {
+  spot: { piece: { id: number; state: string }; mention: Line };
+  subject_id: number;
+}
+interface Line {
+  line: number;
+  start: number;
+  end: number;
+}
+
+/** A tag on each of these places, in all the texts at once. All of them or none. */
+export function tag(places: Yes[]): Change {
+  const pieces = new Map<number, { state: string; places: (Line & { subject_id: number })[] }>();
+  for (const { spot, subject_id } of places) {
+    const { id, state } = spot.piece;
+    const { line, start, end } = spot.mention;
+    const piece = pieces.get(id) ?? { state, places: [] };
+    piece.places.push({ line, start, end, subject_id });
+    pieces.set(id, piece);
+  }
+  const body = { pieces: [...pieces].map(([piece_id, one]) => ({ piece_id, ...one })) };
+  const whys: Record<string, string> = {
+    changed_since:
+      "Nothing was tagged, because some of the text was changed in the meantime. These are the places as they are now.",
+    subject_removed:
+      "Nothing was tagged, because the person, place, or thing was removed in the meantime.",
+  };
+  return {
+    key: `tag ${JSON.stringify(body)}`,
+    send: (api) => api.post<OutlineData>("/mentions/tag", body),
+    failed: (was) => `${places.length === 1 ? "The tag" : "The tags"} ${was} put on.`,
+    made: (before, now) => isNewStep(before, now, "tag"),
+    why: (code) => whys[code],
+  };
+}
+
 /** Only this step, so that the server never undoes another one in its place. */
 export const undo = (step: { id: number }): Change => ({
   ...request("post", "/undo", { step_id: step.id }),
@@ -231,4 +267,5 @@ export const undoNames: Record<StepCode, string> = {
   import: "Undo bringing in the Word file",
   take_out: "Undo taking out the Word file",
   replace: "Undo replace",
+  tag: "Undo tags",
 };

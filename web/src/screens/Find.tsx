@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavigationType, useNavigationType } from "react-router";
+import { linkToText, type ToText } from "../find/links";
 import { keepSearch, placeKey, searchOf, type Search } from "../find/searches";
 import type { Found, Match, PieceFound } from "../find/types";
 import { LEAST_WORDS, MOST_NEW, MOST_WORDS, useFound } from "../find/useFound";
@@ -12,7 +13,6 @@ import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
 import * as changes from "../writing/changes";
-import type { Passage } from "../writing/found";
 import { useOutline } from "../writing/outline";
 import { may } from "../writing/places";
 import { numbered } from "../writing/tree";
@@ -418,15 +418,5 @@ function whereOf({ kind }: PieceFound, { where, heading, block }: Match): string
   return [heading ?? "", where === "footnote" ? "In a footnote" : ""].filter(Boolean).join(" · ");
 }
 
-/** With the section too, for a new window, which does not get the rest. */
-function linkTo(piece: PieceFound, match: Match): { to: string; state?: { passage: Passage } } {
-  if (piece.kind === "part") return { to: "/outline" };
-  const to = `/write/${piece.id}`;
-  if (match.where === "footnote") return { to: `${to}#${match.note_id ?? ""}` };
-  const { block, start, end, words, heading_id } = match;
-  const passage = { ...{ block, start, end, words } };
-  return {
-    to: block !== null && heading_id !== null ? `${to}#${heading_id}` : to,
-    state: { passage },
-  };
-}
+const linkTo = (piece: PieceFound, match: Match): ToText =>
+  piece.kind === "part" ? { to: "/outline" } : linkToText(piece.id, match);

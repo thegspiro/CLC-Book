@@ -6,6 +6,7 @@ import { BackupsProvider } from "./backups";
 import { BackupSettings } from "./screens/BackupStatus";
 import { LastPiece } from "./screens/LastPiece";
 import { Find } from "./screens/Find";
+import { Mentions } from "./screens/Mentions";
 import { NotFound } from "./screens/NotFound";
 import { Outdated } from "./screens/Outdated";
 import { Outline } from "./screens/Outline";
@@ -188,6 +189,7 @@ function Pages() {
                       <Route path="/people">
                         <Route index element={<People />} />
                         <Route path="new" element={<AddPerson />} />
+                        <Route path="mentions" element={<Mentions />} />
                         <Route path=":subjectId" element={<PersonPage />} />
                       </Route>
                     )}
