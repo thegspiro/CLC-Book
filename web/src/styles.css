@@ -6453,7 +6453,8 @@ dialog:has(> .subject-sides) {
     flex: none;
   }
 
-  .save-state + .account .account-name {
+  /* A long name would take the way out to a second line. */
+  .menu ~ .account .account-name {
     display: none;
   }
 }
