@@ -277,7 +277,21 @@ for request in "PATCH /pieces/1/text" "PUT /pieces/1/versions" "POST /pieces/1/r
     "POST /pieces/1/editing" "PUT /pieces/1/text/x" "PATCH /versions/1" "POST /outline/pieces"; do
     too_large "${request% *}" "${request#* }" --data-binary "@$tmp/big"
 done
-ok "a text of 7 MB is saved, one of 9 MB is not, and every other request stays at 1 MB"
+# A piece of a large file has a limit of its own, which nginx and the server have to agree on. No
+# such upload has been begun, so what gets through is not found.
+dd if=/dev/zero of="$tmp/piece" bs=1048576 count=4 2>/dev/null
+[ "$(send piece PUT "/uploads/1/file?at=0" --data-binary "@$tmp/piece")" = 404 ] ||
+    fail "a piece of 4 MB does not get through: $(cat "$tmp/piece.body")"
+[ "$(cat "$tmp/piece.body")" = '{"error":"not_found"}' ] || fail "what 404 says for a piece"
+check_headers piece
+for size in 4500 6000; do # more than the server takes, and more than nginx does
+    dd if=/dev/zero of="$tmp/big" bs=1024 count="$size" 2>/dev/null
+    too_large PUT "/uploads/1/file?at=0" --data-binary "@$tmp/big"
+done
+dd if=/dev/zero of="$tmp/big" bs=1024 count=1500 2>/dev/null
+too_large POST /uploads --data-binary "@$tmp/big"
+too_large PUT /uploads/1/file/x --data-binary "@$tmp/big"
+ok "a text of 7 MB is saved, one of 9 MB is not, a piece of a file has 4 MB, and all else stays at 1 MB"
 
 # 13, as the server does it: from Python, without rights, on a read-only filesystem
 dc exec -T api python - >"$tmp/formatted" <<'END' || fail "the formatter does not run"
