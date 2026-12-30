@@ -57,6 +57,7 @@ function open(more: Record<string, object | null | ((body: unknown) => object)> 
   let revision = hall.revision;
   const model = subjectsModel(all);
   const server = fakeServer({
+    ...model.routes,
     "GET /me": me,
     "GET /outline": sample(),
     "POST /pieces/11/editing": { token: "t", piece: hall },
@@ -76,7 +77,6 @@ function open(more: Record<string, object | null | ((body: unknown) => object)> 
         },
       ],
     },
-    ...model.routes,
     ...more,
   });
   const site = { public_origin: "https://book.example.org" };

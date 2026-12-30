@@ -228,18 +228,21 @@ def set_removed(
     return subject
 
 
+def hold_all(db: Session) -> dict[int, int | None]:
+    """Holds every record, always in this order. So no two that change how records belong together
+    make a circle, and none waits for one that waits for it. For each, what it was merged into."""
+    rows = select(Subject.id, Subject.merged_into).order_by(Subject.id).with_for_update()
+    return {row.id: row.merged_into for row in db.execute(rows)}
+
+
 def merge(
     db: Session, subject_id: int, into: int, user_id: int, ip: str | None, now: datetime
 ) -> Subject:
     """Merges it into the other, or into the one that the other was merged into."""
-    # Holds every record, always in this order. So no two merges make a circle, and none waits
-    # for one that waits for it.
-    rows = db.execute(
-        select(Subject.id, Subject.merged_into).order_by(Subject.id).with_for_update()
-    ).all()
-    if not {subject_id, into} <= {row.id for row in rows}:
+    merged = hold_all(db)
+    if not {subject_id, into} <= merged.keys():
         _not_found()
-    last = follow({row.id: row.merged_into for row in rows if row.merged_into is not None})
+    last = follow({one: other for one, other in merged.items() if other is not None})
     end = last.get(into, into)
     if into == subject_id or end == subject_id:
         raise ApiError(409, "cannot_merge")

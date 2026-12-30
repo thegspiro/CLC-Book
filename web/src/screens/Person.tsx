@@ -7,7 +7,9 @@ import { messageFor } from "../messages";
 import { useMe } from "../session";
 import { draftsOf } from "../subjects/drafts";
 import { Facts } from "../subjects/Facts";
+import { Family } from "../subjects/Family";
 import { Merge } from "../subjects/Merge";
+import { Places } from "../subjects/Places";
 import { endIn, searchSubjects } from "../subjects/search";
 import { SubjectEditor } from "../subjects/SubjectEditor";
 import { useSubjects } from "../subjects/SubjectsProvider";
@@ -201,7 +203,7 @@ function One(props: {
     all.filter((one) => one.merged_into !== null && endIn(all, one.id)?.id === id),
     "",
   );
-  const below = mergedHere.length > 0 && (
+  const taken = mergedHere.length > 0 && (
     <section className="source-cited" aria-labelledby="merged-title">
       <h2 id="merged-title">Merged into this one</h2>
       <ul>
@@ -224,6 +226,14 @@ function One(props: {
         ))}
       </ul>
     </section>
+  );
+  // Of one that is merged they are on the page of the other.
+  const below = (
+    <>
+      {!isMerged && <Family {...{ subject, all }} />}
+      {!isMerged && <Places {...{ subject, all }} />}
+      {taken}
+    </>
   );
   return (
     <div className="source">

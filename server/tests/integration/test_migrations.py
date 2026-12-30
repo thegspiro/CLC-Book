@@ -39,6 +39,7 @@ SOURCE_TABLES = {"sources", "source_versions", "citation_settings"}
 EXPORT_TABLES = ("jobs", "exports", "book_layout")
 IMPORT_TABLES = ("imports", "import_answers")
 SUBJECT_TABLES = ("subjects", "subject_versions")
+LINK_TABLES = ("subject_links",)
 EXPECTED_TABLES = (
     ACCOUNT_TABLES
     | set(WRITING_TABLES)
@@ -46,6 +47,7 @@ EXPECTED_TABLES = (
     | set(EXPORT_TABLES)
     | set(IMPORT_TABLES)
     | set(SUBJECT_TABLES)
+    | set(LINK_TABLES)
 )
 
 

@@ -5,6 +5,7 @@ from collections.abc import Iterable, Sequence
 
 from clcbook.models import Source, Subject
 from clcbook.sources.fields import NAMES, Json
+from clcbook.subjects.links import Link
 
 _MONTHS = (
     *("January", "February", "March", "April", "May", "June", "July", "August"),
@@ -27,15 +28,35 @@ _FACTS = {
     **{"used_for": "Used for", "date": "Date", "place_now": "Where it is now"},
     "other": "Something else",
 }
+# What one is to the other, and the other to the one.
+_FAMILY = {
+    "parent": ("Parent of", "Child of"),
+    "spouse": ("Married to", "Married to"),
+    "sibling": ("Brother or sister of", "Brother or sister of"),
+}
 # What lasts: with only a first date it is "from 1950".
 _LASTING = ("role", "address", "in_use", "used_for")
 
 
-def written(subjects: Iterable[Subject], sources: Iterable[Source]) -> bytes | None:
+def written(
+    subjects: Iterable[Subject], sources: Iterable[Source], links: Iterable[Link] = ()
+) -> bytes | None:
     """All that are in the list, or None if there are none."""
+    subjects = list(subjects)
     listed = [one for one in subjects if one.removed_at is None and one.merged_into is None]
     if not listed:
         return None
+    every = {one.id: one for one in subjects}
+    family: dict[int, list[str]] = {}
+    for link in links:
+        first, second = _names(every[link.from_id]), _names(every[link.to_id])
+        if link.kind == "other":
+            one, other = f"{link.words} {second}", f"{first} is {link.words} this person"
+        else:
+            of, back = _FAMILY[link.kind]
+            one, other = f"{of} {second}", f"{back} {first}"
+        family.setdefault(link.from_id, []).append(f"Family: {one}")
+        family.setdefault(link.to_id, []).append(f"Family: {other}")
     library = {source.id: _source(source) for source in sources}
     parts = [
         "People and places\n\nThese are the people, places, and things of the book, with what is "
@@ -44,8 +65,13 @@ def written(subjects: Iterable[Subject], sources: Iterable[Source]) -> bytes | N
     for kind, (title, story) in _KINDS.items():
         some = sorted((one for one in listed if one.kind == kind), key=_order)
         if some:
-            parts.append(f"{title}\n\n" + _LINE.join(_record(one, story, library) for one in some))
+            said = (_record(one, story, library, family.get(one.id, [])) for one in some)
+            parts.append(f"{title}\n\n" + _LINE.join(said))
     return "\n\n".join(parts).encode()
+
+
+def _names(relative: Subject) -> str:
+    return relative.name + (" (removed)" if relative.removed_at is not None else "")
 
 
 def _order(subject: Subject) -> tuple[str, int]:
@@ -53,7 +79,7 @@ def _order(subject: Subject) -> tuple[str, int]:
     return "".join(c for c in plain if not unicodedata.combining(c)).casefold(), subject.id
 
 
-def _record(subject: Subject, story: str, library: dict[int, str]) -> str:
+def _record(subject: Subject, story: str, library: dict[int, str], family: list[str]) -> str:
     lines = [subject.name]
     if subject.thing is not None:
         lines.append(_THINGS[subject.thing])
@@ -64,6 +90,7 @@ def _record(subject: Subject, story: str, library: dict[int, str]) -> str:
         )
         lines.append("Other names: " + "; ".join(names))
     lines += [_fact(row, library) for row in subject.facts.get("rows", [])]
+    lines += family
     for title, text in ((story, subject.facts.get("story", "")), ("Private notes", subject.note)):
         if text.strip():
             lines.append(f"\n{title}:\n{text.strip()}")

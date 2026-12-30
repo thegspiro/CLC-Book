@@ -35,6 +35,7 @@ from clcbook.config import Settings
 from clcbook.exports import draft, everything, files, leftovers, pictures, typesetting, worker
 from clcbook.exports.worker import HANDLERS, Running
 from clcbook.models import Export, Import, Job, JobState, Layout, Piece, Role, User
+from clcbook.subjects import links
 from clcbook.subjects import store as subjects
 from clcbook.transfer import files as sent_files
 from clcbook.transfer import saved
@@ -507,12 +508,23 @@ def test_the_records_are_in_the_file_of_everything(admin: Maker, make_all: Make)
     letter = add_source(admin, "Willow Water", "Marsh")
     known = facts(row(kind="born", words="Springfield", source_id=letter), story="Born here.")
     made = subjects.clean("person", None, "Avery, Thomas", [], "Ask Ruth.", known)
-    subjects.add(admin.db, "a" * 12, made, admin.db.scalars(select(User.id)).one(), NOW)
+    user_id = admin.db.scalars(select(User.id)).one()
+    thomas = subjects.add(admin.db, "a" * 12, made, user_id, NOW)
+    lee = subjects.add(
+        admin.db, "b" * 12, subjects.clean("person", None, "Lee, Ann", [], ""), user_id, NOW
+    )
+    links.add(admin.db, lee.id, thomas.id, "parent", "")
     admin.db.commit()
     export_id = int(admin.call("POST", "", EVERYTHING, 201)["id"])
     make_all()
     said = opened(admin, export_id).read("People and places.txt").decode()
-    for words in ("Avery, Thomas", "Born: Springfield (Source: ", "Willow Water", "Ask Ruth."):
+    for words in (
+        "Avery, Thomas",
+        "Born: Springfield (Source: ",
+        "Willow Water",
+        "Ask Ruth.",
+        "Child of Lee, Ann",
+    ):
         assert words in said
 
 

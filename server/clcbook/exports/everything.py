@@ -30,7 +30,7 @@ from clcbook.exports.typesetting import Book
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Import, PieceKind, Place
 from clcbook.sources import store, zotero
-from clcbook.subjects import in_words
+from clcbook.subjects import in_words, links
 from clcbook.subjects import store as subjects
 from clcbook.transfer import files as sent
 from clcbook.transfer import saved
@@ -149,7 +149,7 @@ def _read_sources(db: Session) -> bytes:
 
 
 def _read_people(db: Session) -> bytes | None:
-    return in_words.written(subjects.every(db), store.every(db))
+    return in_words.written(subjects.every(db), store.every(db), links.every(db))
 
 
 def _read_brought(db: Session) -> list[Brought]:
@@ -343,8 +343,8 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
         parts.append(
             f"{PEOPLE}\nThe people, places, and things in your list, with what is known of them, "
             "and with your private notes about them. Any program that shows text can open it. One "
-            "that was merged into another is not in it by itself, and those that were removed are "
-            "not in it."
+            "that was merged into another is not in it by itself. Those that were removed are only "
+            "named where they are the family of another."
         )
     if contents.brought:
         parts.append(

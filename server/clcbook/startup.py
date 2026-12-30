@@ -41,7 +41,7 @@ _MADE_LATER = (
     *("sources", "source_versions"),
     *("jobs", "exports"),
     "imports",
-    *("subjects", "subject_versions"),
+    *("subjects", "subject_versions", "subject_links"),
 )
 
 OTHER_VERSION = (

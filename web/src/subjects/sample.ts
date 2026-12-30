@@ -1,6 +1,6 @@
 /** Made-up records for the tests, and a stand-in for the part of the server that keeps them. */
 
-import type { Content, Subject, Version } from "./types";
+import type { Content, FamilyLink, Subject, Version } from "./types";
 import { isSame } from "./words";
 
 let ids = 0;
@@ -42,11 +42,18 @@ export const gone = subject("Poe, Cy", { removed: true });
 export const tommy = subject("Avery, Tommy", { merged_into: thomas.id });
 export const some = [thomas, zoe, hill, lantern, gone, tommy];
 
+export const link = (
+  from: Subject,
+  to: Subject,
+  kind: FamilyLink["kind"],
+  words = "",
+): FamilyLink => ({ id: ++ids, from_id: from.id, to_id: to.id, kind, words });
+
 const refusal = (status: number, error: string) => ({ status, error });
 
 /** Answers as the server does, for fakeServer. */
-export function subjectsModel(start: Subject[] = some) {
-  const now = { subjects: start };
+export function subjectsModel(start: Subject[] = some, links: FamilyLink[] = []) {
+  const now = { subjects: start, links };
   const made = new Map<string, number>();
   const before = new Map<number, Version[]>();
   const find = (id: number) => {
@@ -66,6 +73,17 @@ export function subjectsModel(start: Subject[] = some) {
       return one;
     },
   };
+  routes["GET /subjects/links"] = () => ({ links: now.links });
+  routes["POST /subjects/links"] = (body) => {
+    now.links = [...now.links, { id: ++ids, ...(body as Omit<FamilyLink, "id">) }];
+    return { links: now.links };
+  };
+  for (const { id } of links)
+    routes[`DELETE /subjects/links/${id}`] = () => {
+      now.links = now.links.filter((one) => one.id !== id);
+      return { links: now.links };
+    };
+  routes["GET /tags"] = { pieces: [] };
   const put = (id: number, change: Partial<Subject>) => {
     const one = { ...find(id), ...change };
     now.subjects = now.subjects.map((other) => (other.id === id ? one : other));

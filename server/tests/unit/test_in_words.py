@@ -1,6 +1,7 @@
 """The records as somebody reads them who no longer has the site."""
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,7 @@ import pytest
 
 from clcbook.models import Source, Subject
 from clcbook.subjects.in_words import date_words, written
+from clcbook.subjects.links import Link
 from tests.unit.test_facts import ABOUT, facts, row
 
 CASES = json.loads(
@@ -109,3 +111,27 @@ def test_a_source_without_a_title(fields: dict[str, Any], said: str) -> None:
     known = facts(row(source_id=7))
     made = written([subject("Avery", facts=known)], [Source(id=7, kind="other", fields=fields)])
     assert made is not None and f"(Source: {said})" in made.decode()
+
+
+def test_family_is_said_on_both_sides() -> None:
+    people = [
+        subject("Avery, Thomas"),
+        subject("Avery, Ruth", id=2),
+        subject("Lee, Ann", id=3, removed_at=datetime(2026, 1, 1)),
+    ]
+    links = [
+        Link(1, 2, 1, "parent", ""),
+        Link(2, 1, 3, "spouse", ""),
+        Link(3, 3, 2, "other", "godmother of"),
+    ]
+    made = written(people, [], links)
+    assert made is not None
+    _, _, said = made.decode().partition("PEOPLE\n\n")
+    ruth, thomas = said.split("\n" + "-" * 40 + "\n\n")
+    assert ruth == (
+        "Avery, Ruth\nFamily: Parent of Avery, Thomas\n"
+        "Family: Lee, Ann (removed) is godmother of this person\n"
+    )
+    assert thomas == (
+        "Avery, Thomas\nFamily: Child of Avery, Ruth\nFamily: Married to Lee, Ann (removed)\n"
+    )

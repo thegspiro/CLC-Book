@@ -382,6 +382,23 @@ class SubjectVersion(Base):
     created_by: Mapped[int | None] = _user_or_null()
 
 
+class SubjectLink(Base):
+    """How one person is related to another. See subjects/links.py."""
+
+    __tablename__ = "subject_links"
+    __table_args__ = (
+        UniqueConstraint("from_id", "to_id", "kind"),
+        Index("ix_subject_links_to_id", "to_id"),
+        _TABLE,
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    from_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("subjects.id", ondelete="RESTRICT"))
+    to_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("subjects.id", ondelete="RESTRICT"))
+    kind: Mapped[str] = mapped_column(String(20))  # parent, spouse, sibling, or other
+    words: Mapped[str] = mapped_column(String(200))  # what it is, if it is another
+
+
 class CitationSettings(Base):
     """At most one row, whose id is 1. Without it the edition is the 18th."""
 

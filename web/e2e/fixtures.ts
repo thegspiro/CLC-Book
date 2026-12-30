@@ -200,7 +200,7 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
                 // What went into another piece or part goes with it.
                 ...["outline_steps", "piece_versions", "pieces"],
                 ...["source_versions", "sources", "citation_settings"],
-                ...["subject_versions", "subjects"],
+                ...["subject_links", "subject_versions", "subjects"],
                 ...["audit_log", "challenges", "login_sessions", "setup_links"],
                 ...["recovery_codes", "passkeys", "users"],
               ];

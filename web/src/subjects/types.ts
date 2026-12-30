@@ -61,6 +61,32 @@ export interface Subject extends Content {
   merged_into: number | null;
 }
 
+/** `from_id` is this to `to_id`: their parent, or what the words say, as "godmother of". */
+export interface FamilyLink {
+  id: number;
+  from_id: number;
+  to_id: number;
+  kind: "parent" | "spouse" | "sibling" | "other";
+  /** Only for "other". */
+  words: string;
+}
+
+/** The tags of one text, in its order. */
+export interface TaggedPiece {
+  piece_id: number;
+  tags: {
+    id: string;
+    subject_id: number;
+    /** False for a passing mention. */
+    listed: boolean;
+    /** The words that are tagged. */
+    excerpt: string;
+    section_id: string | null;
+    /** The footnote in which it is, if it is in one. */
+    note_id: string | null;
+  }[];
+}
+
 /** How a record was before a change. */
 export interface Version extends Content {
   revision: number;

@@ -88,6 +88,7 @@ export function TagDialog({ title, words, onPick, onClose }: Props) {
         <Maker
           kind={making}
           name={making === "person" ? turned(typed.trim()) : typed.trim()}
+          save="Save and tag"
           onBack={() => {
             setProblem(null);
             setMaking(null);
@@ -104,8 +105,12 @@ export function TagDialog({ title, words, onPick, onClose }: Props) {
   );
 }
 
-function Finder(props: {
+/** Also finds a relative: see subjects/Family.tsx. */
+export function Finder(props: {
+  /** Null until they are read. Those that are not listed are left out. */
   subjects: Subject[] | null;
+  /** If only one kind may be found and made. */
+  only?: Kind;
   typed: string;
   setTyped: (words: string) => void;
   busy: boolean;
@@ -115,13 +120,17 @@ function Finder(props: {
   onMake: (kind: Kind) => void;
   onClose: () => void;
 }) {
-  const { subjects, typed, setTyped, busy, failed, onAgain, onPick, onMake, onClose } = props;
+  const { subjects, only, typed, setTyped, busy, failed } = props;
+  const { onAgain, onPick, onMake, onClose } = props;
   const id = useId();
   /** The one that Enter takes. Without one it is the first, if there is a name to go by. */
   const [marked, setMarked] = useState<number | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const all = useMemo(() => subjects?.filter(isListed) ?? [], [subjects]);
+  const all = useMemo(
+    () => subjects?.filter((one) => isListed(one) && (only ?? one.kind) === one.kind) ?? [],
+    [subjects, only],
+  );
   const found = useMemo(() => searchSubjects(all, typed), [all, typed]);
   const shown = found.slice(0, MOST);
   // One that is gone from the list gives its place to no other.
@@ -156,7 +165,10 @@ function Finder(props: {
   let say = "";
   if (subjects === null) say = failed ? "" : "Getting your people and places";
   else if (all.length === 0)
-    say = "There are no people, places, or things yet. Make the first one.";
+    say =
+      only === undefined
+        ? "There are no people, places, or things yet. Make the first one."
+        : "There is nobody else in the list yet. Make a new one below.";
   else if (found.length === 0)
     say = "No name has these words. Try fewer of them, or make a new one below.";
   else if (found.length > MOST)
@@ -165,7 +177,7 @@ function Finder(props: {
   return (
     <div className="source-picker tag-picker">
       <div className="field">
-        <label htmlFor={id}>Find a person, place, or thing</label>
+        <label htmlFor={id}>Find a {only ?? "person, place, or thing"}</label>
         <input
           ref={field}
           id={id}
@@ -224,7 +236,7 @@ function Finder(props: {
       )}
       <div className="actions tag-new">
         {subjects !== null &&
-          kinds.map((kind) => (
+          (only === undefined ? kinds : [only]).map((kind) => (
             <Button
               key={kind}
               onClick={() => {
@@ -247,9 +259,11 @@ function aboutSubject(subject: Subject): string {
 }
 
 /** Only what it cannot be without. The rest can be written on its own page. */
-function Maker(props: {
+export function Maker(props: {
   kind: Kind;
   name: string;
+  /** What its button says. */
+  save: string;
   onBack: () => void;
   onMade: (subject: Subject) => void;
 }) {
@@ -355,7 +369,7 @@ function Maker(props: {
       <div className="actions tag-new">
         <Button onClick={onBack}>Back to the list</Button>
         <Button kind="main" type="submit" busy={busy}>
-          Save and tag
+          {props.save}
         </Button>
       </div>
     </form>

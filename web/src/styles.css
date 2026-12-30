@@ -6496,6 +6496,14 @@ dialog:has(> .import-form) {
   overflow-wrap: anywhere;
 }
 
+.family-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.25rem;
+  overflow-wrap: anywhere;
+}
+
 /* Finding the other one, and both side by side */
 dialog:has(> .subject-sides) {
   width: min(56rem, calc(100vw - 2.5rem));

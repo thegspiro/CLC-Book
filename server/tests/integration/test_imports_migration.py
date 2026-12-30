@@ -20,6 +20,7 @@ from tests.integration.test_migrating_hidden import stops_after
 from tests.integration.test_migrations import (
     EXPORT_TABLES,
     IMPORT_TABLES,
+    LINK_TABLES,
     SUBJECT_TABLES,
     schema_differences,
     tables,
@@ -84,7 +85,8 @@ def test_the_book_is_the_same_after_the_upgrade_and_the_way_back(
     for _ in range(2):
         alembic.upgrade("head")
         assert everything(engine) == before
-        assert tables(engine) == AT_0006 | set(IMPORT_TABLES) | set(SUBJECT_TABLES)
+        made = {*IMPORT_TABLES, *SUBJECT_TABLES, *LINK_TABLES}
+        assert tables(engine) == AT_0006 | made
         assert schema_differences(engine) == []
     alembic.downgrade("0006")  # nothing is in the new tables
     assert everything(engine) == before
