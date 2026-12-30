@@ -1,8 +1,8 @@
 import { useId, useState } from "react";
 import { useAction } from "../action";
 import { apiFor } from "../api";
-import { exportMessage } from "../messages";
-import { useMe } from "../session";
+import { notBegunMessage } from "../messages";
+import { codeOf, useMe } from "../session";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { NotSavedYet } from "./NotSavedYet";
@@ -26,7 +26,12 @@ export function Everything(props: {
   const make = () =>
     void making.run(async () => {
       const body = { layout: "everything", ...askedFor(null, null) };
-      list.add(await apiFor(user_key).post<Pdf>("/exports", body));
+      try {
+        list.add(await apiFor(user_key).post<Pdf>("/exports", body));
+      } catch (cause) {
+        if (codeOf(cause) === "offline") void list.ask(); // it may have been begun
+        throw cause;
+      }
     });
   const start = () => {
     making.clear();
@@ -39,9 +44,13 @@ export function Everything(props: {
       <h2 id={id}>Download everything</h2>
       <p>
         This makes one zip file. In it are the book as a Word file, a second Word file with the
-        loose pieces and those set aside, your sources for Zotero with your private notes about
-        them, and every Word file that was brought in, with its pictures. It is no backup: marks,
-        comments, earlier versions, and the trash are not in it.
+        loose pieces and those set aside, if there are any, your sources for Zotero with your
+        private notes about them, and every Word file that was brought in, with its pictures. It can
+        be very large, so it is best downloaded on a computer.
+      </p>
+      <p>
+        It is no backup: your notes in the outline, the status of each piece, marks, comments,
+        earlier versions, and the trash are not in it.
       </p>
       <div className="actions">
         <Button busy={making.busy} onClick={start}>
@@ -50,7 +59,7 @@ export function Everything(props: {
       </div>
       {making.error !== null && (
         <Notice tone="error">
-          <p>{`The ${name} was not begun. ${exportMessage(making.error)}`}</p>
+          <p>{notBegunMessage(name, making.error)}</p>
         </Notice>
       )}
       <p role="status">{list.saidOfEverything}</p>

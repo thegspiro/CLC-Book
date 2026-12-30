@@ -15,7 +15,7 @@ import { useExports } from "../exports/useExports";
 import { useStay } from "../exports/useStay";
 import { onlyOf, useChoice, useScope, WhatToInclude, WhatToMake } from "../exports/WhatToInclude";
 import { kindName, lookAbout, lookName, sizeName, unsavedIn } from "../exports/words";
-import { exportMessage } from "../messages";
+import { exportMessage, notBegunMessage } from "../messages";
 import { codeOf, useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -77,7 +77,9 @@ export function Export() {
       try {
         list.add(await apiFor(user_key).post<Pdf>("/exports", body));
       } catch (cause) {
-        if (codeOf(cause) === "not_found") void reload(); // the list is of what is there now
+        const code = codeOf(cause);
+        if (code === "not_found") void reload(); // the list is of what is there now
+        if (code === "offline") void list.ask(); // it may have been begun
         throw cause;
       }
     });
@@ -97,7 +99,7 @@ export function Export() {
         : "The outline could not be opened, so there is nothing to choose from yet. Try again above, or make the whole book."
     : making.error === null
       ? null
-      : `The ${name} was not begun. ${exportMessage(making.error)}`;
+      : notBegunMessage(name, making.error);
 
   return (
     <Layout menu account>

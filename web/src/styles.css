@@ -4521,7 +4521,7 @@ dialog .source-save-bar {
 
 .look-form > [role="status"]:empty,
 .export-part > [role="status"]:empty {
-  display: none;
+  position: absolute; /* without a gap, but there: some screen readers tell only of what was */
 }
 
 .plain {
