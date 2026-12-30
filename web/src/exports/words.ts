@@ -68,6 +68,10 @@ export function noticeOf(notice: string): string {
     return Number(number) === 1
       ? "1 file is missing from it, because the server could not find or read it. “Read me” in the zip file says which one. It may still be in the backups."
       : `${count(Number(number))} files are missing from it, because the server could not find or read them. “Read me” in the zip file says which ones. They may still be in the backups.`;
+  if (code === "file_damaged")
+    return Number(number) === 1
+      ? "1 file in it is damaged: it is no longer the same as when it was sent. “Read me” in the zip file says which one. It may still be whole in the backups."
+      : `${count(Number(number))} files in it are damaged: they are no longer the same as when they were sent. “Read me” in the zip file says which ones. They may still be whole in the backups.`;
   return "Look it over before you rely on it.";
 }
 

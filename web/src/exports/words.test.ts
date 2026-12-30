@@ -103,12 +103,18 @@ test("names and sizes", () => {
   expect(contentsOf({ ...whole, layout: "everything" })).toBe("Everything");
 });
 
-test("what is missing in the file of everything is counted, and where to read more", () => {
+test("what is missing or damaged in the file of everything is counted, and where to read more", () => {
   expect(noticeOf("file_missing:1")).toBe(
     "1 file is missing from it, because the server could not find or read it. “Read me” in the zip file says which one. It may still be in the backups.",
   );
   expect(noticeOf("file_missing:1200")).toBe(
     "1,200 files are missing from it, because the server could not find or read them. “Read me” in the zip file says which ones. They may still be in the backups.",
+  );
+  expect(noticeOf("file_damaged:1")).toBe(
+    "1 file in it is damaged: it is no longer the same as when it was sent. “Read me” in the zip file says which one. It may still be whole in the backups.",
+  );
+  expect(noticeOf("file_damaged:1200")).toBe(
+    "1,200 files in it are damaged: they are no longer the same as when they were sent. “Read me” in the zip file says which ones. They may still be whole in the backups.",
   );
   expect(noticeOf("check_pages")).toMatch(/^Look over the page numbers/);
   expect(noticeOf("something_new")).toMatch(/^Look it over/);

@@ -10,6 +10,7 @@ DATA_DIR without any file for a drive that is not mounted, if it has saved files
 import hashlib
 import logging
 import os
+import re
 import tempfile
 import time
 import unicodedata
@@ -37,6 +38,7 @@ _log = logging.getLogger("clcbook")
 _NAME_BYTES = 255
 _REFUSED = frozenset('<>:"/\\|?*')
 UNTITLED = "Book"
+_SHA256 = re.compile("[0-9a-f]{64}")
 
 
 def path_of(data_dir: Path, sha256: bytes, suffix: str) -> Path:
@@ -49,13 +51,32 @@ def _partial(data_dir: Path) -> Path:
 
 
 def clear_left_behind(data_dir: Path) -> None:
-    """Removes the copies that a worker which was cut off did not finish."""
+    """Removes the copies that a worker which was cut off did not finish. What making() made is for
+    leftovers.py."""
     folder = _partial(data_dir)
     if not folder.is_dir():
         return
     for path in folder.iterdir():
-        if time.time() - path.stat().st_mtime > _LEFT_AFTER_SECONDS:
+        if _job_of(path) is None and time.time() - path.stat().st_mtime > _LEFT_AFTER_SECONDS:
             path.unlink(missing_ok=True)
+
+
+def _job_of(path: Path) -> int | None:
+    """The job that it was made for, if making() made it."""
+    number, dash, _ = path.name.partition("-")
+    return int(number) if dash and number.isascii() and number.isdigit() else None
+
+
+def unfinished(data_dir: Path) -> list[tuple[int, Path]]:
+    """What making() made and is still there, each with its job."""
+    paths = _partial(data_dir).glob("*-*")
+    return [(job_id, path) for path in paths if (job_id := _job_of(path)) is not None]
+
+
+def finished_zips(data_dir: Path) -> dict[bytes, Path]:
+    """By their sha256."""
+    paths = (data_dir / "exports").glob("*.zip")
+    return {bytes.fromhex(path.stem): path for path in paths if _SHA256.fullmatch(path.stem)}
 
 
 class Incoming:
@@ -132,8 +153,7 @@ def making(data_dir: Path, job_id: int, suffix: str) -> Iterator[Path]:
     this one may need the room."""
     folder = _partial(data_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    for left in folder.glob(f"{job_id}-*"):
-        left.unlink(missing_ok=True)
+    remove_unfinished(data_dir, job_id)
     handle, name = tempfile.mkstemp(dir=folder, prefix=f"{job_id}-", suffix=suffix)
     os.close(handle)
     path = Path(name)
@@ -143,10 +163,20 @@ def making(data_dir: Path, job_id: int, suffix: str) -> Iterator[Path]:
         path.unlink(missing_ok=True)
 
 
+def remove_unfinished(data_dir: Path, job_id: int) -> None:
+    for its_job, path in unfinished(data_dir):
+        if its_job == job_id:
+            unlink(path)
+
+
 def remove(data_dir: Path, sha256: bytes, suffix: str) -> None:
+    unlink(path_of(data_dir, sha256, suffix))
+
+
+def unlink(path: Path) -> None:
     """If it cannot be removed, it only takes up room, so that stops nothing."""
     try:
-        path_of(data_dir, sha256, suffix).unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
     except OSError as error:
         _log.warning("a file of an export stays: %s %s", type(error).__name__, error.errno)
 

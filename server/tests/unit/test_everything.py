@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from clcbook.exports import everything
-from clcbook.exports.everything import Brought, Contents, pack
+from clcbook.exports.everything import Brought, Contents, Faults, pack
 from clcbook.exports.worker import JobFailed
 from clcbook.transfer import files
 from tests.word_files import png
@@ -44,7 +44,8 @@ def sent(data: Path, name: str, content: bytes = b"PK sent", *pictures: str) -> 
     return Brought(name, sha256, list(pictures))
 
 
-Pack = Callable[..., tuple[zipfile.ZipFile, int]]
+Pack = Callable[..., tuple[zipfile.ZipFile, Faults]]
+NONE = Faults([], [])
 
 
 @pytest.fixture
@@ -52,10 +53,10 @@ def packed(data: Path, book: Path, tmp_path: Path) -> Pack:
     def make(*brought: Brought, title: str = "", loose: bool = False) -> Any:
         contents = Contents(title, book, book if loose else None, b"[]", list(brought))
         with (tmp_path / "made.zip").open("wb") as file:
-            missing = pack(file, data, contents, lambda: None)
+            faults = pack(file, data, contents, lambda: None)
         archive = zipfile.ZipFile(io.BytesIO((tmp_path / "made.zip").read_bytes()))
         assert archive.testzip() is None
-        return archive, missing
+        return archive, faults
 
     return make
 
@@ -65,14 +66,14 @@ def words(archive: zipfile.ZipFile) -> str:
 
 
 def test_what_is_in_it(packed: Pack, data: Path) -> None:
-    archive, missing = packed()
-    assert (archive.namelist(), missing) == (ALWAYS, 0)
+    archive, faults = packed()
+    assert (archive.namelist(), faults) == (ALWAYS, NONE)
     assert "Loose" not in words(archive) and "Brought in" not in words(archive)
     pictures = [files.put_picture(data, png(size), "image/png") for size in (1, 2)]
     tiff = files.put_picture(data, b"II a picture", "image/tiff")
     first = sent(data, "Old chapters.docx", b"PK one", pictures[0], tiff, pictures[1])
-    archive, missing = packed(first, sent(data, "Notes.docx", b"PK two"), title="Roads", loose=True)
-    assert missing == 0
+    archive, faults = packed(first, sent(data, "Notes.docx", b"PK two"), title="Roads", loose=True)
+    assert faults == NONE
     assert archive.namelist() == [
         "Roads.docx",
         "Loose and set aside.docx",
@@ -89,7 +90,21 @@ def test_what_is_in_it(packed: Pack, data: Path) -> None:
     said = words(archive)
     for name in ("Roads.docx", "Loose and set aside.docx", "Sources for Zotero.json", "Brought in"):
         assert name in said
-    assert "backups" in said and "missing" not in said
+    assert "backups" in said and "missing" not in said and "damaged" not in said
+
+
+def test_what_is_said_of_it_is_true(packed: Pack, data: Path) -> None:
+    """It is for somebody who may no longer have the site to look at."""
+    without, _ = packed(sent(data, "a.docx"))
+    assert "pictures" not in words(without)
+    picture = files.put_picture(data, png(), "image/png")
+    one_has_some, _ = packed(sent(data, "a.docx"), sent(data, "b.docx", b"PK b", picture))
+    assert "pictures" in words(one_has_some)
+    said = words(without)
+    assert "holds everything" not in said
+    _, _, left_out = said.partition("What is not in it")
+    for thing in ("notes", "outline", "status", "marks", "comments", "earlier versions", "trash"):
+        assert thing in left_out
 
 
 def test_only_words_are_packed_smaller(packed: Pack, data: Path) -> None:
@@ -185,8 +200,9 @@ def test_what_is_missing_is_named_and_the_rest_is_there(packed: Pack, data: Path
     gone, there = sent(data, "Gone.docx", b"PK gone"), sent(data, "There.docx", b"PK", *names)
     files.path_of(data, gone.sha256).unlink()
     files.picture_path(data, names[1]).unlink()
-    archive, missing = packed(gone, there)
-    assert missing == 2
+    archive, faults = packed(gone, there)
+    lost = ["Brought in/Gone.docx", "Brought in/There, pictures/02.png"]
+    assert faults == Faults(lost, [])
     assert archive.namelist() == [
         *ALWAYS[:2],
         "Brought in/There.docx",
@@ -199,6 +215,63 @@ def test_what_is_missing_is_named_and_the_rest_is_there(packed: Pack, data: Path
     assert "Brought in/Gone.docx" in said and "Brought in/There, pictures/02.png" in said
     files.picture_path(data, names[1]).write_bytes(png(2))
     assert "1 file is missing" in words(packed(gone, there)[0])
+
+
+class BreaksOff(io.FileIO):
+    """On a drive that can read only so much of it."""
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        if self.tell() >= 200:
+            raise OSError(errno.EIO, "the drive fails")
+        return super().read(size) or b""
+
+
+def test_one_that_cannot_be_read_to_its_end_is_missing_too(
+    packed: Pack, data: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing of it is left in the zip, not even between the others."""
+    monkeypatch.setattr(everything, "_CHUNK", 100)
+    first, broken, last = (sent(data, f"{n}.docx", os.urandom(500)) for n in "abc")
+    path = files.path_of(data, broken.sha256)
+    open_ = Path.open
+
+    def opened(self: Path, *given: Any, **more: Any) -> Any:
+        return BreaksOff(self) if self == path else open_(self, *given, **more)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", opened)
+        archive, faults = packed(first, broken, last)
+    assert faults == Faults(["Brought in/b.docx"], [])
+    assert [name for name in archive.namelist() if "/" in name] == [
+        "Brought in/a.docx",
+        "Brought in/c.docx",
+    ]
+    made = (tmp_path / "made.zip").read_bytes()
+    path.unlink()
+    packed(first, broken, last)
+    assert (tmp_path / "made.zip").read_bytes() == made
+    # Also if it is the last of them.
+    with monkeypatch.context() as patch:
+        path.write_bytes(b"x" * 500)
+        patch.setattr(Path, "open", opened)
+        assert packed(broken)[1] == Faults(["Brought in/b.docx"], [])
+
+
+def test_one_that_is_not_what_it_was_is_there_and_said_to_be_damaged(
+    packed: Pack, data: Path
+) -> None:
+    picture = files.put_picture(data, png(), "image/png")
+    changed, whole = sent(data, "Changed.docx", b"PK 1"), sent(data, "Whole.docx", b"PK", picture)
+    files.path_of(data, changed.sha256).write_bytes(b"PK ?")
+    archive, faults = packed(changed, whole)
+    assert faults == Faults([], ["Brought in/Changed.docx"])
+    assert archive.read("Brought in/Changed.docx") == b"PK ?"
+    said = words(archive)
+    assert "1 file is damaged" in said and "missing" not in said
+    files.picture_path(data, picture).write_bytes(b"")  # as after a loss of power
+    archive, faults = packed(changed, whole)
+    assert faults.damaged == ["Brought in/Changed.docx", "Brought in/Whole, pictures/01.png"]
+    assert "2 files are damaged" in words(archive)
 
 
 def test_a_file_too_large_for_an_old_zip(
@@ -280,3 +353,21 @@ def test_it_does_not_begin_what_the_drive_has_no_room_for(
             with pytest.raises(JobFailed) as caught:
                 everything.look_for_room(data, contents)
             assert caught.value.code == "no_room"
+
+
+def test_it_ends_when_the_drive_fills_up_meanwhile(
+    data: Path, book: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What it needs was there at the beginning, but something else took it."""
+    monkeypatch.setattr(everything, "_CHUNK", 100)
+    contents = Contents("", book, None, b"[]", [sent(data, "a.docx", os.urandom(5000))])
+    usage, path = shutil.disk_usage(data), tmp_path / "made.zip"
+
+    def filling(_: Any) -> Any:
+        return usage._replace(free=everything._LEFT_FREE + 3000 - path.stat().st_size)
+
+    with path.open("wb", buffering=0) as file, pytest.raises(JobFailed) as caught:
+        monkeypatch.setattr(shutil, "disk_usage", filling)
+        pack(file, data, contents, lambda: None)
+    assert caught.value.code == "no_room"
+    assert path.stat().st_size < 3500

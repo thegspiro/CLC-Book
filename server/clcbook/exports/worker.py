@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from clcbook.config import Settings
 from clcbook.db import make_engine
-from clcbook.exports import jobs
+from clcbook.exports import jobs, leftovers
 from clcbook.exports.typesetting import end_group
 from clcbook.locks import WORKER_LOCK
 from clcbook.models import Layout
@@ -340,14 +340,33 @@ def _take(database: _Database, stop: threading.Event, data_dir: Path) -> tuple[R
     return Running(database, stop, job_id, claim, data_dir), kind
 
 
+def _clear_leftovers(database: _Database, data_dir: Path) -> bool:
+    """Whether to look again soon: something is left of a job that may still be done, or the
+    database could not be asked."""
+    try:
+        with database.session() as db:
+            return leftovers.clear(db, data_dir)
+    except _NotNow, SQLAlchemyError:
+        return True
+    except OSError as error:
+        _log.warning("The worker could not clear the exports: %s", _named(error))
+        return False
+
+
 def work(settings: Settings, handlers: Handlers, stop: threading.Event, alive: Path) -> None:
     """Does the jobs until told to stop."""
     database = _Database(settings, stop, alive)
+    # Whether a job may have left something: one of the worker before this, or the last one here.
+    # As long as something of a running job is there, it is looked at again, so that it also goes
+    # when that job is given up or deleted.
+    may_be_left = True
     while not stop.is_set():
         database.touch()
         taken = _take(database, stop, settings.data_dir)
         if taken is None:
+            may_be_left = may_be_left and _clear_leftovers(database, settings.data_dir)
             stop.wait(LOOK_SECONDS)
             continue
         running, kind = taken
         running._do(handlers.get(kind))
+        may_be_left = True

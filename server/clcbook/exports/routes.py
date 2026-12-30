@@ -314,10 +314,7 @@ def list_exports(db: DbSession, user: Writer) -> ExportsOut:
     waited = any(
         job.state in _UNFINISHED and job.created_at <= now - STALLED_AFTER for _, job, _ in rows
     )
-    working = any(
-        job.state == JobState.RUNNING and job.seen_at and job.seen_at >= now - jobs.UNSEEN
-        for _, job, _ in rows
-    )
+    working = any(jobs.is_at_work(job, now) for _, job, _ in rows)
     return ExportsOut(
         exports=[
             _view(export, job, by, user) for export, job, by in rows if _may_see(export, user)
@@ -407,7 +404,10 @@ def delete_export(export_id: PathId, request: Request, db: DbSession, user: Writ
     # First the job and then the exports, as the worker does when it stores a file. It may just be
     # doing so, and then this waits, and reads what it stored.
     db.commit()
-    db.execute(select(Job.id).where(Job.id == job_id).with_for_update()).all()
+    held_job = select(Job).where(Job.id == job_id).with_for_update()
+    job = db.scalars(held_job.execution_options(populate_existing=True)).one_or_none()
+    if job is None or not jobs.is_at_work(job, datetime.now(UTC)):
+        files.remove_unfinished(_data_dir(request), job_id)  # its worker is gone
     # All rows, not only this one: none may take up an equal file until this one is gone.
     held = db.execute(select(Export.id, Export.sha256).with_for_update()).all()
     sha256 = next((found for held_id, found in held if held_id == export_id), None)

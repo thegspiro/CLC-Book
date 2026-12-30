@@ -23,13 +23,13 @@ from typing import BinaryIO
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from clcbook.exports import files
+from clcbook.exports import files, leftovers
 from clcbook.exports.book import chosen, read_layout, read_pieces, to_book
 from clcbook.exports.draft import failures, finish, read_book, typeset
 from clcbook.exports.typesetting import Book
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Import, PieceKind, Place
-from clcbook.sources import store
+from clcbook.sources import store, zotero
 from clcbook.transfer import files as sent
 from clcbook.transfer import saved
 
@@ -73,6 +73,22 @@ class Contents:
     brought: list[Brought]
 
 
+@dataclass(frozen=True)
+class Faults:
+    """The names, in the zip, of those files that were sent and are no longer as they were."""
+
+    missing: list[str]
+    damaged: list[str]
+
+    def notices(self) -> list[str]:
+        numbers = {"file_missing": len(self.missing), "file_damaged": len(self.damaged)}
+        return [f"{code}:{number}" for code, number in numbers.items() if number]
+
+
+class _Unreadable(Exception):
+    """The reading of a file broke off."""
+
+
 def make(running: Running) -> None:
     data_dir = running.data_dir
     with failures(), tempfile.TemporaryDirectory(prefix="clcbook-") as name:
@@ -95,14 +111,16 @@ def make(running: Running) -> None:
             brought,
         )
         with files.making(data_dir, running.job_id, ".zip") as path:
+            with running.reading() as db:
+                leftovers.clear(db, data_dir)
             look_for_room(data_dir, contents)
             with path.open("wb") as file:
-                missing = pack(file, data_dir, contents, running.go_on)
+                faults = pack(file, data_dir, contents, running.go_on)
                 _sync(file)
             # The zip goes back to write how large each file in it is, so this is known only now.
             sha256 = _sum(path, running.go_on)
             made = files.Incoming(data_dir, path, sha256, path.stat().st_size, path.suffix)
-            finish(running, made, None, [f"file_missing:{missing}"] if missing else [])
+            finish(running, made, None, faults.notices())
 
 
 # --- reading
@@ -122,10 +140,7 @@ def _read_loose(db: Session) -> Book | None:
 
 
 def _read_sources(db: Session) -> bytes:
-    from clcbook.sources import zotero
-
-    written: bytes = zotero.written(store.every(db))
-    return written
+    return zotero.written(store.every(db))
 
 
 def _read_brought(db: Session) -> list[Brought]:
@@ -188,9 +203,9 @@ def look_for_room(data_dir: Path, contents: Contents) -> None:
         raise JobFailed("no_room")
 
 
-def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> int:
-    """Writes the zip. How many files were not on the drive. Whatever go_on() raises ends it."""
-    missing: list[str] = []
+def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> Faults:
+    """Writes the zip. Whatever go_on() raises ends it."""
+    faults = Faults([], [])
     title = _Names([LOOSE]).give(contents.title, files.UNTITLED)
     with zipfile.ZipFile(file, "w") as archive:
         into = _Zip(file, archive, go_on)
@@ -201,15 +216,14 @@ def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> int
         names = _Names()
         for each in contents.brought:
             name = f"{BROUGHT_IN}/{names.give(_without_ending(each.file_name), _UNNAMED)}"
-            paths = {f"{name}.docx": sent.path_of(data_dir, each.sha256)}
+            into.copy_sent(f"{name}.docx", sent.path_of(data_dir, each.sha256), each.sha256, faults)
             digits = max(2, len(str(len(each.pictures))))
             for number, picture in enumerate(each.pictures, 1):
                 its_name = f"{name}, pictures/{number:0{digits}}{Path(picture).suffix}"
-                paths[its_name] = sent.picture_path(data_dir, picture)
-            missing += [its for its, path in paths.items() if not into.copy_if_there(its, path)]
-        read_me = _read_me(title, contents, missing)
-        into.write(READ_ME, read_me.encode())
-    return len(missing)
+                sha256 = bytes.fromhex(Path(picture).stem)  # it is named by it
+                into.copy_sent(its_name, sent.picture_path(data_dir, picture), sha256, faults)
+        into.write(READ_ME, _read_me(title, contents, faults).encode())
+    return faults
 
 
 class _Zip:
@@ -224,31 +238,62 @@ class _Zip:
         # ZipInfo has the same day for all, unless it is given one.
         self._archive.writestr(zipfile.ZipInfo(name), content, zipfile.ZIP_DEFLATED)
 
-    def copy_if_there(self, name: str, path: Path) -> bool:
+    def copy_sent(self, name: str, path: Path, sha256: bytes, faults: Faults) -> None:
+        """One that is damaged is copied as it is: it may still be of use."""
+        start = self._archive.start_dir  # where the next one begins
         try:
             given = path.open("rb")
         except OSError:  # whatever the reason, nobody can read it
-            return False
+            faults.missing.append(name)
+            return
         with given:
-            self._copy(name, given)
-        return True
+            try:
+                found = self._copy(name, given)
+            except _Unreadable:
+                self._take_back(start)
+                faults.missing.append(name)
+            else:
+                if found != sha256:
+                    faults.damaged.append(name)
+
+    def _take_back(self, start: int) -> None:
+        """Removes the last one, which began there, as if it had never been written. zipfile has
+        no way to do so, but keeps nothing about it anywhere else than here."""
+        gone = self._archive.filelist.pop()
+        del self._archive.NameToInfo[gone.filename]
+        self._archive.start_dir = start
+        self._file.seek(start)
+        self._file.truncate()
 
     def copy(self, name: str, path: Path) -> None:
+        """One that was made for this zip."""
         with path.open("rb") as given:
             self._copy(name, given)
 
-    def _copy(self, name: str, given: BinaryIO) -> None:
-        """As it is: pictures and Word files are packed already."""
+    def _copy(self, name: str, given: BinaryIO) -> bytes:
+        """As it is: pictures and Word files are packed already. Its sha256."""
         self._go_on()
         information = zipfile.ZipInfo(name)
         information.file_size = os.fstat(given.fileno()).st_size  # from 4 GB on it is told apart
+        found = hashlib.sha256()
         with self._archive.open(information, "w") as taken:
-            while chunk := given.read(_CHUNK):
+            while chunk := _read(given):
                 self._go_on()
+                if shutil.disk_usage(self._file.fileno()).free < _LEFT_FREE + len(chunk):
+                    raise JobFailed("no_room")  # something else has filled the drive meanwhile
+                found.update(chunk)
                 self._not_synced += taken.write(chunk)
                 if self._not_synced >= _SYNC_AFTER:
                     _sync(self._file)
                     self._not_synced = 0
+        return found.digest()
+
+
+def _read(given: BinaryIO) -> bytes:
+    try:
+        return given.read(_CHUNK)
+    except OSError:
+        raise _Unreadable from None
 
 
 def _sync(file: BinaryIO) -> None:
@@ -268,9 +313,10 @@ def _sum(path: Path, go_on: GoOn) -> bytes:
 # --- the text beside it
 
 
-def _read_me(title: str, contents: Contents, missing: list[str]) -> str:
+def _read_me(title: str, contents: Contents, faults: Faults) -> str:
     parts = [
-        "This file holds everything of the book, as it was when the file was made.",
+        "This file holds the book, what is beside it, its sources, and the Word files that were "
+        "sent to the site, as all of it was when the file was made.",
         f"{title}.docx\nThe book, with its footnotes and bibliography, to open in Word.",
     ]
     if contents.loose:
@@ -285,16 +331,32 @@ def _read_me(title: str, contents: Contents, missing: list[str]) -> str:
     if contents.brought:
         parts.append(
             f"{BROUGHT_IN}\nEvery Word file that was sent to the site, just as it was, also those "
-            "that were not used. The pictures of each are in a folder with its name."
+            "that were not used."
+            + (
+                " If pictures were found in one, they are in a folder with its name."
+                if any(each.pictures for each in contents.brought)
+                else ""
+            )
         )
-    if missing:
-        many = "1 file is" if len(missing) == 1 else f"{len(missing)} files are"
+    if faults.missing:
         parts.append(
-            f"{many} missing\nThe server could not find or read what belongs here. It may still "
-            "be in the backups:\n" + "\n".join(missing)
+            f"{_files_are(faults.missing)} missing\nThe server could not find or read what belongs "
+            "here. It may still be in the backups:\n" + "\n".join(faults.missing)
+        )
+    if faults.damaged:
+        parts.append(
+            f"{_files_are(faults.damaged)} damaged\nWhat the server has here is no longer the same "
+            "as what was sent. It is in this file as it is now, and may not open. It may still be "
+            "whole in the backups:\n" + "\n".join(faults.damaged)
         )
     parts.append(
-        "What is not in it\nPrivate notes and marks in the text, comments, earlier versions, and "
-        "what is in the trash. All of these are in the backups of the server only."
+        "What is not in it\nYour notes on chapters, sections, and topics in the outline, and their "
+        "status; the private marks in the text, and their notes; comments; earlier versions of "
+        "texts and sources; and what is in the trash. All of these are only on the site and in its "
+        "backups."
     )
     return "\n\n".join(parts) + "\n"
+
+
+def _files_are(names: list[str]) -> str:
+    return "1 file is" if len(names) == 1 else f"{len(names)} files are"

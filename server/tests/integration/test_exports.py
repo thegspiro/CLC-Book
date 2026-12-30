@@ -2,7 +2,6 @@
 
 import errno
 import hashlib
-import importlib
 import io
 import json
 import os
@@ -13,7 +12,6 @@ import sys
 import tempfile
 import threading
 import time
-import types
 import zipfile
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -28,13 +26,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from sqlalchemy import Engine, select, text, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from clcbook import sources
 from clcbook.app import create_app
 from clcbook.auth.guard import COOKIE
 from clcbook.config import Settings
-from clcbook.exports import draft, everything, files, pictures, typesetting, worker
+from clcbook.exports import draft, everything, files, leftovers, pictures, typesetting, worker
 from clcbook.exports.worker import HANDLERS, Running
 from clcbook.models import Export, Import, Job, JobState, Layout, Piece, Role, User
 from clcbook.transfer import files as sent_files
@@ -386,27 +384,6 @@ def test_nothing_private_is_in_a_word_file(
 
 
 @pytest.fixture
-def for_zotero(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A stand-in for clcbook.sources.zotero, for as long as it is not there."""
-    try:
-        importlib.import_module("clcbook.sources.zotero")
-    except ModuleNotFoundError:
-
-        def written(given: Any) -> bytes:
-            return json.dumps(
-                [
-                    {"id": str(source.id), "title": source.fields["title"], "note": source.note}
-                    for source in given
-                    if source.removed_at is None
-                ]
-            ).encode()
-
-        module = types.SimpleNamespace(written=written)
-        monkeypatch.setitem(sys.modules, "clcbook.sources.zotero", module)
-        monkeypatch.setattr(sources, "zotero", module, raising=False)
-
-
-@pytest.fixture
 def memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Stands for /tmp, which is in memory in the containers."""
     folder = tmp_path / "memory"
@@ -447,7 +424,6 @@ def opened(who: Maker, export_id: int) -> zipfile.ZipFile:
     return archive
 
 
-@pytest.mark.usefixtures("for_zotero")
 def test_everything_in_one_file(
     admin: Maker, pieces: dict[str, int], make_all: Make, settings: Settings
 ) -> None:
@@ -506,7 +482,6 @@ def test_everything_in_one_file(
     assert admin.word(alone) == whole
 
 
-@pytest.mark.usefixtures("for_zotero")
 def test_everything_of_a_book_with_little_in_it(
     admin: Maker, make_all: Make, settings: Settings
 ) -> None:
@@ -526,7 +501,6 @@ def test_everything_of_a_book_with_little_in_it(
     assert opened(admin, some).namelist() == always
 
 
-@pytest.mark.usefixtures("for_zotero")
 def test_word_files_with_the_same_name_and_the_same_file(
     admin: Maker, make_all: Make, settings: Settings
 ) -> None:
@@ -548,15 +522,13 @@ def test_word_files_with_the_same_name_and_the_same_file(
     ]
     assert archive.read("Brought in/Draft (2).docx") == b"PK two"
     # The same content is the same file, and the drive has it once.
-    zips = [path for path in stored(settings) if path.endswith(".zip")]
-    assert len(zips) == 1
+    assert len(zips(settings)) == 1
     admin.call("DELETE", f"/{first}", status=204)
     opened(admin, second)
     admin.call("DELETE", f"/{second}", status=204)
     assert not [path for path in stored(settings) if path.startswith("exports/")]
 
 
-@pytest.mark.usefixtures("for_zotero")
 def test_what_is_missing_from_the_drive_is_said(
     admin: Maker, make_all: Make, settings: Settings
 ) -> None:
@@ -572,7 +544,6 @@ def test_what_is_missing_from_the_drive_is_said(
     assert "2 files are missing" in said and "Brought in/Gone.docx" in said
 
 
-@pytest.mark.usefixtures("for_zotero")
 def test_everything_is_for_admins_only(
     app: FastAPI, db: Session, admin: Maker, helper: Maker, make_all: Make
 ) -> None:
@@ -629,7 +600,6 @@ def test_everything_has_no_choices(admin: Maker) -> None:
 def packs_slowly(
     settings: Settings,
     memory: Path,
-    for_zotero: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Callable[[], None]:
     """Everything is asked for, and takes minutes to pack. Waits until that has begun."""
@@ -702,7 +672,6 @@ def test_everything_deleted_while_it_is_packed_leaves_nothing(
     assert not [path for path in stored(settings) if path.startswith("exports/")]
 
 
-@pytest.mark.usefixtures("for_zotero")
 @pytest.mark.parametrize("where", ["before", "packing", "naming"])
 def test_no_room_for_everything(
     admin: Maker,
@@ -732,23 +701,191 @@ def test_no_room_for_everything(
     assert list(memory.iterdir()) == []
 
 
-@pytest.mark.usefixtures("for_zotero")
-def test_what_an_earlier_try_left_goes_at_once(
-    admin: Maker, make_all: Make, settings: Settings, db: Session
+def leave(settings: Settings, job_id: int) -> str:
+    """What a worker that was killed was making for this job. Its path under DATA_DIR."""
+    path = settings.data_dir / PARTIAL / f"{job_id}-left.zip"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x")
+    return str(path.relative_to(settings.data_dir))
+
+
+def ordered(who: Maker, **values: Any) -> tuple[int, int]:
+    """An export of everything and its job, which gets these values."""
+    export_id = int(who.call("POST", "", EVERYTHING, 201)["id"])
+    who.db.rollback()
+    job_id = who.db.scalars(select(Export.job_id).where(Export.id == export_id)).one()
+    if values:
+        who.db.execute(update(Job).where(Job.id == job_id).values(**values))
+        who.db.commit()
+    return export_id, job_id
+
+
+def running(**ago: float) -> Json:
+    return {
+        "state": JobState.RUNNING,
+        "claim": os.urandom(16),
+        "seen_at": datetime.now(UTC) - timedelta(**ago),
+        "tries": 1,
+    }
+
+
+def test_what_a_killed_worker_left_goes_at_the_next_start(
+    admin: Maker, start_worker: Work, settings: Settings
 ) -> None:
-    """It can be as large as all the pictures, so the next try may need its room."""
-    export_id = int(admin.call("POST", "", EVERYTHING, 201)["id"])
-    job_id = db.scalars(select(Export.job_id).where(Export.id == export_id)).one()
-    partial = settings.data_dir / PARTIAL
-    partial.mkdir(parents=True)
-    for name in (f"{job_id}-old.zip", f"{job_id}7-other.zip"):
-        (partial / name).write_bytes(b"x")
+    """It can be as large as all the pictures. But another worker may be alive, and writing."""
+    _, failed = ordered(admin, state=JobState.FAILED)
+    _, alive = ordered(admin, **running(seconds=1))
+    leave(settings, failed)
+    leave(settings, 10**9)  # its export was deleted
+    kept = leave(settings, alive)
+    start_worker()
+    wait_until(lambda: stored(settings) == [kept])
+    # It goes as soon as that one is no longer at it, without a new start.
+    admin.db.execute(update(Job).where(Job.id == alive).values(state=JobState.FAILED))
+    admin.db.commit()
+    wait_until(lambda: stored(settings) == [])
+
+
+def test_what_is_left_of_a_job_that_is_given_up_goes(
+    admin: Maker, start_worker: Work, settings: Settings
+) -> None:
+    export_id, job_id = ordered(admin, **running(minutes=3) | {"tries": 3})
+    leave(settings, job_id)
+    start_worker()
+    wait_until(lambda: stored(settings) == [])
+    assert admin.listed()[export_id]["error"] == "gave_up"
+
+
+def test_what_is_left_goes_before_the_room_is_looked_at(
+    admin: Maker, make_all: Make, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also what was left since the worker started, and by an earlier try at the same job."""
+    export_id, job_id = ordered(admin)
+    there: list[list[Path]] = []
+    look, typeset = everything.look_for_room, draft.typeset
+
+    def leaves(*given: Any) -> Any:
+        leave(settings, job_id)
+        leave(settings, 10**9)
+        return typeset(*given)
+
+    def looks(*given: Any) -> None:
+        there.append(unfinished(settings))
+        look(*given)
+
+    monkeypatch.setattr(everything, "typeset", leaves)
+    monkeypatch.setattr(everything, "look_for_room", looks)
     make_all()
-    assert [path.name for path in unfinished(settings)] == [f"{job_id}7-other.zip"]
+    ((path,),) = there  # its own, which is empty yet
+    assert "left" not in path.name
     opened(admin, export_id)
 
 
-@pytest.mark.usefixtures("for_zotero")
+@pytest.mark.parametrize(
+    ("values", "goes"),
+    [
+        ({"state": JobState.FAILED}, True),
+        ({}, True),
+        (running(minutes=3), True),
+        (running(seconds=5), False),  # its worker will notice, and removes it itself
+    ],
+)
+def test_deleting_an_export_frees_what_its_job_left(
+    admin: Maker, settings: Settings, values: Json, goes: bool
+) -> None:
+    if "seen_at" in values:  # the tests before this one took their time
+        values = values | {"seen_at": datetime.now(UTC) - timedelta(seconds=180 if goes else 5)}
+    export_id, job_id = ordered(admin, **values)
+    left, other = leave(settings, job_id), leave(settings, job_id * 10 + 1)
+    admin.call("DELETE", f"/{export_id}", status=204)
+    assert stored(settings) == sorted([other] if goes else [left, other])
+
+
+def zips(settings: Settings) -> list[str]:
+    return [path for path in stored(settings) if path.endswith(".zip")]
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_zip_that_no_export_got_goes_again(
+    admin: Maker,
+    start_worker: Work,
+    make_all: Make,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    lost: bool,
+) -> None:
+    """It has its name before the export has it. What comes between can fail."""
+    export_id, _ = ordered(admin)
+    put, was_there = files.Incoming.put, []
+
+    def fails(self: files.Incoming) -> None:
+        put(self)
+        was_there.append(zips(settings))
+        if lost:
+            raise OperationalError("COMMIT", {}, Exception(2013), connection_invalidated=True)
+        raise OSError(errno.ENOSPC, "full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files.Incoming, "put", fails)
+        working = start_worker()
+        wait_until(lambda: was_there != [])
+        assert len(was_there[0]) == 1
+        wait_until(lambda: zips(settings) == [])
+        working.end()
+    assert admin.listed()[export_id]["state"] == ("running" if lost else "failed")
+    # But one that another export has too stays.
+    first, _ = ordered(admin)
+    if lost:
+        admin.db.execute(update(Job).values(state=JobState.FAILED).where(Job.state == "running"))
+        admin.db.commit()
+    make_all()
+    kept = zips(settings)
+    ordered(admin)
+    with monkeypatch.context() as patch:
+        patch.setattr(files.Incoming, "put", fails)
+        working = start_worker()
+        wait_until(lambda: len(was_there) == 2)
+        ordered(admin)  # so that it has gone round once more
+        wait_until(lambda: len(was_there) == 3)
+        working.end()
+    assert was_there[1] == zips(settings) == kept
+    opened(admin, first)
+
+
+def test_a_zip_that_is_just_being_stored_is_not_taken_for_a_left_one(
+    admin: Maker, engine: Engine, root_engine: Engine, settings: Settings
+) -> None:
+    export_id, _ = ordered(admin)
+    sha256 = hashlib.sha256(b"a zip").digest()
+    path = files.path_of(settings.data_dir, sha256, ".zip")
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    def clear() -> bool:
+        with Session(engine) as db:
+            found = leftovers.clear(db, settings.data_dir)
+            db.commit()
+            return found
+
+    with ThreadPoolExecutor(1) as pool, Session(engine) as storing:
+        storing.execute(update(Export).where(Export.id == export_id).values(sha256=sha256))
+        path.write_bytes(b"a zip")
+        clearing = pool.submit(clear)
+        wait_for_lock_waits(root_engine, 1)
+        storing.commit()
+        assert clearing.result(timeout=30) is False
+    assert path.exists()
+
+
+def test_what_is_damaged_is_said(admin: Maker, make_all: Make, settings: Settings) -> None:
+    changed, gone = (sent(admin, settings, f"{n}.docx", n.encode()) for n in ("PK a", "PK b"))
+    assert changed.sha256 is not None and gone.sha256 is not None
+    sent_files.path_of(settings.data_dir, changed.sha256).write_bytes(b"PK ?")
+    sent_files.path_of(settings.data_dir, gone.sha256).unlink()
+    export_id, _ = ordered(admin)
+    make_all()
+    assert admin.listed()[export_id]["notices"] == ["file_missing:1", "file_damaged:1"]
+
+
 def test_the_exports_before_it_stay_as_they_were(
     admin: Maker, pieces: dict[str, int], make_all: Make, settings: Settings
 ) -> None:

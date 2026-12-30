@@ -74,6 +74,16 @@ def keep(db: Session, job_id: int, claim: bytes, now: datetime) -> bool:
     return _change(db, job_id, claim, seen_at=now)
 
 
+def running(db: Session) -> set[int]:
+    """The jobs that somebody has, also one that was not seen for long and is not free yet."""
+    return set(db.scalars(select(Job.id).where(Job.state == JobState.RUNNING)))
+
+
+def is_at_work(job: Job, now: datetime) -> bool:
+    """Whether the worker that has it is alive, as far as anyone knows."""
+    return job.state == JobState.RUNNING and job.seen_at is not None and job.seen_at >= now - UNSEEN
+
+
 def finish(db: Session, job_id: int, claim: bytes, now: datetime) -> bool:
     return _change(db, job_id, claim, state=JobState.DONE, claim=None, finished_at=now)
 
