@@ -113,7 +113,9 @@ const pressTag = async (page: Page) => {
   const isNarrow = (page.viewportSize()?.width ?? 1280) < 480;
   if (isNarrow) {
     await page.getByRole("button", { name: /^Style/ }).click();
-    await page.getByRole("menuitem", { name: /^Tag a person/ }).click();
+    const item = page.getByRole("menuitem", { name: /^Tag/ });
+    expect((await item.boundingBox())?.x).toBeGreaterThanOrEqual(0);
+    await item.click();
   } else await page.getByRole("button", { name: "Tag", exact: true }).click();
   await expect(find(page)).toBeFocused();
 };

@@ -148,7 +148,7 @@ export function Toolbar(
         { label: "Scene break", keys: SCENE_KEYS, onSelect: choose(addSceneBreak) },
         ...(hasTag || !is("canTag")
           ? []
-          : [{ label: TAG_NAME, keys: TAG_KEYS, onSelect: choose(onTag) }]),
+          : [{ label: "Tag", keys: TAG_KEYS, onSelect: choose(onTag) }]),
       ],
       [
         {

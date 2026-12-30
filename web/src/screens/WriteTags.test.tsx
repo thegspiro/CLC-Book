@@ -320,7 +320,7 @@ test("on a phone it is in the menu of styles in Writing, and a button in Editing
   await goTo("piano", true);
   expect(screen.queryByRole("button", { name: "Tag" })).toBeNull();
   fireEvent.click(button(/^Style/));
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Tag a person/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Tag/ }));
   await settle();
   fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
   fireEvent.click(button("Editing"));

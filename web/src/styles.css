@@ -2878,8 +2878,8 @@ a.chapter-title:hover {
   }
 }
 
-/* With a finger there is Undo in the bar too, and all of it is one row only like this. */
-@media (any-pointer: coarse) and (48rem <= width < 90rem) {
+/* With Cite and Tag beside them, all of it is one row only like this. */
+@media (48rem <= width < 90rem) {
   .tools .toolbar-marks .tool-mark {
     flex-direction: column;
     gap: 0.0625rem;
@@ -2888,6 +2888,15 @@ a.chapter-title:hover {
     font-size: 0.75rem;
     line-height: 1;
     white-space: nowrap;
+  }
+
+  .tools :is(.tool-cite, .tool-tag) {
+    margin-inline: 0.0625rem;
+    padding: 0 0.375rem;
+  }
+
+  .tools .toolbar ~ .views .tool {
+    padding: 0 0.375rem;
   }
 }
 
