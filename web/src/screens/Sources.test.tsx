@@ -180,3 +180,33 @@ test("the sources do not wait long for what still needs one", async () => {
   render(<App origin={site.public_origin} site={site} />);
   expect(await screen.findByRole("table", { name: "Sources" }, { timeout: 3_000 })).toBeTruthy();
 });
+
+test("the ways to and from Zotero are there for whoever may add a source", async () => {
+  await open();
+  const bring = screen.getByRole("link", { name: "Bring in sources from Zotero" });
+  expect(bring.getAttribute("href")).toBe("/sources/zotero");
+  const download = screen.getByRole("link", { name: "Download them for Zotero" });
+  expect(download.getAttribute("href")).toBe("/api/sources/zotero");
+});
+
+test("an empty list can be filled from Zotero, and has nothing to download", async () => {
+  await open([]);
+  expect(screen.getByRole("link", { name: "Bring in sources from Zotero" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Download them for Zotero" })).toBeNull();
+});
+
+test("a reviewer has no way to or from Zotero", async () => {
+  await open(some, { ...me, role: "reviewer" });
+  expect(screen.queryByRole("link", { name: /Zotero/ })).toBeNull();
+});
+
+test("it is said why the file for Zotero was not downloaded", async () => {
+  const { server } = await open();
+  server.routes["GET /sources/zotero"] = { status: 503, error: "busy" };
+  const link = screen.getByRole("link", { name: "Download them for Zotero" });
+  link.addEventListener("click", (event) => {
+    event.preventDefault(); // jsdom cannot follow it
+  });
+  fireEvent.click(link);
+  expect((await screen.findByRole("alert")).textContent).toContain("The server is busy");
+});

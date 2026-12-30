@@ -21,6 +21,7 @@ import { useSources } from "../sources/SourcesProvider";
 import type { Edition, Kind, Source } from "../sources/types";
 import { lineFor, titleOf } from "../sources/words";
 import { Button, ButtonLink } from "../ui/Button";
+import { Download } from "../ui/Download";
 import { Float } from "../ui/Float";
 import { Icon } from "../ui/Icon";
 import { Layout } from "../ui/Layout";
@@ -167,9 +168,12 @@ function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }
               footnotes and its place in the bibliography are written for you.
             </p>
             {mayChange && (
-              <ButtonLink kind="main" to="/sources/new">
-                Add a source
-              </ButtonLink>
+              <div className="actions">
+                <ButtonLink kind="main" to="/sources/new">
+                  Add a source
+                </ButtonLink>
+                <ButtonLink to="/sources/zotero">Bring in sources from Zotero</ButtonLink>
+              </div>
             )}
           </div>
         ) : (
@@ -246,6 +250,7 @@ function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }
             putBack={(one) => void bringBack(one)}
           />
         )}
+        {mayChange && all.length > 0 && <WithZotero />}
         {isAdmin && <ChooseEdition />}
       </div>
       <Float
@@ -435,6 +440,24 @@ function Removed(props: {
           })}
         </ul>
       )}
+    </section>
+  );
+}
+
+function WithZotero() {
+  return (
+    <section className="source-zotero" aria-labelledby="zotero-title">
+      <h2 id="zotero-title">Zotero</h2>
+      <p className="quiet">
+        The file for Zotero has all of your sources and your notes to yourself. In Zotero, open the
+        File menu and choose Import.
+      </p>
+      <div className="actions">
+        <ButtonLink to="/sources/zotero">Bring in sources from Zotero</ButtonLink>
+        <Download path="/sources/zotero" message={messageFor}>
+          Download them for Zotero
+        </Download>
+      </div>
     </section>
   );
 }

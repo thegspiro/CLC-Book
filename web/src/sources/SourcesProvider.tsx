@@ -6,6 +6,7 @@ import { useOnce } from "../useOnce";
 import { isOnlyHere } from "./drafts";
 import { sourcesServer } from "./server";
 import type { Content, Edition, Kind, PieceNotes, Source, Version } from "./types";
+import { FromZotero } from "./zotero";
 
 /** What was done last, and the source with which it can be undone. */
 interface News {
@@ -39,6 +40,8 @@ interface Shared {
   /** What the list was narrowed to, for whoever comes back to it. */
   narrowed: { words: string; kind: Kind | "" };
   narrow: (to: { words: string; kind: Kind | "" }) => void;
+  /** The file from Zotero that is being brought in, if there is one. */
+  fromZotero: FromZotero;
   news: News | null;
   tell: (news: News | null) => void;
 }
@@ -130,13 +133,52 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
       changes.current += 1;
     }
   };
-  const showOne = (one: Source) => {
-    setSources((all) => all && [...all.filter(({ id }) => id !== one.id), one]);
+  const showAll = (ones: Source[]) => {
+    const ids = new Set(ones.map(({ id }) => id));
+    setSources((all) => all && [...all.filter(({ id }) => !ids.has(id)), ...ones]);
   };
+  const showOne = (one: Source) => {
+    showAll([one]);
+  };
+  // Of what is above it uses only what stays the same from one render to the next.
+  const [fromZotero] = useState(
+    () =>
+      new FromZotero({
+        look: async (items) => (await server.lookAt(items)).found,
+        make: async (added) =>
+          (
+            await change(server.makeAll(added), (answer) => {
+              showAll(answer.sources);
+            })
+          ).sources,
+      }),
+  );
+  // The file is only in this window.
+  useEffect(
+    () =>
+      hold(
+        () => {
+          const { is } = fromZotero.now();
+          return is !== "none" && is !== "done";
+        },
+        { asksItself: true },
+      ),
+    [hold, fromZotero],
+  );
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => {
+      const { is, isTouched } = fromZotero.now();
+      if (is === "bringing" || (is === "choosing" && isTouched)) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      window.removeEventListener("beforeunload", ask);
+    };
+  }, [fromZotero]);
 
   const shared: Shared = {
     ...{ sources, edition, error, busy, narrowed, narrow, news, tell },
-    ...{ notes, notesError, readNotes },
+    ...{ notes, notesError, readNotes, fromZotero },
     reload: () => (reading.current ??= read()),
     make: (key, content) => change(server.make(key, content), showOne),
     save: (id, revision, content) => change(server.save(id, revision, content), showOne),

@@ -91,6 +91,11 @@ export const messages = {
   too_late:
     "The book was brought in, or another file was sent, from another window. What you decided last in this window was not kept.",
   cannot_be_shown: "A browser cannot show this kind of picture. It is kept all the same.",
+  // Made here, of a file that was to be one from Zotero.
+  not_zotero:
+    "Sources cannot be read from this kind of file. In Zotero, open the File menu, choose Export Library, and under Format choose CSL JSON. Then choose the new file here.",
+  nothing_in_file:
+    "There is nothing in this file. In Zotero, see whether your library has sources in it, then export it again and choose the new file here.",
   // Made by the web server in front of it.
   slow_down: "There were too many tries. Wait a minute, then try again.",
   // Made in the browser, or by something between it and the server.
@@ -152,5 +157,14 @@ export function importMessage(code: string): string {
     return "One of the chapters has something in it that the book cannot hold, so nothing was brought in. Look under Also found whether a footnote is too long. If not, ask the person who runs the server.";
   if (code === "not_found")
     return "This was changed in another window. Reload the page to see it as it is now.";
+  return messageFor(code);
+}
+
+/** The same for the screen that brings in sources from Zotero. */
+export function zoteroMessage(code: string): string {
+  if (code === "too_big")
+    return "This file is too big. It can have up to 100 MB. In Zotero, export one collection at a time, and bring in each file by itself.";
+  if (code === "bad_source")
+    return "The server could not accept something in these sources. Choose the file again and bring in only a few at a time, to find the one it stops at.";
   return messageFor(code);
 }
