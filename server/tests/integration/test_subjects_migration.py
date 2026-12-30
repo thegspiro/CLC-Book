@@ -19,13 +19,19 @@ from tests.integration.test_migrations import (
     LINK_TABLES,
     MENTION_TABLES,
     SUBJECT_TABLES,
+    UPLOAD_TABLES,
     schema_differences,
     tables,
     version_number,
 )
 
 THIS, BEFORE = "0009", "0008"
-EARLIER_TABLES = EXPECTED_TABLES - set(SUBJECT_TABLES) - set(MENTION_TABLES) - set(LINK_TABLES)
+EARLIER_TABLES = EXPECTED_TABLES - {
+    *SUBJECT_TABLES,
+    *MENTION_TABLES,
+    *LINK_TABLES,
+    *UPLOAD_TABLES,
+}
 CONTENT: dict[str, Any] = {
     "kind": "person",
     "thing": None,

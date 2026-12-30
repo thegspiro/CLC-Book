@@ -1,10 +1,9 @@
 import { api, apiFor } from "../api";
+import { forPiece } from "../uploads/server";
 import type { IndexMarks, WordFile } from "./indexMarks";
 import type { Answer, BroughtIn, Found, Import, Stayed } from "./types";
 
-/** No piece of the file takes longer, unless the connection hangs. */
-const PIECE_MS = 120_000;
-/** The same for a few answers. */
+/** A few answers take no longer, unless the connection hangs. */
 const ANSWER_MS = 30_000;
 
 export const importServer = (user: string) => {
@@ -20,21 +19,11 @@ export const importServer = (user: string) => {
       stop: AbortSignal,
       before?: string,
     ) => {
-      const either = new AbortController();
-      const abort = () => {
-        either.abort();
-      };
-      const timer = setTimeout(abort, PIECE_MS);
-      stop.addEventListener("abort", abort);
-      const { signal } = either;
       const sum = before === undefined ? "" : `&before=${before}`;
       const path = `/imports/${id}/file?at=${at}${sum}`;
-      try {
-        return (await own.putBytes<{ received: number }>(path, bytes, { signal })).received;
-      } finally {
-        clearTimeout(timer);
-        stop.removeEventListener("abort", abort);
-      }
+      const ask = (signal: AbortSignal) =>
+        own.putBytes<{ received: number }>(path, bytes, { signal });
+      return (await forPiece(stop, ask)).received;
     },
     discard: (id: number) => own.post<undefined>(`/imports/${id}/discard`),
     found: (id: number) => api.get<Found>(`/imports/${id}/found`),

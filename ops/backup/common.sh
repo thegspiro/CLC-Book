@@ -315,9 +315,10 @@ publish() {
 # list_files FOLDER FILE: writes "size<tab>time<tab>path" there for each ordinary file in it. Not
 # for the zip files with everything in them, which server/clcbook/exports/everything.py makes: all
 # that is in one is saved already, and each could be as large as all the rest. So they are neither
-# saved nor brought back, and nobody misses them.
+# saved nor brought back, and nobody misses them. Nor for the folder made/, which holds what can be
+# made again from the other files, such as smaller copies of the photos.
 list_files() {
-    if ! find "$1" -mindepth 1 -name "$COPYING" -prune -o \
+    if ! find "$1" -mindepth 1 \( -name "$COPYING" -o -path "$1/made" \) -prune -o \
         -type f ! -path "*$newline*" ! -path "$1/exports/*.zip" -printf '%s\t%T@\t%P\n' >"$2" 2>"$work/find.err"; then
         # One that was deleted meanwhile is no loss.
         grep -qv 'No such file or directory' "$work/find.err" || [ ! -d "$1" ] ||

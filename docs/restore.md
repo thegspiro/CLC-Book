@@ -213,6 +213,7 @@ You should see: `An admin already exists`, which is right, and then a web addres
 - The files of everything, which end in `.zip`, are not in the backup, because all that is in them is there already. After a restore, one can be listed whose file is gone. **Download** then says that the file is no longer on the server. Delete it from the list and make a new one.
 - A restore also brings back the files of PDFs that you had deleted in the book. They are not listed there, and do no harm.
 - A Word file that you brought in, its pictures, and what you decided about it are in the backup too.
+- Photos, scans and recordings are in the backup, but not one that was still being sent. Send that one again. The folder `made` in `DATA_PATH` is not in it either: the book makes again what was there. [Where the large files are](install.md#where-the-large-files-are) says more.
 - To make a backup right now, at any time: open a terminal as in step 1 of [Part 1](#part-1-on-the-same-server), and run `docker compose run --rm backup backup-now`
 - A backup on the same server does not protect against fire or theft. Now and then, copy the whole backup folder and the file `.env` to a drive that you keep somewhere else. Keep that drive safe: those two are the whole book.
 - A restore brings back uploaded files that are missing, but never replaces one that is there. If one is not the same as its copy, it is named, and you can copy the right one yourself from the folder `files` in the backup folder.

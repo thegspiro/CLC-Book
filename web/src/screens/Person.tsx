@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useAction } from "../action";
 import { useDraftInAddress } from "../forms/useDrafts";
@@ -177,9 +184,10 @@ function One(props: {
   const [hasWords, setHasWords] = useState(() =>
     draftsOf(user_key).some((one) => one.subject === id),
   );
-  // The button that was pressed is gone by then, and may have been far below.
+  // The button that was pressed is gone by then, and may have been far below. Before the screen is
+  // painted, so that no key that is pressed at once goes nowhere.
   const said = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (done !== null) said.current?.focus();
   }, [done]);
   useForThisVisit(() => {

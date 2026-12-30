@@ -924,8 +924,9 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await expect(page.getByText(width === 390 ? "Offline, kept here" : offline)).toBeVisible();
       await shot("offline");
       await page.waitForTimeout(500);
-      await page.context().setOffline(false);
+      // Before it is online again, or the words may be sent at once.
       await page.route(TEXT, (route) => route.abort());
+      await page.context().setOffline(false);
       await page.goto("/write/4");
       await expect(page.getByText(/not been sent yet/)).toBeVisible();
       await shot("waiting");

@@ -49,10 +49,12 @@ const links = [
 
 test("a link is read from both sides, and one who was removed is shown as removed", async () => {
   await open(thomas.id, links);
-  await isSaid("Child of Avery, Ruth", "Married to Poe, Cy removed", "Godfather of Šimek, Zoë");
+  const his = ["Child of Avery, Ruth", "Married to Poe, Cy removed", "Godfather of Šimek, Zoë"];
+  await isSaid(...his);
   fireEvent.click(within(await family()).getByRole("link", { name: "Šimek, Zoë" }));
   await isSaid("Avery, Thomas is godfather of this person");
   fireEvent.click(within(await family()).getByRole("link", { name: "Avery, Thomas" }));
+  await isSaid(...his);
   fireEvent.click(within(await family()).getByRole("link", { name: "Avery, Ruth" }));
   await isSaid("Parent of Avery, Thomas");
 });
@@ -127,6 +129,23 @@ test("why it was refused is said in the dialog, which stays", async () => {
   fireEvent.click(await screen.findByRole("option", { name: /Avery, Ruth/ }));
   expect(await screen.findByText(/a parent of their own parent/)).toBeTruthy();
   expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("the focus is on Undo from the moment that it is there", async () => {
+  await open(thomas.id, links);
+  const takeOff = await screen.findByRole("button", { name: "Take off Child of Avery, Ruth" });
+  takeOff.focus();
+  const had: (string | null | undefined)[] = [];
+  // Told as soon as the page has changed, before anything that React does later.
+  const watcher = new MutationObserver(() => {
+    if (screen.queryByRole("button", { name: "Undo" }) !== null)
+      had.push(document.activeElement?.textContent);
+  });
+  watcher.observe(document.body, { childList: true, subtree: true });
+  fireEvent.click(takeOff);
+  await screen.findByRole("button", { name: "Undo" });
+  watcher.disconnect();
+  expect(had[0]).toBe("Undo");
 });
 
 test("a link that is taken off can be brought back", async () => {
