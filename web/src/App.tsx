@@ -58,6 +58,12 @@ const IndexMarks = lazy(() =>
 const Zotero = lazy(() =>
   import("./screens/Zotero").then(({ Zotero }) => ({ default: Zotero }), outdated),
 );
+const Sharing = lazy(() =>
+  import("./screens/Sharing").then(({ Sharing }) => ({ default: Sharing }), outdated),
+);
+const SharingPart = lazy(() =>
+  import("./screens/Sharing").then(({ SharingPart }) => ({ default: SharingPart }), outdated),
+);
 const Reading = lazy(() =>
   import("./reading/Reading").then(
     ({ Reading }) => ({ default: Reading }),
@@ -259,6 +265,26 @@ function Pages() {
                           </Suspense>
                         }
                       />
+                    )}
+                    {state.me.role === "admin" && (
+                      <Route path="/sharing">
+                        <Route
+                          index
+                          element={
+                            <Suspense fallback={<Loading />}>
+                              <Sharing />
+                            </Suspense>
+                          }
+                        />
+                        <Route
+                          path=":pieceId/:headingId?"
+                          element={
+                            <Suspense fallback={<Loading />}>
+                              <SharingPart />
+                            </Suspense>
+                          }
+                        />
+                      </Route>
                     )}
                     <Route path="/recover" element={<Navigate to="/" replace />} />
                     <Route path="/settings" element={<Settings />}>

@@ -120,10 +120,11 @@ for (const width of [390, 1280])
     await setUp(page, setupUrl);
     await openAt(page, "/settings", width);
     const places = await page
-      .locator(".bar a, .bar button")
+      .locator(".bar a:visible, .bar button:visible")
       .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.left]));
     const sorted = places.toSorted(([a = 0, b = 0], [c = 0, d = 0]) => a - c || b - d);
-    expect(places).toHaveLength(6); // Write, Sources, People, Export, Settings, and the way out
+    // Write, Sources, People, Export, Settings, and the way out, and Sharing where there is room
+    expect(places).toHaveLength(width < 576 ? 6 : 7);
     expect(places).toEqual(sorted);
   });
 
@@ -157,7 +158,7 @@ test("the bar is one line between a phone and a desk, with nothing of it cut off
     await page.locator(".account-name").evaluate((name) => {
       name.textContent = "Margaret Annabelle Worthington";
     });
-    for (const width of [576, 640, 768, 820, 1024]) {
+    for (const width of [576, 640, 768, 820, 1024, 1088, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.waitForTimeout(100);
       await isWhole(`${path} at ${width}`);
@@ -170,7 +171,7 @@ test("the bar is one line between a phone and a desk, with nothing of it cut off
   await page.getByRole("textbox", { name: /^Text of/ }).click();
   await page.keyboard.type("Mud ");
   await expect(page.getByText("Not saved yet: the server is not ready")).toBeVisible();
-  for (const width of [768, 820, 1024]) {
+  for (const width of [768, 820, 1024, 1088, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await page.waitForTimeout(100);
     await isWhole(`not saved at ${width}`);

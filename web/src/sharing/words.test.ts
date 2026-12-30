@@ -1,0 +1,75 @@
+import { expect, test } from "vitest";
+import { problem } from "./sample";
+import { aboutProblem, sinceThen, usedWords, warningWords } from "./words";
+import { password, shared } from "./sample";
+
+const kinds = [
+  ...["name_untagged", "name_out_of_reach", "stand_in_missing", "source_names_person"],
+  ...["relative_unchanged", "stand_in_taken", "holds_guests_section"],
+];
+const at = { piece_id: 3, title: "A rented hall" };
+const linksOf = (one: ReturnType<typeof problem>) =>
+  aboutProblem(one, at).links.map(({ to }) => to);
+
+test.each([...kinds, "something_new"])("%s says in plain words what to do", (kind) => {
+  const about = aboutProblem(problem("k", kind), at);
+  expect(about.says).toMatch(/^[A-Z“].*\.$/);
+  expect(about.says).not.toMatch(/[!\u2013\u2014_]/);
+  expect(about.links.length).toBeGreaterThan(0);
+  for (const { words } of about.links) expect(words).toMatch(/^[A-Z][^.]*$/);
+});
+
+test("each kind leads to where it can be fixed", () => {
+  expect(linksOf(problem("k", "name_untagged"))).toEqual(["/people/mentions?of=7"]);
+  expect(linksOf(problem("k", "stand_in_missing"))).toEqual(["/people/7"]);
+  expect(linksOf(problem("k", "relative_unchanged"))).toEqual(["/people/7"]);
+  expect(linksOf(problem("k", "stand_in_taken"))).toEqual(["/people/7"]);
+  expect(linksOf(problem("k", "source_names_person", { source_id: 4 }))).toEqual(["/sources/4"]);
+  expect(
+    linksOf(problem("k", "holds_guests_section", { subject_id: null, heading_id: "roof" })),
+  ).toEqual(["/sharing/3/roof?for=guests"]);
+});
+
+test("a name that no tag can reach is in the text, or on the title page", () => {
+  const kind = "name_out_of_reach";
+  expect(linksOf(problem("k", kind, { heading_id: "roof" }))).toEqual(["/write/3#roof"]);
+  expect(
+    aboutProblem(problem("k", kind, { words: "Avery" }), { ...at, title: "Avery’s hall" }).links,
+  ).toHaveLength(1);
+  // The server does not say which of the two it is.
+  expect(linksOf(problem("k", kind))).toEqual(["/write/3", "/export/layout"]);
+});
+
+test("a wording that nothing stands in for is named, whatever it is", () => {
+  const { excerpt } = aboutProblem(problem("k", "stand_in_missing", { words: "Tommy" }), at);
+  expect(excerpt).toBe("Tommy");
+});
+
+test.each([
+  ...["come_back", "source_needed", "suggestions", "unsure_note", "source_removed"],
+  ...["left_out", "something_new"],
+])("the warning %s is a sentence for one and for many", (code) => {
+  for (const count of [1, 1200]) {
+    const words = warningWords({ code, count });
+    expect(words).toMatch(/^[A-Z0-9].*\.$/);
+    expect(words).toContain(count === 1 ? "1 " : "1,200 ");
+  }
+});
+
+test("a changed name is said before a changed text", () => {
+  expect(sinceThen(shared(1, 3))).toBeNull();
+  expect(sinceThen(shared(1, 3, { text_changed: true }))).toMatch(/^You have changed the text/);
+  expect(sinceThen(shared(1, 3, { text_changed: true, names_changed: true }))).toMatch(
+    /^A published name in it has changed/,
+  );
+});
+
+test("how much a password was used", () => {
+  expect(usedWords(password(1))).toBe("Not used yet.");
+  expect(
+    usedWords(password(1, { entered: 1, devices: 1, last_used_at: "2026-12-20T12:00:00Z" })),
+  ).toBe("Entered once, on about 1 device. Last used December 20, 2026.");
+  expect(
+    usedWords(password(1, { entered: 1204, devices: 9, last_used_at: "2026-12-20T12:00:00Z" })),
+  ).toBe("Entered 1,204 times, on about 9 devices. Last used December 20, 2026.");
+});

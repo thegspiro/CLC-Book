@@ -6913,8 +6913,17 @@ dialog:has(> .subject-sides) {
 }
 
 /* The other links and the name need the room. It is still read aloud. */
-@media (width < 60rem) {
+@media (width < 68rem) {
   .menu-rest {
+    position: absolute;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* What is said of saving needs the room too. */
+@media (width < 80rem) {
+  .bar:has(> .save-state) .menu-rest {
     position: absolute;
     clip-path: inset(50%);
     white-space: nowrap;
@@ -6951,6 +6960,17 @@ dialog:has(> .subject-sides) {
   /* A long name would take the way out to a second line. */
   .menu ~ .account .account-name {
     display: none;
+  }
+}
+
+/* A tablet that is held upright */
+@media (width < 51rem) {
+  .bar:has(> .save-state) {
+    padding-inline: 0.75rem;
+  }
+
+  .bar:has(> .save-state) .menu a {
+    padding-inline: 0.25rem;
   }
 }
 
@@ -7275,5 +7295,259 @@ dialog:has(> .subject-sides) {
 @media (width < 48rem) {
   .reader-text blockquote {
     margin-inline: 1em 0;
+  }
+}
+
+/* Sharing: the outline with a setting for each chapter and section. The page is that of Export. */
+
+.share-head {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 42rem;
+}
+
+.share-group {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.share-group h3,
+.share-side h3 {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.share-list,
+.share-sections,
+.share-notes,
+.share-names-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-list > li {
+  border-top: var(--hairline);
+}
+
+.share-list > li:last-child {
+  border-bottom: var(--hairline);
+}
+
+.share-sections {
+  margin-inline-start: 1.75rem;
+}
+
+.share-sections > li {
+  border-top: var(--hairline);
+}
+
+.share-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 1rem;
+  min-height: 3.5rem;
+  padding: 0.375rem 0;
+}
+
+.share-title {
+  overflow-wrap: anywhere;
+}
+
+.share-line-open > .share-title,
+.share-list > li > .share-line > .share-title {
+  font-weight: 600;
+}
+
+/* As wide for each, so that they stand in one column. */
+.share-setting .button {
+  justify-content: space-between;
+  gap: 0.375rem;
+  width: 7rem;
+}
+
+/* What readers can open is told apart by more than its word. */
+.share-line-open .share-setting .button {
+  border-color: var(--pri);
+  background: var(--sel);
+}
+
+.share-about {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 0.125rem;
+  max-width: 42rem;
+}
+
+.share-since,
+.share-note {
+  display: flex;
+  gap: 0.625rem;
+}
+
+.share-since .icon,
+.share-note .icon {
+  margin-top: 0.1875rem;
+}
+
+.share-note span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.share-names {
+  font-weight: 600;
+}
+
+.share-names .icon {
+  stroke: var(--acc);
+}
+
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.5rem;
+}
+
+.share-actions .link {
+  font-size: 1rem;
+}
+
+/* No gap for what is not said yet, but it is there: some screen readers tell only of what was. */
+:is(.share-actions, .share-address, .share-form) .copy-result:empty {
+  position: absolute;
+}
+
+.share-fold {
+  margin-bottom: 0.375rem;
+  font-size: 1rem;
+  color: var(--mut);
+}
+
+.copy-by-hand {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.share-address {
+  display: grid;
+  justify-items: start;
+  max-width: 42rem;
+}
+
+.sharing .passkeys {
+  max-width: 42rem;
+  margin: 0;
+  padding: 0;
+}
+
+.share-form {
+  display: grid;
+  gap: 1.25rem;
+  max-width: 42rem;
+  padding: 1.25rem;
+  background: var(--bg);
+  border: var(--outline);
+  border-radius: 0.75rem;
+}
+
+.share-form h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.share-form h3:focus {
+  outline: none;
+}
+
+.share-form .code-box {
+  background: var(--page);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* One part, before it is published: what to do, and beside it or below what readers will see. */
+
+.share-columns {
+  display: grid;
+  gap: 2.5rem 3.5rem;
+}
+
+.share-columns > *,
+.share-side > * {
+  min-width: 0;
+}
+
+.share-side {
+  display: grid;
+  align-content: start;
+  gap: 1.5rem;
+}
+
+.share-side > *,
+.share-side .export-part > * {
+  max-width: 42rem;
+}
+
+.share-side .check {
+  align-items: flex-start;
+}
+
+.share-side .check > .icon {
+  margin-top: 0.6875rem;
+}
+
+.share-side .check-excerpt {
+  padding-top: 0.25rem;
+}
+
+.share-fine > .icon {
+  stroke: var(--ink);
+}
+
+.share-notes {
+  display: grid;
+  gap: 0.625rem;
+}
+
+.share-publish {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.share-publish .button[aria-disabled] {
+  cursor: not-allowed;
+}
+
+.share-page {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+}
+
+.share-paper {
+  min-width: 0;
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+  border: var(--outline);
+  border-radius: 0.5rem;
+}
+
+.share-paper-title {
+  margin-bottom: 1.5rem;
+  font: 600 calc(1.6 * var(--text-size)) / 1.15 var(--serif);
+  overflow-wrap: anywhere;
+}
+
+@media (width >= 64rem) {
+  .share-columns {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
   }
 }

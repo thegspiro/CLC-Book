@@ -1,0 +1,175 @@
+/** What the Sharing screen says, in words. */
+
+import { excerptOf } from "../exports/words";
+import type { Audience } from "../reading/types";
+import { addressOf } from "../writing/tree";
+import { count, counted } from "../writing/words";
+import { previewPath } from "./parts";
+import type { GuestPassword, Problem, Shared, Warning } from "./types";
+
+export type Setting = "private" | Audience;
+
+export const settings: Record<Setting, { name: string; about: string }> = {
+  private: { name: "Private", about: "Only people with an account" },
+  guests: { name: "Guests", about: "Anyone with a guest password" },
+  public: { name: "Public", about: "Anyone who has the link" },
+};
+/** As in "Publish for guests". */
+export const readers: Record<Audience, string> = { guests: "guests", public: "anyone" };
+
+export const day = (time: string) =>
+  new Intl.DateTimeFormat("en-US", { dateStyle: "long" }).format(new Date(time));
+
+/** The whole address of a page for readers. Without a slug it is their front page. */
+export const addressFor = (slug?: string) =>
+  `${window.location.origin}/read${slug === undefined ? "" : `/${encodeURIComponent(slug)}`}`;
+
+// --- what is shared
+
+/** What readers do not have yet, or null if they have all of it. */
+export function sinceThen({ names_changed, text_changed }: Shared): string | null {
+  if (names_changed)
+    return "A published name in it has changed since, or is new. Readers still see what was there before. Publish it again.";
+  if (text_changed)
+    return "You have changed the text since. Readers get that only when you publish it again.";
+  return null;
+}
+
+/** Why it is not in the outline. */
+export function whereItIs({ is_there, heading_id }: Shared): string {
+  if (is_there === "trash")
+    return "It is in the trash, so nobody can open it now. If you put it back, readers can open it again.";
+  if (is_there === "gone")
+    return heading_id === null
+      ? "This chapter was deleted, so nobody can open it any more."
+      : "This section is no longer in the book, so nobody can open it any more.";
+  return "It is shared, but the outline here does not show it. Reload the page to see where it is.";
+}
+
+// --- before it is published
+
+interface AboutProblem {
+  says: string;
+  excerpt: string;
+  /** Where it can be fixed. */
+  links: { to: string; words: string }[];
+}
+
+/** `at` is the piece that is looked at, and its title. */
+export function aboutProblem(
+  problem: Problem,
+  at: { piece_id: number; title: string },
+): AboutProblem {
+  const { kind, name, words, subject_id, source_id, heading_id } = problem;
+  const text = {
+    to: addressOf({ piece_id: at.piece_id, ...(heading_id === null ? {} : { heading_id }) }),
+    words: "Open the text",
+  };
+  const person =
+    subject_id === null ? text : { to: `/people/${subject_id}`, words: `Open ${name}` };
+  const excerpt = excerptOf(words, kind);
+  switch (kind) {
+    case "name_untagged":
+      return {
+        says: `The real name of ${name} has no tag here, so readers would see it. Tag it in Find mentions, or say there that it is somebody else.`,
+        excerpt,
+        links: [
+          subject_id === null
+            ? text
+            : { to: `/people/mentions?of=${subject_id}`, words: "Find mentions" },
+        ],
+      };
+    case "name_out_of_reach": {
+      const isInText = heading_id !== null || at.title.includes(words.trim());
+      return {
+        says: `The real name of ${name} is where no tag can be: in a title, a subheading, or beside a source. Readers would see it, so change it yourself.`,
+        excerpt,
+        links: isInText
+          ? [text]
+          : [text, { to: "/export/layout", words: "Open the title of the book" }],
+      };
+    }
+    case "stand_in_missing":
+      return {
+        says: `This is another name of ${name}, and nothing stands in for it, so readers would see it. Add it to their other names, with a stand-in.`,
+        excerpt,
+        links: [person],
+      };
+    case "source_names_person":
+      return {
+        says: `A source that is cited here seems to name ${name}. Readers would see it as it is, so that they can find the source.`,
+        excerpt,
+        links: [
+          source_id === null ? text : { to: `/sources/${source_id}`, words: "Open the source" },
+        ],
+      };
+    case "relative_unchanged":
+      return {
+        says: `${name} is a relative of someone with a published name, and still has the same last name. Readers could tell who is meant. You can give ${name} a published name too.`,
+        excerpt: "", // it is the name of the other one, which says less than it seems to
+        links: [person],
+      };
+    case "stand_in_taken":
+      return {
+        says: `The published name of ${name} is also what someone else in your list is called. Readers could take one for the other. You can choose another one.`,
+        excerpt,
+        links: [person],
+      };
+    case "holds_guests_section":
+      return {
+        says: `“${name}” is a section of this, and it is for guests only. If you publish this for anyone, anyone can read that section too.`,
+        excerpt: "",
+        links: [
+          heading_id === null
+            ? text
+            : {
+                to: previewPath({ piece_id: at.piece_id, heading_id }, "guests"),
+                words: "Open that section",
+              },
+        ],
+      };
+    default:
+      return { says: "Look at this before readers see it.", excerpt, links: [text] };
+  }
+}
+
+const warnings: Record<string, (n: number) => string> = {
+  come_back: (n) => `${counted(n, "place")} to come back to. Readers do not see your marks.`,
+  source_needed: (n) =>
+    `${counted(n, "place")} where a source is needed. Readers do not see that it is missing.`,
+  suggestions: (n) =>
+    `${counted(n, "suggested change")} not decided yet. Readers get the words as they are without ${n === 1 ? "it" : "them"}.`,
+  unsure_note: (n) =>
+    `${counted(n, "footnote")} you are not sure of. Readers see ${n === 1 ? "it" : "them"} like any other.`,
+  source_removed: (n) =>
+    n === 1
+      ? "1 place cites a source that was removed from your list. Readers still see it."
+      : `${count(n)} places cite a source that was removed from your list. Readers still see them.`,
+  left_out: (n) =>
+    n === 1
+      ? "1 thing in it cannot be shown to readers yet, and is left out."
+      : `${count(n)} things in it cannot be shown to readers yet, and are left out.`,
+};
+export const NOTHING_WRITTEN = "nothing_written";
+export const warningWords = ({ code, count: n }: Warning) =>
+  warnings[code]?.(n) ?? `${counted(n, "place")} to look at.`;
+
+/** Why it cannot be published yet, or null if it can. */
+export function whyNot(state: { isMaking: boolean; isEmpty: boolean; left: number }) {
+  const { isMaking, isEmpty, left } = state;
+  if (isMaking) return "The preview has to be ready first.";
+  if (isEmpty) return "Nothing is written here yet, so there is nothing to publish.";
+  if (left === 0) return null;
+  return left === 1
+    ? "1 thing is left to look at. Fix it, or tick “This is fine” beside it."
+    : `${count(left)} things are left to look at. Fix each, or tick “This is fine” beside it.`;
+}
+
+// --- guest passwords
+
+export function usedWords({ entered, devices, last_used_at }: GuestPassword): string {
+  if (entered === 0) return "Not used yet.";
+  const times = entered === 1 ? "once" : `${count(entered)} times`;
+  const last = last_used_at === null ? "" : ` Last used ${day(last_used_at)}.`;
+  return `Entered ${times}, on about ${counted(devices, "device")}.${last}`;
+}

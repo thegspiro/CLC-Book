@@ -7,6 +7,7 @@ import { addSources } from "./sources";
 const pages = [
   ...["/settings", "/outline", "/find", "/sources", "one source", "/people", "one person"],
   ...["/people/mentions", "/export", "/write/3"],
+  ...["/sharing", "/sharing/3?for=public"],
 ];
 for (const name of [...pages, "/write/3/versions"])
   test(`${name} made narrow has no sideways scrolling`, async ({ page, setupUrl, stack }) => {
