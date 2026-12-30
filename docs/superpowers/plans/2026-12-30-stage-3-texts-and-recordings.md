@@ -1,6 +1,6 @@
 # Stage 3: Source Texts and Recordings Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Gabriel keeps the full text of a source, or a recording with its transcript, with the source. He searches all of them at once, reads or hears the passage, and cites it with the page or the time filled in.
 
