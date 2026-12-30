@@ -378,7 +378,30 @@ if pdf_is failed; then fail "the bibliography failed: $(cat "$tmp/pdfs.body")"; 
 has_pdf 3
 ok "the bibliography is made alone, by the formatter in the worker, comes down and is kept"
 
-# 18, with the Word file that the book makes, so that the file needs no maker of its own
+# 18, the list of records is long, as each brings its biography
+long=$(awk 'BEGIN { for (i = 0; i < 1500; i++) printf "She kept the mill by the stone river. " }')
+[ "$(send record POST /subjects -d "{\"key\":\"a1b2c3d4e5f8\",\"kind\":\"person\",\"thing\":null,
+    \"name\":\"Doe, Ann\",\"others\":[],\"note\":\"\",\"facts\":{\"story\":\"$long\",\"rows\":[]}}")" = 200 ] ||
+    fail "a record is not added: $(cat "$tmp/record.body")"
+# packed NAME: whether it came packed. Curl does not unpack it by itself.
+packed() { [ "$(header "$1" content-encoding)" = gzip ]; }
+[ "$(send plain GET /subjects)" = 200 ] || fail "the records are not listed"
+if packed plain; then fail "it is packed for who did not ask for that"; fi
+header plain vary | grep -qi accept-encoding || fail "Vary, on an answer that is not packed"
+[ "$(send small GET /subjects -H 'Accept-Encoding: gzip')" = 200 ] || fail "the packed records"
+packed small || fail "a long answer is not packed"
+header small vary | grep -qi accept-encoding || fail "Vary, on a packed answer"
+check_headers small
+[ "$(wc -c <"$tmp/small.body")" -lt $(($(wc -c <"$tmp/plain.body") / 5)) ] || fail "it is hardly smaller"
+gzip -dc <"$tmp/small.body" | cmp -s - "$tmp/plain.body" || fail "unpacked it is not the same"
+[ "$(send short GET /health -H 'Accept-Encoding: gzip')" = 200 ] || fail "health"
+if packed short; then fail "a short answer is packed"; fi
+[ "$(send whole GET /exports/1/file -H 'Accept-Encoding: gzip')" = 200 ] || fail "the PDF"
+if packed whole; then fail "a PDF is packed again"; fi
+[ -n "$(header whole content-length)" ] || fail "the length of the PDF is not said"
+ok "long answers of the API come packed to who can unpack them, and short ones and files do not"
+
+# 19, with the Word file that the book makes, so that the file needs no maker of its own
 sql "UPDATE pieces SET title = 'The dam', text = '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[
     {\"type\":\"text\",\"text\":\"The dam held.\"},{\"type\":\"footnote\",\"attrs\":{\"id\":\"a1b2c3d4e5f7\",
     \"unsure\":false,\"parts\":[{\"type\":\"words\",\"content\":[
@@ -420,7 +443,7 @@ grep -q '"title":"Stone River"' "$tmp/found.body" || fail "the footnote's source
     fail "the chapter and its footnote are not in the book"
 ok "a chapter goes out as a Word file, and the same file comes back in with its footnote"
 
-# 19, to a visitor who takes in 1 MB a second. nginx would hurry to fetch all of the file, and keep it
+# 20, to a visitor who takes in 1 MB a second. nginx would hurry to fetch all of the file, and keep it
 # in its /tmp, which is memory. The file is empty and takes no room.
 sha256=$(printf '%064d' 7)
 sql "INSERT INTO jobs (id, kind, state, created_at, finished_at)
@@ -440,7 +463,7 @@ if wait "$slow"; then fail "the slow download is over too soon"; fi
 [ "$kept" -lt 5000 ] || fail "nginx keeps $kept KB of a slow download in memory"
 ok "a large download to a slow visitor does not fill the memory"
 
-# 20
+# 21
 mkdir "$tmp/locked"
 chmod 555 "$tmp/locked"
 sed "s|^DATA_PATH=.*|DATA_PATH=$tmp/locked|" "$tmp/env" >"$tmp/env.folder"
@@ -453,7 +476,7 @@ grep -q "DATA_PATH" "$tmp/folder.out" || fail "the setting is not named"
 if grep -q Traceback "$tmp/folder.out"; then fail "a traceback is shown"; fi
 ok "a folder with the wrong owner is named, with the fix"
 
-# 21
+# 22
 dc logs --no-color >"$tmp/logs"
 if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi
 for service in db api web worker backup; do
@@ -477,7 +500,7 @@ for service in db api web worker; do
 done
 ok "no password in logs or health output; the worker goes first if memory runs out; restarts, log limits and no new privileges are set"
 
-# 22, last: it takes the stack down
+# 23, last: it takes the stack down
 for setting in DB_PATH DATA_PATH BACKUP_PATH; do
     dc down --timeout 60 || fail "down before a missing $setting"
     sed "s|^$setting=.*|$setting=$tmp/unmounted|" "$tmp/env" >"$tmp/env.folder"

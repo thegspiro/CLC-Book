@@ -94,10 +94,10 @@ def clean_field(field: str, value: object) -> Any:
     raise FieldsError("not a field of a source")
 
 
-def check_note(note: str) -> None:
+def check_note(note: str, most: int = NOTE_LENGTH) -> None:
     """The note is stored as it was typed, so this only refuses what cannot be."""
-    if len(note) > NOTE_LENGTH:
-        raise FieldsError(f"at most {NOTE_LENGTH} characters")
+    if len(note) > most:
+        raise FieldsError(f"at most {most} characters")
     # Half a character, which the database cannot take.
     if "\0" in note or any("\ud800" <= char <= "\udfff" for char in note):
         raise FieldsError("a character that is not text")

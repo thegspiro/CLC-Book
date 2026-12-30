@@ -1,5 +1,5 @@
-"""One zip file with everything in it: the book, what is beside it, its sources, and the Word files
-that were brought in, with their pictures.
+"""One zip file with everything in it: the book, what is beside it, its sources, its people and
+places, and the Word files that were brought in, with their pictures.
 
 It can be larger than the memory. So it is made in the folder for unfinished files on the drive,
 and what goes into it is read from the drive bit by bit. Only the Word files that are made for it
@@ -30,11 +30,14 @@ from clcbook.exports.typesetting import Book
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Import, PieceKind, Place
 from clcbook.sources import store, zotero
+from clcbook.subjects import in_words, links
+from clcbook.subjects import store as subjects
 from clcbook.transfer import files as sent
 from clcbook.transfer import saved
 
 LOOSE = "Loose and set aside.docx"
 SOURCES = "Sources for Zotero.json"
+PEOPLE = "People and places.txt"
 READ_ME = "Read me.txt"
 BROUGHT_IN = "Brought in"
 _UNNAMED = "Word file"
@@ -71,6 +74,7 @@ class Contents:
     loose: Path | None
     sources: bytes
     brought: list[Brought]
+    people: bytes | None = None  # None if there are no records
 
 
 @dataclass(frozen=True)
@@ -95,7 +99,7 @@ def make(running: Running) -> None:
         files.clear_left_behind(data_dir)
         with running.reading() as db:
             book, loose = read_book(db, running.job_id, "word"), _read_loose(db)
-            sources, brought = _read_sources(db), _read_brought(db)
+            sources, brought, people = _read_sources(db), _read_brought(db), _read_people(db)
 
         def word_file(what: str, its_book: Book) -> Path:
             folder = Path(name) / what
@@ -109,6 +113,7 @@ def make(running: Running) -> None:
             word_file("loose", loose) if loose else None,
             sources,
             brought,
+            people,
         )
         with files.making(data_dir, running.job_id, ".zip") as path:
             with running.reading() as db:
@@ -141,6 +146,10 @@ def _read_loose(db: Session) -> Book | None:
 
 def _read_sources(db: Session) -> bytes:
     return zotero.written(store.every(db))
+
+
+def _read_people(db: Session) -> bytes | None:
+    return in_words.written(subjects.every(db), store.every(db), links.every(db))
 
 
 def _read_brought(db: Session) -> list[Brought]:
@@ -213,6 +222,8 @@ def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> Fau
         if contents.loose:
             into.copy(LOOSE, contents.loose)
         into.write(SOURCES, contents.sources)
+        if contents.people is not None:
+            into.write(PEOPLE, contents.people)
         names = _Names()
         for each in contents.brought:
             name = f"{BROUGHT_IN}/{names.give(_without_ending(each.file_name), _UNNAMED)}"
@@ -315,8 +326,8 @@ def _sum(path: Path, go_on: GoOn) -> bytes:
 
 def _read_me(title: str, contents: Contents, faults: Faults) -> str:
     parts = [
-        "This file holds the book, what is beside it, its sources, and the Word files that were "
-        "sent to the site, as all of it was when the file was made.",
+        "This file holds the book, what is beside it, its sources, its people and places, and the "
+        "Word files that were sent to the site, as all of it was when the file was made.",
         f"{title}.docx\nThe book, with its footnotes, bibliography, and index, to open in Word. "
         "When Word asks whether to update the fields, choose Yes. Then the contents and the index "
         "get their page numbers.",
@@ -330,6 +341,13 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
         f"{SOURCES}\nThe sources, with your private notes about them. In Zotero, choose File, "
         "then Import, and choose this file. Sources that were removed are not in it."
     )
+    if contents.people is not None:
+        parts.append(
+            f"{PEOPLE}\nThe people, places, and things in your list, with what is known of them, "
+            "and with your private notes about them. Any program that shows text can open it. One "
+            "that was merged into another is not in it by itself. Those that were removed are only "
+            "named where they are the family of another."
+        )
     if contents.brought:
         parts.append(
             f"{BROUGHT_IN}\nEvery Word file that was sent to the site, just as it was, also those "
@@ -353,9 +371,9 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
         )
     parts.append(
         "What is not in it\nYour notes on chapters, sections, and topics in the outline, and their "
-        "status; the private marks in the text, and their notes; suggested changes that are not "
-        "accepted or rejected yet; comments; the people, places, and things, with your private "
-        "notes about them; earlier versions of texts and sources; and what is in the trash. All of "
+        "status; the private marks and the tags in the text, and the notes of the marks; suggested "
+        "changes that are not accepted or rejected yet; comments; earlier versions of texts, "
+        "sources, people, and places; and what is in the trash. All of "
         "these are only on the site and in its backups."
     )
     return "\n\n".join(parts) + "\n"

@@ -358,8 +358,8 @@ def test_words_with_a_tag_and_a_suggestion_keep_the_tag_when_they_are_replaced()
     own, mark = tag(), suggested("teh mil", "the mill")
     before = check(doc(p(text("teh ", mark), text("mil", mark, own), text(" there", own))))
     assert suggestions(before) == 1
-    _, after = replace(Query("mil there"), "barn", "", before, [0])
-    assert after == doc(p(text("teh ", mark), text("barn", mark, own)))
+    _, after = replace(Query("mil"), "barn", "", before, [0])
+    assert after == doc(p(text("teh ", mark), text("barn", own), text(" there", own)))
     assert suggestions(after) == 0
 
 

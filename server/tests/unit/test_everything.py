@@ -104,19 +104,25 @@ def test_what_is_said_of_it_is_true(packed: Pack, data: Path) -> None:
     assert "holds everything" not in said
     _, _, left_out = said.partition("What is not in it")
     for thing in (
-        *(
-            "notes",
-            "outline",
-            "status",
-            "marks",
-            "suggested changes",
-            "comments",
-            "earlier versions",
-            "trash",
-        ),
-        *("people", "places", "things"),
+        *("notes", "outline", "status", "marks", "comments", "earlier versions", "trash"),
+        *("tags", "topics", "suggested changes"),
     ):
         assert thing in left_out
+
+
+def test_the_records_are_in_it_if_there_are_any(
+    packed: Pack, data: Path, book: Path, tmp_path: Path
+) -> None:
+    assert "People and places.txt" not in words(packed()[0])
+    contents = Contents("", book, None, b"[]", [], people=b"Avery, Thomas")
+    with (tmp_path / "with.zip").open("wb") as file:
+        pack(file, data, contents, lambda: None)
+    with zipfile.ZipFile(tmp_path / "with.zip") as archive:
+        assert archive.namelist() == [*ALWAYS[:2], "People and places.txt", ALWAYS[2]]
+        assert archive.read("People and places.txt") == b"Avery, Thomas"
+        said, _, left_out = words(archive).partition("What is not in it")
+        assert "People and places.txt" in said and "your private notes about them" in said
+        assert "private notes" not in left_out
 
 
 def test_only_words_are_packed_smaller(packed: Pack, data: Path) -> None:

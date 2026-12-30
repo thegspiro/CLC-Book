@@ -1,9 +1,12 @@
+import { factLooks, storyLabels } from "./facts";
+import { FactSource } from "./FactSource";
 import type { Content } from "./types";
-import { kindOf } from "./words";
+import { kindOf, whenWords } from "./words";
 
 /** What a record says, for reading. */
 export function Facts({ subject }: { subject: Content }) {
-  const { name, others, note } = subject;
+  const { kind, name, others, note, facts } = subject;
+  const { story = "", rows = [] } = facts ?? {};
   return (
     <dl className="source-facts">
       <div>
@@ -23,6 +26,25 @@ export function Facts({ subject }: { subject: Content }) {
               {points && <span className="quiet"> (with a pointer in the index)</span>}
             </dd>
           ))}
+        </div>
+      )}
+      {rows.map((fact) => (
+        <div key={fact.id}>
+          <dt>{factLooks[fact.kind].label}</dt>
+          <dd dir="auto">{[whenWords(fact), fact.words].filter(Boolean).join(", ")}</dd>
+          {fact.source_id !== null && (
+            <dd>
+              <span className="quiet">Source: </span>
+              <FactSource id={fact.source_id} />
+              {fact.pages !== "" && <span className="quiet">, {fact.pages}</span>}
+            </dd>
+          )}
+        </div>
+      ))}
+      {story !== "" && (
+        <div>
+          <dt>{storyLabels[kind]}</dt>
+          <dd dir="auto">{story}</dd>
         </div>
       )}
       {note !== "" && (

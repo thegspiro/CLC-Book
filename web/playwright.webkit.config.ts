@@ -23,6 +23,7 @@ export default defineConfig<object, { passkeys: boolean }>({
       "claims",
       "tags",
       "find",
+      "people",
       "mentions",
       "index-marks",
     ],

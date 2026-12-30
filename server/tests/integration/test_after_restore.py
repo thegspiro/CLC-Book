@@ -32,7 +32,7 @@ from tests.unit.test_document import doc, p
 OPS = Path(__file__).parents[3] / "ops" / "backup"
 AFTER = [OPS / f"after-restore{of}.sql" for of in ("", "-sources", "-subjects")]
 SOURCE_TABLES = ("sources", "source_versions")
-SUBJECT_TABLES = ("subjects", "subject_versions")
+SUBJECT_TABLES = ("subjects", "subject_versions", "subject_links")
 WRITING_TABLES = ("pieces", "piece_versions", "outline_steps")
 TABLES = (*WRITING_TABLES, *SOURCE_TABLES, *SUBJECT_TABLES)
 # Those whose ids a page that is still open may name.

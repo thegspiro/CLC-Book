@@ -1,6 +1,6 @@
 # CLC Book writing platform: design for approval
 
-Approved by Gabriel on 2026-12-27. This is the repository copy of the design document. Sharing with guests and the public was added afterward at Gabriel's request, and its details are still proposals. On 2026-12-28 these were added at his request, again with proposed details: loose pieces, research pages, parts of the book, one layout that drives every export, book looks, Word export, what his Word file holds, and source texts and recordings.
+Approved by Gabriel on 2026-12-27. This is the repository copy of the design document. Sharing with guests and the public was added afterward at Gabriel's request, and its details are still proposals. On 2026-12-28 these were added at his request, again with proposed details: loose pieces, research pages, parts of the book, one layout that drives every export, book looks, Word export, what his Word file holds, and source texts and recordings. On 2026-12-30 he moved suggested changes from a Word file up from a later stage.
 
 This is a private website, running on your own server, where you write the church history from first draft to print-ready PDF. It keeps your footnotes, bibliography, index, and photo list correct while you write. Nothing gets built until you approve this design.
 
@@ -319,7 +319,7 @@ You asked for Word export as well as PDF. How it behaves is my proposal.
 
 - Footnotes are real Word footnotes. Headings, photos, captions, and the bibliography come along, and the contents and index are ones that Word can update.
 - The Word file follows your book layout’s page size, margins, and fonts as closely as Word allows. Word breaks lines and pages in its own way, so its page numbers can differ from the PDF. Send a printer the PDF.
-- A Word file is a copy. Changes made in it do not come back into the platform.
+- A Word file is a copy. Changes made in it do not come back into the chapters that are there. A file with tracked changes can be brought in as new chapters, with the changes as suggestions.
 
 ## Bringing in your Word file
 
@@ -357,7 +357,7 @@ The import can be thrown away and run again until you are happy with it. After t
 
 You specified the roles, and that guests view and may comment where you can see it. The finer lines in this table are my call.
 
-- Suggested wording appears beside the passage, and one click accepts it. This is simpler than Word’s tracked changes.
+- Suggested wording appears beside the passage, and one click accepts it. This is simpler than Word’s tracked changes. What is there now: tracked changes in a Word file come in as suggestions, and in the Editing view you accept or reject them one by one, or all in a chapter. Until you do, your own words stay the text, also in a PDF. Writing suggestions in the platform itself comes with the other people.
 - Comments stay with their passage as the text around them moves. If the passage is deleted, the comment is kept with the words it referred to.
 - Inviting someone means creating a link in Settings and sending it to them yourself. It works once and expires after seven days. You can end anyone’s access immediately.
 - If you lose your device, you can sign in with a second passkey or a printed recovery code. You set up both on the first day. A command on the server is the last resort.
@@ -427,10 +427,10 @@ These are all my call. Each part runs in its own Docker container, so the same s
 
 Each stage ends with something you can use, and you try it before the next one begins.
 
-- Writing and sources. The editor with its three views and your marks, the outline, Word import, sources, footnotes, bibliography, loose pieces, versions, backups, and the viewing settings, with the editing draft PDF and the choice of book looks. Photos already in your Word file stay in place with their captions. The full download is here too, including a Word copy with real footnotes and the bibliography. Your own passkey sign-in is here too, because the site is on the internet from the first day. You can start writing in the platform at the end of this stage.
+- Writing and sources. The editor with its three views and your marks, the outline, Word import, sources, footnotes, bibliography, loose pieces, versions, backups, and the viewing settings, with the editing draft PDF and the choice of book looks. Photos already in your Word file stay in place with their captions, and changes tracked in Word come in as suggestions to accept or reject. The full download is here too, including a Word copy with real footnotes and the bibliography. Your own passkey sign-in is here too, because the site is on the internet from the first day. You can start writing in the platform at the end of this stage.
 - People, places, things, and the index. Records, aliases, tagging, Find mentions, research pages with family links, and the finished index in the PDF.
 - Photos, source texts, and recordings. The library, bringing in your couple thousand photos, captions, the photos on each person’s page, the photo index, and the reading copy PDF. Also full texts, scans, and recordings with transcripts on their sources.
-- Other people. Contributor and reviewer accounts, guest passwords, public sections, comments, and suggested wording.
+- Other people. Contributor and reviewer accounts, guest passwords, public sections, comments, and writing suggested wording in the platform.
 - Print-ready book. The remaining front and back parts, the final layout at your chosen size, the pre-print checklist, and a check against your printer’s rules.
 
 Tests are written with every stage. They cover footnote formatting, index page numbers, permissions, import, and restoring a backup.

@@ -40,6 +40,7 @@ EXPORT_TABLES = ("jobs", "exports", "book_layout")
 IMPORT_TABLES = ("imports", "import_answers")
 SUBJECT_TABLES = ("subjects", "subject_versions")
 MENTION_TABLES = ("mention_refusals",)
+LINK_TABLES = ("subject_links",)
 EXPECTED_TABLES = (
     ACCOUNT_TABLES
     | set(WRITING_TABLES)
@@ -48,6 +49,7 @@ EXPECTED_TABLES = (
     | set(IMPORT_TABLES)
     | set(SUBJECT_TABLES)
     | set(MENTION_TABLES)
+    | set(LINK_TABLES)
 )
 
 

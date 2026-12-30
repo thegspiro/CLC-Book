@@ -348,7 +348,7 @@ class Subject(Base):
     name: Mapped[str] = mapped_column(String(300))  # as the index prints it
     others: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
-    facts: Mapped[dict[str, Any]] = mapped_column(JSON)  # nothing writes any yet
+    facts: Mapped[dict[str, Any]] = mapped_column(JSON)  # see subjects/facts.py
     revision: Mapped[int]
     created_at: Mapped[datetime]
     # When and by whom what it says was written. Removing and merging it leave these.
@@ -396,6 +396,23 @@ class MentionRefusal(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     refused_at: Mapped[datetime]
     refused_by: Mapped[int | None] = _user_or_null()
+
+
+class SubjectLink(Base):
+    """How one person is related to another. See subjects/links.py."""
+
+    __tablename__ = "subject_links"
+    __table_args__ = (
+        UniqueConstraint("from_id", "to_id", "kind"),
+        Index("ix_subject_links_to_id", "to_id"),
+        _TABLE,
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    from_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("subjects.id", ondelete="RESTRICT"))
+    to_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("subjects.id", ondelete="RESTRICT"))
+    kind: Mapped[str] = mapped_column(String(20))  # parent, spouse, sibling, or other
+    words: Mapped[str] = mapped_column(String(200))  # what it is, if it is another
 
 
 class CitationSettings(Base):

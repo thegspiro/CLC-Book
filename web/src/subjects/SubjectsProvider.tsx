@@ -49,12 +49,20 @@ const askToStay = (event: BeforeUnloadEvent) => {
   if (isOnlyHere()) event.preventDefault();
 };
 
+/** The long texts are compared by themselves, as that is quick. */
+const without = (one: Subject) =>
+  JSON.stringify({ ...one, note: "", facts: { ...one.facts, story: "" } });
+const isAlike = (one: Subject, other: Subject) =>
+  one.note === other.note &&
+  one.facts?.story === other.facts?.story &&
+  without(one) === without(other);
+
 /** Those that are the same stay the same objects, so that a form that shows one stays as it is. */
 function renewed(before: Subject[] | null, now: Subject[]): Subject[] {
   const known = new Map(before?.map((one) => [one.id, one]));
   return now.map((one) => {
     const old = known.get(one.id);
-    return old !== undefined && JSON.stringify(old) === JSON.stringify(one) ? old : one;
+    return old !== undefined && isAlike(old, one) ? old : one;
   });
 }
 
@@ -140,7 +148,7 @@ export function SubjectsProvider({ children }: { children: ReactNode }) {
 
 /**
  * The records, asked for anew whenever a screen that uses them opens, or once it has something to
- * use them for. The server gives them only to those who may work in a chapter.
+ * use them for. What is inside such a screen asks for nothing: useSubjects(false). The server gives them only to those who may work in a chapter.
  */
 export function useSubjects(isWanted = true): Shared {
   const shared = useContext(Context);

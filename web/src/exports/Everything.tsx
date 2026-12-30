@@ -44,14 +44,14 @@ export function Everything(props: {
       <h2 id={id}>Download everything</h2>
       <p>
         This makes one zip file. In it are the book as a Word file, a second Word file with the
-        loose pieces and those set aside, if there are any, your sources for Zotero with your
-        private notes about them, and every Word file that was brought in, with its pictures. It can
-        be very large, so it is best downloaded on a computer.
+        loose pieces and those set aside, if there are any, your sources for Zotero and your people
+        and places, both with your private notes about them, and every Word file that was brought
+        in, with its pictures. It can be very large, so it is best downloaded on a computer.
       </p>
       <p>
-        It is no backup: your notes in the outline, the status of each piece, marks, comments,
-        earlier versions, the trash, your people, places, and things, and sources that were removed
-        are not in it.
+        It is no backup: your notes in the outline, the status of each piece, marks, comments, tags,
+        earlier versions, the trash, and people, places, and sources that were removed are not in
+        it.
       </p>
       <div className="actions">
         <Button busy={making.busy} onClick={start}>

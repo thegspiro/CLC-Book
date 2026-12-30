@@ -3,6 +3,7 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { useAction } from "../action";
 import { messageFor, messages } from "../messages";
+import { useMe } from "../session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Field } from "../ui/Field";
@@ -12,8 +13,10 @@ import { count } from "../writing/words";
 import { Facts } from "./Facts";
 import { alike, MOST_OTHERS } from "./form";
 import { isListed, searchSubjects } from "./search";
+import { subjectsServer } from "./server";
 import { useSubjects } from "./SubjectsProvider";
 import type { Content, Subject } from "./types";
+import { useReading } from "./useReading";
 import { kindOf } from "./words";
 
 /** So many are listed. Whoever looks for another one types more of it. */
@@ -34,8 +37,11 @@ interface Props {
 }
 
 export function Merge({ subject, onMerged, onClose }: Props) {
-  const { subjects, reload, merge } = useSubjects();
+  const { user_key } = useMe();
+  const { subjects, reload, merge } = useSubjects(false);
   useOnce(reload); // so that both are shown as they are now
+  const [server] = useState(() => subjectsServer(user_key));
+  const family = useReading(async () => (await server.links()).links);
   const [picked, setPicked] = useState<number | null>(null);
   const others = useMemo(
     () => subjects?.filter((one) => isListed(one) && one.id !== subject.id) ?? [],
@@ -44,6 +50,8 @@ export function Merge({ subject, onMerged, onClose }: Props) {
   const { busy, error, run, clear } = useAction();
   // While they are merged they stay as they were, although one of them is already out of the list.
   const [sent, setSent] = useState<{ subject: Subject; other: Subject } | null>(null);
+  const isRelated = ({ id }: Subject) =>
+    family.data?.some(({ from_id, to_id }) => from_id === id || to_id === id) ?? family.hasFailed;
   const other = sent?.other ?? others.find(({ id }) => id === picked);
   const refusal = error !== null && (
     <Notice tone="error">
@@ -73,6 +81,7 @@ export function Merge({ subject, onMerged, onClose }: Props) {
     <Compare
       subject={sent?.subject ?? subject}
       {...{ other, busy, refusal, clear, onClose }}
+      hasFamily={isRelated(sent?.subject ?? subject) || isRelated(other)}
       onBack={() => {
         clear();
         setPicked(null);
@@ -142,6 +151,8 @@ function Find({ others, onPick }: { others: Subject[]; onPick: (id: number) => v
 function Compare(props: {
   subject: Subject;
   other: Subject;
+  /** Whether one of them has family links, or that is not known. */
+  hasFamily: boolean;
   busy: boolean;
   /** Why they were not merged, if they were not. */
   refusal: ReactNode;
@@ -150,7 +161,7 @@ function Compare(props: {
   onClose: () => void;
   onBack: () => void;
 }) {
-  const { subject, other, busy, refusal, clear, onMerge, onClose, onBack } = props;
+  const { subject, other, hasFamily, busy, refusal, clear, onMerge, onClose, onBack } = props;
   const [isTurned, setTurned] = useState(false);
   const id = useId();
   const [stays, goes] = isTurned ? [other, subject] : [subject, other];
@@ -180,9 +191,18 @@ function Compare(props: {
       ) : (
         <p>
           The names of the one that goes are added to the other names of “{stays.name}”, and its
-          private notes are added below the notes there.
+          facts to the facts there. Its longer text and its private notes are added below those
+          there.
           {kindOf(stays) !== kindOf(goes) && " The kind stays as it is in the one that stays."} You
           can take them apart again later.
+        </p>
+      )}
+      {!isTooMany && hasFamily && (
+        <p>
+          Family links show on the one that stays. One that you take off there does not come back
+          when the two are taken apart.
+          {stays.kind !== "person" &&
+            ` “${stays.name}” is a ${stays.kind}, and would then have a family.`}
         </p>
       )}
       {refusal}

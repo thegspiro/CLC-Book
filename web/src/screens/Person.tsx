@@ -7,7 +7,9 @@ import { messageFor } from "../messages";
 import { useMe } from "../session";
 import { draftsOf } from "../subjects/drafts";
 import { Facts } from "../subjects/Facts";
+import { Family } from "../subjects/Family";
 import { Merge } from "../subjects/Merge";
+import { Places } from "../subjects/Places";
 import { endIn, searchSubjects } from "../subjects/search";
 import { SubjectEditor } from "../subjects/SubjectEditor";
 import { useSubjects } from "../subjects/SubjectsProvider";
@@ -64,6 +66,13 @@ export function PersonPage() {
   const { subjectId = "" } = useParams();
   const { user_key } = useMe();
   const { subjects, error, busy, reload } = useSubjects();
+  // The page stays when a link leads from one to another. The first one is read by useSubjects.
+  const read = useRef(subjectId);
+  useEffect(() => {
+    if (read.current === subjectId) return;
+    read.current = subjectId;
+    void reload();
+  });
   const [done, setDone] = useState<Done | null>(null);
   // Which one was found to be gone with unsaved words. Its form then stays, also while the list
   // is read again, and when the words are discarded, as that can be undone.
@@ -155,7 +164,7 @@ function One(props: {
 }) {
   const { subject, all, done, onDone, outdated } = props;
   const { user_key, role } = useMe();
-  const { putBack, remove, unmerge, tell } = useSubjects();
+  const { putBack, remove, unmerge, tell } = useSubjects(false);
   const { busy, error, run } = useAction();
   const navigate = useNavigate();
   const [merges, setMerges] = useState(false);
@@ -201,7 +210,7 @@ function One(props: {
     all.filter((one) => one.merged_into !== null && endIn(all, one.id)?.id === id),
     "",
   );
-  const below = mergedHere.length > 0 && (
+  const taken = mergedHere.length > 0 && (
     <section className="source-cited" aria-labelledby="merged-title">
       <h2 id="merged-title">Merged into this one</h2>
       <ul>
@@ -225,21 +234,22 @@ function One(props: {
       </ul>
     </section>
   );
+  // Of one that is merged they are on the page of the other.
+  const below = (
+    <>
+      {!isMerged && <Family {...{ subject, all }} />}
+      {!isMerged && <Places {...{ subject, all }} />}
+      {taken}
+    </>
+  );
   return (
     <div className="source">
       <div className="source-head">
         {back}
-        {!removed && !isMerged && (
-          <div className="people-ways">
-            <Link className="link link-tall" to={`/people/mentions?of=${id}`}>
-              Find mentions
-            </Link>
-            {isAdmin && (
-              <Button busy={busy} onClick={() => void takeOut()}>
-                Remove
-              </Button>
-            )}
-          </div>
+        {isAdmin && !removed && !isMerged && (
+          <Button busy={busy} onClick={() => void takeOut()}>
+            Remove
+          </Button>
         )}
       </div>
       <Title about={`${id}`}>{name}</Title>
