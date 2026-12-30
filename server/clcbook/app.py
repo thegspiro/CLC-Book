@@ -23,6 +23,7 @@ from clcbook.db import make_engine
 from clcbook.errors import ApiError
 from clcbook.exports import routes as exports
 from clcbook.exports.pictures import Pictures
+from clcbook.photos import routes as photos
 from clcbook.sources import routes as sources
 from clcbook.subjects import routes as subjects
 from clcbook.transfer import routes as transfer
@@ -65,7 +66,6 @@ class Site(BaseModel):
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
-    "Cache-Control": "no-store",
     "Referrer-Policy": "same-origin",
     "X-Robots-Tag": "noindex, nofollow",
 }
@@ -100,7 +100,10 @@ class SecurityHeaders:
             nonlocal started
             if message["type"] == "http.response.start":
                 started = True
-                MutableHeaders(scope=message).update(SECURITY_HEADERS)
+                headers = MutableHeaders(scope=message)
+                headers.update(SECURITY_HEADERS)
+                # Only a route whose answer never changes says anything else.
+                headers.setdefault("Cache-Control", "no-store")
             await send(message)
 
         try:
@@ -236,6 +239,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(exports.router)
     app.include_router(transfer.router)
     app.include_router(uploads.router)
+    app.include_router(photos.router)
     check_guards(app)
     return app
 

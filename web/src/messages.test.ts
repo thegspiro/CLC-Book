@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { messages, messageFor, uploadMessage } from "./messages";
+import { messages, messageFor, photoMessage, uploadMessage } from "./messages";
 
 // Every code in the API reference, and those the app makes itself.
 const codes = [
@@ -69,6 +69,13 @@ const codes = [
   "empty_file",
   "wrong_kind",
   "in_use",
+  "bad_photo",
+  "photo_changed",
+  "photo_removed",
+  "photo_damaged",
+  "photo_too_large",
+  "photo_raw",
+  "photo_unreadable",
   "too_many_requests",
   "slow_down",
   "offline",
@@ -98,4 +105,12 @@ test("a large file has words of its own, that do not speak of Word or of a list"
     expect(uploadMessage(code)).not.toMatch(/Word|this list|100 MB/);
   }
   expect(uploadMessage("offline")).toBe(messageFor("offline"));
+});
+
+test("the library of photos has words of its own", () => {
+  for (const code of ["not_ready", "file_gone", "not_found", "no_room"]) {
+    expect(photoMessage(code)).toMatch(/^[A-Z][^!_\u2013\u2014]*\.$/);
+    expect(photoMessage(code)).not.toBe(messageFor(code));
+  }
+  expect(photoMessage("photo_raw")).toBe(messageFor("photo_raw"));
 });
