@@ -1,6 +1,7 @@
 """From the outline and the texts to the book as the templates take it, and the checks before.
 
-What is printed goes through without_private(). Only the checks look at the private marks.
+What is printed goes through without_private(), and what the formatter takes is from footnotes().
+Only the checks look at the private marks.
 """
 
 import re
@@ -25,6 +26,7 @@ from clcbook.writing.document import (
     EXCERPT_LENGTH,
     Doc,
     Node,
+    footnotes,
     marks,
     plain_text,
     textblocks,
@@ -197,15 +199,6 @@ def to_blocks(text: Doc) -> list[Block]:
     return _blocks(without_private(text)["content"])
 
 
-def _footnotes(text: Doc) -> list[Json]:
-    """What the formatter takes of each, in the order of the text."""
-    return [node["attrs"] for _, line in _lines(text) for node in line if _is_note(node)]
-
-
-def _is_note(node: Node) -> bool:
-    return bool(node["type"] == "footnote")
-
-
 def _cited(notes: Iterable[Json]) -> Iterator[Json]:
     """The parts of these footnotes that cite a source."""
     return (part for note in notes for part in note["parts"] if part["type"] == "source")
@@ -269,9 +262,7 @@ def to_book(
         for entry in entries
     ]
     book = _book(layout, day, pieces, whole=whole)
-    _add_citations(
-        book, [_footnotes(_text(entry.piece)) for entry in entries], library, whole=whole
-    )
+    _add_citations(book, [footnotes(_text(entry.piece)) for entry in entries], library, whole=whole)
     book["bibliography_only"] = only == "bibliography"
     return book
 
@@ -282,7 +273,7 @@ def listed(entries: list[Entry], sources: Iterable[Source]) -> list[Source]:
     The formatter leaves out of it what no reader could look up, such as a letter in no archive.
     So there may be no bibliography although this finds something, but never the other way round.
     """
-    notes = (note for entry in entries for note in _footnotes(_text(entry.piece)))
+    notes = (note for entry in entries for note in footnotes(_text(entry.piece)))
     cited = {part["source_id"] for part in _cited(notes)}
     return [
         source
@@ -315,7 +306,7 @@ def shown_pages(entry: Entry, layout: BookLayout, day: date, library: Library) -
     }
     book = _book(layout, day, [piece], whole=False)
     # Only the first notes are left. No later one changes what they say.
-    notes = _footnotes(text)[: len(list(typesetting.notes_in(blocks)))]
+    notes = footnotes(text)[: len(list(typesetting.notes_in(blocks)))]
     _add_citations(book, [notes], library, whole=False)
     return book
 
@@ -489,7 +480,7 @@ class _Looking:
                 add("come_back", mark.section_id, mark.excerpt)
             elif mark.kind == "reEdit":
                 add("re_edit", mark.section_id, mark.excerpt)
-        if piece.kind != PieceKind.PART and piece.words == 0 and not _footnotes(text):
+        if piece.kind != PieceKind.PART and piece.words == 0 and not footnotes(text):
             add("nothing_written", None, "")
 
         printed: dict[str | None, list[str]] = {None: [piece.title]}  # by the heading it is under
@@ -499,7 +490,7 @@ class _Looking:
             for position, node in enumerate(line):
                 if node["type"] == "sourceNeeded":
                     add("source_needed", heading_id, _beside(line, position))
-                elif _is_note(node):
+                elif node["type"] == "footnote":
                     note = node["attrs"]
                     words = _words_of(note)
                     said.append(words)

@@ -62,6 +62,7 @@ from tests.unit.test_document import (
     section_mark,
     source,
     stop,
+    suggested,
 )
 from tests.unit.test_document import text as words_of
 from tests.unit.test_document import words as note_words
@@ -358,6 +359,34 @@ def test_the_marks_of_the_book(admin: Writer, helper: Writer, two: tuple[int, in
         mark("5", "comeBack", "place", "tune", F, "Go on"),
     ]
     assert [entry["id"] for entry in of[aside]] == ["6" * 12, "8" * 12]
+
+
+def test_the_marks_tell_how_many_suggestions_there_are(admin: Writer) -> None:
+    def teh(number: str, said: str = "teh") -> Json:
+        return words_of(said, suggested("teh", "the", id_=number * 12))
+
+    def counted() -> dict[int, int]:
+        found = admin.ask("GET", "/marks")["pieces"]
+        return {entry["id"]: entry["suggestions"] for entry in found}
+
+    # The second is stale, as somebody has written in it since.
+    one = admin.chapter(
+        "One",
+        p("a ", teh("1"), teh("2", "tehe")),
+        h(1, A, "Section"),
+        p("x", footnote(note_words("in ", teh("3")))),
+    )
+    other = admin.chapter("Two", p("b ", teh("1")))
+    none = admin.chapter("Three", p("c"))
+    assert counted() == {one: 2, other: 1, none: 0}
+    entry = admin.ask("GET", "/marks")["pieces"][1]
+    assert entry["marks"] == []
+
+    admin.move(one, A, piece_id=other)
+    assert counted() == {one: 1, other: 2, none: 0}
+    reshape(admin, item(other), combine_with_previous=True)  # both have one with the same id
+    assert counted() == {one: 3, none: 0}
+    check(written(admin.db, one))
 
 
 def test_the_marks_are_read_while_the_trash_is_too_old(admin: Writer) -> None:

@@ -8,7 +8,7 @@ A title is plain and short, and a heading need not be either. So that nothing is
   kind. If there is none, it becomes a stop with the same note, at the start.
 * A footnote or a source needed in a heading goes to the start of the first paragraph under that
   heading, or into a new one, so that it never comes to stand under another heading.
-* Only bold, italic, and the id of the heading go. Undo brings those back.
+* Only bold, italic, suggestions, and the id of the heading go. Undo brings those back.
 
 As in document.py, no function changes its arguments.
 """

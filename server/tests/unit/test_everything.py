@@ -104,7 +104,16 @@ def test_what_is_said_of_it_is_true(packed: Pack, data: Path) -> None:
     assert "holds everything" not in said
     _, _, left_out = said.partition("What is not in it")
     for thing in (
-        *("notes", "outline", "status", "marks", "comments", "earlier versions", "trash"),
+        *(
+            "notes",
+            "outline",
+            "status",
+            "marks",
+            "suggested changes",
+            "comments",
+            "earlier versions",
+            "trash",
+        ),
         *("people", "places", "things"),
     ):
         assert thing in left_out

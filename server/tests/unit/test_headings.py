@@ -5,7 +5,15 @@ from typing import Any
 
 import pytest
 
-from clcbook.writing.document import EMPTY, check, count_words, footnotes, marks, take
+from clcbook.writing.document import (
+    EMPTY,
+    check,
+    count_words,
+    footnotes,
+    marks,
+    suggestions,
+    take,
+)
 from clcbook.writing.headings import (
     DEFAULT_TITLE,
     fold,
@@ -29,7 +37,9 @@ from tests.unit.test_document import (
     section_mark,
     source,
     stop,
+    suggested,
     text,
+    words,
 )
 
 BOLD = {"type": "bold"}
@@ -242,3 +252,30 @@ def test_to_heading_at_either_level(level: int) -> None:
         == blocks
         == [h(level, A, "One", status="done", note="n"), p("a")]
     )
+
+
+def test_suggestions_stay_when_a_section_becomes_a_piece_and_a_section_again() -> None:
+    def teh(number: str) -> dict[str, Any]:
+        return text("teh", suggested("teh", "the", id_=number * 12))
+
+    long = "a long title " * 25
+    note = footnote(words("By ", teh("4")))
+    blocks = check(
+        doc(
+            h(1, A, "Title"),
+            p("x ", teh("1")),
+            h(2, B, "Topic"),
+            p(teh("2"), note),
+        )
+    )["content"]
+    whole = from_heading(blocks)
+    assert suggestions(whole.text) == 3
+    back = to_heading(whole.title, whole.status, whole.note, whole.text, 1, C)
+    assert suggestions(check(doc(*back))) == 3
+    assert suggestions(check(fold(doc(*back), B))) == 3
+
+    heading = h(1, A, "")
+    heading["content"] = [text(long), teh("5")]
+    whole = from_heading([heading, p("x")])
+    assert suggestions(check(whole.text)) == 1
+    assert suggestions(doc(*to_heading(whole.title, "ready", "", whole.text, 1, C))) == 1
