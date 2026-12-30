@@ -37,6 +37,8 @@ const codes = [
   "source_removed",
   "too_many_exports",
   "file_gone",
+  "not_zotero",
+  "nothing_in_file",
   "gave_up",
   "took_too_long",
   "typesetting_failed",

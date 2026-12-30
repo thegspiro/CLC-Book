@@ -47,6 +47,16 @@ def every(db: Session) -> list[Source]:
     return list(db.scalars(select(Source).order_by(Source.id)))
 
 
+def keys_and_fields(db: Session) -> list[tuple[int, str, Json]]:
+    """The id, key, and fields of every source, those that were removed last."""
+    columns = (Source.id, Source.made_key, Source.fields, Source.removed_at)
+    # Sorted here, as the memory in which MySQL sorts can be too small for one long source.
+    rows = sorted(
+        db.execute(select(*columns).order_by(Source.id)), key=lambda row: row.removed_at is not None
+    )
+    return [(row.id, row.made_key, row.fields) for row in rows]
+
+
 def edition(db: Session) -> str:
     return db.scalar(select(CitationSettings.edition).where(CitationSettings.id == 1)) or EDITION
 
@@ -82,6 +92,19 @@ def add(db: Session, key: str, content: Content, user_id: int, now: datetime) ->
     )
     # A plain read would show the rows as they were when this request began.
     return db.scalars(made.with_for_update()).one()
+
+
+def add_all(
+    db: Session, wanted: list[tuple[str, Content]], user_id: int, now: datetime
+) -> list[Source]:
+    """Adds each as `add` does, and gives them in the order asked for."""
+    # By key, so that of two requests with the same sources one waits for the other. In any other
+    # order each could wait for a source that the other has added.
+    added = {
+        key: add(db, key, content, user_id, now)
+        for key, content in sorted(wanted, key=lambda source: source[0])
+    }
+    return [added[key] for key, _ in wanted]
 
 
 def save(

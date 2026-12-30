@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { Link } from "react-router";
@@ -21,13 +22,14 @@ import { useSources } from "../sources/SourcesProvider";
 import type { Edition, Kind, Source } from "../sources/types";
 import { lineFor, titleOf } from "../sources/words";
 import { Button, ButtonLink } from "../ui/Button";
+import { Download } from "../ui/Download";
 import { Float } from "../ui/Float";
 import { Icon } from "../ui/Icon";
 import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
 import { may } from "../writing/places";
-import { counted } from "../writing/words";
+import { count, counted } from "../writing/words";
 
 const none: Source[] = [];
 
@@ -158,6 +160,7 @@ function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }
         {mayChange && drafts.length > 0 && (
           <Unsaved {...{ drafts, sources }} isLost={isOnlyHere(user_key)} />
         )}
+        {mayChange && <ComingIn />}
         {claims}
         {all.length === 0 ? (
           <div className="first-chapter">
@@ -167,9 +170,12 @@ function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }
               footnotes and its place in the bibliography are written for you.
             </p>
             {mayChange && (
-              <ButtonLink kind="main" to="/sources/new">
-                Add a source
-              </ButtonLink>
+              <div className="actions">
+                <ButtonLink kind="main" to="/sources/new">
+                  Add a source
+                </ButtonLink>
+                <ButtonLink to="/sources/zotero">Bring in sources from Zotero</ButtonLink>
+              </div>
             )}
           </div>
         ) : (
@@ -246,6 +252,7 @@ function List({ claims, waits = false }: { claims?: ReactNode; waits?: boolean }
             putBack={(one) => void bringBack(one)}
           />
         )}
+        {mayChange && all.length > 0 && <WithZotero />}
         {isAdmin && <ChooseEdition />}
       </div>
       <Float
@@ -435,6 +442,46 @@ function Removed(props: {
           })}
         </ul>
       )}
+    </section>
+  );
+}
+
+/** While a file from Zotero is being brought in, or has stopped half way. */
+function ComingIn() {
+  const { fromZotero } = useSources();
+  const now = useSyncExternalStore(fromZotero.subscribe, fromZotero.now);
+  const { is, isAtWork, looked, total, made, wanted } = now;
+  if (is !== "looking" && is !== "bringing") return null;
+  return (
+    <Notice tone={isAtWork ? "info" : "attention"}>
+      <p role="status">
+        {is === "looking"
+          ? `${count(looked)} of ${count(total)} sources from Zotero are read.`
+          : `${count(made.size)} of ${count(wanted)} sources from Zotero are in.`}
+        {!isAtWork && " It has stopped."}{" "}
+        <Link className="link" to="/sources/zotero">
+          {isAtWork ? "See how far it is" : "See why"}
+        </Link>
+      </p>
+    </Notice>
+  );
+}
+
+function WithZotero() {
+  return (
+    <section className="source-zotero" aria-labelledby="zotero-title">
+      <h2 id="zotero-title">Zotero</h2>
+      <p className="quiet">
+        The file for Zotero has all of your sources and your notes to yourself. To read it, open the
+        File menu in Zotero and choose Import. Zotero adds everything in it anew, also what it has
+        already, so it is meant for an empty library, or for another computer.
+      </p>
+      <div className="actions">
+        <ButtonLink to="/sources/zotero">Bring in sources from Zotero</ButtonLink>
+        <Download path="/sources/zotero" message={messageFor}>
+          Download them for Zotero
+        </Download>
+      </div>
     </section>
   );
 }

@@ -4754,13 +4754,17 @@ dialog .source-save-bar {
   min-width: 0;
 }
 
+.export-part > p {
+  max-width: 42rem;
+}
+
 .export-choice > .button-main {
   justify-self: start;
 }
 
 .look-form > [role="status"]:empty,
-.export-choice > [role="status"]:empty {
-  display: none;
+.export-part > [role="status"]:empty {
+  position: absolute; /* without a gap, but there: some screen readers tell only of what was */
 }
 
 .plain {
@@ -6194,4 +6198,110 @@ dialog:has(> .import-form) {
 
 dialog:has(> .import-form) {
   scroll-padding-bottom: 7rem;
+}
+
+/* Sources from Zotero and for it */
+
+.source-zotero {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 42rem;
+  margin-top: 1rem;
+}
+
+.source-zotero h2 {
+  margin-bottom: -0.5rem;
+  font-size: 1.0625rem;
+}
+
+.zotero-steps {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding-inline-start: 1.5rem;
+}
+
+.column:has(> .source-save-bar) {
+  padding-bottom: 0;
+}
+
+/* Below the list to look at, and at the bottom of the window until then. */
+.column > .source-save-bar {
+  order: 1;
+}
+
+.zotero-list,
+.zotero-links {
+  list-style: none;
+}
+
+.zotero-list li {
+  padding: 0.25rem 0;
+  border-top: var(--hairline);
+  overflow-wrap: anywhere;
+}
+
+.zotero-list label {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.375rem 0;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.zotero-list label > span {
+  min-width: 0;
+}
+
+.zotero-list b {
+  display: block;
+  font-weight: 600;
+}
+
+.zotero-list input {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--pri);
+}
+
+.zotero-list input:not(:checked) {
+  appearance: none;
+  background: var(--page);
+  border: 2px solid var(--ctl);
+  border-radius: 0.25rem;
+}
+
+/* Under the words of a source, and not under its box. */
+.zotero-list li > p {
+  padding-inline-start: 2.25rem;
+  font-size: 1rem;
+}
+
+.zotero-there {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+}
+
+.zotero-lost {
+  padding-bottom: 0.5rem;
+  font-weight: 600;
+  color: var(--acc);
+}
+
+.zotero-ticked {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+.zotero-links li {
+  display: grid;
+  justify-items: start;
+  overflow-wrap: anywhere;
 }

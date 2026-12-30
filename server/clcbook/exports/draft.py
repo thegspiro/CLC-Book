@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from clcbook.exports import files, typesetting
 from clcbook.exports.book import PieceNotFound, chosen, read_layout, read_pieces, to_book
-from clcbook.exports.typesetting import Book, Kind, TypesettingError
+from clcbook.exports.typesetting import Book, Kind, Typeset, TypesettingError
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Export
 from clcbook.sources import store
@@ -29,30 +29,41 @@ def make_word(running: Running) -> None:
 
 
 def _make(running: Running, kind: Kind, name_of_file: str) -> None:
-    with _failures(), tempfile.TemporaryDirectory(prefix="clcbook-") as name:
+    with failures(), tempfile.TemporaryDirectory(prefix="clcbook-") as name:
         files.clear_left_behind(running.data_dir)
         with running.reading() as db:
-            book = _read(db, running.job_id)
+            book = read_book(db, running.job_id)
         folder = Path(name)
-        process = typesetting.start(folder, book, kind)
-        made = typesetting.result(folder, running.wait(process, MOST_SECONDS))
-        # If the job is no longer this one's, as when somebody deleted the export, store() is not
-        # called, and the copy goes at the end of this block.
+        made = typeset(running, folder, book, kind)
         with files.incoming(running.data_dir, folder / name_of_file) as file:
-
-            def store(db: Session) -> None:
-                export = db.scalars(select(Export).where(Export.job_id == running.job_id)).one()
-                export.sha256, export.bytes = file.sha256, file.bytes
-                export.pages, export.notices = made.pages or None, made.notices
-                # From here on this holds the row, and whoever deletes an export with an equal
-                # file waits for it, or was done before. So the file is there when this is stored.
-                db.flush()
-                file.put()
-
-            running.finish(store)
+            finish(running, file, made.pages or None, made.notices)
 
 
-def _read(db: Session, job_id: int) -> Book:
+def typeset(running: Running, folder: Path, book: Book, kind: Kind) -> Typeset:
+    process = typesetting.start(folder, book, kind)
+    return typesetting.result(folder, running.wait(process, MOST_SECONDS))
+
+
+def finish(running: Running, file: files.Incoming, pages: int | None, notices: list[str]) -> None:
+    """Gives the file its name, and marks the export done.
+
+    If the job is no longer this one's, as when somebody deleted the export, neither is done, and
+    the file goes at the end of the block that made it.
+    """
+
+    def store(db: Session) -> None:
+        export = db.scalars(select(Export).where(Export.job_id == running.job_id)).one()
+        export.sha256, export.bytes = file.sha256, file.bytes
+        export.pages, export.notices = pages, notices
+        # From here on this holds the row, and whoever deletes an export with an equal file waits
+        # for it, or was done before. So the file is there when this is stored.
+        db.flush()
+        file.put()
+
+    running.finish(store)
+
+
+def read_book(db: Session, job_id: int) -> Book:
     scope = db.scalars(select(Export.scope).where(Export.job_id == job_id)).one()
     whole, only = scope["pieces"] is None, scope.get("only")
     piece_ids = None if whole else [piece["id"] for piece in scope["pieces"]]
@@ -66,7 +77,7 @@ def _read(db: Session, job_id: int) -> Book:
 
 
 @contextmanager
-def _failures() -> Iterator[None]:
+def failures() -> Iterator[None]:
     """What went wrong, as the codes that the screen has words for."""
     try:
         yield

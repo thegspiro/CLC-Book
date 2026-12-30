@@ -16,12 +16,13 @@ const ACCEPT = ".docx,.doc,application/vnd.openxmlformats-officedocument.wordpro
 
 /** A button that opens the device's own window for files. */
 export function ChooseFile(props: {
+  accept?: string;
   kind?: "main" | "plain";
   busy?: boolean;
   children: ReactNode;
   onFile: (file: File) => void;
 }) {
-  const { kind = "main", busy = false, children, onFile } = props;
+  const { accept = ACCEPT, kind = "main", busy = false, children, onFile } = props;
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -31,7 +32,7 @@ export function ChooseFile(props: {
       <input
         ref={input}
         type="file"
-        accept={ACCEPT}
+        accept={accept}
         hidden
         onChange={(event) => {
           const file = event.target.files?.[0];

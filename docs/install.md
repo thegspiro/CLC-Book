@@ -292,7 +292,7 @@ You should see: many lines, and at the end a list like this, in some order:
  ✔ Container clcbook-backup-1   Healthy
 ```
 
-`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done. `worker` makes the PDFs and Word files of your book.
+`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done. `worker` makes the PDFs, the Word files and the file of everything, and reads the Word files that you bring in.
 
 **2. Ask the site itself.**
 
@@ -468,13 +468,13 @@ docker image prune -f && docker builder prune -f
 
 You should see: `Total reclaimed space`, or `Total`, and a number.
 
-**The first update that lets you write, the first that keeps your sources, and the first that makes PDFs** each change how the database is built. Step 3 does that by itself, and there is no new setting. So do not skip the backup in step 1: with it you can go back, and without it you cannot. To see that it was done:
+**Some updates change how the database is built,** such as the first that lets you write, the first that keeps your sources, and the first that makes PDFs. Step 3 does that by itself, and there is no new setting. So do not skip the backup in step 1: with it you can go back, and without it you cannot. To see that it was done:
 
 ```sh
 docker compose logs migrate
 ```
 
-You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports` and `Imports`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs and Word files. At the end of the whole book is the bibliography. With this version it lists the sources that you marked to be listed always. A chapter cannot cite a source yet: once chapters can hold such footnotes, they are printed too, and the bibliography lists what they cite. Then read [what to know when you write](#what-to-know-when-you-write).
+You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports`, `Imports` and `Full downloads`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs, the Word files and the file of everything, and reads the Word files that you bring in. At the end of the whole book is the bibliography. It lists the sources that your footnotes cite, and those that you marked to be listed always. Then read [what to know when you write](#what-to-know-when-you-write).
 
 If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
 
@@ -636,8 +636,10 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 ## Good to know
 
-- **The PDFs and Word files that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too. A small text file, `about-this-folder.txt`, comes with the first of them. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
+- **The PDFs, Word files and files of everything that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too, but for the files of everything, which end in `.zip`: what is in those is in the backup already. After a restore, a file of everything can be in your list although it is gone. If you then press **Download**, it says that the file is no longer on the server. Delete that one and make a new one. A small text file, `about-this-folder.txt`, comes with the first of them. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
 - **A Word file that you bring in is kept as you sent it,** in the folder `imports` beside `exports`. The pictures out of it are in the folder `pictures`, in the size they have in the Word file. The nightly backup saves both. The book deletes neither, also when you send another file or take the chapters out again.
+- **The file of everything is no backup.** On the **Export** page, **Make one file of everything** gives you one zip file. In it are the book as a Word file, a second Word file with the loose pieces and those set aside, if there are any, your sources for Zotero, and every Word file that you brought in, with its pictures. The text `Read me.txt` in it says what each one is, and what is missing or damaged if something is. It is there so that you can always take your work to other programs. But the book cannot be put back from it: your notes in the outline, the status of each piece, marks, comments, earlier versions and the trash are not in it. For that you need [the nightly backups](#8-check-the-first-backup-and-keep-a-copy-elsewhere). Your private notes about the sources are in it, so look before you give it to someone else. It can be very large, so download it on a computer.
+- **Your sources can come in from Zotero.** First make a file of them there: in Zotero on your computer, choose **File**, then **Export Library**. As the format, choose `CSL JSON`, press **OK**, and save the file where you find it again. Then open **Sources** in the book, choose **Bring in sources from Zotero**, press **Choose the file**, and choose that file. You are shown what is in it, and nothing comes in until you say so. To take only some of them, select those in Zotero, press the right mouse button, and choose **Export Items** in place of **Export Library**. The other way round, choose **Download them for Zotero** near the end of the page **Sources**. Then, in Zotero, choose **File**, then **Import**, and choose the file you have just downloaded. The file of everything has such a file in it too, under the name `Sources for Zotero.json`.
 - **If you lose a device, remove its passkey.** Go to **Settings**, **Passkeys**, on another device. That shuts the lost one out: its passkey no longer works, and every browser but the one you are using is signed out. Your other passkeys still work, so you can sign in there again.
 - **Making a new recovery code signs nobody out.** It only makes the old printed code useless. Using a recovery code or a setup link does sign out every other browser, but it removes no passkey.
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.

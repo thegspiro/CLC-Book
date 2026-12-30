@@ -48,6 +48,9 @@ const ExportLook = lazy(() =>
 const Import = lazy(() =>
   import("./screens/Import").then(({ Import }) => ({ default: Import }), outdated),
 );
+const Zotero = lazy(() =>
+  import("./screens/Zotero").then(({ Zotero }) => ({ default: Zotero }), outdated),
+);
 
 interface Site {
   public_origin: string;
@@ -166,6 +169,16 @@ function Pages() {
                   )}
                   <Route path="/sources" element={<Sources />} />
                   <Route path="/sources/new" element={<AddSource />} />
+                  {may(state.me.role, "work in a chapter") && (
+                    <Route
+                      path="/sources/zotero"
+                      element={
+                        <Suspense fallback={<Loading />}>
+                          <Zotero />
+                        </Suspense>
+                      }
+                    />
+                  )}
                   <Route path="/sources/:sourceId" element={<SourcePage />} />
                   {may(state.me.role, "work in a chapter") && (
                     <Route

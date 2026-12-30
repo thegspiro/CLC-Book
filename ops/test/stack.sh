@@ -420,7 +420,27 @@ grep -q '"title":"Stone River"' "$tmp/found.body" || fail "the footnote's source
     fail "the chapter and its footnote are not in the book"
 ok "a chapter goes out as a Word file, and the same file comes back in with its footnote"
 
-# 19
+# 19, to a visitor who takes in 1 MB a second. nginx would hurry to fetch all of the file, and keep it
+# in its /tmp, which is memory. The file is empty and takes no room.
+sha256=$(printf '%064d' 7)
+sql "INSERT INTO jobs (id, kind, state, created_at, finished_at)
+        VALUES (100, 'everything', 'done', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
+    INSERT INTO exports (id, job_id, layout, scope, title, created_at, sha256)
+        VALUES (100, 100, 'everything', '{\"pieces\":null}', 'Large', UTC_TIMESTAMP(6), UNHEX('$sha256'))" ||
+    fail "add a file of everything"
+as_root "mkdir -p /t/data/exports && truncate -s 200M /t/data/exports/$sha256.zip &&
+    chown $app_uid:$app_gid /t/data/exports /t/data/exports/$sha256.zip" || fail "make its file"
+send slow GET /exports/100/file --limit-rate 1M --max-time 6 >"$tmp/slow.status" 2>/dev/null &
+slow=$!
+sleep 4
+kept=$(dc exec -T web df -k /tmp | awk 'NR == 2 { print $3 }')
+if wait "$slow"; then fail "the slow download is over too soon"; fi
+[ "$(cat "$tmp/slow.status")" = 200 ] || fail "the file of everything does not come down"
+[ "$(wc -c <"$tmp/slow.body")" -gt 2000000 ] || fail "the slow download does not get on"
+[ "$kept" -lt 5000 ] || fail "nginx keeps $kept KB of a slow download in memory"
+ok "a large download to a slow visitor does not fill the memory"
+
+# 20
 mkdir "$tmp/locked"
 chmod 555 "$tmp/locked"
 sed "s|^DATA_PATH=.*|DATA_PATH=$tmp/locked|" "$tmp/env" >"$tmp/env.folder"
@@ -433,7 +453,7 @@ grep -q "DATA_PATH" "$tmp/folder.out" || fail "the setting is not named"
 if grep -q Traceback "$tmp/folder.out"; then fail "a traceback is shown"; fi
 ok "a folder with the wrong owner is named, with the fix"
 
-# 20
+# 21
 dc logs --no-color >"$tmp/logs"
 if grep -q -e "$db_password" -e "$root_password" "$tmp/logs"; then fail "a password is logged"; fi
 for service in db api web worker backup; do
@@ -457,7 +477,7 @@ for service in db api web worker; do
 done
 ok "no password in logs or health output; the worker goes first if memory runs out; restarts, log limits and no new privileges are set"
 
-# 21, last: it takes the stack down
+# 22, last: it takes the stack down
 for setting in DB_PATH DATA_PATH BACKUP_PATH; do
     dc down --timeout 60 || fail "down before a missing $setting"
     sed "s|^$setting=.*|$setting=$tmp/unmounted|" "$tmp/env" >"$tmp/env.folder"

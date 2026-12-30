@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { outline, piece, sample } from "../writing/sample";
+import { outline, part, piece, sample } from "../writing/sample";
 import { Unsaved } from "../writing/unsaved";
 import type { Check } from "./types";
 import {
@@ -7,6 +7,7 @@ import {
   contentsOf,
   excerptOf,
   listed,
+  noticeOf,
   placeName,
   sizeName,
   sizeOf,
@@ -89,13 +90,34 @@ test("words that were cut off have three dots, and no half word", () => {
 test("names and sizes", () => {
   expect(sizeName("5.5x8.5")).toBe("5.5 × 8.5 inches");
   expect([sizeOf(900), sizeOf(840_000), sizeOf(1_260_000)]).toEqual(["1 KB", "840 KB", "1.3 MB"]);
+  expect(sizeOf(999_990_000)).toBe("1 GB");
+  expect(sizeOf(4_560_000_000)).toBe("4.6 GB");
   expect(listed(["a"])).toBe("a");
   expect(listed(["a", "b"])).toBe("a and b");
   expect(listed(["a", "b", "c"])).toBe("a, b, and c");
   expect(listed(["a", "b", "c", "d", "e"])).toBe("a, b, c, and 2 more");
-  expect(contentsOf({ pieces: null, only: null })).toBe("The whole book");
-  expect(contentsOf({ pieces: [{ id: 1, title: " " }], only: null })).toBe("Untitled");
-  expect(contentsOf({ pieces: null, only: "bibliography" })).toBe("The bibliography");
+  const whole = { layout: "draft", pieces: null, only: null } as const;
+  expect(contentsOf(whole)).toBe("The whole book");
+  expect(contentsOf({ ...whole, pieces: [{ id: 1, title: " " }] })).toBe("Untitled");
+  expect(contentsOf({ ...whole, only: "bibliography" })).toBe("The bibliography");
+  expect(contentsOf({ ...whole, layout: "everything" })).toBe("Everything");
+});
+
+test("what is missing or damaged in the file of everything is counted, and where to read more", () => {
+  expect(noticeOf("file_missing:1")).toBe(
+    "1 file is missing from it, because the server could not find or read it. “Read me” in the zip file says which one. It may still be in the backups.",
+  );
+  expect(noticeOf("file_missing:1200")).toBe(
+    "1,200 files are missing from it, because the server could not find or read them. “Read me” in the zip file says which ones. They may still be in the backups.",
+  );
+  expect(noticeOf("file_damaged:1")).toBe(
+    "1 file in it is damaged: it is no longer the same as when it was sent. “Read me” in the zip file says which one. It may still be whole in the backups.",
+  );
+  expect(noticeOf("file_damaged:1200")).toBe(
+    "1,200 files in it are damaged: they are no longer the same as when they were sent. “Read me” in the zip file says which ones. They may still be whole in the backups.",
+  );
+  expect(noticeOf("check_pages")).toMatch(/^Look over the page numbers/);
+  expect(noticeOf("something_new")).toMatch(/^Look it over/);
 });
 
 const quiet = { waiting: [], offers: [], isUnread: false, replacing: [] };
@@ -110,6 +132,22 @@ test("words that are not saved are named, if they belong in the PDF", () => {
   // A loose piece is not in the book, and is when it was chosen.
   expect(unsavedIn(new Unsaved(), news, book, null)).toEqual(["“A rented hall”"]);
   expect(unsavedIn(new Unsaved(), news, book, [30])).toEqual(["“Missions”"]);
+});
+
+test("everything has the loose pieces and those set aside too, and not what is in the trash", () => {
+  const book = outline({
+    body: [part(1, "Beginnings", [piece(2, "One")])],
+    ...{ loose: [piece(3, "Missions")], aside: [piece(4, "An old ending")] },
+  });
+  const all = [waiting(2, "One"), waiting(3, "Missions"), waiting(4, "An old ending")];
+  const news = { ...quiet, waiting: [...all, waiting(5, "Thrown away")] };
+  const drafts = new Unsaved();
+  drafts.titles.set("1", "The beginnings");
+  drafts.titles.set("4", "Another ending");
+  expect(unsavedIn(drafts, news, book, "everything")).toEqual([
+    ...["“One”", "“Missions”", "“An old ending”"],
+    ...["the title of “Beginnings”", "the title of “An old ending”"],
+  ]);
 });
 
 test("so are titles and changes of the outline, but no planning notes, which never print", () => {

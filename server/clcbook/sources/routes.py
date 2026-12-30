@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Path, Request
+from fastapi import APIRouter, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from clcbook.auth.guard import require
@@ -11,15 +11,15 @@ from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.models import Role, Source, User
-from clcbook.sources import store
-from clcbook.sources.fields import FieldsError, clean
+from clcbook.sources import store, zotero
+from clcbook.sources.fields import FieldsError, check_note, clean
 
 router = APIRouter(prefix="/api/sources")
 Reader = Annotated[User, require(Role.ADMIN, Role.CONTRIBUTOR, Role.REVIEWER)]
 Writer = Annotated[User, require(Role.ADMIN, Role.CONTRIBUTOR)]
 Admin = Annotated[User, require(Role.ADMIN)]
 PathId = Annotated[int, Path(ge=1, lt=2**63)]
-NOTE_LENGTH = 20_000
+MOST_AT_ONCE = 200
 
 
 class _Request(BaseModel):
@@ -35,16 +35,24 @@ class _Content(_Request):
     def content(self) -> store.Content:
         try:
             fields = clean(self.kind, self.fields)
-            self.note.encode()  # refuses half a character, which the database cannot take
-        except FieldsError, UnicodeEncodeError:
+            check_note(self.note)
+        except FieldsError:
             raise ApiError(422, "bad_source") from None
-        if len(self.note) > NOTE_LENGTH or "\0" in self.note:
-            raise ApiError(422, "bad_source")
         return store.Content(self.kind, fields, self.note, self.always_listed)
 
 
 class NewSource(_Content):
     key: Annotated[str, Field(pattern=r"^[a-z0-9]{12}$")]
+
+
+class NewSources(_Request):
+    sources: Annotated[list[NewSource], Field(min_length=1, max_length=MOST_AT_ONCE)]
+
+
+class ItemsBody(_Request):
+    """Some of the items of a file from Zotero. Whatever one is, the others are still read."""
+
+    items: Annotated[list[Any], Field(min_length=1, max_length=MOST_AT_ONCE)]
 
 
 class SourceChange(_Content):
@@ -69,6 +77,22 @@ class SourceOut(BaseModel):
 class SourcesOut(BaseModel):
     edition: str
     sources: list[SourceOut]
+
+
+class AddedOut(BaseModel):
+    sources: list[SourceOut]
+
+
+class FoundItem(BaseModel):
+    key: str | None
+    content: store.Content | None  # null if nothing could find the source
+    title: str
+    left_out: list[str]
+    there: int | None  # the source here that seems to be the same
+
+
+class FoundOut(BaseModel):
+    found: list[FoundItem]
 
 
 class SourceVersionOut(BaseModel):
@@ -109,6 +133,43 @@ def list_sources(db: DbSession, user: Reader) -> SourcesOut:
 def add_source(body: NewSource, db: DbSession, user: Writer) -> SourceOut:
     source = store.add(db, body.key, body.content(), user.id, datetime.now(UTC))
     return _view(source, user)
+
+
+@router.post("/many")
+def add_sources(body: NewSources, db: DbSession, user: Writer) -> AddedOut:
+    wanted = [(source.key, source.content()) for source in body.sources]
+    added = store.add_all(db, wanted, user.id, datetime.now(UTC))
+    return AddedOut(sources=[_view(source, user) for source in added])
+
+
+@router.post("/zotero")
+def read_items(body: ItemsBody, db: DbSession, user: Writer) -> FoundOut:
+    """What these items would be as sources. It changes nothing."""
+    read = [zotero.read(item) for item in body.items]
+    there = zotero.already_there(read, store.keys_and_fields(db))
+    return FoundOut(
+        found=[
+            FoundItem(
+                key=one.key,
+                content=one.content,
+                title=one.title,
+                left_out=one.left_out,
+                there=source_id,
+            )
+            for one, source_id in zip(read, there, strict=True)
+        ]
+    )
+
+
+@router.get("/zotero", response_class=Response)
+def get_file_for_zotero(db: DbSession, user: Writer) -> Response:
+    day = datetime.now().astimezone().date()  # in the time zone of TZ
+    name = f"Sources for Zotero, {day:%Y-%m-%d}.json"
+    return Response(
+        zotero.written(store.every(db)),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
 
 
 # Before the route below, whose path this one fits too.

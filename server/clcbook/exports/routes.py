@@ -1,4 +1,4 @@
-"""PDFs and Word files of the book, and how it looks, over HTTP.
+"""PDFs and Word files of the book, everything in one file, and how the book looks, over HTTP.
 
 All of these are plain functions, which run in a thread: reading the whole book and typesetting
 a few pages must not hold up anyone else.
@@ -67,6 +67,7 @@ _FILES = {
         ".docx",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ),
+    Layout.EVERYTHING: _File("everything", ".zip", "application/zip"),
 }
 
 
@@ -92,7 +93,13 @@ class WhatToCheck(_Request):
 
 
 class NewExport(WhatToCheck):
-    layout: Literal["draft", "word"]
+    layout: Literal["draft", "word", "everything"]
+
+    @model_validator(mode="after")
+    def _everything_has_no_choices(self) -> Self:
+        if self.layout == "everything" and (self.piece_ids is not None or self.only is not None):
+            raise ValueError("everything is not a part")
+        return self
 
 
 def _look(name: str) -> str:
@@ -124,7 +131,8 @@ class ChosenPiece(BaseModel):
 
 class ExportOut(BaseModel):
     """`title` is the book's when it was asked for. `pieces` is null for the whole book, and
-    `only` names the one part of it that was made. `pages` is null for a Word file."""
+    `only` names the one part of it that was made. `pages` is null for all but a
+    PDF. `notices` has check_pages, or file_missing:2 if so many files were not on the drive."""
 
     id: int
     layout: Layout
@@ -162,8 +170,14 @@ class LayoutOut(BaseModel):
     page_sizes: list[str]
 
 
+def _may_see(export: Export, user: User) -> bool:
+    """Everything has the Word files that were sent and what is set aside in one file, which is
+    for admins. So whoever asked for it and is no longer one does not see it either."""
+    return user.role == Role.ADMIN or export.layout != Layout.EVERYTHING
+
+
 def _may_delete(export: Export, user: User) -> bool:
-    return user.role == Role.ADMIN or export.created_by == user.id
+    return user.role == Role.ADMIN or (_may_see(export, user) and export.created_by == user.id)
 
 
 def _only(export: Export) -> Only | None:
@@ -300,12 +314,11 @@ def list_exports(db: DbSession, user: Writer) -> ExportsOut:
     waited = any(
         job.state in _UNFINISHED and job.created_at <= now - STALLED_AFTER for _, job, _ in rows
     )
-    working = any(
-        job.state == JobState.RUNNING and job.seen_at and job.seen_at >= now - jobs.UNSEEN
-        for _, job, _ in rows
-    )
+    working = any(jobs.is_at_work(job, now) for _, job, _ in rows)
     return ExportsOut(
-        exports=[_view(export, job, by, user) for export, job, by in rows],
+        exports=[
+            _view(export, job, by, user) for export, job, by in rows if _may_see(export, user)
+        ],
         stalled=waited and not working,
     )
 
@@ -313,6 +326,8 @@ def list_exports(db: DbSession, user: Writer) -> ExportsOut:
 @router.post("", status_code=201)
 def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
     now, user_id = datetime.now(UTC), user.id
+    if body.layout == "everything" and user.role != Role.ADMIN:
+        raise ApiError(403, "not_allowed")
     if body.only == "bibliography" and not listed(
         _chosen(db, None, with_texts=True), store.every(db)
     ):
@@ -361,6 +376,8 @@ def get_file(export_id: PathId, request: Request, db: DbSession, user: Writer) -
     if row is None:
         raise ApiError(404, "not_found")
     export, finished_at = row
+    if not _may_see(export, user):
+        raise ApiError(403, "not_allowed")
     if export.sha256 is None or finished_at is None:  # it is not made yet, or never was
         raise ApiError(404, "not_found")
     file = _FILES[export.layout]
@@ -371,7 +388,9 @@ def get_file(export_id: PathId, request: Request, db: DbSession, user: Writer) -
     # before that, the answer is a 500. That is accepted: the next one is the right 404.
     day = finished_at.astimezone().date()  # in the time zone of TZ
     name = files.download_name(export.title, _only(export) or file.kind, day, file.suffix)
-    return FileResponse(path, media_type=file.media_type, filename=name)
+    # nginx would keep up to a gigabyte of it for a slow visitor, in its /tmp, which is in memory.
+    headers = {"X-Accel-Buffering": "no"} if export.layout == Layout.EVERYTHING else None
+    return FileResponse(path, media_type=file.media_type, filename=name, headers=headers)
 
 
 @router.delete("/{export_id}", status_code=204)
@@ -385,7 +404,10 @@ def delete_export(export_id: PathId, request: Request, db: DbSession, user: Writ
     # First the job and then the exports, as the worker does when it stores a file. It may just be
     # doing so, and then this waits, and reads what it stored.
     db.commit()
-    db.execute(select(Job.id).where(Job.id == job_id).with_for_update()).all()
+    held_job = select(Job).where(Job.id == job_id).with_for_update()
+    job = db.scalars(held_job.execution_options(populate_existing=True)).one_or_none()
+    if job is None or not jobs.is_at_work(job, datetime.now(UTC)):
+        files.remove_unfinished(_data_dir(request), job_id)  # its worker is gone
     # All rows, not only this one: none may take up an equal file until this one is gone.
     held = db.execute(select(Export.id, Export.sha256).with_for_update()).all()
     sha256 = next((found for held_id, found in held if held_id == export_id), None)

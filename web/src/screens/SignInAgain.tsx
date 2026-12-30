@@ -89,7 +89,7 @@ export function SignInAgain() {
       <p>
         {needsSave()
           ? `You were signed out. What you changed on this page is still here, but it is not saved. To save it, press Save when you are back.${desks.isAtRisk() ? " What you wrote in a chapter is then saved by itself." : ""}`
-          : "You were signed out. This page stays as it is, and what is not saved yet is saved as soon as you are back."}
+          : "You were signed out. This page stays as it is, and whatever was being saved goes on as soon as you are back."}
       </p>
       {!passkeysWork() && (
         <Notice tone="attention">

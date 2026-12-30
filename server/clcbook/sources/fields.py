@@ -53,6 +53,7 @@ DATES = ("issued", "accessed")
 NAME_PARTS = ("family", "given", "suffix", "non-dropping-particle", "dropping-particle")
 
 TEXT_LENGTH = 2_000
+NOTE_LENGTH = 20_000
 MOST_NAMES = 100  # in all of its fields together
 # With something after it, as a bare "https://" leads nowhere, and without spaces.
 _ADDRESS = re.compile(r"https?://[^\s/?#]\S*")
@@ -70,23 +71,36 @@ def clean(kind: str, fields: object) -> Json:
         raise FieldsError("fields need names")
     kept: Json = {}
     for field, value in fields.items():
-        if field in TEXTS:
-            found: Any = _text(value)
-        elif field in NAMES:
-            found = _names(value)
-        elif field in DATES:
-            found = _date(value)
-        else:
-            raise FieldsError("not a field of a source")
-        if found:
+        if found := clean_field(field, value):
             kept[field] = found
     if sum(len(kept.get(field, ())) for field in NAMES) > MOST_NAMES:
         raise FieldsError(f"at most {MOST_NAMES} names")
-    if "URL" in kept and not _ADDRESS.fullmatch(kept["URL"]):
-        raise FieldsError("an address begins with http:// or https:// and has no spaces")
     if not any(field in kept for field in ("title", "container-title", "URL", *NAMES)):
         raise FieldsError("nothing could find it")
     return kept
+
+
+def clean_field(field: str, value: object) -> Any:
+    """One field as it is stored. It is empty if nothing is to be stored."""
+    if field in TEXTS:
+        text = _text(value)
+        if field == "URL" and text and not _ADDRESS.fullmatch(text):
+            raise FieldsError("an address begins with http:// or https:// and has no spaces")
+        return text
+    if field in NAMES:
+        return _names(value)
+    if field in DATES:
+        return _date(value)
+    raise FieldsError("not a field of a source")
+
+
+def check_note(note: str) -> None:
+    """The note is stored as it was typed, so this only refuses what cannot be."""
+    if len(note) > NOTE_LENGTH:
+        raise FieldsError(f"at most {NOTE_LENGTH} characters")
+    # Half a character, which the database cannot take.
+    if "\0" in note or any("\ud800" <= char <= "\udfff" for char in note):
+        raise FieldsError("a character that is not text")
 
 
 def _text(value: object) -> str:

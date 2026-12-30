@@ -1,4 +1,4 @@
-/** The PDFs and Word files there are, asked for again and again for as long as one is being made. */
+/** The files there are, asked for again and again for as long as one is being made. */
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
@@ -12,6 +12,10 @@ const STALLED_MS = 15_000;
 
 export const isUnfinished = ({ state }: Pdf) => state === "waiting" || state === "running";
 
+const nothing = { words: "", of: null };
+/** The words for the file of everything stand under the list, and those for the others above it. */
+const placeOf = (layout: Pdf["layout"] | null) => (layout === "everything" ? "above" : "below");
+
 export function useExports() {
   const { state: session, signedOut } = useSession();
   const { display_name } = useMe();
@@ -19,7 +23,7 @@ export function useExports() {
   const [error, setError] = useState<string | null>(null);
   /** How many answers in a row said that nothing makes them. One alone can come between two. */
   const [stalls, setStalls] = useState(0);
-  const [said, setSaid] = useState("");
+  const [said, setSaid] = useState<{ words: string; of: Pdf["layout"] | null }>(nothing);
   const [isVisible, setVisible] = useState(() => document.visibilityState !== "hidden");
   const [answers, setAnswers] = useState(0);
   /** The last time it was asked, or changed here. An older answer does not count. */
@@ -27,6 +31,8 @@ export function useExports() {
   const latest = useRef<readonly Pdf[]>([]);
   /** Those asked for on this page. Of the others only the name of the person is known. */
   const own = useRef(new Set<number>());
+  /** What was asked for last on this page. */
+  const last = useRef<Pdf["layout"] | null>(null);
 
   const show = (now: readonly Pdf[]) => {
     latest.current = now;
@@ -38,12 +44,20 @@ export function useExports() {
     const ended = now.filter((one) => waited.has(one.id) && !isUnfinished(one) && isMine(one));
     const failed = ended.find(({ state }) => state === "failed");
     const [first] = ended;
+    const isMixed = ended.some(({ layout }) => layout !== first?.layout);
+    const of = isMixed ? last.current : (first?.layout ?? null);
     if (failed !== undefined)
-      setSaid(`A ${kindName(failed.layout)} could not be made. Under Your files it says why.`);
-    else if (first !== undefined && ended.every(({ layout }) => layout === first.layout))
-      setSaid(`Your ${kindName(first.layout)} is ready. It is under Your files, below.`);
+      setSaid({
+        words: `A ${kindName(failed.layout)} could not be made. Under Your files it says why.`,
+        of,
+      });
+    else if (first !== undefined && !isMixed)
+      setSaid({
+        words: `Your ${kindName(first.layout)} is ready. It is under Your files, ${placeOf(of)}.`,
+        of,
+      });
     else if (first !== undefined)
-      setSaid("Your files are ready. They are under Your files, below.");
+      setSaid({ words: `Your files are ready. They are under Your files, ${placeOf(of)}.`, of });
   };
   const ask = async () => {
     const mine = ++turn.current;
@@ -96,19 +110,24 @@ export function useExports() {
   return {
     pdfs,
     error,
-    said,
+    said: said.of === "everything" ? "" : said.words,
+    saidOfEverything: said.of === "everything" ? said.words : "",
     isStalled,
     ask,
     add: (made: Pdf) => {
       turn.current += 1;
       own.current.add(made.id);
-      setSaid(`Your ${kindName(made.layout)} is being made. It comes under Your files, below.`);
+      last.current = made.layout;
+      setSaid({
+        words: `Your ${kindName(made.layout)} is being made. It comes under Your files, ${placeOf(made.layout)}.`,
+        of: made.layout,
+      });
       show([made, ...latest.current.filter(({ id }) => id !== made.id)]);
       setAnswers((before) => before + 1);
     },
     remove: (gone: number) => {
       turn.current += 1;
-      setSaid("");
+      setSaid(nothing);
       show(latest.current.filter(({ id }) => id !== gone));
       setAnswers((before) => before + 1);
     },

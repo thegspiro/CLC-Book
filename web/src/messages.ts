@@ -51,7 +51,7 @@ export const messages = {
   too_many_exports:
     "Ten files are not finished yet. Wait until one of them is done, or delete one.",
   file_gone: "This file is no longer on the server. Make it again.",
-  // Why a PDF or a Word file was not made.
+  // Why a PDF, a Word file, or the file of everything was not made.
   gave_up:
     "The server stopped each of the three times it tried. Make one with only some chapters, to find the chapter it stops at.",
   took_too_long:
@@ -59,7 +59,7 @@ export const messages = {
   typesetting_failed:
     "Its pages could not be laid out. Make one chapter at a time to find where it stops, and look there for something unusual.",
   no_room:
-    "There is no room left on the server’s drive. Delete PDFs and Word files you no longer need, or make room on the drive, then make it again.",
+    "There is not enough room on the server’s drive. Delete files you no longer need from this list, or make room on the drive, then make it again.",
   no_bibliography:
     "There is no bibliography yet. It lists the sources that footnotes cite, and those marked to be listed always.",
   citations_failed:
@@ -93,6 +93,11 @@ export const messages = {
   too_late:
     "The book was brought in, or another file was sent, from another window. What you decided last in this window was not kept.",
   cannot_be_shown: "A browser cannot show this kind of picture. It is kept all the same.",
+  // Made here, of a file that was to be one from Zotero.
+  not_zotero:
+    "Sources cannot be read from this kind of file. In Zotero, open the File menu, choose Export Library, and under Format choose CSL JSON. Then choose the new file here.",
+  nothing_in_file:
+    "There is nothing in this file. In Zotero, see whether your library has sources in it, then export it again and choose the new file here.",
   // Made by the web server in front of it.
   slow_down: "There were too many tries. Wait a minute, then try again.",
   // Made in the browser, or by something between it and the server.
@@ -125,15 +130,30 @@ export function exportMessage(code: string): string {
   return messageFor(code);
 }
 
+/** The server may have heard it all the same. "unavailable" is said by what stands before it. */
+export const isUnanswered = (code: string) => code === "offline" || code === "unavailable";
+
+/** What is said when a file was asked for, such as "PDF", and there is none in the list for it. */
+export function notBegunMessage(name: string, code: string): string {
+  if (isUnanswered(code))
+    return `No answer came, so it is not known whether the ${name} was begun. Look under Your files first. If it is not there, make it again.`;
+  return `The ${name} was not begun. ${exportMessage(code)}`;
+}
+
 /** Why something in the list was not made. It does not try again by itself. */
 export function failureMessage(
   code: string,
   only: "bibliography" | null = null,
-  kind: "draft" | "word" = "draft",
+  kind: "draft" | "word" | "everything" = "draft",
 ): string {
+  // The two Word files in it are of all there is, so the way to the place is a smaller one.
+  if (code === "gave_up" && kind === "everything")
+    return "The server stopped each of the three times it tried. Make a Word file with only some chapters or loose pieces, to find the one it stops at. It can be one that was set aside too.";
+  if (code === "typesetting_failed" && kind === "everything")
+    return "One of the Word files in it could not be made. Make a Word file of one chapter or loose piece at a time to find where it stops, and look there for something unusual. It can be one that was set aside too.";
   // It cannot be made in parts.
-  if (code === "took_too_long" && only !== null)
-    return kind === "word"
+  if (code === "took_too_long" && (only !== null || kind === "everything"))
+    return kind !== "draft"
       ? "It took too long. Make it again when the server has less to do."
       : "It took too long. The whole book is laid out first, to find the page numbers. Make it again when the server has less to do.";
   const isKnown = Object.hasOwn(messages, code) && code !== "server_error";
@@ -154,5 +174,14 @@ export function importMessage(code: string): string {
     return "One of the chapters has something in it that the book cannot hold, so nothing was brought in. Look under Also found whether a footnote is too long. If not, ask the person who runs the server.";
   if (code === "not_found")
     return "This was changed in another window. Reload the page to see it as it is now.";
+  return messageFor(code);
+}
+
+/** The same for the screen that brings in sources from Zotero. */
+export function zoteroMessage(code: string): string {
+  if (code === "too_big")
+    return "This file is too big. It can have up to 100 MB. In Zotero, export one collection at a time, and bring in each file by itself.";
+  if (code === "bad_source")
+    return "The server could not accept something in these sources. Choose the file again and bring in only a few at a time, to find the one it stops at.";
   return messageFor(code);
 }
