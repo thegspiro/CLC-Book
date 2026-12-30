@@ -57,6 +57,9 @@ class Text(TypedDict):
     sc: NotRequired[bool]  # small capitals
     sup: NotRequired[bool]
     sub: NotRequired[bool]
+    # The marks for the index in it: after how many of its characters, the number of the mark, and
+    # whether a passage ends there. A line break counts as one, and U+200B as none.
+    marks: NotRequired[list[tuple[int, int, bool]]]
 
 
 class LineBreak(TypedDict):
@@ -66,6 +69,7 @@ class LineBreak(TypedDict):
 class Note(TypedDict):
     t: Literal["note"]
     runs: list[Run]
+    mark: NotRequired[int]  # for the index, if anything in it is tagged
 
 
 class Needed(TypedDict):
@@ -111,6 +115,7 @@ class Piece(TypedDict):
     number: int | None
     title: str
     blocks: list[Block]
+    marks: NotRequired[list[int]]  # for the index, if no line of it prints that could have them
 
 
 class Citations(TypedDict):
@@ -120,6 +125,27 @@ class Citations(TypedDict):
     sources: list[Json]
     chapters: list[list[Json]]
     bibliography: bool  # whether it is printed
+
+
+class IndexPlace(TypedDict):
+    """The template looks up on which page the mark is."""
+
+    mark: int
+    end: int | None  # the mark at the end of a passage
+    note: int | None  # the number of the footnote that it is in
+
+
+class IndexSub(TypedDict):
+    words: str
+    places: list[IndexPlace]
+
+
+class IndexEntry(TypedDict):
+    name: str
+    letter: str
+    places: list[IndexPlace]
+    subs: list[IndexSub]
+    points_to: list[str]  # "see", or "see also" if it has anything else
 
 
 class Book(TypedDict):
@@ -138,7 +164,12 @@ class Book(TypedDict):
     # Without all that is before it, and from the page that it has in the whole book. The process
     # finds out which that is.
     bibliography_only: bool
+    index: list[IndexEntry]  # sorted
+    index_only: bool  # as bibliography_only
     first_page: int
+    # The page of each mark, by its number. Only for the index alone, which has no text before it
+    # to find them in. The process finds these out too.
+    index_pages: NotRequired[dict[str, int]]
 
 
 class TypesettingError(Exception):
@@ -282,9 +313,9 @@ def _compiler(book: Book, kind: Kind) -> typst.Compiler:
     )
 
 
-def _asked(compiler: typst.Compiler, label: str) -> int:
-    """A number that the template tells."""
-    return int(json.loads(compiler.query(label, field="value", one=True)))
+def _asked(compiler: typst.Compiler, label: str) -> Any:
+    """What the template tells."""
+    return json.loads(compiler.query(label, field="value", one=True))
 
 
 def _compile(folder: Path, kind: Kind) -> Json:
@@ -292,19 +323,25 @@ def _compile(folder: Path, kind: Kind) -> Json:
     put_into_words(book)
     if book["bibliography_only"] and not book["bibliography"]:
         raise _Failed("no_bibliography", "nothing is in the bibliography")
+    if book["index_only"] and not book["index"]:
+        raise _Failed("no_index", "nothing is in the index")
     if kind == "word":
         (folder / "book.docx").write_bytes(word_file.write(book))
         return {"pages": 0, "warnings": []}
-    if book["bibliography_only"]:
-        whole = _compiler({**book, "bibliography_only": False}, kind)
-        book["first_page"] = _asked(whole, "<bibliography-page>")
+    if book["bibliography_only"] or book["index_only"]:
+        whole = _compiler({**book, "bibliography_only": False, "index_only": False}, kind)
+        if book["index_only"]:
+            book["first_page"] = _asked(whole, "<index-page>")
+            book["index_pages"] = _asked(whole, "<index-pages>")
+        else:
+            book["first_page"] = _asked(whole, "<bibliography-page>")
         del whole  # it holds the whole book
     compiler = _compiler(book, kind)
     day = datetime.strptime(book["date"], "%B %d, %Y").replace(tzinfo=UTC)
     if kind == "draft":
         pdf, warnings = compiler.compile_with_warnings(format="pdf", timestamp=day)
         (folder / "book.pdf").write_bytes(cast(bytes, pdf))
-        pages = _asked(compiler, "<pages>")
+        pages = int(_asked(compiler, "<pages>"))
     else:
         made, warnings = compiler.compile_with_warnings(
             format="png", ppi=DOTS_PER_INCH, timestamp=day
