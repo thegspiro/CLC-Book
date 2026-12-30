@@ -213,6 +213,9 @@ def test_a_see_with_several_names_leads_to_each() -> None:
         IndexMark(at, "locks", see="Weirs; dams"),
         IndexMark(at, "psalms", see="hymns; songs;", also=True),
         IndexMark(at, "boats", see="Rafts; sleds"),
+        IndexMark(at, "ice", see="Winter; see also Frost; and Snow; See Sleet"),
+        IndexMark(at, "smith", see="Smith, John (1820; d. 1870); Smiths [the old; the new]"),
+        IndexMark(at, "x", see="y; See, Ann; Andrews; Seeds"),
     ]
     found = {one.name: (one.sees, one.also) for one in names_in(book(*marks), {"Rafts; sleds"})}
     assert found == {
@@ -221,6 +224,10 @@ def test_a_see_with_several_names_leads_to_each() -> None:
         "Weirs; dams": (["locks"], []),
         "psalms": ([], ["hymns", "songs"]),
         "Rafts; sleds": (["boats"], []),
+        **{name: (["ice"], []) for name in ("Winter", "Frost", "Snow", "Sleet")},
+        "Smith, John (1820; d. 1870)": (["smith"], []),
+        "Smiths [the old; the new]": (["smith"], []),
+        **{name: (["x"], []) for name in ("y", "See, Ann", "Andrews", "Seeds")},
     }
 
 

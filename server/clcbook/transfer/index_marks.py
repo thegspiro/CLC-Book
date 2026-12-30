@@ -328,15 +328,35 @@ def names_in(book: Book, known: Collection[str] = ()) -> list[Name]:
     return sorted(found.values(), key=lambda one: fold(one.name, False)[0])
 
 
+_SEE_AGAIN = re.compile(r"(?:and\s+)?(?:see\s+(?:also\s+)?)?", re.IGNORECASE)
+
+
+def _front(part: str) -> str:
+    found = _SEE_AGAIN.match(part)
+    return found[0] if found else ""
+
+
+def _parts(see: str) -> list[str]:
+    """Those of "Avery, Thomas; see also Mill", without the words before each. A sign in brackets
+    divides nothing."""
+    parts = [""]
+    depth = 0
+    for at, char in enumerate(see):
+        depth = max(depth + (char in "([") - (char in ")]"), 0)
+        if char == ";" and depth == 0 and see[at + 1 : at + 2] in ("", " "):
+            parts.append("")
+        else:
+            parts[-1] += char
+    first, *others = (part.strip() for part in parts)
+    return [first, *(part.removeprefix(_front(part)) for part in others)]
+
+
 def _each_see(
     sees: Sequence[tuple[str, IndexMark]], known: Collection[str]
 ) -> Iterator[tuple[str, IndexMark]]:
     """One for each name of "See Avery, Thomas; Mill", unless that is one name."""
     for entry, mark in sees:
-        # The last can end with the sign too.
-        parts = [part.strip() for part in mark.see.removesuffix(";").split("; ")]
-        if _key(mark.see) in known:
-            parts = [mark.see]
+        parts = [mark.see] if _key(mark.see) in known else _parts(mark.see)
         for part in filter(None, parts):
             yield entry, replace(mark, see=part)
 

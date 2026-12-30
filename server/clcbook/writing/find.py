@@ -223,41 +223,57 @@ class ComesOff:
 def comes_off(doc: Doc | None, matches: Sequence[Match], new: str) -> list[ComesOff]:
     """For each of these matches, which are in this text."""
     result = [ComesOff() for _ in matches]
-    # How much there is under each: letters under a tag, and anything under a private mark.
+    # How much there is under each: letters under a tag, and anything under a private mark, or
+    # under a tag that has no letters.
     letters: Counter[str] = Counter()
     signs: Counter[str] = Counter()
     for node in _inline(doc or {"content": []}):
         words = node["text"] if node["type"] == "text" else ""
         for tag_id in _marks_of(node, (TAG,)):
             letters[tag_id] += len(_WORD.findall(words))
-        for mark_id in _marks_of(node, PRIVATE_KINDS):
+        for mark_id in _marks_of(node, (TAG, *PRIVATE_KINDS)):
             signs[mark_id] += len(words) if words else node["type"] != "hardBreak"
     if not letters and not signs:
         return result
     replaced: Counter[str] = Counter()
+    # The letters under each tag by their place, as the s of "Avery's" can also be a match itself.
+    places: dict[str, set[tuple[int, int]]] = {}
     kept: set[str] = set()  # by the new words
     for one, match in zip(result, matches, strict=True):
         line = match.line
         parts = list(line.parts(match.start, match.end))
         if new:
             kept |= _on_all(parts)
+        at = match.start
         for run, first, last in parts:
-            some = run.words[first:last]
-            here = len(_WORD.findall(some))
-            for tag_id in _marks_of(run.holder, (TAG,)) if here else ():
-                replaced[tag_id] += here
-                one.tags.append(tag_id)
+            for tag_id in _marks_of(run.holder, (TAG,)):
+                here = [
+                    (id(line), at + found.start())
+                    for found in _WORD.finditer(run.words[first:last])
+                ]
+                places.setdefault(tag_id, set()).update(here)
+                if here:
+                    one.tags.append(tag_id)
+                elif letters[tag_id] == 0 and run.key is not None:
+                    replaced[tag_id] += last - first
+                    one.tags.append(tag_id)
             for mark_id in _marks_of(run.holder, PRIVATE_KINDS) if run.key is not None else ():
                 replaced[mark_id] += last - first
                 one.marks.append(mark_id)
+            at += last - first
         owner = _OWNER.match(line.words, match.end)
         if owner is not None:
             for run, _, _ in line.parts(*owner.span(1)):
-                replaced.update(_marks_of(run.holder, (TAG,)))
+                for tag_id in _marks_of(run.holder, (TAG,)):
+                    places.setdefault(tag_id, set()).add((id(line), owner.start(1)))
+
+    def is_replaced(tag_id: str) -> bool:
+        if letters[tag_id] == 0:
+            return replaced[tag_id] >= signs[tag_id]
+        return len(places[tag_id]) >= letters[tag_id]
+
     for one in result:
-        one.tags = [
-            tag_id for tag_id in dict.fromkeys(one.tags) if replaced[tag_id] >= letters[tag_id]
-        ]
+        one.tags = [tag_id for tag_id in dict.fromkeys(one.tags) if is_replaced(tag_id)]
         one.marks = [
             mark_id for mark_id in dict.fromkeys(one.marks)
             if mark_id not in kept and replaced[mark_id] >= signs[mark_id]
@@ -429,7 +445,8 @@ def replace(
     picked = [every[number] for number in sorted(set(chosen))]
     # They do not overlap, or the later one of two would be somewhere else by then.
     assert all(a.line is not b.line or a.end <= b.start for a, b in pairwise(picked))
-    off = {tag_id for one in comes_off(result, picked, new) for tag_id in one.tags}
+    # Also from what is no word, such as a line break, on which it would stay alone.
+    off = {mark_id for one in comes_off(result, picked, new) for mark_id in (*one.tags, *one.marks)}
     if result is not None and off:
         for node in _inline(result):
             marks = node.get("marks", [])

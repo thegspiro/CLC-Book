@@ -320,6 +320,11 @@ class Tagging:
     sub: str = ""
 
 
+def _new_tag(place: Tagging) -> Node:
+    said = {"id": new_id(), "subject_id": place.subject_id}
+    return said | {"sub": place.sub, "listed": True}
+
+
 def put_tags(doc: Doc, places: Iterable[Tagging]) -> Doc:
     """The text with a tag of its own on each place, which is listed. No word changes. IndexError
     for a place that is not there, or that can have no tag."""
@@ -333,8 +338,7 @@ def put_tags(doc: Doc, places: Iterable[Tagging]) -> Doc:
             raise IndexError(place.line)
         if not 0 <= place.start < place.end <= len(line.words):
             raise IndexError(place.start)
-        attrs = {"id": new_id(), "subject_id": place.subject_id}
-        mark = {"type": TAG, "attrs": attrs | {"sub": place.sub, "listed": True}}
+        mark = {"type": TAG, "attrs": _new_tag(place)}
         spots = wanted.setdefault(id(line.runs[0].holder), [])
         spots.append((place.start, place.end, mark))
     for holder in list(_with_words(result)):
@@ -344,21 +348,86 @@ def put_tags(doc: Doc, places: Iterable[Tagging]) -> Doc:
     return result
 
 
-def tags_on(doc: Doc, places: Sequence[Tagging]) -> dict[Tagging, list[Node]]:
-    """What the tags say that stand on just the words of each place."""
+def put_tags_over(
+    doc: Doc, places: Sequence[Tagging], in_use: Collection[int]
+) -> tuple[Doc, dict[str, list[Node]]]:
+    """As put_tags(). A tag for a record that is not in use says nothing, so it makes way for the
+    new ones on the same words. By the id of each of these, what those said that made way."""
+    dead = _making_way(doc, places, in_use)
+    instead: dict[str, list[Node]] = {}
+    # They change places where they stand, so that the way back gives the same text again.
+    swapped: dict[str, list[Node]] = {}
+    for place, old in dead.items():
+        new = _new_tag(place)
+        instead[new["id"]] = old
+        swapped.setdefault(old[0]["id"], []).append(new)
+        for other in old[1:]:
+            swapped.setdefault(other["id"], [])
+    result = put_tags(doc, [place for place in places if place not in dead])
+    return (without_tags(result, swapped.keys(), swapped) if swapped else result), instead
+
+
+def _making_way(
+    doc: Doc, places: Sequence[Tagging], in_use: Collection[int]
+) -> dict[Tagging, list[Node]]:
+    """What the tags say that make way at each place, if there are any. Only those that are on just
+    what a new tag is on: not with a gap, nor on a footnote beside the words."""
+    said: dict[str, Node] = {}
+    held: Counter[str] = Counter()  # in how many lines each is
+    contents: dict[int, list[Node]] = {}
+    for holder in _with_words(doc):
+        own = {attrs["id"]: attrs for _, attrs in tag_marks([holder])}
+        said |= {tag_id: one for tag_id, one in own.items() if one["subject_id"] not in in_use}
+        held.update(own.keys())
+        first = next((node for node in holder["content"] if _length(node) > 0), None)
+        contents[id(first)] = holder["content"]
+    if not said:
+        return {}
     every = list(lines({"title": ""}, doc))
-    on_lines = Counter(tag_id for line in every for tag_id in _tags_in(line))
-    said = {attrs["id"]: attrs for _, attrs in tag_marks(doc["content"])}
-    tagged = {place.line: _tags_in(every[place.line]) for place in places}
-    return {
-        place: [
+    result: dict[Tagging, list[Node]] = {}
+    for place in places:
+        content = contents.get(id(every[place.line].runs[0].holder)) if place.line >= 0 else None
+        if not content:
+            continue
+        spots: list[tuple[int, int]] = []
+        for node in content:
+            at = spots[-1][1] if spots else 0
+            spots.append((at, at + _length(node)))
+        within = [
+            number for number, (first_at, last) in enumerate(spots)
+            if _is_in(first_at, last, place.start, place.end)
+        ]  # fmt: skip
+        if not within or (spots[within[0]][0], spots[within[-1]][1]) != (place.start, place.end):
+            continue
+        found = [
             said[tag_id]
-            for tag_id, tag in tagged[place.line].items()
-            if on_lines[tag_id] == 1
-            and (tag.spots[0][0], tag.spots[-1][1]) == (place.start, place.end)
+            for tag_id in dict.fromkeys(_tag_ids(content[within[0]]))
+            if tag_id in said
+            and held[tag_id] == 1
+            and [n for n, node in enumerate(content) if tag_id in _tag_ids(node)] == within
         ]
-        for place in places
-    }
+        if found:
+            result[place] = found
+    return result
+
+
+def _tag_ids(node: Node) -> list[str]:
+    return [mark["attrs"]["id"] for mark in node.get("marks", []) if mark["type"] == TAG]
+
+
+def coming_back(
+    instead: Mapping[str, Sequence[Node]], going: Iterable[str], staying: Collection[str]
+) -> dict[str, list[Node]]:
+    """Of what put_tags_over() told, what comes back when these new tags go: each once, and only
+    if none stays that it made way for."""
+    done = {old["id"] for tag_id in staying for old in instead.get(tag_id, ())}
+    result: dict[str, list[Node]] = {}
+    for tag_id in dict.fromkeys(going):
+        for old in instead.get(tag_id, ()):
+            if old["id"] not in done:
+                done.add(old["id"])
+                result.setdefault(tag_id, []).append(old)
+    return result
 
 
 def counted_here(doc: Doc, places: Iterable[Tagging]) -> list[Tagging]:
@@ -393,6 +462,12 @@ def _length(node: Node) -> int:
     return 1 if node["type"] == "hardBreak" else 0
 
 
+def _is_in(first: int, last: int, start: int, stop: int) -> bool:
+    """Whether what stands from first to last gets the tag of start to stop. What has no length
+    does only if there are words of it on both sides."""
+    return start <= first and last <= stop and (first < last or start < first < stop)
+
+
 def _tagged(content: list[Node], spots: list[tuple[int, int, Node]]) -> list[Node]:
     """The same content, with texts divided where a tag begins or ends. What stands between two
     letters of a name, such as a footnote, has the tag too, so that it is on one stretch."""
@@ -406,10 +481,9 @@ def _tagged(content: list[Node], spots: list[tuple[int, int, Node]]) -> list[Nod
             piece = dict(node)
             if node["type"] == "text":
                 piece["text"] = node["text"][first - at : last - at]
-            # One without a length is in it only if there are words of it on both sides.
             marks = [
                 copy.deepcopy(mark) for start, stop, mark in spots
-                if start <= first and last <= stop and (first < last or start < first < stop)
+                if _is_in(first, last, start, stop)
             ]  # fmt: skip
             if marks:
                 piece["marks"] = [*node.get("marks", []), *marks]
