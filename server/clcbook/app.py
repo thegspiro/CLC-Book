@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from clcbook import backups
+from clcbook.attached import routes as attached
 from clcbook.auth import routes
 from clcbook.auth.guard import check_guards, public
 from clcbook.auth.transactions import AuthError
@@ -203,6 +204,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.settings = settings
     app.state.engine = make_engine(settings)  # connects on first use
     app.state.pictures = Pictures()
+    app.state.drawing = attached.Drawing()
     app.add_exception_handler(HTTPException, _http_error)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, _invalid_request)  # type: ignore[arg-type]
     app.add_exception_handler(ApiError, _api_error)  # type: ignore[arg-type]
@@ -227,6 +229,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(writing.router)
     app.include_router(writing.texts_router)
     app.include_router(sources.router)
+    app.include_router(attached.router)
     app.include_router(subjects.router)
     app.include_router(exports.router)
     app.include_router(transfer.router)

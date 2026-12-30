@@ -20,7 +20,7 @@ MAX_TRIES = 3
 UNSEEN = timedelta(minutes=2)
 
 
-def add(db: Session, kind: str, user_id: int, now: datetime) -> Job:
+def add(db: Session, kind: str, user_id: int | None, now: datetime) -> Job:
     job = Job(kind=kind, state=JobState.WAITING, created_at=now, created_by=user_id, tries=0)
     db.add(job)
     db.flush()
