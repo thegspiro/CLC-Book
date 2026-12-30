@@ -13,6 +13,7 @@ import {
   type Row,
   type Run,
 } from "./compare";
+import { smallOf } from "./photos/facts";
 import { captionRuns, sizes, type PhotoAttrs } from "./photos/shape";
 import { titled } from "./tree";
 import { isIn } from "./typedAhead";
@@ -82,6 +83,36 @@ function PhotoName({ photo }: { photo: PhotoAttrs | null }) {
   );
 }
 
+/** In a room that is as large for each, so that nothing moves when it comes. */
+function SmallPhoto({ id }: { id: number }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="photo-small">
+      {failed ? (
+        "No picture yet"
+      ) : (
+        <img
+          src={smallOf(id)}
+          alt=""
+          loading="lazy"
+          onError={() => {
+            setFailed(true);
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+const PhotoLine = ({ photo }: { photo: PhotoAttrs | null }) => (
+  <span className="photo-line">
+    {photo !== null && <SmallPhoto key={photo.photo_id} id={photo.photo_id} />}
+    <span>
+      <PhotoName photo={photo} />
+    </span>
+  </span>
+);
+
 function LineWords({ line, children }: { line: Line; children: ReactNode }) {
   const { kind, sign, within } = line;
   const place = `line line-${kind} within-${within.length}${within.includes("quote") ? " line-quote" : ""}`;
@@ -95,7 +126,7 @@ function LineWords({ line, children }: { line: Line; children: ReactNode }) {
   if (kind === "photo")
     return (
       <p className={place} dir="auto">
-        <PhotoName photo={line.photo} />
+        <PhotoLine photo={line.photo} />
       </p>
     );
   const words = (
@@ -180,7 +211,7 @@ function BlockView({ block }: { block: Block }) {
         ))
       ) : is === "left" ? (
         <p className="diff-note" dir="auto">
-          {line.kind === "photo" ? <PhotoName photo={line.photo} /> : beginning(line.text)}
+          {line.kind === "photo" ? <PhotoLine photo={line.photo} /> : beginning(line.text)}
         </p>
       ) : (
         (line.text.trim() !== "" || line.kind === "scene" || line.kind === "photo") && (

@@ -105,13 +105,15 @@ interface Props {
   editable: boolean;
   /** Empty, it is not there yet, or is gone again. Any other keeps the words that it had. */
   isNew?: boolean;
+  /** Only bold and italic, as in the caption of a photo. */
+  isPlain?: boolean;
   /** At every key. Each time the person comes to the field is another visit. */
   onChange: (words: Words, visit: number) => Stored;
 }
 
 /** For the words of another part, give it another key. */
 export function NoteWords(props: Props) {
-  const { label, value, editable } = props;
+  const { label, value, editable, isPlain = false } = props;
   const id = useId();
   const host = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -132,17 +134,18 @@ export function NoteWords(props: Props) {
   useLayoutEffect(() => {
     const element = host.current;
     if (element === null) return;
-    const { value, editable } = latest.current;
+    const { value, editable, isPlain = false } = latest.current;
     const visit = { is: 0, start: value };
     const onTag = () => {
-      if (latest.current.editable) setTagging(targetOf(made.state));
+      if (latest.current.editable && !isPlain) setTagging(targetOf(made.state));
     };
     const made = new Editor({
       element,
       ...{
         content: docOf(value),
         extensions: [
-          ...[Doc, Paragraph, text, bold, italic, tag, suggestion],
+          ...[Doc, Paragraph, text, bold, italic],
+          ...(isPlain ? [] : [tag, suggestion]),
           Keys.configure({ onTag }),
           UndoRedo,
         ],
@@ -249,9 +252,13 @@ export function NoteWords(props: Props) {
       {editable && (
         <Looks
           {...{ editor, label }}
-          onTag={() => {
-            if (editor !== null) setTagging(targetOf(editor.state));
-          }}
+          onTag={
+            isPlain
+              ? null
+              : () => {
+                  if (editor !== null) setTagging(targetOf(editor.state));
+                }
+          }
         />
       )}
       {tagging !== null && (
@@ -299,7 +306,7 @@ function show(editor: Editor, words: Words): void {
   startBeside(editor);
 }
 
-function Looks(props: { editor: Editor | null; label: string; onTag: () => void }) {
+function Looks(props: { editor: Editor | null; label: string; onTag: (() => void) | null }) {
   const { editor, label, onTag } = props;
   const is = useSyncExternalStore(
     (tell) => {
@@ -338,21 +345,23 @@ function Looks(props: { editor: Editor | null; label: string; onTag: () => void 
           {show}
         </button>
       ))}
-      <button
-        type="button"
-        className="tool tool-tag"
-        title={`Tag a person, place, or thing (${keysOf(TAG_KEYS)})`}
-        aria-keyshortcuts={forReaders(TAG_KEYS)}
-        aria-disabled={!is.split(" ").includes("canTag") || undefined}
-        onMouseDown={(event) => {
-          event.preventDefault();
-        }}
-        onClick={() => {
-          if (is.split(" ").includes("canTag")) onTag();
-        }}
-      >
-        Tag
-      </button>
+      {onTag !== null && (
+        <button
+          type="button"
+          className="tool tool-tag"
+          title={`Tag a person, place, or thing (${keysOf(TAG_KEYS)})`}
+          aria-keyshortcuts={forReaders(TAG_KEYS)}
+          aria-disabled={!is.split(" ").includes("canTag") || undefined}
+          onMouseDown={(event) => {
+            event.preventDefault();
+          }}
+          onClick={() => {
+            if (is.split(" ").includes("canTag")) onTag();
+          }}
+        >
+          Tag
+        </button>
+      )}
     </div>
   );
 }
