@@ -468,7 +468,7 @@ def test_a_request_in_the_name_of_someone_else_is_refused_everywhere(
         assert isinstance(route.original_route, APIRoute)
         if is_public(route.dependant):
             continue
-        path = re.sub(r"\{\w+\}", "1", route.path or "")
+        path = re.sub(r"\{\w+(:int)?\}", "1", route.path or "")
         for method in route.original_route.methods or ():
             for other in ("c29tZW9uZQ", "", mine + "x"):
                 response = signed_in.request(method, path, json={}, headers={"X-User-Key": other})
