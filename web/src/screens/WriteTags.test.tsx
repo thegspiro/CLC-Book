@@ -286,6 +286,48 @@ test("a lost answer, and then Back, or the dialog closed and opened: still one r
   expect(model.now.subjects).toHaveLength(3);
 });
 
+test.each(["removed", "merged", "picked"])(
+  "a lost answer whose record is %s is used no more",
+  async (what) => {
+    const { server, model } = open();
+    const make = model.routes["POST /subjects"] as (body: unknown) => object;
+    server.routes["POST /subjects"] = (body) => {
+      make(body);
+      return { error: "unavailable", status: 503 };
+    };
+    const press = (name: string) => {
+      fireEvent.click(dialog().getByRole("button", { name }));
+    };
+    await goTo("piano", true);
+    fireEvent.click(button("Tag"));
+    await settle();
+    press("New place");
+    press("Save and tag");
+    await settle();
+    const first = model.now.subjects.at(-1);
+    if (what === "removed") Object.assign(first ?? {}, { removed: true });
+    if (what === "merged") Object.assign(first ?? {}, { merged_into: thomas.id });
+    press("Back to the list");
+    if (what === "picked") {
+      fireEvent.click(dialog().getByRole("option"));
+      await settle(400);
+      await goTo("The end", true);
+      fireEvent.click(button("Tag"));
+      await settle();
+      fireEvent.change(dialog().getByRole("combobox"), { target: { value: "piano" } });
+    }
+    server.routes["POST /subjects"] = make;
+    press("New place");
+    press("Save and tag");
+    await settle(400);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const last = model.now.subjects.at(-1);
+    expect(last).toMatchObject({ name: "piano", removed: false, merged_into: null });
+    expect(last?.id).not.toBe(first?.id);
+    expect((await all()).map(({ subject_id }) => subject_id)).toContain(last?.id);
+  },
+);
+
 test("with nothing typed none is chosen until an arrow is pressed", async () => {
   open();
   await goTo("piano", true);

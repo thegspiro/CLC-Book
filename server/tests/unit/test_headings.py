@@ -338,6 +338,24 @@ def test_rename_keeps_a_tag_on_its_words_if_they_stay() -> None:
     ]
 
 
+@pytest.mark.parametrize("is_long_first", [True, False])
+def test_a_tag_on_a_name_and_on_a_part_of_it_is_put_on_no_word_twice(is_long_first: bool) -> None:
+    runs = ["Ann Lee", "Ann"] if is_long_first else ["Ann", "Ann Lee"]
+    heading = titled(1, A, text(runs[0], ONE), " and ", text(runs[1], ONE))
+    assert under(heading, p("Then Ann Lee came")) == [p("Then ", text("Ann Lee", ONE), " came")]
+    assert under(heading, p("Ann Lee, not Ann")) == [
+        p(text("Ann Lee", ONE), ", not ", text("Ann", ONE))
+    ]
+    assert under(heading, p("Ann, not Ann Lee")) == [
+        p(text("Ann", ONE), ", not ", text("Ann Lee", ONE))
+    ]
+    made = check(rename(doc(heading), A, "The barn of Ann Lee"))
+    assert made["content"][0]["content"] == [
+        text("The barn of "),
+        text("Ann Lee", ONE),
+    ]
+
+
 def test_a_tag_that_runs_on_from_the_heading_is_not_added_twice() -> None:
     body = [p("a"), p(text("b", tag()))]
     assert from_heading([titled(1, A, text("One", tag())), *body]).text == doc(*body)

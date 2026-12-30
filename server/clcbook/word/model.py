@@ -35,12 +35,16 @@ class Spot:
 
 @dataclass(frozen=True)
 class IndexMark:
-    """An entry for the index. `see` names another entry to go to in place of a page."""
+    """An entry for the index. `see` names another entry to go to in place of a page, or `also`
+    beside the pages, as with "See also". One for a passage stands where that begins. Imports from
+    before these two were kept have neither."""
 
     at: Spot
     entry: str
     sub: str = ""
     see: str = ""
+    also: bool = False
+    is_passage: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)

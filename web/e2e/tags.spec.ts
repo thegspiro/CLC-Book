@@ -285,6 +285,57 @@ test("typed over with the keys, a tag goes with the last of its words, and undo 
   expect(await tags(page)).toEqual([`${thomas}:Tim|`]);
 });
 
+test("a note after a tagged name that is selected leaves its tag, and all deleted leaves none", async ({
+  page,
+}) => {
+  const [thomas] = ids;
+  await go(page, "Tom");
+  await page.getByRole("button", { name: "Cite", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Source needed/ }).click();
+  await expect(text(page).getByRole("img", { name: /^Source needed/ })).toBeVisible();
+  expect((await tags(page))[0]).toMatch(new RegExp(`^${thomas}:Tom\\|`));
+  await saved(page);
+  expect(await stored(page)).toContainEqual(
+    expect.objectContaining({ subject_id: thomas, excerpt: "Tom" }),
+  );
+  // The key for it is another one on what Apple makes.
+  await text(page).evaluate((dom) => (dom as Dom).editor.chain().focus().selectAll().run());
+  await page.waitForTimeout(50);
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("New");
+  await expect(text(page)).toHaveText("New");
+  expect(await tags(page)).toEqual([]);
+});
+
+test("a name that the browser puts right keeps its tag, and what is typed over it next does not", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "The browsers do not all take words from a script alike.");
+  const [thomas] = ids;
+  // No test can press the browser's own suggestion. This is what the page hears of it.
+  const putIn = (word: string, isRight: boolean) =>
+    text(page).evaluate(
+      (dom, [word, isRight]) => {
+        const inputType = isRight ? "insertReplacementText" : "insertText";
+        dom.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true }));
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- no other way is as a key is
+        document.execCommand("insertText", false, word);
+      },
+      [word, isRight] as const,
+    );
+  for (const word of ["Tomm", "Stomm", "Stom"]) {
+    await go(page, (await tags(page))[0]?.replace(/^\d+:|\|$/g, "") ?? "");
+    await putIn(word, true);
+    await expect(text(page)).toContainText(`${word} tuned it`);
+    expect(await tags(page)).toEqual([`${thomas}:${word}|`]);
+  }
+  await go(page, "Stom");
+  await putIn("Nobody", false);
+  await expect(text(page)).toContainText("Nobody tuned it");
+  expect(await tags(page)).toEqual([]);
+});
+
 test("plain words that are pasted beside a tagged name are not tagged", async ({
   page,
   context,

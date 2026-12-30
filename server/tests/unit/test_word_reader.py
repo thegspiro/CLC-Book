@@ -5,6 +5,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+import pytest
+
 from clcbook.word.model import Book, Doubt, Entry, IndexMark, Link, Picture, Piece, Spot
 from clcbook.word.reader import read
 from tests.word_files import (
@@ -292,6 +294,24 @@ def test_index_marks_and_their_places() -> None:
         IndexMark(Spot(1, 4), "Roe, Jane", "birth"),
         IndexMark(Spot(1, 3, note_id), "Roe, Joe"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("code", "read"),
+    [
+        ('XE "Tom" \\t "See Avery"', IndexMark(Spot(0, 1), "Tom", see="Avery")),
+        ('XE "Tom" \\t "See also Avery"', IndexMark(Spot(0, 1), "Tom", see="Avery", also=True)),
+        ('XE "Tom" \\t "Avery"', IndexMark(Spot(0, 1), "Tom", see="Avery")),
+        ('XE "Mill" \\r "_Index1"', IndexMark(Spot(0, 1), "Mill", is_passage=True)),
+        ('XE "Mill" \\b \\r mill', IndexMark(Spot(0, 1), "Mill", is_passage=True)),
+        # What is in quotation marks is no switch.
+        ('XE "Tom" \\t "See \\r Avery"', IndexMark(Spot(0, 1), "Tom", see="r Avery")),
+        ('XE "a \\r b"', IndexMark(Spot(0, 1), "a r b")),
+    ],
+)
+def test_what_an_index_mark_says_besides_its_entry(code: str, read: IndexMark) -> None:
+    piece = chapter(par(run("a") + field(f" {code} ")))
+    assert piece.index_marks == [read]
 
 
 def test_links_know_where_they_lead() -> None:

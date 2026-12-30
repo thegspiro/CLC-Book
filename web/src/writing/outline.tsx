@@ -204,7 +204,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
       const unknown = lost && problem !== null;
       const words = isEnded(code)
         ? change.failed(unknown ? "may not have been" : "was not")
-        : (change.why?.(code, latest.current) ??
+        : (change.why?.(code, latest.current, cause instanceof ApiError ? cause.piece : null) ??
           `${change.failed(unknown ? "may not have been" : "was not")} ${outlineMessage(code)}`);
       if (unknown) setDoubt({ job, before, words });
       drop(isDown(cause) ? queue.current : [job], words, code);

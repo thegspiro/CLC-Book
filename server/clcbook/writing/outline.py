@@ -10,14 +10,14 @@ The way back, in outline_steps.undo:
     moved   [id]: pieces that got a new place in a list
     order   [[place, part_id, [ids]]]: how each list that changed was ordered, but for the trash
     texts   {id: {version, after}}: the version that holds the earlier text, and a fingerprint
-            of the text this step made. No version if only a status or note in it changed:
-            no words did, so none is kept, and by_ids is the way back
+            of the text this step made. No version if only a status, a note, or tags in it
+            changed: no words did, so none is kept, and by_ids is the way back
     made    {id: {title, status, note, text}}: pieces this step made, the text as a fingerprint
     went    [[from, heading, to, heading]]: the headings that went from one piece to another, and
             their ids there; null for the title of a piece, and all before its first heading
     where   {id: [place, part_id, joined]}: where it left every piece named above
-    by_ids  another way to undo a move, a new name, status, or note, or an added section, for
-            when the texts have been written in since
+    by_ids  another way to undo a move, a new name, status, or note, an added section, or tags,
+            for when the texts have been written in since
 
 Before it changes anything, undoing checks that every piece is where the step left it and says
 what the step made it say, and that what it would go back into is there. If every text is as
@@ -37,11 +37,11 @@ a state that can no longer be reached by undoing.
 
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal, NoReturn
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, true
 from sqlalchemy.orm import Session
 
 from clcbook.audit import record
@@ -57,7 +57,7 @@ from clcbook.models import (
     User,
     VersionReason,
 )
-from clcbook.writing import find, headings
+from clcbook.writing import find, headings, mentions
 from clcbook.writing.document import (
     EMPTY,
     Block,
@@ -66,6 +66,7 @@ from clcbook.writing.document import (
     new_id,
     plain_text,
     put,
+    tag_marks,
     take,
     with_new_ids,
 )
@@ -81,10 +82,12 @@ from clcbook.writing.hidden import (
     spots,
 )
 from clcbook.writing.pieces import (
+    Person,
     change_text,
     checked,
     end_editing,
     fingerprint,
+    is_with_other,
     keep_version,
     lock_outline,
 )
@@ -92,7 +95,7 @@ from clcbook.writing.pieces import (
 _log = logging.getLogger("clcbook")
 
 TRASH_LIFE = timedelta(days=30)
-KEEP_STEPS = 100
+KEEP_STEPS = 100  # and all the steps of tags since the oldest of them
 _COLUMNS = ("kind", "place", "part_id", "title", "status", "note", "trashed_at", "came_from")
 # What a contributor's change may touch besides a text.
 _OWN = frozenset({"title", "status", "note"})
@@ -113,6 +116,7 @@ Code = Literal[
     "import",
     "take_out",
     "replace",
+    "tag",
 ]
 Undo = dict[str, Any]
 Group = tuple[Place, int | None]
@@ -183,7 +187,8 @@ def newest_step(db: Session) -> OutlineStep | None:
 
 
 def may_undo(step: OutlineStep, user_id: int, is_admin: bool) -> bool:
-    """An admin may undo anything; a contributor, what they did themselves within a chapter."""
+    """An admin may undo anything; a contributor, what they did themselves within a chapter, and
+    the tags they put on in several at once."""
     if is_admin:
         return True
     undo = step.undo
@@ -198,7 +203,7 @@ def may_undo(step: OutlineStep, user_id: int, is_admin: bool) -> bool:
         step.user_id == user_id
         and not undo["made"]
         and not undo["order"]
-        and len(changed.keys() | undo["texts"].keys()) == 1
+        and (len(changed.keys() | undo["texts"].keys()) == 1 or step.label == "tag")
         and all(change["before"].keys() <= _OWN for change in changed.values())
     )
 
@@ -292,6 +297,7 @@ class Outline:
         self.now = now
         self.ip = ip
         self.put_back_in: Literal[Place.LOOSE] | None = None
+        self.tags_left: int | None = None  # by undoing: what somebody has changed since
         self.pieces = {piece.id: piece for piece in lock_outline(db)}
         self._old_texts: dict[int, Doc] = {}
         self._mend()
@@ -327,6 +333,12 @@ class Outline:
         if piece.place == Place.TRASH:
             not_possible()
         return piece
+
+    def _free(self, piece: Piece) -> None:
+        """Refuses what somebody else is writing in: a tag is no reason to stop them. By the same
+        rule as in texts.py, but an admin does not take it over here either."""
+        if is_with_other(piece, Person(self.user_id, self.is_admin), self.now):
+            raise ApiError(409, "still_writing", piece.id)
 
     def _heading(self, piece: Piece, heading_id: str) -> Block:
         return headings.find(text_of(piece), heading_id)
@@ -482,7 +494,8 @@ class Outline:
         """Takes out the steps that name these pieces, and the older ones that hang on those."""
         chain = set(gone)
         for step in reversed(self._live_steps()):
-            if _named_by(step.undo) & chain:
+            # Tags are taken off by their ids, wherever they are. It needs no piece.
+            if step.label != "tag" and _named_by(step.undo) & chain:
                 chain |= _changed_by(step.undo)
                 self.db.delete(step)
         self.db.flush()
@@ -679,6 +692,50 @@ class Outline:
             if text is not None:
                 self.write(piece, text)
         self._finish("replace")
+
+    def tag(self, chosen: Mapping[int, tuple[str, Sequence[mentions.Tagging]]]) -> None:
+        """Puts these tags on in each piece, or none at all. With them comes the state in which
+        the piece was when it was looked through, as for replace()."""
+        ends = mentions.in_use(self.db)
+        counted: dict[int, list[mentions.Tagging]] = {}
+        for piece_id, (state, places) in chosen.items():
+            piece = self._open(piece_id)
+            self._free(piece)
+            if find.state_of(piece.title, piece.revision) != state:
+                _changed_since()
+            try:
+                # One that was merged since stands for the other. If it was removed, nobody would
+                # see what they have said yes to.
+                now = [replace(one, subject_id=ends[one.subject_id]) for one in places]
+                counted[piece_id] = mentions.counted_here(text_of(piece), now)
+            except KeyError:
+                raise ApiError(409, "subject_removed") from None
+            except IndexError:
+                not_possible()
+        self.put_tags(counted)
+
+    def put_tags(self, chosen: Mapping[int, Sequence[mentions.Tagging]]) -> None:
+        """The same for places in the texts as they are now, counted as they count here."""
+        made: dict[str, dict[str, int]] = {}
+        subs: dict[str, str] = {}
+        for piece_id, places in chosen.items():
+            piece = self._open(piece_id)
+            self._free(piece)
+            text = text_of(piece)
+            there = {attrs["id"] for _, attrs in tag_marks(text["content"])}
+            try:
+                tagged = mentions.put_tags(text, places)
+            except IndexError:
+                not_possible()
+            self.write(piece, tagged, words_change=False)
+            new = [
+                attrs for _, attrs in tag_marks(tagged["content"])
+                if attrs["id"] not in there
+            ]  # fmt: skip
+            made[str(piece_id)] = {attrs["id"]: attrs["subject_id"] for attrs in new}
+            subs |= {attrs["id"]: attrs["sub"] for attrs in new if attrs["sub"]}
+        self._by_ids = {"way": "untag", "tags": made, "subs": subs}
+        self._finish("tag")
 
     def move(
         self,
@@ -945,8 +1002,15 @@ class Outline:
         self._trim_steps()
 
     def _trim_steps(self) -> None:
-        for undone in (OutlineStep.undone_at.is_(None), OutlineStep.undone_at.is_not(None)):
-            newest = select(OutlineStep.id).where(undone).order_by(OutlineStep.id.desc())
+        """Keeps the newest. Those of tags are not counted, as there can be hundreds in an hour,
+        and one goes only when all that is older has gone: a text with a tag that no step can take
+        off again would stand in the way of the steps before it."""
+        is_other = OutlineStep.label != "tag"
+        for undone, counted in (
+            (OutlineStep.undone_at.is_(None), is_other),
+            (OutlineStep.undone_at.is_not(None), true()),
+        ):
+            newest = select(OutlineStep.id).where(undone, counted).order_by(OutlineStep.id.desc())
             oldest = self.db.scalar(newest.offset(KEEP_STEPS - 1).limit(1))
             if oldest is not None:
                 self.db.execute(delete(OutlineStep).where(undone, OutlineStep.id < oldest))
@@ -1000,6 +1064,10 @@ class Outline:
                     _changed_since()
 
     def _undo(self, code: str, undo: Undo) -> None:
+        how = undo["by_ids"]
+        if how is not None and how["way"] == "untag":
+            self._untag(how["tags"], how.get("subs", {}))
+            return
         self._check_undo(undo)
         made = [self.pieces[int(key)] for key in undo["made"]]
         touched = [
@@ -1159,6 +1227,29 @@ class Outline:
             self._carry({(piece.id, old): (source.id, new) for old, new in ids.items()})
             self._hang_back(changed, source, ids)
         self.write(source, restored)
+
+    def _untag(self, tags: dict[str, dict[str, int]], subs: dict[str, str]) -> None:
+        """Takes off the tags of a step, wherever they are now: they may have been cut and pasted
+        into another piece, or be in the trash. One that was taken off since is gone already. What
+        somebody has made of one is theirs, and not of the step, so that one stays."""
+        made = {tag_id: subject_id for each in tags.values() for tag_id, subject_id in each.items()}
+        found = [
+            (piece, attrs)
+            for piece in self.pieces.values()
+            if piece.text is not None
+            for _, attrs in tag_marks(piece.text["content"])
+            if attrs["id"] in made
+        ]
+        changed = {
+            attrs["id"] for _, attrs in found
+            if (attrs["subject_id"], attrs["sub"], attrs["listed"])
+            != (made[attrs["id"]], subs.get(attrs["id"], ""), True)
+        }  # fmt: skip
+        gone = made.keys() - changed
+        for piece in {piece.id: piece for piece, attrs in found if attrs["id"] in gone}.values():
+            self._free(piece)
+            self.write(piece, mentions.without_tags(text_of(piece), gone), words_change=False)
+        self.tags_left = len(changed)
 
 
 def _heading_state(block: Block, names: Iterable[str]) -> dict[str, Any]:

@@ -6420,8 +6420,138 @@ dialog:has(> .import-form) {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 9rem;
 }
 
-/* Nothing comes after what was removed, so it can be scrolled out from under what floats. */
-.people:has(~ .float) {
+/* Nothing comes after what was removed, or after the last mention, so it can be scrolled out from under what floats. */
+.people:has(~ .float),
+.mentions:has(~ .float) {
+  padding-bottom: 14rem;
+}
+
+.people-ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.25rem;
+}
+
+/* Finding mentions. The list of places is that of Find in the book. */
+.mentions > .source-back {
+  justify-self: start;
+  overflow-wrap: anywhere;
+}
+
+.mentions h1 {
+  overflow-wrap: anywhere;
+}
+
+.mentions-about {
+  max-width: 42rem;
+}
+
+.mentions-how {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 28rem;
+}
+
+.mention {
+  display: grid;
+  padding-bottom: 0.75rem;
+}
+
+.mention-answers {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+  padding: 0 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.find-piece .mention-answers ul {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.mention-answers li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.mention-answers li > span {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.mention-answers .actions {
+  flex-wrap: nowrap;
+}
+
+.mention-answers .button {
+  min-width: 4.5rem;
+}
+
+/* What the marks for the index in a Word file become */
+.index-marks > .source-back {
+  justify-self: start;
+}
+
+.index-marks > .field,
+.index-row > .field {
+  width: 100%;
+  max-width: 28rem;
+}
+
+.index-about {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.index-row > :last-child {
+  width: 100%;
+}
+
+.index-proposal {
+  color: var(--ink);
+}
+
+.index-asked {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.index-asked h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.index-asked li {
+  overflow-wrap: anywhere;
+}
+
+.index-places {
+  padding: 0;
+  border: var(--hairline);
+  border-radius: 0.75rem;
+  list-style: none;
+}
+
+.index-places li:first-child {
+  border-top: 0;
+}
+
+.index-lost {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.6875rem 1.125rem;
+}
+
+.index-marks .actions {
+  align-items: center;
+}
+
+.index-marks:has(.float) {
   padding-bottom: 14rem;
 }
 
@@ -6562,7 +6692,8 @@ dialog:has(> .subject-sides) {
     flex: none;
   }
 
-  .save-state + .account .account-name {
+  /* A long name would take the way out to a second line. */
+  .menu ~ .account .account-name {
     display: none;
   }
 }

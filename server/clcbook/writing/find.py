@@ -8,7 +8,7 @@ words in a footnote. Bold, italic, marks, and the numbers of footnotes do not di
 matches of a piece are counted from 0 in the order of lines(), so a match can be named by its
 number for as long as the title and the text are as they were: see state_of().
 
-What counts as the same is decided by _folded(): capitals (unless they are asked for), accents,
+What counts as the same is decided by fold(): capitals (unless they are asked for), accents,
 and the style of quotation marks, dashes, and spaces make no difference.
 """
 
@@ -123,11 +123,24 @@ class Match:
     def place(self) -> tuple[int, int]:
         """Start and end as the browser counts them, for which some characters are two."""
         line = self.line.words
-        return _browser_length(line[: self.start]), _browser_length(line[: self.end])
+        return browser_length(line[: self.start]), browser_length(line[: self.end])
 
 
-def _browser_length(words: str) -> int:
+def browser_length(words: str) -> int:
     return len(words.encode("utf-16-le")) // 2
+
+
+def from_browser(words: str, place: int) -> int:
+    """The other way: which character of the words is at that place for the browser. An IndexError
+    if none begins or ends there."""
+    before = words.encode("utf-16-le")[: 2 * place]
+    try:
+        found = before.decode("utf-16-le")
+    except UnicodeDecodeError:
+        raise IndexError(place) from None
+    if len(before) != 2 * place:
+        raise IndexError(place)
+    return len(found)
 
 
 def state_of(title: str, revision: int) -> str:
@@ -178,7 +191,7 @@ def lines(title: dict[str, Any], doc: Doc | None) -> Iterator[Line]:
 # --- finding
 
 
-def _folded(words: str, match_case: bool) -> tuple[str, list[int] | None]:
+def fold(words: str, match_case: bool) -> tuple[str, list[int] | None]:
     """The words as they are compared, and for each character of that the place it came from.
     None if each has kept its place."""
     alike = words.translate(_ALIKE)
@@ -208,12 +221,12 @@ def _is_whole(line: str, start: int, end: int) -> bool:
 
 
 def _finder(query: Query) -> Callable[[Line], Iterator[Match]]:
-    sought, _ = _folded(query.words.strip(), query.match_case)
+    sought, _ = fold(query.words.strip(), query.match_case)
 
     def find(line: Line) -> Iterator[Match]:
         if not sought:
             return
-        folded, places = _folded(line.words, query.match_case)
+        folded, places = fold(line.words, query.match_case)
         at = folded.find(sought)
         done = 0  # where the last one ended, as half of a character can match too
         while at >= 0:
@@ -254,7 +267,7 @@ def becomes(query: Query, old: str, new: str) -> str:
     return new
 
 
-def _tidy(inline: list[Node], gone: Collection[int]) -> list[Node]:
+def tidy(inline: list[Node], gone: Collection[int]) -> list[Node]:
     """Without what is empty now. Texts that have become neighbors and look the same are one."""
     result: list[Node] = []
     for node in inline:
@@ -276,7 +289,7 @@ def _tidy_note(note: Node) -> None:
     parts = note["attrs"]["parts"]
     for part in parts:
         if part["type"] == "words":
-            part["content"] = _tidy(part["content"], ())
+            part["content"] = tidy(part["content"], ())
     note["attrs"]["parts"] = [part for part in parts if part.get("content") != []]
     if not note["attrs"]["parts"]:
         raise NothingLeftError
@@ -314,7 +327,7 @@ def replace(
                 if node["type"] == "footnote" and node["attrs"]["id"] in notes:
                     _tidy_note(node)
             if number in blocks and "content" in textblock:
-                textblock["content"] = _tidy(textblock["content"], gone)
+                textblock["content"] = tidy(textblock["content"], gone)
                 if not textblock["content"]:
                     del textblock["content"]
             number += 1
