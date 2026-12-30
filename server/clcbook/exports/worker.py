@@ -20,6 +20,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from clcbook.attached import READ_SCANS, READ_TEXT
 from clcbook.config import Settings
 from clcbook.db import make_engine
 from clcbook.exports import jobs, leftovers
@@ -309,6 +310,18 @@ def _photos(running: Running) -> None:
     make(running)
 
 
+def _source_text(running: Running) -> None:
+    from clcbook.attached.reading_job import read_text
+
+    read_text(running)
+
+
+def _source_scans(running: Running) -> None:
+    from clcbook.attached.reading_job import read_scans
+
+    read_scans(running)
+
+
 Handlers = Mapping[str, Callable[[Running], None]]
 # What is done for each kind of job.
 HANDLERS: Handlers = {
@@ -318,6 +331,8 @@ HANDLERS: Handlers = {
     Layout.EVERYTHING.value: _everything,
     WORD_IMPORT: _word_import,
     PHOTOS: _photos,
+    READ_TEXT: _source_text,
+    READ_SCANS: _source_scans,
 }
 
 

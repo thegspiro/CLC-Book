@@ -22,7 +22,7 @@ from tests.integration.test_migrations import (
 from tests.integration.test_subjects_migration import subject
 from tests.integration.test_uploads_migration import upload
 
-THIS, BEFORE = "0014", "0013"
+THIS, BEFORE = "0015", "0014"
 EARLIER_TABLES = EXPECTED_TABLES - set(PHOTO_TABLES)
 CONTENT: dict[str, Any] = {
     "revision": 1,

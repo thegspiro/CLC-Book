@@ -57,7 +57,7 @@ def written(
             one, other = f"{of} {second}", f"{back} {first}"
         family.setdefault(link.from_id, []).append(f"Family: {one}")
         family.setdefault(link.to_id, []).append(f"Family: {other}")
-    library = {source.id: _source(source) for source in sources}
+    library = {source.id: source_in_words(source) for source in sources}
     parts = [
         "People and places\n\nThese are the people, places, and things of the book, with what is "
         "known of them, and with your private notes about them. They are never printed.\n"
@@ -119,7 +119,7 @@ def _when(row: Json) -> str:
     return f"from {first}" if first and row["kind"] in _LASTING else first
 
 
-def _source(source: Source) -> str:
+def source_in_words(source: Source) -> str:
     """Who, what, and when, as far as it says so."""
     fields = source.fields
     names: list[Json] = next((fields[field] for field in NAMES if field in fields), [])

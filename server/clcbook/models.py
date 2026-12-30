@@ -344,6 +344,68 @@ class SourceVersion(Base):
     created_by: Mapped[int | None] = _user_or_null()
 
 
+class SourceFile(Base):
+    """A text, a recording, or a transcript of a source. Nothing deletes one for good, nor the file
+    that was sent: see clcbook/attached/."""
+
+    __tablename__ = "source_files"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Made by the browser, as that of a source.
+    made_key: Mapped[str] = mapped_column(String(12), unique=True)
+    source_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("sources.id", ondelete="RESTRICT"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20))  # text, recording, or transcript
+    # Of a transcript: what it is the transcript of. That may have been removed since.
+    recording_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("source_files.id", ondelete="RESTRICT"), index=True
+    )
+    file_name: Mapped[str] = mapped_column(String(255))
+    extension: Mapped[str] = mapped_column(String(10))
+    sha256: Mapped[builtins.bytes] = mapped_column(mysql.BINARY(32))
+    bytes: Mapped[int] = mapped_column(BigInteger)
+    first_page: Mapped[int]  # the number that is printed on the first of its pages
+    has_pages: Mapped[bool]
+    # What reads it, or read it last. None for what needs no reading.
+    job_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("jobs.id", ondelete="SET NULL"), index=True
+    )
+    read_at: Mapped[datetime | None]  # once its parts are there
+    # All of its parts, as they are compared: attached/folding.py. Read only where it is asked for.
+    sought: Mapped[str | None] = mapped_column(
+        mysql.LONGTEXT(collation="utf8mb4_bin"), deferred=True
+    )
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+    removed_at: Mapped[datetime | None]
+
+
+class SourcePart(Base):
+    """A page of a text, a stretch of one without pages, or a line of a transcript."""
+
+    __tablename__ = "source_parts"
+    __table_args__ = _TABLE
+
+    file_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("source_files.id", ondelete="CASCADE"),
+        primary_key=True,
+        autoincrement=False,
+    )
+    n: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)  # from 0
+    begins: Mapped[int]  # which character of `sought` is the first of it
+    starts_ms: Mapped[int | None]
+    ends_ms: Mapped[int | None]
+    words: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
+    was: Mapped[str | None] = mapped_column(mysql.MEDIUMTEXT)  # before somebody corrected it
+    # Of a page that was only a picture of its words: waiting, read, or failed.
+    scan: Mapped[str | None] = mapped_column(String(10))
+    updated_at: Mapped[datetime | None]
+    updated_by: Mapped[int | None] = _user_or_null()
+
+
 class Subject(Base):
     """The record of a person, a place, or a thing. Nothing deletes one for good."""
 

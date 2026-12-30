@@ -12,7 +12,7 @@ from tests.integration.test_migrating_hidden import stops_after
 from tests.integration.test_migrations import schema_differences, version_number
 from tests.integration.test_word_exports_migration import add, rows, values
 
-BEFORE, THIS = "0014", "0015"
+BEFORE, THIS = "0015", "0016"
 OLD = "enum('draft','word','everything')"
 NEW = "enum('draft','word','everything','reading')"
 
