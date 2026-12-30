@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from clcbook.word.model import Book, IndexMark, Picture, Piece, Spot
+from clcbook.word.model import Book, IndexMark, IndexPassage, Picture, Piece, Spot
 from clcbook.word.package import Package
 from clcbook.word.reader import read
 from clcbook.word.templates import Layout
@@ -323,18 +323,82 @@ def test_the_index_marks_come_back_and_the_index_is_one_that_word_makes() -> Non
         IndexMark(Spot(9, 9), "Late", see="Doe"),
     ]
     piece = chapter(para("abcd", footnote(A, "Doe.")), index_marks=marks)
-    result = back(piece, Index("Index"))
+    result = back(piece, Index("Index", [(1, "Barns"), (1, "Doe"), (2, "birth")]))
     [read_back] = result.pieces
     note_id = read_back.text["content"][0]["content"][1]["attrs"]["id"]
     assert read_back.index_marks == [
         IndexMark(Spot(-1, 1), "Barns"),
-        IndexMark(Spot(0, 2), "Roe: \u201dJane\u201d", "birth"),
+        IndexMark(Spot(0, 2), 'Roe: "Jane"', "birth"),
         IndexMark(Spot(0, 3, note_id), "Doe"),
         IndexMark(Spot(0, 4), "Late", see="Doe"),
     ]
     [left] = result.left_out
     assert (left.kind, left.title) == ("index", "Index")
-    assert "Doe" in left.words
+    assert left.words.split("\n") == ["Barns", "Doe", "birth"]
+
+
+def codes(data: bytes, name: str = "word/document.xml") -> list[str]:
+    """What each field says."""
+    return [
+        "".join(code.text or "" for code in paragraph.iter("w:instrText")).strip()
+        for paragraph in xml(data, name).iter("w:p")
+    ]
+
+
+def test_the_index_has_two_columns_and_word_makes_it_when_the_file_is_opened() -> None:
+    data = written(chapter(para("a")), Index("Index", [(1, "Barns"), (2, "old")]))
+    assert [code for code in codes(data) if code] == ['INDEX \\h " " \\c "2" \\k ", "']
+    styles = [found.get("w:val") for found in xml(data).iter("w:pStyle")]
+    assert styles[-2:] == ["Index1", "Index2"]
+    assert [found.get("w:val") for found in xml(data, "word/settings.xml").iter("w:updateFields")]
+
+
+def test_a_passage_has_a_bookmark_for_its_pages() -> None:
+    marks = [
+        IndexPassage(Spot(0, 1), "Barns", end=Spot(2, 2)),
+        IndexPassage(Spot(0, 1), "Doe", "youth", end=Spot(1, 0)),
+    ]
+    pictures = [shot(Spot(0), caption=[text("First")])]
+    piece = chapter(para("ab"), para("cd"), para("ef"), index_marks=marks, pictures=pictures)
+    data = written(piece)
+    said = "".join(codes(data))
+    assert said == 'XE "Barns" \\r "_Index1"  XE "Doe:youth" \\r "_Index2"'
+    # Each opens and closes once, and no picture has the same.
+    starts = {
+        one.get("w:id", ""): one.get("w:name", "") for one in xml(data).iter("w:bookmarkStart")
+    }
+    ends = [one.get("w:id", "") for one in xml(data).iter("w:bookmarkEnd")]
+    assert sorted(starts) == sorted(ends) and len(set(starts.values())) == 4
+    where = [
+        "".join(
+            {"w:t": each.text or "", "w:bookmarkStart": "[", "w:bookmarkEnd": "]"}.get(each.tag, "")
+            for each in paragraph.iter()
+        )
+        for paragraph in xml(data).iter("w:p")
+    ]
+    assert where[-3:] == ["a[[b", "]cd", "ef]"]
+    [read_back] = read(io.BytesIO(data)).pieces
+    assert shape(read_back.text) == ["ab", "cd", "ef"]
+    assert read_back.index_marks == [
+        IndexMark(Spot(0, 1), "Barns", is_passage=True),
+        IndexMark(Spot(0, 1), "Doe", "youth", is_passage=True),
+    ]
+
+
+def test_a_pointer_from_a_name_that_has_pages_says_see_also() -> None:
+    marks = [
+        IndexMark(Spot(0), "Hall", see="Avery"),
+        IndexMark(Spot(0), "Tom", see="Avery"),
+        IndexMark(Spot(0), "Hall", "early"),
+    ]
+    data = written(chapter(para("a"), index_marks=marks))
+    [said] = [code for code in codes(data) if code]
+    assert said == 'XE "Hall" \\t "see also Avery"  XE "Tom" \\t "see Avery"  XE "Hall:early"'
+    # As Word has it, the words are slanted and the name is not.
+    slanted = [run for run in xml(data).iter("w:r") if list(run.iter("w:i"))]
+    assert [next(run.iter("w:instrText")).text for run in slanted] == ["see also", "see"]
+    marks[0] = IndexMark(Spot(0), "Hall", see="Avery", also=True)
+    assert back(chapter(para("a"), index_marks=marks)).pieces[0].index_marks == marks
 
 
 def test_an_index_mark_in_a_text_without_words_goes_to_the_title() -> None:
@@ -463,8 +527,15 @@ def test_source_needed_after_a_space_has_one_space() -> None:
 
 
 def test_signs_in_index_entries() -> None:
-    marks = [IndexMark(Spot(0), "Roe; Jane: a\\b"), IndexMark(Spot(0), "x", see="Time: 9")]
+    marks = [
+        IndexMark(Spot(0), "Roe; Jane: a\\b"),
+        IndexMark(Spot(0), "x", see='a\\"b": 9'),
+        IndexMark(Spot(0), "“The Lantern”", "in „Hall“", see="“Mill”"),
+    ]
     assert back(chapter(para("a"), index_marks=marks)).pieces[0].index_marks == marks
+    # Word may take a curly one for the end of the entry too.
+    said = "".join(codes(written(chapter(para("a"), index_marks=marks))))
+    assert "\\“The Lantern\\”:in \\„Hall\\“" in said and "\\“Mill\\”" in said
 
 
 # --- found on the pull request

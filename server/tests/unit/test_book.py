@@ -13,7 +13,7 @@ from clcbook.exports import book
 from clcbook.exports.book import PieceNotFound, checks, chosen, first_words, to_blocks
 from clcbook.exports.printed import printed_strings
 from clcbook.exports.typesetting import Block, Run
-from clcbook.models import BookLayout, Piece, PieceKind, Place, Source
+from clcbook.models import BookLayout, Piece, PieceKind, Place, Source, Subject
 from clcbook.sources.fields import DATES, KINDS, NAMES, TEXTS
 from clcbook.sources.formatter import CITATIONS_DIR
 from clcbook.writing.document import Doc, count_words, textblocks, without_private
@@ -400,6 +400,67 @@ def test_whether_there_is_a_bibliography() -> None:
     assert not is_there([piece(1)], saved(2, always_listed=True, removed_at=DAY))
 
 
+# --- the index. What is in it is tested in test_index.py.
+
+
+def person(subject_id: int, name: str, *points: str, **more: Any) -> Subject:
+    others = [{"name": other, "points": True} for other in points]
+    values = {"id": subject_id, "name": name, "others": others, "note": "SECRET"}
+    return Subject(**(values | {"removed_at": None, "merged_into": None} | more))
+
+
+TAGGED = doc(
+    p("On ", stop("s" * 12, "SECRET") | {"marks": [tag("1" * 12, 1)]}, "Sunday "),
+    p(text("Tom", tag("2" * 12, 1, "youth")), footnote(words(text("Ann", tag("3" * 12, 2))))),
+)
+
+
+def test_the_whole_book_has_an_index_and_the_marks_for_it() -> None:
+    subjects = [person(1, "Avery", "Tom"), person(2, "Berg"), person(3, "Crane")]
+    entries = chosen([piece(1, text=TAGGED), piece(2, text=doc(p(stop()))), piece(3)], None)
+    library = ("18", [given(1)])
+    made = book.to_book(entries, layout(), DAY, library, subjects=subjects, whole=True)
+    names = [(entry["name"], entry["letter"], entry["points_to"]) for entry in made["index"]]
+    assert names == [("Avery", "A", []), ("Berg", "B", []), ("Tom", "T", ["Avery"])]
+    assert made["index"][0]["places"] == [{"mark": 1, "end": None, "note": None}]
+    assert made["index"][0]["subs"] == [
+        {"words": "youth", "places": [{"mark": 2, "end": None, "note": None}]}
+    ]
+    assert made["index"][1]["places"] == [{"mark": 3, "end": None, "note": 1}]
+    assert runs_in(made["pieces"][0]["blocks"]) == [
+        [run("On Sunday ") | {"marks": [(3, 1, False)]}],
+        [run("Tom") | {"marks": [(0, 2, False)]}, {"t": "note", "runs": [run("Ann")], "mark": 3}],
+    ]
+    assert "SECRET" not in json.dumps(made)
+    assert not made["index_only"]
+    for only, is_only in (("index", True), ("bibliography", False)):
+        alone: Any = {"whole": True, "only": only}
+        part = book.to_book(entries, layout(), DAY, library, subjects=subjects, **alone)
+        # Both are in the whole book, whose pages the other one has.
+        assert (part["index"], part["index_only"]) == (made["index"], is_only)
+        assert part["bibliography_only"] is not is_only
+
+
+def test_a_tag_where_nothing_prints_has_its_mark_at_the_title() -> None:
+    lone = piece(1, text=doc(p(stop() | {"marks": [tag("1" * 12, 1)]}), p()))
+    entries = chosen([lone], None)
+    made = book.to_book(entries, layout(), DAY, NONE, subjects=[person(1, "Avery")], whole=True)
+    assert made["pieces"][0]["marks"] == [1]
+    assert runs_in(made["pieces"][0]["blocks"]) == [[], []]
+
+
+def test_no_index_of_some_chapters_or_without_the_records() -> None:
+    entries = chosen([piece(1, text=TAGGED)], None)
+    people = [person(1, "Avery"), person(2, "Berg")]
+    plain = book.to_book(entries, layout(), DAY, NONE, whole=True)
+    assert plain["index"] == [] and "mark" not in json.dumps(plain)
+    some = book.to_book(entries, layout(), DAY, NONE, subjects=people, whole=False)
+    assert some["index"] == [] and some["pieces"] == plain["pieces"]
+    assert book.has_index(entries, people)
+    assert not book.has_index(entries, [person(1, "Avery", removed_at=DAY)])
+    assert not book.has_index(chosen([piece(1)], None), people)
+
+
 # --- the checks
 
 
@@ -407,11 +468,12 @@ def found_in(
     *pieces: Piece,
     whole: bool = True,
     sources: list[Source] | None = None,
+    subjects: list[Subject] | None = None,
     only: book.Only | None = None,
     **more: str,
 ) -> dict[str, Any]:
     entries = chosen(pieces, None)
-    made = checks(entries, layout(**more), sources or [], whole=whole, only=only)
+    made = checks(entries, layout(**more), sources or [], subjects, whole=whole, only=only)
     return {check.code: check.model_dump()["places"] for check in made}
 
 
@@ -421,11 +483,13 @@ def place(
     heading: str | None = None,
     id_: int | None = 1,
     source_id: int | None = None,
+    subject_id: int | None = None,
 ) -> Any:
     return {
         "piece_id": id_,
         "heading_id": heading,
         "source_id": source_id,
+        "subject_id": subject_id,
         "title": title,
         "excerpt": excerpt,
     }
@@ -574,6 +638,86 @@ def test_the_checks_of_the_bibliography_alone() -> None:
         "source_missing": [place("丁", "漢 here", source_id=9)],
         "missing_characters": [place("上", "上", id_=None, source_id=1)],
     }
+
+
+def test_tags_of_a_record_that_was_removed_or_is_not_there() -> None:
+    text_ = doc(
+        p(text("Tom", tag("1" * 12, 1)), " and ", text("Ann", tag("2" * 12, 2))),
+        h(1, A, "Section"),
+        p(text("Thomas", tag("3" * 12, 3)), text(" once", tag("4" * 12, 1, listed=False))),
+        p(text("Nobody", tag("5" * 12, 99))),
+    )
+    subjects = [
+        person(1, "Avery, Thomas", removed_at=DAY),
+        person(2, "Berg, Ann"),
+        person(3, "Avery", merged_into=1),
+    ]
+    expected = {
+        "subject_removed": [
+            place("T1", "Avery, Thomas", subject_id=1),
+            place("T1", "Avery, Thomas", A, subject_id=1),
+        ],
+        "subject_missing": [place("T1", "Nobody", A, subject_id=99)],
+    }
+    noted = piece(1, text=text_)
+    assert found_in(noted, subjects=subjects) == expected
+    assert found_in(noted, subjects=subjects, only="index") == expected
+    # There is no index in these.
+    assert found_in(noted, subjects=subjects, only="bibliography") == {}
+    assert found_in(noted, subjects=subjects, whole=False) == {}
+
+
+def test_records_that_look_alike_in_the_index() -> None:
+    text_ = doc(
+        p(text("John", tag("1" * 12, 1)), " and ", text("Smith", tag("2" * 12, 2))),
+        h(1, A, "Section"),
+        p(
+            text("Ann", tag("3" * 12, 3)),
+            text("Ann", tag("4" * 12, 4)),
+            text("J", tag("5" * 12, 1)),
+        ),
+        p(text("Ann", tag("6" * 12, 5)), text("Ann", tag("7" * 12, 6, "", False))),
+    )
+    subjects = [
+        person(1, "Smith, John"),
+        person(2, "Smith,  john "),
+        person(3, "Berg, Ann"),
+        person(4, "Berg, Ann", merged_into=3),
+        person(5, "Berg, Ann", removed_at=DAY),
+        person(6, "Berg, Ann"),  # only in passing
+        person(7, "Smith, John"),  # nowhere
+    ]
+    same = [
+        place("Smith, John", "T1: John", id_=None, subject_id=1),
+        place("Smith,  john ", "T1: Smith", id_=None, subject_id=2),
+    ]
+    noted = piece(1, text=text_)
+    assert found_in(noted, subjects=subjects)["same_name"] == same
+    assert found_in(noted, subjects=subjects, only="index")["same_name"] == same
+    assert "same_name" not in found_in(noted, subjects=subjects, only="bibliography")
+    assert "same_name" not in found_in(noted, subjects=subjects, whole=False)
+
+
+def test_characters_that_only_the_index_has() -> None:
+    sub = "漢 roof"
+    text_ = doc(
+        h(1, A, "Section"),
+        p(text("Tom", tag("1" * 12, 1, sub)), text("Ann", tag("2" * 12, 2))),
+        p(text("Tom", tag("3" * 12, 1, "一", False))),
+    )
+    subjects = [person(1, "Avery 字", "Tom 上"), person(2, "Berg"), person(3, "丁")]
+    expected = {
+        "missing_characters": [
+            place("T1", "漢", A),
+            place("Avery 字", "字 上", id_=None, subject_id=1),
+        ]
+    }
+    noted = piece(1, text=text_)
+    assert found_in(noted, subjects=subjects) == expected
+    alone = found_in(noted, subjects=subjects, only="index", title="", author="万")
+    assert alone == expected
+    assert found_in(noted, subjects=subjects, only="bibliography") == {}
+    assert found_in(noted, subjects=subjects, whole=False) == {}
 
 
 def test_the_count_is_of_all_and_the_places_are_50() -> None:

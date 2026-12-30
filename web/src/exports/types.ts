@@ -1,7 +1,7 @@
 /** What the server says about PDFs, Word files, and the file of everything: see server/clcbook/exports/routes.py. */
 
 /** What can be made of the whole book instead of all of it. */
-export type Only = "bibliography";
+export type Only = "bibliography" | "index";
 
 /** What can be made of what is chosen. The editing draft is a PDF. */
 export type Kind = "draft" | "word";
@@ -33,12 +33,14 @@ export interface PdfList {
 }
 
 export interface CheckPlace {
-  /** Null for a source that is only in the bibliography, and for the title page. */
+  /** Null for what is only in the bibliography or the index, and for the title page. */
   piece_id: number | null;
   heading_id: string | null;
   /** The source it is about, if it is about one. */
   source_id: number | null;
-  /** The piece's, or the source's if there is no piece. */
+  /** The person, place, or thing it is about, if it is about one. */
+  subject_id: number | null;
+  /** The piece's, or without a piece that of what it is about. */
   title: string;
   excerpt: string;
 }
@@ -48,6 +50,12 @@ export interface Check {
   /** Of all places. `places` has at most the first 50. */
   count: number;
   places: CheckPlace[];
+}
+
+export interface Looked {
+  checks: Check[];
+  /** Something in the book is tagged for the index, whatever was chosen. */
+  has_index: boolean;
 }
 
 /** What can be changed of how the book looks. */

@@ -1,14 +1,17 @@
 // The editing draft: letter size, double-spaced, on one side of the paper, with numbered lines.
 // The measures are those of the approved sample, typeset/trial/book.typ.
 #import "text.typ": *
+#import "index.typ": index-entries, late-marks, pages-of-marks
 
-// The bibliography, if it has entries, opens like any other page at the back.
-#let bibliography-page = (kind: "page", number: none, title: "Bibliography", blocks: ())
-#let has-bibliography = book.bibliography.len() > 0
-#let alone = book.bibliography_only
+// The bibliography and the index, if they have entries, open like any other page at the back.
+#let page-at-the-back(title) = (kind: "page", number: none, title: title, blocks: ())
+#let has-bibliography = book.bibliography.len() > 0 and not book.index_only
+#let has-index = book.index.len() > 0 and not book.bibliography_only
+#let alone = book.bibliography_only or book.index_only
 #let pieces = {
   if not alone { book.pieces }
-  if has-bibliography { (bibliography-page,) }
+  if has-bibliography { (page-at-the-back("Bibliography"),) }
+  if has-index { (page-at-the-back("Index"),) }
 }
 #let has-title-page = book.title_page and not alone
 
@@ -98,6 +101,15 @@
   for entry in book.bibliography { par(runs(entry)) }
 }
 
+// The index alone is told the pages, which it has no text to find in.
+#let index = quiet(context {
+  let pages = if alone { book.index_pages } else { pages-of-marks() }
+  index-entries(pages, size: look.draft.body)
+})
+
+// Tells on which page the piece with this number opens.
+#let opens(index, name) = context [#metadata(counter(page).at(place-of(index)).first())#label(name)]
+
 // By itself it has the numbers of the pages that it has in the whole book.
 #if alone { counter(page).update(book.first_page) }
 #{
@@ -105,10 +117,14 @@
   if has-title-page { parts.push(title-page) }
   if book.contents and not alone { parts.push(contents) }
   for (index, piece) in pieces.enumerate() { parts.push(piece-page(piece, index, 0.4in, gap)) }
+  if has-index { parts.last() += index }
+  if has-bibliography { parts.at(if has-index { -2 } else { -1 }) += entries }
   parts.join(pagebreak())
 }
-#if has-bibliography {
-  entries
-  context [#metadata(counter(page).at(place-of(pieces.len() - 1)).first())<bibliography-page>]
+#if has-bibliography { opens(pieces.len() - if has-index { 2 } else { 1 }, "bibliography-page") }
+#if has-index {
+  opens(pieces.len() - 1, "index-page")
+  context [#metadata(pages-of-marks())<index-pages>]
+  context [#metadata(late-marks(1in + 0.9 * draft-pitch, 2.5in))<late-marks>]
 }
 #context [#metadata(here().page())<pages>]

@@ -22,7 +22,7 @@ const pdf = (id: number, more: Partial<Pdf> = {}): Pdf => ({
   ...more,
 });
 const place = (piece_id: number | null, excerpt = "", heading_id: string | null = null) => ({
-  ...{ piece_id, heading_id, source_id: null, excerpt, title: "A rented hall" },
+  ...{ piece_id, heading_id, source_id: null, subject_id: null, excerpt, title: "A rented hall" },
 });
 const contributor = { ...me, user_key: "c", display_name: "Test Contributor", role: "contributor" };
 
@@ -49,6 +49,7 @@ function serve(given: {
   who?: object;
   pdfs?: Pdf[];
   checks?: Check[];
+  hasIndex?: boolean;
   routes?: Parameters<typeof fakeServer>[0];
 }) {
   const now = { exports: given.pdfs ?? [], stalled: false };
@@ -57,7 +58,7 @@ function serve(given: {
     "GET /outline": sample(),
     "GET /exports": () => ({ ...now }),
     "GET /exports/layout": layout,
-    "POST /exports/checks": { checks: given.checks ?? [] },
+    "POST /exports/checks": { checks: given.checks ?? [], has_index: given.hasIndex ?? false },
     "POST /exports": () => {
       const made = pdf(9, { state: "waiting", pages: null, bytes: null });
       now.exports = [made, ...now.exports];
@@ -271,6 +272,83 @@ test("the bibliography alone has checks of its own, and stays chosen", async () 
   fireEvent.click(await screen.findByRole("link", { name: "Export" }));
   await screen.findByRole("heading", { level: 1, name: "Export" });
   expect(radio().checked).toBe(true);
+});
+
+const choicesOf = (name: string) =>
+  within(screen.getByRole("group", { name }))
+    .getAllByRole("radio")
+    .map((one) => one.parentElement?.textContent);
+const radio = (name: string) => screen.getByRole<HTMLInputElement>("radio", { name });
+
+test("the index is offered when there is one, for a PDF only", async () => {
+  const server = serve({
+    hasIndex: true,
+    routes: { "POST /exports": () => pdf(9, { state: "waiting", only: "index", pages: null }) },
+  });
+  await open();
+  await screen.findByRole("radio", { name: "Only the index" });
+  expect(choicesOf("What to include")).toEqual([
+    ...["The whole book", "Only some chapters", "Only the bibliography", "Only the index"],
+  ]);
+  const about = () =>
+    document.getElementById(radio("Word file").getAttribute("aria-describedby") ?? "")?.textContent;
+  expect(about()).toContain("those of a PDF. Word makes the index when you open");
+  fireEvent.click(radio("Only the bibliography"));
+  expect(about()).not.toContain("index");
+  fireEvent.click(radio("The whole book"));
+  fireEvent.click(radio("Word file"));
+  expect(screen.queryByRole("radio", { name: "Only the index" })).toBeNull();
+  fireEvent.click(radio("Editing draft (PDF)"));
+  fireEvent.click(radio("Only the index"));
+  expect(choicesOf("What to make")).toEqual(["Editing draft (PDF)"]);
+  await waitFor(() => {
+    expect(server.bodies["POST /exports/checks"]).toEqual({ piece_ids: null, only: "index" });
+  });
+  fireEvent.click(button("Make PDF"));
+  expect(await region("Your files").findByText("The index")).toBeTruthy();
+  expect(server.bodies["POST /exports"]).toEqual({
+    ...{ layout: "draft", piece_ids: null, only: "index" },
+  });
+});
+
+test("a book with nothing tagged offers no index, and says why if it went meanwhile", async () => {
+  const server = serve({
+    hasIndex: true,
+    routes: { "POST /exports": { error: "no_index", status: 409 } },
+  });
+  await open();
+  fireEvent.click(await screen.findByRole("radio", { name: "Only the index" }));
+  server.routes["POST /exports/checks"] = { checks: [], has_index: false };
+  fireEvent.click(button("Make PDF"));
+  expect((await screen.findByRole("alert")).textContent).toContain("There is no index yet.");
+  expect(radio("Only the index").checked).toBe(true);
+  fireEvent.click(radio("The whole book"));
+  await waitFor(() => {
+    expect(screen.queryByRole("radio", { name: "Only the index" })).toBeNull();
+  });
+  expect(
+    document.getElementById(radio("Word file").getAttribute("aria-describedby") ?? "")?.textContent,
+  ).not.toContain("index");
+});
+
+test("what the index leaves out leads to its places, for a Word file too", async () => {
+  const removed = { ...place(11, "Avery, Thomas", "findingahome"), subject_id: 5 };
+  const named = { ...place(null, "漢"), subject_id: 6, title: "Lunde, 漢" };
+  serve({
+    checks: [
+      { code: "subject_removed", count: 1, places: [removed] },
+      { code: "missing_characters", count: 1, places: [named] },
+    ],
+  });
+  await open();
+  const checks = region("Before you print");
+  const review = await checks.findByRole("link", { name: /^Review ?1 tag is for/ });
+  expect(review.getAttribute("href")).toBe("/write/11#findingahome");
+  const character = checks.getByRole("link", { name: /^Review ?1 character/ });
+  expect(character.getAttribute("href")).toBe("/people/6");
+  fireEvent.click(radio("Word file"));
+  expect(checks.queryByRole("link", { name: /^Review ?1 character/ })).toBeNull();
+  expect(checks.getByRole("link", { name: /^Review ?1 tag is for/ })).toBeTruthy();
 });
 
 test("checks that fail say so, and can be tried again", async () => {
