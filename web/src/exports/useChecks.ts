@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFor } from "../api";
 import { codeOf, isEnded, useMe, useSession } from "../session";
-import { askedFor, type Check, type Only, type Scope } from "./types";
+import { askedFor, type Check, type Looked, type Only, type Scope } from "./types";
 
 /** While boxes are ticked one after another, the whole book is not read for each. */
 const CALM_MS = 300;
@@ -13,6 +13,8 @@ interface Found {
   checks: readonly Check[] | null;
   /** The code of what went wrong. */
   error: string | null;
+  /** As the last answer had it. */
+  hasIndex: boolean;
 }
 
 /** `now` is anything that makes an earlier answer old. Nothing chosen is nothing to ask. */
@@ -36,16 +38,19 @@ export function useChecks(scope: Scope, only: Only | null, now: string) {
     let isCurrent = true;
     const timer = setTimeout(() => {
       apiFor(user_key)
-        .post<{ checks: Check[] }>("/exports/checks", JSON.parse(chosen) as object)
+        .post<Looked>("/exports/checks", JSON.parse(chosen) as object)
         .then(
-          ({ checks }) => {
-            if (isCurrent) setFound({ key, checks, error: null });
+          ({ checks, has_index: hasIndex }) => {
+            if (isCurrent) setFound({ key, checks, error: null, hasIndex });
           },
           (cause: unknown) => {
             if (!isCurrent) return;
             const code = codeOf(cause);
             if (isEnded(code)) onEnded.current(code);
-            else setFound({ key, checks: null, error: code });
+            else
+              setFound((before) => ({
+                ...{ key, checks: null, error: code, hasIndex: before?.hasIndex ?? false },
+              }));
           },
         );
     }, wait);
@@ -68,6 +73,7 @@ export function useChecks(scope: Scope, only: Only | null, now: string) {
     /** Of what was chosen before, until the answer is there, so that the page does not jump. */
     checks: found?.checks ?? null,
     error: found?.error ?? null,
+    hasIndex: found?.hasIndex ?? false,
     isReading: found?.key !== key,
     again: () => {
       setRound(round + 1);

@@ -5,7 +5,7 @@ they cannot disagree with them. A whole answer for 25 chapters of 5,000 words ta
 That is too little to pay for a stored copy, which every save would have to keep right.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any, Literal
 
@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.models import Piece, PieceKind, PieceStatus, Place
-from clcbook.writing import find
+from clcbook.writing import find, mentions
 from clcbook.writing.document import (
     EMPTY,
     MarkPlace,
@@ -37,6 +37,7 @@ from clcbook.writing.outline import (
     members,
     newest_step,
 )
+from clcbook.writing.pieces import Person, idle_since
 
 
 class HeadingOut(BaseModel):
@@ -137,6 +138,8 @@ class OutlineOut(BaseModel):
     totals: Totals
     # Only after a put-back that found the old place gone.
     put_back_in: Literal[Place.LOOSE] | None = None
+    # Only after undoing a step of tags: how many stay, because somebody has changed them since.
+    tags_left: int | None = None
     # Only after a change that added something, or gave it a new id: the id it has now.
     made: MadeOut | None = None
 
@@ -231,7 +234,8 @@ class TagsOut(BaseModel):
 class MatchOut(BaseModel):
     """`number` counts the matches of the piece. In a paragraph or heading, `block` is which one
     of the text it is, and `start` and `end` are places in its words as the browser counts them.
-    `becomes` is null unless new words were asked about."""
+    `becomes` is null unless new words were asked about. `tags` and `marks` are the ids of those
+    that come off if this place is replaced, and every other one with the same id here."""
 
     number: int
     where: find.Where
@@ -245,6 +249,8 @@ class MatchOut(BaseModel):
     words: str
     after: str
     becomes: str | None
+    tags: list[str]
+    marks: list[str]
 
 
 class PieceFoundOut(BaseModel):
@@ -267,6 +273,60 @@ class FoundOut(BaseModel):
     total: int
     shown: int
     pieces: list[PieceFoundOut]
+
+
+class MentionOut(BaseModel):
+    """A place that names one of these records. `line`, `start`, and `end` go back with a yes, and
+    `key` with a no. In a paragraph or heading, `block` is which one of the text it is. `start`
+    and `end` are places in its words as the browser counts them."""
+
+    line: int
+    where: find.Where
+    heading_id: str | None
+    heading: str | None
+    note_id: str | None
+    block: int | None
+    start: int
+    end: int
+    before: str
+    words: str
+    after: str
+    key: str
+    subject_ids: list[int]
+
+
+class PieceMentionsOut(BaseModel):
+    """`state` goes back with a yes. `count` is as in PieceFoundOut."""
+
+    id: int
+    place: Place
+    title: str
+    chapter: int | None
+    state: str
+    count: int
+    mentions: list[MentionOut]
+
+
+class OpenPieceOut(BaseModel):
+    """A piece that is open for writing: by this person in another window if it is `mine`, and
+    if not, by somebody else, so that it can have no tag now."""
+
+    id: int
+    title: str
+    chapter: int | None
+    mine: bool
+
+
+class MentionsOut(BaseModel):
+    """In the order of the outline. `total` is of all places, also those that are not shown. For
+    one record, `waiting` is how many more of its places are part of a longer name of another one,
+    and wait until that is answered. `open` are those of the pieces that are open for writing."""
+
+    total: int
+    shown: int
+    waiting: int
+    pieces: list[PieceMentionsOut]
+    open: list[OpenPieceOut]
 
 
 def _come_back(found: list[MarkPlace]) -> int:
@@ -379,7 +439,15 @@ def outline_view(
 
 def _in_order(db: Session) -> list[Piece]:
     """Every chapter and page outside the trash, in the order of the outline."""
-    pieces = list(db.scalars(select(Piece).where(Piece.place != Place.TRASH)))
+    return _ordered(_outside_trash(db))
+
+
+def _outside_trash(db: Session) -> list[Piece]:
+    return list(db.scalars(select(Piece).where(Piece.place != Place.TRASH)))
+
+
+def _ordered(pieces: list[Piece]) -> list[Piece]:
+    """The chapters and pages among them."""
     body = chapters(pieces)
     before, after = members(pieces, Place.FRONT), members(pieces, Place.BACK)
     loose, aside = members(pieces, Place.LOOSE), members(pieces, Place.ASIDE)
@@ -391,7 +459,7 @@ MOST_FOUND = 500
 
 def found_view(db: Session, query: find.Query, new: str | None) -> FoundOut:
     """Every place outside the trash where these words are, or the first so many of them."""
-    pieces = list(db.scalars(select(Piece).where(Piece.place != Place.TRASH)))
+    pieces = _outside_trash(db)
     numbers = {piece.id: n for n, piece in enumerate(chapters(pieces), start=1)}
     ordered: list[Piece] = []
     for place in (Place.FRONT, Place.BODY, Place.BACK, Place.LOOSE, Place.ASIDE):
@@ -408,11 +476,8 @@ def found_view(db: Session, query: find.Query, new: str | None) -> FoundOut:
         if not some:
             continue
         shown += len(some)
-        titles = {
-            one.id: one.title
-            for section in sections(piece.text or EMPTY)
-            for one in (section, *section.topics)
-        }
+        off = find.comes_off(piece.text, matches, "" if new == "" else "new")
+        titles = _titles(piece)
         found.append(
             PieceFoundOut(
                 id=piece.id,
@@ -422,14 +487,28 @@ def found_view(db: Session, query: find.Query, new: str | None) -> FoundOut:
                 chapter=numbers.get(piece.id),
                 state=find.state_of(piece.title, piece.revision),
                 count=len(matches),
-                matches=[_match(n, one, titles, query, new) for n, one in enumerate(some)],
+                matches=[_match(n, one, titles, query, new, off[n]) for n, one in enumerate(some)],
             )
         )
     return FoundOut(total=total, shown=shown, pieces=found)
 
 
+def _titles(piece: Piece) -> dict[str, str]:
+    """Those of its sections and topics."""
+    return {
+        one.id: one.title
+        for section in sections(piece.text or EMPTY)
+        for one in (section, *section.topics)
+    }
+
+
 def _match(
-    number: int, match: find.Match, titles: dict[str, str], query: find.Query, new: str | None
+    number: int,
+    match: find.Match,
+    titles: dict[str, str],
+    query: find.Query,
+    new: str | None,
+    off: find.ComesOff,
 ) -> MatchOut:
     line = match.line
     start, end = match.place()
@@ -446,6 +525,92 @@ def _match(
         words=match.words,
         after=match.after,
         becomes=None if new is None else find.becomes(query, match.words, new),
+        tags=off.tags,
+        marks=off.marks,
+    )
+
+
+def open_view(
+    pieces: Iterable[Piece], numbers: Mapping[int, int], person: Person, now: datetime
+) -> list[OpenPieceOut]:
+    return [
+        OpenPieceOut(
+            id=piece.id,
+            title=piece.title,
+            chapter=numbers.get(piece.id),
+            mine=piece.editor_id == person.id,
+        )
+        for piece in pieces
+        if idle_since(piece, person, now) is not None
+    ]
+
+
+def mentions_view(
+    db: Session, person: Person, subject_id: int | None, refused: bool, now: datetime
+) -> MentionsOut:
+    """Every place outside the trash that names a record and is still to be answered, or the first
+    so many of them, or else those that were said no to. With a record, only its places."""
+    names = mentions.names_in_use(db)
+    said_no = mentions.refusals(db, names.ends)
+    if subject_id is not None:
+        subject_id = names.ends.get(subject_id, subject_id)
+    pieces = _outside_trash(db)
+    numbers = {piece.id: n for n, piece in enumerate(chapters(pieces), start=1)}
+    found: list[PieceMentionsOut] = []
+    opened: list[Piece] = []
+    total = shown = waiting = 0
+    for piece in _ordered(pieces):
+        every = mentions.look(names, piece.title, piece.text)
+        places, later = mentions.to_offer(every, said_no)
+        if refused:
+            places, later = mentions.refused_only(every, said_no), []
+        if subject_id is not None:
+            places = [one for one in places if subject_id in one.subject_ids]
+            waiting += sum(subject_id in one.subject_ids for one in later)
+        total += len(places)
+        some = places[: MOST_FOUND - shown]
+        if not some:
+            continue
+        shown += len(some)
+        opened.append(piece)
+        titles = _titles(piece)
+        found.append(
+            PieceMentionsOut(
+                id=piece.id,
+                place=piece.place,
+                title=piece.title,
+                chapter=numbers.get(piece.id),
+                state=find.state_of(piece.title, piece.revision),
+                count=len(places),
+                mentions=[_mention(one, titles) for one in some],
+            )
+        )
+    return MentionsOut(
+        total=total,
+        shown=shown,
+        waiting=waiting,
+        pieces=found,
+        open=open_view(opened, numbers, person, now),
+    )
+
+
+def _mention(one: mentions.Mention, titles: dict[str, str]) -> MentionOut:
+    line = one.found_in
+    start, end = find.Match(line, one.start, one.end).place()
+    return MentionOut(
+        line=one.line,
+        where=line.where,
+        heading_id=line.section_id,
+        heading=None if line.section_id is None else titles.get(line.section_id),
+        note_id=line.note_id,
+        block=line.block,
+        start=start,
+        end=end,
+        before=one.before,
+        words=one.words,
+        after=one.after,
+        key=one.key,
+        subject_ids=list(one.subject_ids),
     )
 
 

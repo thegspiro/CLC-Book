@@ -8,19 +8,24 @@ words in a footnote. Bold, italic, marks, and the numbers of footnotes do not di
 matches of a piece are counted from 0 in the order of lines(), so a match can be named by its
 number for as long as the title and the text are as they were: see state_of().
 
-What counts as the same is decided by _folded(): capitals (unless they are asked for), accents,
+What counts as the same is decided by fold(): capitals (unless they are asked for), accents,
 and the style of quotation marks, dashes, and spaces make no difference.
+
+New words have the looks of the first of those that they replace, and of the tags and private
+marks only what was on all of them. So a mark on a part of them ends where they begin. A tag says
+what its words are about, so it goes once all of these are replaced, even with nearly the same.
 """
 
 import copy
 import re
 import unicodedata
-from collections.abc import Callable, Collection, Iterator
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Any, Literal
 
-from clcbook.writing.document import Doc, Node, textblocks
+from clcbook.writing.document import PRIVATE_KINDS, TAG, Doc, Node, textblocks
 from clcbook.writing.pieces import fingerprint
 
 AROUND = 60  # characters of a line that are shown on each side of a match
@@ -40,6 +45,7 @@ _ALIKE = str.maketrans(
 _PLAINER = {"ø": "o", "æ": "ae", "œ": "oe", "đ": "d", "ł": "l",
             "Ø": "O", "Æ": "AE", "Œ": "OE", "Đ": "D", "Ł": "L", "ß": "ss"}  # fmt: skip
 _WORD = re.compile(r"\w")
+_OWNER = re.compile(r"['\u2019](s)(?!\w)", re.IGNORECASE)  # which is no word of its own
 
 
 class NothingLeftError(Exception):
@@ -61,10 +67,16 @@ class _Run:
     holder: dict[str, Any]
     key: str | None
     gone: bool = False
+    after: list[Node] = field(default_factory=list)  # what is to stand behind it, once replaced
 
     @property
     def words(self) -> str:
         return " " if self.key is None else str(self.holder[self.key])
+
+    @property
+    def said(self) -> str:
+        """With what was put behind it."""
+        return "" if self.gone else self.words + "".join(node["text"] for node in self.after)
 
 
 @dataclass
@@ -80,20 +92,41 @@ class Line:
         self.words = "".join(run.words for run in self.runs)
 
     def replace(self, start: int, end: int, new: str) -> None:
-        """The new words come where the first of the old ones were, with their marks. Do the last
-        one in a line first, as this does not change where the others before it are."""
-        position = 0
-        for run in self.runs:
-            old = run.words
-            first, last = max(start - position, 0), min(end - position, len(old))
-            position += len(old)
-            if first >= last:
-                continue
+        """The new words come where the first of the old ones were, with their looks, and with the
+        marks that all of them had. Do the last one in a line first, as this does not change where
+        the others before it are."""
+        parts = list(self.parts(start, end))
+        on_all = _on_all(parts)
+        for run, first, last in parts:
             if run.key is None:
                 run.gone = True
                 continue
-            run.holder[run.key] = old[:first] + new + old[last:]
+            old, holder = run.words, run.holder
+            if run.key != "text":  # a title, or what stands beside a source, which has no marks
+                holder[run.key] = old[:first] + new + old[last:]
+            else:
+                marks = holder.get("marks", [])
+                holder["text"] = old[:first]
+                made = [
+                    (new, [mark for mark in marks if _id_of(mark) in (None, *on_all)]),
+                    (old[last:], marks),
+                ]
+                run.after[:0] = [
+                    {"type": "text", "text": said} | ({"marks": copy.deepcopy(on)} if on else {})
+                    for said, on in made
+                    if said
+                ]
             new = ""
+
+    def parts(self, start: int, end: int) -> Iterator[tuple[_Run, int, int]]:
+        """The runs that have some of these characters, and from where to where in each."""
+        position = 0
+        for run in self.runs:
+            length = len(run.words)
+            first, last = max(start - position, 0), min(end - position, length)
+            position += length
+            if first < last:
+                yield run, first, last
 
 
 @dataclass(frozen=True)
@@ -123,16 +156,129 @@ class Match:
     def place(self) -> tuple[int, int]:
         """Start and end as the browser counts them, for which some characters are two."""
         line = self.line.words
-        return _browser_length(line[: self.start]), _browser_length(line[: self.end])
+        return browser_length(line[: self.start]), browser_length(line[: self.end])
 
 
-def _browser_length(words: str) -> int:
+def browser_length(words: str) -> int:
     return len(words.encode("utf-16-le")) // 2
+
+
+def from_browser(words: str, place: int) -> int:
+    """The other way: which character of the words is at that place for the browser. An IndexError
+    if none begins or ends there."""
+    before = words.encode("utf-16-le")[: 2 * place]
+    try:
+        found = before.decode("utf-16-le")
+    except UnicodeDecodeError:
+        raise IndexError(place) from None
+    if len(before) != 2 * place:
+        raise IndexError(place)
+    return len(found)
 
 
 def state_of(title: str, revision: int) -> str:
     """The same for as long as nobody has changed the title or the text."""
     return fingerprint([title, revision])
+
+
+# --- the tags and private marks on what is replaced
+
+
+def _id_of(mark: Node) -> str | None:
+    """None for a look, such as bold."""
+    return mark["attrs"]["id"] if "attrs" in mark else None
+
+
+def _marks_of(node: Node, kinds: Collection[str]) -> list[str]:
+    return [mark["attrs"]["id"] for mark in node.get("marks", []) if mark["type"] in kinds]
+
+
+def _on_all(parts: Iterable[tuple[_Run, int, int]]) -> set[str]:
+    """The marks that are on all of these words."""
+    kinds = (TAG, *PRIVATE_KINDS)
+    each = [set(_marks_of(run.holder, kinds)) for run, _, _ in parts if run.key is not None]
+    return set.intersection(*each) if each else set()
+
+
+def _inline(doc: Doc) -> Iterator[Node]:
+    """What stands in the paragraphs and headings, and in the words of the footnotes there."""
+    for block in doc["content"]:
+        for textblock in textblocks(block):
+            for node in textblock.get("content", []):
+                yield node
+                if node["type"] == "footnote":
+                    for part in node["attrs"]["parts"]:
+                        yield from part.get("content", [])
+
+
+@dataclass
+class ComesOff:
+    """What is no longer in the text once this match is replaced, and every other one that has
+    the same id here: tags, and private marks."""
+
+    tags: list[str] = field(default_factory=list)
+    marks: list[str] = field(default_factory=list)
+
+
+def comes_off(doc: Doc | None, matches: Sequence[Match], new: str) -> list[ComesOff]:
+    """For each of these matches, which are in this text."""
+    result = [ComesOff() for _ in matches]
+    # How much there is under each: letters under a tag, and anything under a private mark, or
+    # under a tag that has no letters.
+    letters: Counter[str] = Counter()
+    signs: Counter[str] = Counter()
+    for node in _inline(doc or {"content": []}):
+        words = node["text"] if node["type"] == "text" else ""
+        for tag_id in _marks_of(node, (TAG,)):
+            letters[tag_id] += len(_WORD.findall(words))
+        for mark_id in _marks_of(node, (TAG, *PRIVATE_KINDS)):
+            signs[mark_id] += len(words) if words else node["type"] != "hardBreak"
+    if not letters and not signs:
+        return result
+    replaced: Counter[str] = Counter()
+    # The letters under each tag by their place, as the s of "Avery's" can also be a match itself.
+    places: dict[str, set[tuple[int, int]]] = {}
+    kept: set[str] = set()  # by the new words
+    for one, match in zip(result, matches, strict=True):
+        line = match.line
+        parts = list(line.parts(match.start, match.end))
+        if new:
+            kept |= _on_all(parts)
+        at = match.start
+        for run, first, last in parts:
+            for tag_id in _marks_of(run.holder, (TAG,)):
+                here = [
+                    (id(line), at + found.start())
+                    for found in _WORD.finditer(run.words[first:last])
+                ]
+                places.setdefault(tag_id, set()).update(here)
+                if here:
+                    one.tags.append(tag_id)
+                elif letters[tag_id] == 0 and run.key is not None:
+                    replaced[tag_id] += last - first
+                    one.tags.append(tag_id)
+            for mark_id in _marks_of(run.holder, PRIVATE_KINDS) if run.key is not None else ():
+                replaced[mark_id] += last - first
+                one.marks.append(mark_id)
+            at += last - first
+        owner = _OWNER.match(line.words, match.end)
+        if owner is not None:
+            for run, _, _ in line.parts(*owner.span(1)):
+                for tag_id in _marks_of(run.holder, (TAG,)):
+                    places.setdefault(tag_id, set()).add((id(line), owner.start(1)))
+
+    def is_replaced(tag_id: str) -> bool:
+        if letters[tag_id] == 0:
+            return replaced[tag_id] >= signs[tag_id]
+        return len(places[tag_id]) >= letters[tag_id]
+
+    for one in result:
+        one.tags = [tag_id for tag_id in dict.fromkeys(one.tags) if is_replaced(tag_id)]
+        one.marks = [
+            mark_id for mark_id in dict.fromkeys(one.marks)
+            if mark_id not in kept and replaced[mark_id] >= signs[mark_id]
+        ]  # fmt: skip
+    return result
 
 
 # --- the lines
@@ -178,7 +324,7 @@ def lines(title: dict[str, Any], doc: Doc | None) -> Iterator[Line]:
 # --- finding
 
 
-def _folded(words: str, match_case: bool) -> tuple[str, list[int] | None]:
+def fold(words: str, match_case: bool) -> tuple[str, list[int] | None]:
     """The words as they are compared, and for each character of that the place it came from.
     None if each has kept its place."""
     alike = words.translate(_ALIKE)
@@ -208,12 +354,12 @@ def _is_whole(line: str, start: int, end: int) -> bool:
 
 
 def _finder(query: Query) -> Callable[[Line], Iterator[Match]]:
-    sought, _ = _folded(query.words.strip(), query.match_case)
+    sought, _ = fold(query.words.strip(), query.match_case)
 
     def find(line: Line) -> Iterator[Match]:
         if not sought:
             return
-        folded, places = _folded(line.words, query.match_case)
+        folded, places = fold(line.words, query.match_case)
         at = folded.find(sought)
         done = 0  # where the last one ended, as half of a character can match too
         while at >= 0:
@@ -254,7 +400,7 @@ def becomes(query: Query, old: str, new: str) -> str:
     return new
 
 
-def _tidy(inline: list[Node], gone: Collection[int]) -> list[Node]:
+def tidy(inline: list[Node], gone: Collection[int]) -> list[Node]:
     """Without what is empty now. Texts that have become neighbors and look the same are one."""
     result: list[Node] = []
     for node in inline:
@@ -272,11 +418,16 @@ def _tidy(inline: list[Node], gone: Collection[int]) -> list[Node]:
     return result
 
 
-def _tidy_note(note: Node) -> None:
+def _with_new(inline: list[Node], after: Mapping[int, list[Node]]) -> list[Node]:
+    """With the new words behind what they are to follow."""
+    return [one for node in inline for one in (node, *after.get(id(node), ()))]
+
+
+def _tidy_note(note: Node, after: Mapping[int, list[Node]]) -> None:
     parts = note["attrs"]["parts"]
     for part in parts:
         if part["type"] == "words":
-            part["content"] = _tidy(part["content"], ())
+            part["content"] = tidy(_with_new(part["content"], after), ())
     note["attrs"]["parts"] = [part for part in parts if part.get("content") != []]
     if not note["attrs"]["parts"]:
         raise NothingLeftError
@@ -294,17 +445,26 @@ def replace(
     picked = [every[number] for number in sorted(set(chosen))]
     # They do not overlap, or the later one of two would be somewhere else by then.
     assert all(a.line is not b.line or a.end <= b.start for a, b in pairwise(picked))
+    # Also from what is no word, such as a line break, on which it would stay alone.
+    off = {mark_id for one in comes_off(result, picked, new) for mark_id in (*one.tags, *one.marks)}
+    if result is not None and off:
+        for node in _inline(result):
+            marks = node.get("marks", [])
+            node["marks"] = [mark for mark in marks if _id_of(mark) not in off]
+            if not node["marks"]:
+                del node["marks"]
     for match in reversed(picked):
         match.line.replace(match.start, match.end, becomes(query, match.words, new))
     changed = {id(match.line): match.line for match in picked}.values()
     if any(
-        line.where == "title" and not "".join(r.words for r in line.runs if not r.gone).strip()
+        line.where == "title" and not "".join(run.said for run in line.runs).strip()
         for line in changed
     ):
         raise NothingLeftError
     if result is None:
         return named["title"], None
     gone = {id(run.holder) for line in changed for run in line.runs if run.gone}
+    after = {id(run.holder): run.after for line in changed for run in line.runs if run.after}
     blocks = {line.block for line in changed}
     notes = {line.note_id for line in changed if line.note_id is not None}
     number = 0
@@ -312,9 +472,9 @@ def replace(
         for textblock in list(textblocks(block)):
             for node in textblock.get("content", []):
                 if node["type"] == "footnote" and node["attrs"]["id"] in notes:
-                    _tidy_note(node)
+                    _tidy_note(node, after)
             if number in blocks and "content" in textblock:
-                textblock["content"] = _tidy(textblock["content"], gone)
+                textblock["content"] = tidy(_with_new(textblock["content"], after), gone)
                 if not textblock["content"]:
                     del textblock["content"]
             number += 1

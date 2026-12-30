@@ -474,7 +474,7 @@ test("also found: the doubts by their kind, what is kept, and what was left out"
   screen.getByText(/^Comments from Word/);
   screen.getByText("Ask Ruth about this");
   screen.getByText(/^Something here may not have come along/);
-  screen.getByText(/^12 marks for the index/);
+  screen.getByText(/^12 marks for the index\. Once the book is in/);
   screen.getByText(/^1 link/);
   press(/^The words under “Contents”/);
   screen.getByText("The first winter 1");

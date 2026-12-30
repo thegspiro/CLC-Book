@@ -1,5 +1,7 @@
 /** What the person reads when something is refused or fails. Each says what to do next. */
 
+import type { Only } from "./exports/types";
+
 const again = "Reload the page and try again.";
 
 export const messages = {
@@ -72,6 +74,8 @@ export const messages = {
     "There is not enough room on the server’s drive. Delete files you no longer need from this list, or make room on the drive, then make it again.",
   no_bibliography:
     "There is no bibliography yet. It lists the sources that footnotes cite, and those marked to be listed always.",
+  no_index:
+    "There is no index yet. It lists the people, places, and things that are tagged in the book, but not those that are only a passing mention.",
   citations_failed:
     "The footnotes could not be put into words. Try again. If it happens again, look for a source with something unusual in it.",
   pieces_gone:
@@ -153,7 +157,7 @@ export function notBegunMessage(name: string, code: string): string {
 /** Why something in the list was not made. It does not try again by itself. */
 export function failureMessage(
   code: string,
-  only: "bibliography" | null = null,
+  only: Only | null = null,
   kind: "draft" | "word" | "everything" = "draft",
 ): string {
   // The two Word files in it are of all there is, so the way to the place is a smaller one.

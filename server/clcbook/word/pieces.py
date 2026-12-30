@@ -218,7 +218,7 @@ class Maker:
             what = each.what
             at = spot or Spot(self._count, each.offset, each.note)
             if isinstance(what, Indexing):
-                self.piece.index_marks.append(IndexMark(at, what.entry, what.sub, what.see))
+                self.piece.index_marks.append(IndexMark(at, **vars(what)))
             elif isinstance(what, Linking):
                 self.links.append(what)
                 self.piece.links.append(Link(at, what.shown, what.kind, what.address))

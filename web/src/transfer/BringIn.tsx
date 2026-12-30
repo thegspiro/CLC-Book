@@ -145,10 +145,12 @@ export function IsIn(props: {
   /** Null as long as it is not known. */
   what: string | null;
   open: number;
+  /** How many marks for the index there are. */
+  marks: number;
   onTakeOut: () => Promise<void>;
   onAnother: () => void;
 }) {
-  const { now, what, open, onTakeOut, onAnother } = props;
+  const { now, what, open, marks, onTakeOut, onAnother } = props;
   const [asks, setAsks] = useState(false);
   const { busy, error, run, clear } = useAction();
   return (
@@ -165,14 +167,25 @@ export function IsIn(props: {
         </p>
       )}
       <p>
-        Pictures, marks for the index, and links to pages are kept with their places, and will be
-        put in when chapters can hold them.
+        Pictures and links to pages are kept with their places, and will be put in when chapters can
+        hold them.
       </p>
       <div className="actions">
         <ButtonLink kind="main" to="/outline">
           Open the outline
         </ButtonLink>
       </div>
+      {marks > 0 && (
+        <section className="import-part">
+          <h2>Marks for the index</h2>
+          <p>
+            {`The file has ${counted(marks, "mark")} for the index. You can make people, places, and things of their names, with a tag at each place. The index is made from these tags.`}
+          </p>
+          <div className="actions">
+            <ButtonLink to="/people/index-marks">Look at the marks</ButtonLink>
+          </div>
+        </section>
+      )}
       <section className="import-part">
         <h2>If something is not right</h2>
         <p>

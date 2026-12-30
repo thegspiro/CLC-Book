@@ -302,13 +302,15 @@ export function Outline() {
     void alter(row, made, "title", () => `${nameOfRow(row)} now stands by itself`);
   };
 
-  const undo = (step: { id: number }) => {
+  const undo = (step: changes.Step) => {
     begin("Undoing");
     const held = holding();
     void change(changes.undo(step), (outcome) => {
       follow(outcome, null, null);
     }).then((outcome) => {
-      setSaid(outcome === null ? "" : "Undone");
+      const left = outcome === null ? null : changes.tagsLeft(outcome.after);
+      setNews(left);
+      setSaid(outcome === null || left !== null ? "" : "Undone");
       goLater(held, []);
     });
   };

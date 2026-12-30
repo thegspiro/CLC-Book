@@ -13,12 +13,12 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
-from clcbook.exports import typesetting
+from clcbook.exports import index, typesetting
 from clcbook.exports.characters import missing
 from clcbook.exports.looks import DEFAULT_LOOK, DEFAULT_PAGE_SIZE
 from clcbook.exports.printed import printed_strings, strings
-from clcbook.exports.typesetting import Block, Book, Json, Run, Text
-from clcbook.models import BookLayout, Piece, PieceKind, Place, Source
+from clcbook.exports.typesetting import Block, Book, Json, Note, Run, Text
+from clcbook.models import BookLayout, Piece, PieceKind, Place, Source, Subject
 from clcbook.sources import store
 from clcbook.sources.fields import NAMES
 from clcbook.writing.document import (
@@ -40,7 +40,7 @@ SHOWN_FROM_WORDS = 50
 SHOWN_WORDS = 1_500
 
 # A part of the book that can be made as a PDF of its own.
-type Only = Literal["bibliography"]
+type Only = Literal["bibliography", "index"]
 # The edition and every source, as store.for_formatter() gives them.
 type Library = tuple[str, list[Json]]
 
@@ -128,14 +128,23 @@ def _note(parts: list[Json]) -> list[Run]:
 
 
 def _add_text(runs: list[Run], node: Node) -> None:
-    """Adds a text, to the last run if that has the same style."""
+    """Adds a text, to the last run if that has the same style, or if it only holds a mark."""
     styles = {mark["type"] for mark in node.get("marks", [])}
     new: Text = {"t": "text", "s": node["text"], "b": "bold" in styles, "i": "italic" in styles}
     last = runs[-1] if runs else None
-    if last is not None and last["t"] == "text" and (last["b"], last["i"]) == (new["b"], new["i"]):
-        new["s"] = last["s"] + new["s"]
-        runs[-1] = new
+    if last is None or last["t"] != "text":
+        runs.append(new)
+    elif last["s"] == "" or (last["b"], last["i"]) == (new["b"], new["i"]):
+        runs[-1] = {**last, **new, "s": last["s"] + new["s"]}
     else:
+        # A tag that begins here is about these words, and not about those before them.
+        at_end = index.length(last["s"])
+        begins = [one for one in last.get("marks", []) if one[0] == at_end and not one[2]]
+        if begins:
+            last["marks"] = [one for one in last["marks"] if one not in begins]
+            new["marks"] = [(0, mark, is_end) for _, mark, is_end in begins]
+            if not last["marks"]:
+                del last["marks"]
         runs.append(new)
 
 
@@ -153,9 +162,16 @@ def _runs(nodes: list[Node]) -> list[Run]:
             case "hardBreak":
                 runs.append({"t": "br"})
             case "footnote":
-                runs.append({"t": "note", "runs": _note(node["attrs"]["parts"])})
+                note: Note = {"t": "note", "runs": _note(node["attrs"]["parts"])}
+                if "mark" in node:
+                    note["mark"] = node["mark"]
+                if node.get("spots"):
+                    note["spots"] = node["spots"]
+                runs.append(note)
             case "sourceNeeded":
                 runs.append({"t": "needed"})
+            case index.MARK:
+                index.add_mark(runs, node["mark"], node["end"])
             case other:
                 raise ValueError(f"no way to print a {other}")
     return runs
@@ -194,7 +210,9 @@ def _lines(text: Doc) -> Iterator[tuple[str | None, list[Node]]]:
 
 
 def to_blocks(text: Doc) -> list[Block]:
-    return _blocks(without_private(text)["content"])
+    blocks = _blocks(without_private(text)["content"])
+    index.settle(blocks)
+    return blocks
 
 
 def _footnotes(text: Doc) -> list[Json]:
@@ -231,6 +249,8 @@ def _book(layout: BookLayout, day: date, pieces: list[typesetting.Piece], *, who
         "pieces": pieces,
         "bibliography": [],  # comes from the formatter too
         "bibliography_only": False,
+        "index": [],
+        "index_only": False,
         "first_page": 1,
     }
 
@@ -256,23 +276,43 @@ def to_book(
     day: date,
     library: Library,
     *,
+    subjects: Iterable[Subject] | None = None,
     whole: bool,
     only: Only | None = None,
+    for_word: bool = False,
 ) -> Book:
-    texts = [without_private(_text(entry.piece)) for entry in entries]
-    pieces: list[typesetting.Piece] = [
-        {
-            "kind": entry.piece.kind.value,
-            "number": entry.number,
-            "title": entry.piece.title,
-            "blocks": _blocks(text["content"]),
-        }
-        for entry, text in zip(entries, texts, strict=True)
+    """Only the whole book has an index, and only if it is given the records of the people, places,
+    and things. `for_word` puts its marks where Word has them."""
+    texts = [_text(entry.piece) for entry in entries]
+    its_index = index.build(
+        entries if whole and subjects is not None else [], subjects or [], for_word=for_word
+    )
+    places: dict[int, list[index.Place]] = {}
+    for place in its_index.places():
+        places.setdefault(place.piece, []).append(place)
+    pieces = [
+        _piece(entry, index.with_marks(text, places.get(number, []), after_words=for_word))
+        for number, (entry, text) in enumerate(zip(entries, texts, strict=True))
     ]
     book = _book(layout, day, pieces, whole=whole)
-    _add_citations(book, [_footnotes(text) for text in texts], library, whole=whole)
+    _add_citations(book, [_footnotes(without_private(t)) for t in texts], library, whole=whole)
     book["bibliography_only"] = only == "bibliography"
+    book["index"], book["index_only"] = index.to_print(its_index), only == "index"
     return book
+
+
+def _piece(entry: Entry, text: Doc) -> typesetting.Piece:
+    blocks = _blocks(without_private(text)["content"])
+    left = index.settle(blocks)
+    piece: typesetting.Piece = {
+        "kind": entry.piece.kind.value,
+        "number": entry.number,
+        "title": entry.piece.title,
+        "blocks": blocks,
+    }
+    if left:
+        piece["marks"] = left
+    return piece
 
 
 def listed(entries: list[Entry], sources: Iterable[Source]) -> list[Source]:
@@ -288,6 +328,11 @@ def listed(entries: list[Entry], sources: Iterable[Source]) -> list[Source]:
         for source in sources
         if source.id in cited or (source.always_listed and source.removed_at is None)
     ]
+
+
+def has_index(entries: list[Entry], subjects: Iterable[Subject]) -> bool:
+    """Whether the index of these pieces has an entry."""
+    return any(one.prints for one in index.tagged(entries, subjects))
 
 
 # --- the pages for choosing a look
@@ -382,6 +427,9 @@ Code = Literal[
     "source_needed",
     "source_removed",
     "source_missing",
+    "subject_removed",
+    "subject_missing",
+    "same_name",
     "unsure_note",
     "nothing_written",
     "missing_characters",
@@ -390,17 +438,20 @@ Code = Literal[
 
 
 class CheckPlace(BaseModel):
-    """`title` is the piece's. `excerpt` is words at the place, the name of a source that was
-    removed, or the characters that are missing.
+    """`title` is the piece's. `excerpt` is words at the place, the name of a source or a record
+    that was removed, or the characters that are missing. For a record that has the name of another
+    it is where the first tag for it is.
 
-    `source_id` is there if it is about one source. Without a piece, `title` is that source's
-    name, as it stands in the bibliography only. With neither it is about the title page, and
-    `title` is the book's.
+    `source_id` is there if it is about one source, and `subject_id` if it is about the record of
+    a person, place, or thing. Without a piece, `title` is the name of the one or the other, as it
+    stands in the bibliography or the index only. With none of them it is about the title page,
+    and `title` is the book's.
     """
 
     piece_id: int | None
     heading_id: str | None
     source_id: int | None = None
+    subject_id: int | None = None
     title: str
     excerpt: str
 
@@ -417,21 +468,22 @@ def checks(
     entries: list[Entry],
     layout: BookLayout,
     sources: list[Source],
+    subjects: list[Subject] | None = None,
     *,
     whole: bool,
     only: Only | None = None,
 ) -> list[Check]:
     """What to look at before a PDF is made, and only what there is.
 
-    For the bibliography alone the title page is not looked at, and characters are only in what
-    it is made of. All else is as for the whole book, whose pages it names.
+    For the bibliography or the index alone the title page is not looked at, and characters are
+    only in what it is made of. All else is as for the whole book, whose pages it names.
     """
     looking = _Looking(layout.look, sources, is_printed=only is None)
     if whole and only is None:
         looking.for_missing([layout.title, layout.subtitle, layout.author], layout.title)
     for entry in entries:
         looking.at_piece(entry.piece)
-    if whole:
+    if whole and only != "index":
         for source in listed(entries, sources):
             # In the whole book, what is cited was looked at where it is.
             if only is not None or source.id not in looking.cited:
@@ -439,6 +491,8 @@ def checks(
                 looking.for_missing(
                     printed_strings(source.kind, source.fields), name, source_id=source.id
                 )
+    if whole and only != "bibliography" and subjects is not None:
+        looking.at_index(entries, subjects)
     result = [
         Check(code=code, count=len(places), places=places[:MOST_PLACES])
         for code, places in looking.found.items()
@@ -459,6 +513,9 @@ class _Looking:
             "source_needed": [],
             "source_removed": [],
             "source_missing": [],
+            "subject_removed": [],
+            "subject_missing": [],
+            "same_name": [],
             "unsure_note": [],
             "nothing_written": [],
             "missing_characters": [],
@@ -522,6 +579,43 @@ class _Looking:
             for heading_id, said in printed.items():
                 self.for_missing(said, piece.title, piece.id, heading_id)
 
+    def at_index(self, entries: list[Entry], subjects: list[Subject]) -> None:
+        """What it leaves out, and characters that are missing in what is only there."""
+        printed: dict[int, Subject] = {}
+        first: dict[int, str] = {}  # where each is tagged first
+        subheadings: set[str] = set()
+        for one in index.tagged(entries, subjects):
+            piece, tag, subject = entries[one.piece].piece, one.tag, one.subject
+            if subject is not None and one.prints:
+                printed[subject.id] = subject
+                first.setdefault(subject.id, f"{piece.title.strip() or 'Untitled'}: {tag.excerpt}")
+                if tag.sub not in subheadings:  # where it stands first
+                    subheadings.add(tag.sub)
+                    self.for_missing([tag.sub], piece.title, piece.id, tag.section_id)
+                continue
+            place = CheckPlace(
+                piece_id=piece.id,
+                heading_id=tag.section_id,
+                subject_id=tag.subject_id if subject is None else subject.id,
+                title=piece.title,
+                excerpt=tag.excerpt if subject is None else subject.name[:EXCERPT_LENGTH],
+            )
+            self.found["subject_missing" if subject is None else "subject_removed"].append(place)
+        for subject in printed.values():
+            names = [subject.name, *(each["name"] for each in subject.others if each["points"])]
+            self.for_missing(names, subject.name, subject_id=subject.id)
+        for alike in index.same_names(printed.values()):
+            self.found["same_name"] += [
+                CheckPlace(
+                    piece_id=None,
+                    heading_id=None,
+                    subject_id=one.id,
+                    title=one.name,
+                    excerpt=first[one.id][:EXCERPT_LENGTH],
+                )
+                for one in alike
+            ]
+
     def for_missing(
         self,
         printed: Iterable[str],
@@ -529,6 +623,7 @@ class _Looking:
         piece_id: int | None = None,
         heading_id: str | None = None,
         source_id: int | None = None,
+        subject_id: int | None = None,
     ) -> None:
         characters = missing(self._look, printed)
         if not characters:
@@ -541,6 +636,7 @@ class _Looking:
             piece_id=piece_id,
             heading_id=heading_id,
             source_id=source_id,
+            subject_id=subject_id,
             title=title,
             excerpt=excerpt,
         )

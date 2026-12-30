@@ -7,8 +7,8 @@ import { may } from "../writing/places";
 import { addressOf } from "../writing/tree";
 import type { OutlineData } from "../writing/types";
 import { count } from "../writing/words";
-import type { CheckPlace, Kind, Only, Scope } from "./types";
-import { useChecks } from "./useChecks";
+import type { CheckPlace, Kind, Scope } from "./types";
+import type { useChecks } from "./useChecks";
 import { checkLines, placeName, type CheckLine } from "./words";
 
 /** So many missing characters are shown. The places tell of the others. */
@@ -17,20 +17,22 @@ const MOST_SHOWN = 12;
 /** Where the words of the title page are changed, which only an admin can do. */
 const TITLE_PAGE = "/export/layout";
 
-function hrefOf({ piece_id, heading_id, source_id }: CheckPlace): string {
-  if (piece_id === null) return source_id === null ? TITLE_PAGE : `/sources/${source_id}`;
+function hrefOf({ piece_id, heading_id, source_id, subject_id }: CheckPlace): string {
+  if (piece_id === null) {
+    if (source_id !== null) return `/sources/${source_id}`;
+    return subject_id === null ? TITLE_PAGE : `/people/${subject_id}`;
+  }
   return addressOf({ piece_id, ...(heading_id === null ? {} : { heading_id }) });
 }
 
 export function Checks(props: {
   scope: Scope;
-  only: Only | null;
   kind: Kind;
   outline: OutlineData | null;
-  now: string;
+  looked: ReturnType<typeof useChecks>;
 }) {
-  const { scope, only, kind, outline, now } = props;
-  const { checks, error, isReading, again } = useChecks(scope, only, now);
+  const { scope, kind, outline, looked } = props;
+  const { checks, error, isReading, again } = looked;
   const id = useId();
   const isNothing = scope?.length === 0;
   const lines = checks === null ? null : checkLines(checks, kind);

@@ -141,6 +141,7 @@ function Finished(props: {
       now={now}
       what={found === null ? null : piecesIn(found)}
       open={open}
+      marks={found?.kept.index_marks ?? 0}
       onAnother={onAnother}
       onTakeOut={async () => {
         const stayed = await server.takeOut(now.id);

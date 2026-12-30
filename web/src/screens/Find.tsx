@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavigationType, useNavigationType } from "react-router";
+import { linkToText, type ToText } from "../find/links";
 import { keepSearch, placeKey, searchOf, type Search } from "../find/searches";
 import type { Found, Match, PieceFound } from "../find/types";
 import { LEAST_WORDS, MOST_NEW, MOST_WORDS, useFound } from "../find/useFound";
@@ -12,7 +13,6 @@ import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
 import * as changes from "../writing/changes";
-import type { Passage } from "../writing/found";
 import { useOutline } from "../writing/outline";
 import { may } from "../writing/places";
 import { numbered } from "../writing/tree";
@@ -86,6 +86,11 @@ export function Find() {
     const matches = piece.matches.filter((match) => !search.left.has(placeKey(piece, match)));
     return matches.length === 0 ? [] : [{ piece, numbers: matches.map(({ number }) => number) }];
   });
+  const isChosen = (piece: PieceFound, match: Match) => !search.left.has(placeKey(piece, match));
+  const off = {
+    tags: placesWithout(found?.pieces ?? [], "tags", isChosen),
+    marks: placesWithout(found?.pieces ?? [], "marks", isChosen),
+  };
   const places = chosen.reduce((sum, { numbers }) => sum + numbers.length, 0);
 
   const replace = async () => {
@@ -115,7 +120,7 @@ export function Find() {
     }
     again();
   };
-  const undo = async (step: { id: number }) => {
+  const undo = async (step: changes.Step) => {
     const outcome = await change(changes.undo(step));
     setNews(outcome === null ? null : { words: "The words are back as they were.", step: null });
     count.current?.focus();
@@ -243,6 +248,25 @@ export function Find() {
                           set({ new: oneLine(words) });
                         }}
                       />
+                      {off.tags + off.marks > 0 && (
+                        <Notice tone="attention">
+                          {off.tags > 0 && (
+                            <p>
+                              {off.tags === 1
+                                ? "1 of these places is tagged for the index. The tag comes off, because all the words it was on are replaced. If this only corrects the spelling, tag the place again afterward."
+                                : `${off.tags} of these places are tagged for the index. The tags come off, because all the words they were on are replaced. If this only corrects the spelling, tag the places again afterward.`}
+                            </p>
+                          )}
+                          {off.marks > 0 && (
+                            <p>
+                              {off.marks === 1
+                                ? "1 of these places has a private mark that comes off, with its note."
+                                : `${off.marks} of these places have private marks that come off, with their notes.`}
+                            </p>
+                          )}
+                          <p>Undo brings back what comes off.</p>
+                        </Notice>
+                      )}
                       <Button
                         kind="main"
                         // While the places do not show yet what they would be, it waits.
@@ -292,6 +316,22 @@ export function Find() {
       </Float>
     </Layout>
   );
+}
+
+/** At how many of the chosen places a tag or a private mark loses the last of its words. */
+function placesWithout(
+  pieces: PieceFound[],
+  what: "tags" | "marks",
+  isChosen: (piece: PieceFound, match: Match) => boolean,
+): number {
+  let count = 0;
+  for (const piece of pieces) {
+    const left = new Set(
+      piece.matches.filter((match) => !isChosen(piece, match)).flatMap((match) => match[what]),
+    );
+    count += piece.matches.filter((match) => match[what].some((id) => !left.has(id))).length;
+  }
+  return count;
 }
 
 function countWords({ total, shown, pieces }: Found, search: Search): string {
@@ -418,15 +458,5 @@ function whereOf({ kind }: PieceFound, { where, heading, block }: Match): string
   return [heading ?? "", where === "footnote" ? "In a footnote" : ""].filter(Boolean).join(" · ");
 }
 
-/** With the section too, for a new window, which does not get the rest. */
-function linkTo(piece: PieceFound, match: Match): { to: string; state?: { passage: Passage } } {
-  if (piece.kind === "part") return { to: "/outline" };
-  const to = `/write/${piece.id}`;
-  if (match.where === "footnote") return { to: `${to}#${match.note_id ?? ""}` };
-  const { block, start, end, words, heading_id } = match;
-  const passage = { ...{ block, start, end, words } };
-  return {
-    to: block !== null && heading_id !== null ? `${to}#${heading_id}` : to,
-    state: { passage },
-  };
-}
+const linkTo = (piece: PieceFound, match: Match): ToText =>
+  piece.kind === "part" ? { to: "/outline" } : linkToText(piece.id, match);

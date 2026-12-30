@@ -3,13 +3,14 @@
 import errno
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path as FilePath
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,9 +18,14 @@ from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.exports import jobs
-from clcbook.models import Import
-from clcbook.transfer import WORD_IMPORT, answers, bring_in, files, saved, store, view
-from clcbook.writing.routes import Admin, PathId
+from clcbook.models import Import, Piece, Role
+from clcbook.subjects.routes import NewSubject
+from clcbook.transfer import WORD_IMPORT, answers, bring_in, files, index_marks, saved, store, view
+from clcbook.writing.document import DocumentError
+from clcbook.writing.outline import Outline
+from clcbook.writing.pieces import Person
+from clcbook.writing.routes import Admin, PathId, PieceId
+from clcbook.writing.view import OutlineOut, outline_view
 
 router = APIRouter(prefix="/api/imports")
 
@@ -27,6 +33,8 @@ MOST_BYTES = 100_000_000
 # Below the limits of nginx and of clcbook/app.py, which stay as they are.
 MOST_AT_ONCE = 1_000_000
 MOST_ANSWERS = 100
+MOST_NAMES = 5000  # of an index, for all of which at once something can be chosen
+MOST_PLACES = 100_000  # of one name
 
 
 class NewImport(BaseModel):
@@ -258,3 +266,117 @@ class TakenOutOut(BaseModel):
 def take_it_out(import_id: PathId, request: Request, db: DbSession, user: Admin) -> TakenOutOut:
     stayed = bring_in.take_out(db, user, import_id, datetime.now(UTC), client_ip(request))
     return TakenOutOut(stayed=[Stayed(**piece) for piece in stayed])
+
+
+# --- the marks for the index
+
+
+class InBookOut(BaseModel):
+    id: int
+    file_name: str
+
+
+class InBooksOut(BaseModel):
+    imports: list[InBookOut]
+
+
+@router.get("/in-the-book")
+def list_in_book(db: DbSession, user: Admin) -> InBooksOut:
+    """The files that have something in the outline, the newest first: also one that was taken out
+    again, if some of it stayed. What became of that since is not asked."""
+    found = db.scalars(
+        select(Import)
+        .where(Import.pieces.is_not(None), Import.discarded_at.is_(None))
+        .order_by(Import.id.desc())
+    )
+    return InBooksOut(
+        imports=[InBookOut(id=one.id, file_name=one.file_name) for one in found if _is_in(one)]
+    )
+
+
+def _is_in(found: Import) -> bool:
+    made = found.pieces or {"pieces": []}
+    return found.brought_in_at is not None or any(not one["taken_out"] for one in made["pieces"])
+
+
+@router.get("/{import_id}/index-marks")
+def get_index_marks(
+    import_id: PathId, request: Request, db: DbSession, user: Admin
+) -> view.IndexMarksOut:
+    """Every name that was marked for the index, with where its places are today."""
+    found = db.get(Import, import_id)
+    if found is None:
+        raise ApiError(404, "not_found")
+    pieces = {piece.id: piece for piece in db.scalars(select(Piece))}
+    return view.index_marks_view(
+        found,
+        index_marks.read(db, found, pieces, _data_dir(request)),
+        pieces,
+        Person(user.id, user.role == Role.ADMIN),
+        datetime.now(UTC),
+    )
+
+
+class NameChoice(BaseModel):
+    """What this name becomes: a record that is there, or a new one. With that come the records
+    that were offered in its place. `without` are the numbers of places that get no tag."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    name: str
+    subject_id: PieceId | None = None
+    new: NewSubject | None = None
+    seen: Annotated[list[PieceId], Field(max_length=MOST_NAMES)] = []
+    without: Annotated[list[Annotated[int, Field(ge=0)]], Field(max_length=MOST_PLACES)] = []
+
+    @model_validator(mode="after")
+    def one_of_them(self) -> Self:
+        if (self.subject_id is None) == (self.new is None):
+            raise ValueError("a record or a new one")
+        return self
+
+    def chosen(self) -> index_marks.Chosen:
+        without = frozenset(self.without)
+        if self.new is None:
+            return index_marks.Chosen(self.name, self.subject_id, without=without)
+        content, seen = self.new.content(), frozenset(self.seen)
+        return index_marks.Chosen(self.name, None, self.new.key, content, seen, without)
+
+
+class NameChoices(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    names: Annotated[list[NameChoice], Field(min_length=1, max_length=MOST_NAMES)]
+
+    @model_validator(mode="after")
+    def each_once(self) -> Self:
+        if len({one.name for one in self.names}) != len(self.names):
+            raise ValueError("a name comes twice")
+        return self
+
+
+class TakenOverOut(BaseModel):
+    """How many of each were made. `full` are places that can have no more tags, and `unpointed`
+    other names for which a record has no room."""
+
+    records: int
+    pointers: int
+    unpointed: int
+    tags: int
+    full: int
+    outline: OutlineOut
+
+
+@router.post("/{import_id}/index-marks")
+def take_index_marks_over(
+    import_id: PathId, body: NameChoices, request: Request, db: DbSession, user: Admin
+) -> TakenOverOut:
+    chosen = [one.chosen() for one in body.names]
+    now = datetime.now(UTC)
+    outline = Outline(db, user, now, client_ip(request))
+    try:
+        done = index_marks.take_over(db, outline, import_id, chosen, now, _data_dir(request))
+    except DocumentError:
+        raise ApiError(409, "not_possible") from None
+    shown = outline_view(db, outline.pieces.values(), outline.user_id, outline.is_admin, None)
+    return TakenOverOut(**asdict(done), outline=shown)

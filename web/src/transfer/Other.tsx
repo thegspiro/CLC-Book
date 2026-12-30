@@ -53,7 +53,7 @@ export function Other({ desk }: { desk: Desk }) {
             {kept.index_marks > 0 && (
               <li className="import-row">
                 <p>
-                  {`${counted(kept.index_marks, "mark")} for the index. Chapters cannot hold them yet. All of them are kept with their places, and will be put in when they can.`}
+                  {`${counted(kept.index_marks, "mark")} for the index. Once the book is in, you can make people, places, and things of their names, with a tag at each place.`}
                 </p>
               </li>
             )}

@@ -15,7 +15,8 @@ the two, which is rolled back whole and answered with 503 busy.
 """
 
 import json
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from hashlib import blake2b
 from typing import Any, NamedTuple
 
@@ -24,6 +25,12 @@ from sqlalchemy.orm import Session
 
 from clcbook.models import Piece, PieceVersion, VersionReason
 from clcbook.writing.document import Doc, check, count_words
+
+# Not heard of for this long, an editor does not count as open: a device that was switched off
+# must not stand in the way.
+OPEN_FOR = timedelta(minutes=2)
+# Except to a contributor when it is someone else's, who may only be thinking.
+OPEN_FOR_OTHERS = timedelta(minutes=15)
 
 
 def lock_outline(db: Session) -> list[Piece]:
@@ -59,6 +66,28 @@ def checked(new: object) -> Checked:
 def fingerprint(value: Any) -> str:
     """The same for two texts exactly when they are equal, whatever the order of their keys."""
     return blake2b(json.dumps(value, sort_keys=True).encode(), digest_size=16).hexdigest()
+
+
+@dataclass(frozen=True)
+class Person:
+    """Who asks. Read before the row is held, which begins a new transaction."""
+
+    id: int
+    is_admin: bool
+
+
+def idle_since(piece: Piece, person: Person, now: datetime) -> timedelta | None:
+    """How long since the editor was heard of, or None if it does not count as open to them."""
+    if piece.editor_hash is None or piece.editor_id is None or piece.editor_seen_at is None:
+        return None
+    idle = max(now - piece.editor_seen_at, timedelta(0))
+    may_take = person.is_admin or piece.editor_id == person.id
+    return idle if idle < (OPEN_FOR if may_take else OPEN_FOR_OTHERS) else None
+
+
+def is_with_other(piece: Piece, person: Person, now: datetime) -> bool:
+    """Whether somebody else is writing in it."""
+    return piece.editor_id != person.id and idle_since(piece, person, now) is not None
 
 
 def end_editing(piece: Piece) -> None:

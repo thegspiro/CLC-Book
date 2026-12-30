@@ -165,7 +165,9 @@ async def _http_error(request: Request, exc: HTTPException) -> JSONResponse:
 
 
 async def _api_error(request: Request, exc: ApiError) -> JSONResponse:
-    return _error(exc.status, exc.code)
+    if exc.piece_id is None:
+        return _error(exc.status, exc.code)
+    return JSONResponse({"error": exc.code, "piece_id": exc.piece_id}, status_code=exc.status)
 
 
 async def _invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
