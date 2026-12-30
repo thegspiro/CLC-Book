@@ -828,10 +828,16 @@ test("of a version only the title and the text are printed, and of a comparison 
 
 test("after midnight the days have their new names, and the focus and the place stay", async ({
   page,
+  stack,
 }) => {
   test.skip(isPhone(page), without.sides);
   const late = new Date();
   late.setUTCHours(23, 59, 0, 0);
+  // Just after midnight, what was written three minutes ago is not of the day of this clock.
+  const day = quoted(late.toISOString().slice(0, 10));
+  await sql(
+    `USE ${stack.database}; UPDATE piece_versions SET created_at = ${day} WHERE id = 90; UPDATE piece_versions SET created_at = ${day} - INTERVAL 12 HOUR WHERE id = 89;`,
+  );
   await page.clock.install({ time: late });
   await page.goto("/write/3/versions?version=70");
   await expect(page.getByRole("region", { name: /^Yesterday/ })).toBeVisible();
