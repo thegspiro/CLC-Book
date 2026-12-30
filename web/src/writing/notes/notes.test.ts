@@ -454,7 +454,7 @@ test("another program gets the number in brackets, and the notes below", () => {
   expect(toClipboard(editor.view.dom, "copy")).not.toContain("data-note-line");
 });
 
-test("a text that was copied from its earlier version is pasted with its footnotes", () => {
+test("a text that was copied from its earlier version is pasted with its footnotes and what needs a source", () => {
   const html = asHtml(
     block(
       "doc",
@@ -467,8 +467,12 @@ test("a text that was copied from its earlier version is pasted with its footnot
   select(1, 2);
   // As a browser gives it back, with styles of its own.
   paste((html ?? "").replaceAll("<p", '<p style="color: red"'));
-  expect(reads()).toBe("One [*] / [*] two");
-  expect(notes()).toMatchObject([{ parts: [cited(7, "12")] }, { parts: [said(words('"b" <i>'))] }]);
+  expect(reads()).toBe("One [*] / [*] two / [?]");
+  expect(notes()).toMatchObject([
+    { parts: [cited(7, "12")] },
+    { parts: [said(words('"b" <i>'))] },
+    { note: "" },
+  ]);
 });
 
 test("a footnote on the clipboard with anything in it that is not allowed is only words", () => {

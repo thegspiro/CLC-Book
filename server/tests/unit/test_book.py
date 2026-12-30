@@ -34,6 +34,7 @@ from tests.unit.test_document import (
     text,
     words,
 )
+from tests.word_files import ADDED_WORDS
 
 BOLD, ITALIC = {"type": "bold"}, {"type": "italic"}
 F = "f" * 12
@@ -170,6 +171,18 @@ def test_a_footnote_of_words_and_a_needed_source() -> None:
     assert made == [
         {"t": "p", "runs": [run("before"), note, run(" after"), {"t": "needed"}]},
     ]
+
+
+def test_words_that_were_added_to_a_note_have_a_space_before_them() -> None:
+    def said(*parts: str) -> str:
+        [[note]] = runs_in(one(p(footnote(*(words(text(each)) for each in parts)))))
+        assert note["t"] == "note"
+        return plain(note["runs"])
+
+    for first, other, space in ADDED_WORDS:
+        assert said(first, other) == f"{first}{space}{other}"
+    assert said("Exactly  as typed .Here") == "Exactly  as typed .Here"
+    assert said("He said.", '"', 'Come in."') == 'He said. "Come in."'
 
 
 def test_each_note_stays_at_its_own_place() -> None:

@@ -21,7 +21,7 @@ from clcbook.word.writer import (
     write,
 )
 from clcbook.writing.document import Doc, Node
-from tests.word_files import allowed, outline, png, shape
+from tests.word_files import ADDED_WORDS, allowed, outline, png, shape
 
 LAYOUT = Layout(width=432, height=648, inner=63, outer=54, top=54, bottom=60, mirrored=True)
 BOLD, ITALIC = {"type": "bold"}, {"type": "italic"}
@@ -204,6 +204,17 @@ def test_footnotes_are_real_ones_and_start_again_in_every_chapter() -> None:
     ]
     restarts = [found.get("w:val") for found in xml(data).iter("w:numRestart")]
     assert restarts == ["eachSect", "eachSect"]
+
+
+def test_words_that_were_added_to_a_note_have_a_space_before_them() -> None:
+    for first, other, space in ADDED_WORDS:
+        note = footnote(A, first)
+        note["attrs"]["parts"] = [
+            {"type": "words", "content": [text(words)]} for words in (first, other)
+        ]
+        [piece] = back(chapter(para("a", note))).pieces
+        [part] = piece.text["content"][0]["content"][1]["attrs"]["parts"]
+        assert "".join(node["text"] for node in part["content"]) == f"{first}{space}{other}"
 
 
 def test_a_citation_is_written_as_it_was_formatted_for_that_chapter() -> None:

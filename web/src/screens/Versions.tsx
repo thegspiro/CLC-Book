@@ -482,7 +482,7 @@ function PieceVersions({ id }: { id: number }) {
       });
   };
   const copy = async (one: VersionText) => {
-    const isCopied = await copyWords(one.text, say);
+    const isCopied = await copyWords(one.text, user_key, say);
     setSaid(
       isCopied
         ? { news: "Copied. You can paste them anywhere." }

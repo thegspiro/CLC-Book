@@ -1,22 +1,25 @@
 /** Copies a text that the page may not be able to show, so that it can be put anywhere. */
 
-import { isFootnote, type FootnoteAttrs } from "./notes/shape";
+import { newId } from "./ids";
+import { isFootnote, type FootnoteAttrs, type NeededAttrs } from "./notes/shape";
 import {
   anyWords,
   footnoteHtml,
   lineHtml,
   lineText,
+  neededHtml,
   plainly,
   type NoteRun,
   type Say,
 } from "./notes/words";
+import { take, takeFor } from "./taken";
 import type { Doc } from "./types";
 
 interface Part {
   type?: string;
   text?: string;
   content?: Part[];
-  attrs?: { level?: number } | FootnoteAttrs;
+  attrs?: { level?: number } | FootnoteAttrs | NeededAttrs;
   marks?: { type: string }[];
 }
 
@@ -70,12 +73,22 @@ const within = (tag: string, html: string) => (tag === "" ? html : `<${tag}>${ht
 const escaped = (words: string) =>
   words.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-function written(node: Part, notes: ReturnType<typeof notesOf>): string {
+/** The private notes of what is copied, by the ids that it has on the clipboard. */
+type Private = Record<string, string>;
+
+function written(node: Part, notes: ReturnType<typeof notesOf>, kept: Private): string {
   const { type = "", text = "", content = [], attrs = {}, marks = [] } = node;
   // Come back and the like are not for anyone else.
   const look = marks.flatMap((mark) => TAGS[mark.type] ?? []);
   if (type === "text") return look.reduce((html, tag) => within(tag, html), escaped(text));
-  if (type === "stop" || type === "sourceNeeded") return "";
+  if (type === "stop") return "";
+  if (type === "sourceNeeded") {
+    // It is another one from then on, as what is copied in the editor.
+    const id = newId();
+    const { note } = attrs as NeededAttrs;
+    if (note !== "") kept[id] = note;
+    return neededHtml(id, note !== "");
+  }
   if (type === "footnote" && isFootnote(attrs))
     return footnoteHtml(attrs, notes.get(node)?.number ?? "?");
   if (type === "hardBreak") return "<br>";
@@ -83,28 +96,29 @@ function written(node: Part, notes: ReturnType<typeof notesOf>): string {
   const tag =
     type === "heading" ? ("level" in attrs && attrs.level === 2 ? "h3" : "h2") : TAGS[type];
   if (tag === undefined) throw new Error(`no ${type} here`);
-  return within(tag, content.map((one) => written(one, notes)).join(""));
+  return within(tag, content.map((one) => written(one, notes, kept)).join(""));
 }
 
 /**
  * With its headings, lists, and the like, or null if it is not a text as this page knows it. Made
- * without the editor, which the outline does not load.
+ * without the editor, which the outline does not load. The private notes of its marks go to `kept`.
  */
-export function asHtml(text: Doc, say = plainly): string | null {
+export function asHtml(text: Doc, say = plainly, kept: Private = {}): string | null {
   try {
     const notes = notesOf(text, say);
     const lines = [...notes.values()].map(({ number, runs }) => lineHtml(number, runs));
-    return written(text, notes) + lines.join("");
+    return written(text, notes, kept) + lines.join("");
   } catch {
     return null;
   }
 }
 
-/** Whether they are on the clipboard now. */
-export async function copyWords(text: Doc, say = plainly): Promise<boolean> {
+/** Whether they are on the clipboard now. `userKey` is for whom the private notes are kept. */
+export async function copyWords(text: Doc, userKey: string, say = plainly): Promise<boolean> {
   const plain = plainWords(text, say);
   try {
-    const html = asHtml(text, say);
+    const kept: Private = {};
+    const html = asHtml(text, say, kept);
     if (html === null || typeof ClipboardItem === "undefined")
       await navigator.clipboard.writeText(plain);
     else {
@@ -114,6 +128,11 @@ export async function copyWords(text: Doc, say = plainly): Promise<boolean> {
         "text/html": blob("text/html", html),
       };
       await navigator.clipboard.write([new ClipboardItem(item)]);
+      // Any program can read the clipboard. This browser has them for when it is pasted.
+      if (Object.keys(kept).length > 0) {
+        takeFor(userKey);
+        take({ notes: kept, cut: {}, pasted: {} });
+      }
     }
     return true;
   } catch {

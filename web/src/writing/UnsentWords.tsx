@@ -133,7 +133,7 @@ export function OfferButtons(props: {
   const { offer, onMade, children } = props;
   const desks = useDesks();
   const { change } = useOutline();
-  const { role } = useMe();
+  const { role, user_key } = useMe();
   const [copied, setCopied] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -178,7 +178,7 @@ export function OfferButtons(props: {
       <div className="actions">
         <Button
           onClick={() => {
-            void copyWords(text).then(setCopied);
+            void copyWords(text, user_key).then(setCopied);
           }}
         >
           Copy the words

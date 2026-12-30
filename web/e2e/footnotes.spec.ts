@@ -153,10 +153,11 @@ test("the numbers are drawn in order, and take no height of their own", async ({
   expect(withNotes).toEqual(without);
 });
 
-test("a press on a number selects it, and what is typed then comes after it", async ({ page }) => {
+test("a press on a number marks it, and what is typed then comes after it", async ({ page }) => {
   await open(page);
   await text(page).getByRole("img", { name: "Footnote 2", exact: true }).click();
-  await expect(page.locator(".ProseMirror-selectednode")).toHaveCount(1);
+  await expect(page.locator(".text .note-current")).toHaveCount(1);
+  await expect(page.locator(".ProseMirror-selectednode")).toHaveCount(0);
   await page.keyboard.type(" too");
   expect((await reads(page))[2]).toBe(
     "Nobody expected it to last the winter.[?] By spring there was a list of families[*] too who wanted to come.[*]",
@@ -273,7 +274,7 @@ test("on a phone a number is large enough for a finger, over the lines around it
   const box = await note.boundingBox();
   if (box === null) throw new Error("no note");
   await phone.touchscreen.tap(box.x + box.width / 2 + 15, box.y + box.height / 2 + 15);
-  await expect(note).toHaveClass(/ProseMirror-selectednode/);
+  await expect(note).toHaveClass(/note-current/);
   if (folder !== "") await phone.screenshot({ path: `${folder}/footnotes-phone.png` });
   await context.close();
   expect(problems).toEqual([]);
@@ -288,7 +289,10 @@ test("a version with a footnote less shows which, in words and in the text", asy
   await expect(page.getByText("Kept as “Before”.")).toBeVisible();
   await open(page);
   await text(page).getByRole("img", { name: "Footnote 1", exact: true }).click();
+  // The first press selects it.
   await page.keyboard.press("Backspace");
+  await page.keyboard.press("Backspace");
+  await expect(text(page).getByRole("img", { name: "Footnote 3" })).toHaveCount(0);
   await saved(page);
   await page.getByRole("link", { name: "Earlier versions" }).click();
   await page
@@ -398,6 +402,30 @@ test("a word that is put together letter by letter after a note stays that word"
   expect(stored).not.toMatch(/\u2060|\\u2060/);
 });
 
+test("a word goes right after a note that was pressed, if no key comes before it", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Only Chromium can be told to put a word together.");
+  await openPlaces(page);
+  const cdp = await page.context().newCDPSession(page);
+  for (const [name, paragraph, expected] of [
+    ["Footnote 6", 5, "[*]hello"],
+    ["Footnote 1", 0, "Alpha beta[*]hello gamma delta"],
+    ["Source needed", 4, "Need[?]hello more"],
+  ] as const) {
+    await text(page).getByRole("img", { name, exact: true }).click();
+    for (const word of ["h", "he", "hello"]) {
+      const selection = { selectionStart: word.length, selectionEnd: word.length };
+      await cdp.send("Input.imeSetComposition", { text: word, ...selection });
+      await page.waitForTimeout(30);
+    }
+    await cdp.send("Input.insertText", { text: "hello" });
+    await page.waitForTimeout(100);
+    expect((await reads(page))[paragraph]).toBe(expected);
+  }
+});
+
 test("on a keyboard that names no key, a note is selected first and then taken out", async ({
   page,
 }) => {
@@ -414,6 +442,26 @@ test("on a keyboard that names no key, a note is selected first and then taken o
   await expect(page.locator(".ProseMirror-selectednode")).toHaveCount(1);
   expect(await backspace()).toBe(true);
   expect((await reads(page))[0]).toBe("Alpha beta gamma delta");
+});
+
+test("what is typed or pasted once Backspace has selected a note spares it", async ({ page }) => {
+  await openPlaces(page);
+  await put(page, 0, 11, "cursor");
+  const selected = page.locator(".ProseMirror-selectednode");
+  await page.keyboard.press("Backspace");
+  await expect(selected).toHaveCount(1);
+  await page.keyboard.type("x");
+  expect((await reads(page))[0]).toBe("Alpha beta[*]x gamma delta");
+  await put(page, 1, 12, "cursor");
+  await page.keyboard.press("Backspace");
+  await expect(selected).toHaveCount(1);
+  await text(page).evaluate((dom) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "on");
+    const init = { clipboardData, bubbles: true, cancelable: true };
+    dom.dispatchEvent(new ClipboardEvent("paste", init));
+  });
+  expect((await reads(page))[1]).toBe("Second line[*]on");
 });
 
 test("a word taken away with one key takes no note with it", async ({ page }) => {

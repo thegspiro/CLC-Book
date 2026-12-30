@@ -61,6 +61,33 @@ test("the page is told to do it itself where nothing can be done beside it", asy
   expect(workers).toHaveLength(1);
 });
 
+test("one that never answers has failed after a while, and is not waited for again", async () => {
+  vi.useFakeTimers();
+  try {
+    const asked = beside.askBeside("18", [note("a")], sources);
+    const next = beside.askBeside("18", [note("b")], sources);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(workers[0]?.isOver).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await asked).toBe("failed");
+    expect(await next).toBe("failed");
+    expect(workers[0]?.isOver).toBe(true);
+    // One that is only slow has all the time again for what is left.
+    const slow = beside.askBeside("18", [note("a")], sources);
+    const after = beside.askBeside("18", [note("b")], sources);
+    await vi.advanceTimersByTimeAsync(20_000);
+    workers[1]?.answer(0, made("a"));
+    await vi.advanceTimersByTimeAsync(20_000);
+    workers[1]?.answer(1, made("b"));
+    expect(await slow).toEqual(made("a"));
+    expect(await after).toEqual(made("b"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(workers[1]?.isOver).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("what failed is tried again from the start", async () => {
   const asked = beside.askBeside("18", [note("a")], sources);
   workers[0]?.answer(-1, null);

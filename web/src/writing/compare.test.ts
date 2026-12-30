@@ -279,6 +279,28 @@ test("footnotes that are new, gone, changed, or in another place are told with t
   ]);
 });
 
+test("two notes side by side that changed places are told, and those that did not are not", () => {
+  const [a, b, c] = [from("a", "Ask Ruth."), from("b", "Nor Ann."), from("c", "In May.")];
+  const at = (...notes: object[]) =>
+    doc(line(words("They met."), ...notes, words(" It rained."), from("z", "Hard.")));
+  const notes = (one: object, other: object) =>
+    compare(one, other).blocks.flatMap((block) => block.notes.map(plain));
+  expect(notes(at(a, b), at(b, a))).toEqual([
+    "Footnote 1 is in another place now.",
+    "Footnote 2 is in another place now.",
+  ]);
+  expect(notes(at(a, needed("n")), at(needed("n"), a))).toEqual([
+    "The mark Source needed is in another place now.",
+    "Footnote 1 is in another place now.",
+  ]);
+  // Another one before, between, or no longer there moves none.
+  expect(notes(at(a, b), at(c, a, b))).toEqual([
+    "+ Footnote 1 was added after “They met.”: “In May.”",
+  ]);
+  expect(notes(at(a, b), at(a, c, b))).toHaveLength(1);
+  expect(notes(at(c, a, b), at(a, b))).toHaveLength(1);
+});
+
 test("in a line that is new or gone, or was written anew, and with an id of its own after a paste", () => {
   const before = doc(p("One."), line(words("The roof leaked all winter."), from("a", "Ask Ruth.")));
   const now = doc(p("One."), line(words("Nobody knew her name."), from("b", "Nor his.")));

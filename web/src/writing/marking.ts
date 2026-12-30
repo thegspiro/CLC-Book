@@ -7,6 +7,7 @@ import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import type { Mark, Node } from "@tiptap/pm/model";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { askFor } from "./asked";
 import { newId } from "./ids";
 import { isKind, type PrivateKind } from "./kinds";
 import { MARK_NOTE_LENGTH, noteOf } from "./notes";
@@ -246,7 +247,7 @@ const send = (editor: Editor, tr: Transaction) => {
 /**
  * Puts the mark on these words. Any of the same kind that they touch become one with it, with all
  * their notes. One whose note has no room left there stays by itself. `own` is a mark that was on
- * something else until now.
+ * something else until now. Its id.
  */
 function markWords(
   tr: Transaction,
@@ -254,10 +255,10 @@ function markWords(
   from: number,
   to: number,
   own?: SectionMark,
-): void {
+): string | null {
   const { doc } = tr;
   const type = doc.type.schema.marks[kind];
-  if (type === undefined) return;
+  if (type === undefined) return null;
   const there = new Map<string, Mark>();
   doc.nodesBetween(from, to, (node) => {
     const mark = of(node, kind);
@@ -281,6 +282,7 @@ function markWords(
     for (const { pos, node } of spotsOf(doc, id)) tr.addMark(pos, pos + node.nodeSize, made);
   tr.addMark(from, to, made);
   for (const one of apart) tr.addMark(one.from, one.to, one.mark);
+  return made.attrs.id as string;
 }
 
 /**
@@ -314,7 +316,11 @@ export function markSection(editor: Editor, heading_id: string, kind: PrivateKin
   if (at === null || heading === null) return false;
   const own = sectionMarks(heading);
   const rest = own.filter((one) => one.kind !== kind);
-  if (rest.length === own.length) rest.push({ kind, id: newId(), note: "" });
+  if (rest.length === own.length) {
+    const id = newId();
+    rest.push({ kind, id, note: "" });
+    askFor(tr, id);
+  }
   return send(editor, tr.setNodeAttribute(at, "marks", rest));
 }
 
@@ -333,7 +339,8 @@ export function toggleMark(editor: Editor, kind: PrivateKind): boolean {
   if (target.on === "section") return markSection(editor, target.heading.attrs.id as string, kind);
   if (target.on === "place") return stopHere(editor) !== null;
   const { tr } = state;
-  markWords(tr, kind, target.from, target.to);
+  const id = markWords(tr, kind, target.from, target.to);
+  if (id !== null) askFor(tr, id);
   return send(editor, tr);
 }
 
@@ -351,7 +358,7 @@ export function stopHere(editor: Editor): string | null {
   else tr.insert($to.pos, paragraph.create(null, made));
   const after = $to.pos + ($to.parent.isTextblock ? 1 : 2);
   tr.setSelection(TextSelection.create(tr.doc, after)).scrollIntoView();
-  send(editor, tr);
+  send(editor, askFor(tr, id));
   return id;
 }
 

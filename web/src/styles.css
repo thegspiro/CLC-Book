@@ -4936,8 +4936,15 @@ a.check-place:hover .check-place-name {
   color: var(--mut);
 }
 
-.text :is(.note-number, .source-needed).ProseMirror-selectednode {
+.text .note-current {
   background: var(--sel);
+  outline: 1px solid var(--pri);
+  outline-offset: 1px;
+  border-radius: 0.3em;
+}
+
+/* The next press of the key takes it out. */
+.text :is(.note-number, .source-needed).ProseMirror-selectednode {
   outline: 2px solid var(--pri);
   outline-offset: 1px;
   border-radius: 0.3em;
@@ -5365,7 +5372,7 @@ dialog:has(> .source-making) {
     content: "\2060" counter(footnote);
   }
 
-  .text .note-number.ProseMirror-selectednode {
+  .text .note-number:is(.note-current, .ProseMirror-selectednode) {
     background: none;
     outline: none;
   }

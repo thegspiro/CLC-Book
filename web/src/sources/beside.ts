@@ -23,10 +23,15 @@ export interface Answer {
 /** "none": this browser cannot do it beside the page, so the page has to do it itself. */
 export type Made = FormattedNote[] | "failed" | "none";
 
+/** One that has not answered in this time will not, even with a slow connection. */
+const PATIENCE_MS = 30_000;
+
 interface Beside {
   worker: Worker;
   sources: readonly Source[] | null;
   waiting: Map<number, (made: Made) => void>;
+  /** Runs out when it is silent for too long, and only while something is waited for. */
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 let beside: Beside | null = null;
@@ -36,19 +41,29 @@ let last = 0;
 function end(how: "failed" | "none"): void {
   const ended = beside;
   beside = null;
+  clearTimeout(ended?.timer);
   ended?.worker.terminate();
   for (const tell of ended?.waiting.values() ?? []) tell(how);
 }
 
+function listen(to: Beside): void {
+  clearTimeout(to.timer);
+  if (to.waiting.size === 0) return;
+  to.timer = setTimeout(() => {
+    if (beside === to) end("failed");
+  }, PATIENCE_MS);
+}
+
 function start(): Beside {
   const worker = new Worker(new URL("./formatter.worker.ts", import.meta.url), { type: "module" });
-  const made: Beside = { worker, sources: null, waiting: new Map() };
+  const made: Beside = { worker, sources: null, waiting: new Map(), timer: undefined };
   let isThere = false;
   worker.onmessage = ({ data: { ask, made: notes, why } }: MessageEvent<Answer>) => {
     isThere = true;
     if (why !== undefined) console.error(why);
     made.waiting.get(ask)?.(notes ?? "failed");
     made.waiting.delete(ask);
+    listen(made);
   };
   worker.onerror = () => {
     if (beside !== made) return;
@@ -74,11 +89,13 @@ export async function askBeside(
     return "none";
   }
   const { worker, waiting } = beside;
+  const now = beside;
   const ask = ++last;
   const isNew = beside.sources !== sources;
   beside.sources = sources;
   return new Promise((tell) => {
     waiting.set(ask, tell);
+    if (waiting.size === 1) listen(now);
     const all: Ask = { ask, edition, notes: [...notes], ...(isNew ? { sources } : {}) };
     try {
       worker.postMessage(all);

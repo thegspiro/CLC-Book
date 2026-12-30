@@ -10,6 +10,7 @@ import { Cursor } from "./cursor";
 import { isId } from "./ids";
 import { Keys } from "./keys";
 import { isKind, privateKinds, type PrivateKind } from "./kinds";
+import { Asked } from "./asked";
 import { markIcon, MarkLook } from "./markLook";
 import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, NOTED, noteOf } from "./notes";
 import { Notes } from "./notes/commands";
@@ -243,6 +244,7 @@ export const extensions: Extensions = [
   Keys,
   Notes,
   Repair,
+  Asked,
   MarkLook,
   Cursor,
   UndoRedo,

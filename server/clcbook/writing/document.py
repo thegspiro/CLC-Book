@@ -394,6 +394,41 @@ def plain_text(nodes: list[Node], line_break: str) -> str:
     )
 
 
+# Where no space belongs between two parts of a note. The formatter has the same rule for notes that
+# cite a source: see citations/src/spaces.ts.
+_NO_SPACE_BEFORE = re.compile(
+    r"[\s,.;:!?)\]\u2019\u201d\u2014\u2013]|'(?:s|d|m|ll|re|ve|t)?(?![^\W_])", re.IGNORECASE
+)
+_NO_SPACE_AFTER = re.compile(
+    r"""(?:[\s([\u201c\u2018\u2014\u2013]|(?:^|[\s([\u201c\u2018\u2014\u2013])["']+)\Z"""
+)
+
+
+def _needs_space(before: str, after: str) -> bool:
+    if not before or not after:
+        return False
+    if _NO_SPACE_BEFORE.match(after) or _NO_SPACE_AFTER.search(before):
+        return False
+    return not (after.startswith('"') and before.count('"') % 2 == 1)
+
+
+def typed_words(parts: list[Node]) -> list[Node]:
+    """The texts that were typed in a note. A part that was added to another has a space before
+    it, where one belongs. What is in one part stays exactly as it is."""
+    found: list[Node] = []
+    before = ""
+    for part in parts:
+        if part["type"] != "words":
+            continue
+        words = "".join(node["text"] for node in part["content"])
+        if _needs_space(before, words):
+            found.append({"type": "text", "text": " "})
+            before += " "
+        found += part["content"]
+        before += words
+    return found
+
+
 def typed_in(note: Node) -> str:
     """All that was typed in a footnote or a source needed."""
     if note["type"] == "sourceNeeded":

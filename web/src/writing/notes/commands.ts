@@ -292,6 +292,15 @@ function keys(): Plugin {
   };
   return new Plugin({
     props: {
+      // The cursor goes right after a note that is pressed, for what is typed next. Selected, it
+      // would be taken for the letters that a word begins with, by a keyboard that names no key.
+      handleClickOn: (view, _pos, node, nodePos, _event, isDirect) => {
+        if (!isDirect || !isNote(node) || !view.editable) return false;
+        const { tr, doc } = view.state;
+        view.dispatch(tr.setSelection(TextSelection.create(doc, nodePos + 1)));
+        view.focus();
+        return true;
+      },
       handleKeyDown: (view, { key, altKey, ctrlKey, metaKey, shiftKey }) => {
         // Keyboards on a screen name no key. If letters come, the cursor has to be past the note
         // before they do: moved later, the first of them would be there twice.

@@ -43,6 +43,7 @@ function footnoteIn(element: HTMLElement): FootnoteAttrs | false {
 export const FOOTNOTE_TAG = "sup[data-footnote]";
 /** The words of the notes below what was copied, for other programs only. */
 export const LINES_TAG = "[data-note-line]";
+export const NEEDED_TAG = "span[data-source-needed]";
 
 /** The page counts them, so no number is stored. See numbers.ts and styles.css. */
 export const Footnote = Node.create({
@@ -80,7 +81,7 @@ export const SourceNeeded = Node.create({
   }),
   parseHTML: () => [
     {
-      tag: "span[data-source-needed]",
+      tag: NEEDED_TAG,
       getAttrs: (element) => {
         const id = element.getAttribute("data-id");
         const note = element.hasAttribute("data-noted")

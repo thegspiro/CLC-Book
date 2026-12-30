@@ -531,10 +531,7 @@ test("a first mark moves nothing in Writing", async ({ page, stack }) => {
   await openPiece(page, "/write/91");
   const at = () => down(page, "Nobody expected");
   const before = await at();
-  // On its first words. Right after a footnote, the details would be those of the footnote.
-  await text(page)
-    .getByText("Nobody expected")
-    .click({ position: { x: 20, y: 10 } });
+  await text(page).getByText("Nobody expected").click();
   await pressForApp(page, "5");
   await expect(details(page).getByRole("heading", { name: "Come back" })).toBeVisible();
   expect(await at()).toBe(before);
@@ -543,6 +540,53 @@ test("a first mark moves nothing in Writing", async ({ page, stack }) => {
   await expect(text(page).locator("h2.marked-comeBack")).toHaveCount(1);
   expect(await at()).toBe(before);
 });
+
+for (const width of [390, 820, 1280])
+  test(`a mark that is made right after a footnote is what the details show, at ${width}`, async ({
+    page,
+    stack,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await writeBook(stack.database, [{ ...writtenBook[2], id: 91 } as (typeof writtenBook)[0]]);
+    await openPiece(page, "/write/91");
+    await button(page, "Editing").click();
+    const isBeside = width >= 1088;
+    const shown = isBeside ? details(page) : page.getByRole("dialog");
+    const show = async (name: string) => {
+      if (!isBeside) await page.getByRole("button", { name: /details$/i }).click();
+      await expect(shown.getByRole("heading", { name, level: 2 })).toBeVisible();
+    };
+    const close = async () => {
+      if (!isBeside) await page.keyboard.press("Escape");
+    };
+    await text(page).evaluate((dom) => {
+      const { editor } = dom as Dom;
+      let after = 0;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "footnote") after = pos + 1;
+      });
+      editor.view.focus();
+      editor.commands.setTextSelection(after);
+    });
+    await show("Footnote 1");
+    await close();
+    await page.getByRole("toolbar").getByRole("button", { name: "Re-edit" }).click();
+    await show("Re-edit");
+    await shown.getByRole("textbox", { name: "Note to yourself" }).fill("Look at this again");
+    await expect(shown.getByRole("heading", { name: "Re-edit", level: 2 })).toBeVisible();
+    await close();
+    // A press shows what was pressed: the number its footnote, and the mark its note.
+    await text(page).getByRole("img", { name: "Footnote 1" }).click();
+    await expect(shown.getByRole("heading", { name: "Footnote 1", level: 2 })).toBeVisible();
+    await close();
+    await text(page).locator(".mark-label-reEdit").first().click();
+    const note = isBeside ? shown : page.getByRole("region", { name: "Re-edit" });
+    await expect(note.getByRole("textbox", { name: "Note to yourself" })).toHaveValue(
+      "Look at this again",
+    );
+    await saved(page);
+    expect(await stored(page, 91)).toContain("Look at this again");
+  });
 
 test("typing in 20,000 words with 300 marks stays under 50 ms a key", async ({
   page,

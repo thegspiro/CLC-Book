@@ -28,6 +28,7 @@ from clcbook.writing.document import (
     marks,
     plain_text,
     textblocks,
+    typed_words,
     without_private,
 )
 from clcbook.writing.outline import chapters, members
@@ -121,10 +122,8 @@ def _note(parts: list[Json]) -> list[Run]:
     """The words that were typed. What cites a source gets its runs from the formatter, in the
     process that typesets: see typesetting.py."""
     runs: list[Run] = []
-    for part in parts:
-        if part["type"] == "words":
-            for node in part["content"]:
-                _add_text(runs, node)
+    for node in typed_words(parts):
+        _add_text(runs, node)
     return runs
 
 
@@ -586,12 +585,7 @@ def _beside(line: list[Node], position: int) -> str:
 
 def _words_of(note: Json) -> str:
     """Those that were typed, without what a source says."""
-    return "".join(
-        node["text"]
-        for part in note["parts"]
-        if part["type"] == "words"
-        for node in part["content"]
-    )
+    return "".join(node["text"] for node in typed_words(note["parts"]))
 
 
 # --- the sample. Nobody and nothing in it is real.

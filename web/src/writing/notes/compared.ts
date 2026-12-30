@@ -101,8 +101,11 @@ export class ComparedNotes {
         const was = this.old.get(this.was.get(one.id) ?? "");
         if (was !== undefined) {
           const there = inOld.get(was.id);
-          const isThere = there !== undefined && stays([there.line, was.at], [line, one.at]);
-          notes.push(...this.changed(was, one, isThere === false));
+          const isElsewhere =
+            there === undefined ||
+            stays([there.line, was.at], [line, one.at]) === false ||
+            this.hasSwapped([there.line, was], [line, one]);
+          notes.push(...this.changed(was, one, isElsewhere));
         } else notes.push(added(one, isWhole ? "" : after(line, one)));
       }
     for (const line of old)
@@ -112,6 +115,22 @@ export class ComparedNotes {
         notes.push(removed(one, isWhole ? "" : after(line, one)));
       }
     return notes;
+  }
+
+  /**
+   * Whether it changed places with one right beside it. No letter stands between those, so they
+   * are at the same place in the text. New ones and those that are gone count for nothing.
+   */
+  private hasSwapped(
+    [before, was]: [LineOfNotes, NoteThere],
+    [line, is]: [LineOfNotes, NoteThere],
+  ) {
+    const beside = (all: LineOfNotes, { at }: NoteThere) =>
+      all.footnotes.filter((one) => one.at === at);
+    const olds = beside(before, was).map(({ id }) => id);
+    const nows = beside(line, is).map(({ id }) => this.was.get(id) ?? "");
+    const order = (ids: string[], others: string[]) => ids.filter((id) => others.includes(id));
+    return order(olds, nows).indexOf(was.id) !== order(nows, olds).indexOf(was.id);
   }
 
   private changed(was: NoteThere, is: NoteThere, isElsewhere: boolean): Told[] {
