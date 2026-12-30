@@ -1,8 +1,10 @@
 """Finding who and what the book names, and tagging it, through HTTP, against a real database."""
 
+import copy
 import random
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -20,7 +22,7 @@ from clcbook.models import (
     Role,
     Subject,
 )
-from clcbook.writing.document import check, count_words, tags
+from clcbook.writing.document import Doc, check, count_words, tag_marks, tags
 from clcbook.writing.view import MOST_FOUND
 from tests.integration.conftest import NOW
 from tests.integration.test_outline import (
@@ -29,12 +31,13 @@ from tests.integration.test_outline import (
     admin,
     app,
     helper,
+    live_steps,
     texts,
     timeless,
     written,
 )
 from tests.integration.test_sources import at_once
-from tests.unit.test_document import A, B, doc, footnote, h, p, source, tag, text
+from tests.unit.test_document import A, B, doc, footnote, h, p, source, text
 
 __all__ = ["admin", "app", "helper"]  # fixtures
 
@@ -207,7 +210,7 @@ def test_a_yes_is_one_step_that_can_be_undone(admin: Writer, helper: Writer, db:
 
 def test_undoing_takes_only_the_tags_and_only_as_they_were(admin: Writer, db: Session) -> None:
     one = admin.chapter("One", p("Avery came."))
-    thomas = record(db, "Avery")
+    record(db, "Avery")
     ask(admin, "tag", yes(find(admin)))
     now = written(db, one)
     # Written in since: the new words stay.
@@ -219,14 +222,163 @@ def test_undoing_takes_only_the_tags_and_only_as_they_were(admin: Writer, db: Se
     admin.write(one, p("Other words"))
     admin.undo()
     assert written(db, one) == doc(p("Other words"))
-    # Made more of since: that is not undone.
-    admin.write(one, p("Avery"))
+
+
+def refined(text_: Doc, **more: Any) -> Doc:
+    """With this in its first tag, as the dialog of a tag changes it."""
+    made = copy.deepcopy(text_)
+    _, attrs = next(iter(tag_marks(made["content"])))
+    attrs |= more
+    return made
+
+
+@pytest.mark.parametrize("more", [{"sub": "early years"}, {"listed": False}, {"subject_id": 99}])
+def test_a_tag_that_somebody_changed_stays_and_the_others_go(
+    admin: Writer, db: Session, more: Json
+) -> None:
+    one = admin.chapter("One", p("Avery came."), p("Then Avery left."))
+    two = admin.chapter("Two", p("Avery"))
+    record(db, "Avery")
     ask(admin, "tag", yes(find(admin)))
-    (made,) = tags(written(db, one))
-    for more in ({"sub": "early years"}, {"listed": False}, {"subject_id": thomas + 1}):
-        changed = {"subject_id": thomas} | more
-        admin.write(one, p(text("Avery", tag(made.id, **changed))))
-        admin.undo_refused("changed_since")
+    changed = refined(written(db, one), **more)
+    admin.write(one, *changed["content"])
+    after = admin.undo()
+    assert after["tags_left"] == 1
+    assert written(db, one) == doc(changed["content"][0], p("Then Avery left."))
+    assert written(db, two) == doc(p("Avery"))
+    # And what was done before it can be undone.
+    assert after["can_undo"]["code"] == "add"
+    assert admin.undo()["tags_left"] is None
+
+
+def test_a_tag_goes_wherever_it_was_put_since(admin: Writer, db: Session) -> None:
+    one, two, gone = (admin.chapter(title, p("x")) for title in ("One", "Two", "Gone"))
+    admin.write(one, p("Avery came."), p("Avery left."), p("Avery."), p("Avery!"))
+    record(db, "Avery")
+    before = admin.newest_step()
+    ask(admin, "tag", yes(find(admin)))
+    first, second, third, last = written(db, one)["content"]
+    # Cut and pasted, by saves of the editor.
+    admin.write(one, last)
+    admin.write(two, p("x"), first, second)
+    admin.write(gone, third)
+    # Putting it there is a step too, and older ones than that are undone after it. So this is
+    # done by hand.
+    piece = db.get_one(Piece, gone)
+    piece.place, piece.trashed_at = Place.TRASH, datetime.now(UTC)
+    db.commit()
+    assert admin.undo()["tags_left"] == 0
+    assert written(db, one) == doc(p("Avery!"))
+    assert written(db, two) == doc(p("x"), p("Avery came."), p("Avery left."))
+    assert written(db, gone) == doc(p("Avery."))
+    assert admin.newest_step() == before
+
+
+def test_a_chapter_that_is_deleted_for_good_does_not_take_the_step_with_it(
+    admin: Writer, db: Session
+) -> None:
+    one, two = admin.chapter("One", p("Avery")), admin.chapter("Two", p("Avery"))
+    record(db, "Avery")
+    ask(admin, "tag", yes(find(admin)))
+    admin.ask("POST", "/trash", {"item": {"piece_id": one}})
+    admin.ask("DELETE", f"/trash/{one}")
+    assert admin.outline()["can_undo"]["code"] == "tag"
+    assert admin.undo()["tags_left"] == 0
+    assert written(db, two) == doc(p("Avery"))
+
+
+def test_no_number_of_tags_pushes_out_an_older_step(
+    admin: Writer, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("clcbook.writing.outline.KEEP_STEPS", 3)
+    one = admin.chapter("One", p("Avery " * 6))
+    record(db, "Avery")
+
+    def rename(titles: str) -> list[str]:
+        for title in titles:
+            admin.ask("PATCH", "/items", {"item": {"piece_id": one}, "title": title})
+        return [step.label for step in live_steps(db)]
+
+    rename("ab")
+    for _ in range(5):
+        ask(admin, "tag", yes(find(admin), 0))
+    assert rename("") == ["add", "rename", "rename", *["tag"] * 5]
+    # Of the others three are kept, with the tags that came after the oldest of them.
+    assert rename("cd") == ["rename", *["tag"] * 5, "rename", "rename"]
+    assert rename("e") == ["rename"] * 3
+
+
+def opened(who: Writer, piece_id: int) -> Json:
+    path = f"/api/pieces/{piece_id}/editing"
+    answer: Json = who.http.post(path, json={"device": "test", "take": False}).json()
+    return answer
+
+
+def saves(who: Writer, piece_id: int, open_: Json, text_: Doc) -> int:
+    body = {"token": open_["token"], "revision": open_["piece"]["revision"], "text": text_}
+    answer = who.http.put(f"/api/pieces/{piece_id}/text", json=body)
+    return int(answer.status_code)
+
+
+@pytest.mark.parametrize("is_admin", [True, False])
+def test_what_somebody_else_is_writing_in_is_left_alone(
+    admin: Writer, helper: Writer, db: Session, is_admin: bool
+) -> None:
+    who, other = (admin, helper) if is_admin else (helper, admin)
+    record(db, "Avery")
+    one, two = admin.chapter("One", p("Avery")), admin.chapter("Two", p("Avery"))
+    ask(who, "tag", yes(find(who), 1))
+    tagged_two = written(db, two)
+    open_one, open_two = opened(other, one), opened(other, two)
+    found = find(who)
+    place = {"id": one, "title": "One", "chapter": 1}
+    assert found["open"] == [place | {"mine": False}]
+    assert find(other)["open"] == [place | {"mine": True}]
+    assert ask(who, "tag", yes(found), 409) == {"error": "still_writing", "piece_id": one}
+    # Nor is it stopped to take a tag off again.
+    undoing = who.http.post("/api/outline/undo", json={"step_id": who.newest_step()})
+    assert (undoing.status_code, undoing.json()) == (
+        409,
+        {"error": "still_writing", "piece_id": two},
+    )
+    assert saves(other, one, open_one, doc(p("Avery"))) == 200
+    assert saves(other, two, open_two, tagged_two) == 200
+
+
+def test_one_that_paused_long_enough_is_no_longer_writing(
+    app: FastAPI, admin: Writer, helper: Writer, db: Session
+) -> None:
+    """By the rule for opening a piece: two minutes for an admin, fifteen for a contributor."""
+    record(db, "Avery")
+    one = admin.chapter("One", p("Avery"))
+    other = Writer(app, db, Role.CONTRIBUTOR)
+
+    def paused(minutes: int) -> None:
+        opened(other, one)
+        db.rollback()
+        db.get_one(Piece, one).editor_seen_at = datetime.now(UTC) - timedelta(minutes=minutes)
+        db.commit()
+
+    paused(3)
+    assert find(admin)["open"] == []
+    assert len(find(helper)["open"]) == 1
+    ask(helper, "tag", yes(find(helper)), 409)
+    ask(admin, "tag", yes(find(admin)))
+    admin.undo()
+    paused(16)
+    ask(helper, "tag", yes(find(helper)))
+
+
+def test_how_many_wait_for_a_longer_name(admin: Writer, db: Session) -> None:
+    thomas, ruth = record(db, "Avery, Thomas", "Avery"), record(db, "Avery, Ruth")
+    admin.chapter("One", p("Ruth Avery came. Ruth Avery left."))
+    found = find(admin, thomas)
+    assert (found["total"], found["waiting"]) == (0, 2)
+    assert (find(admin, ruth)["waiting"], find(admin)["waiting"]) == (0, 0)
+    ask(admin, "refuse", no(find(admin, ruth), 0), 204)
+    found = find(admin, thomas)
+    assert (found["total"], found["waiting"]) == (1, 1)
+    assert find(admin, thomas, refused=True)["waiting"] == 0
 
 
 def test_it_is_refused_whole_if_one_chapter_was_written_in(admin: Writer, db: Session) -> None:

@@ -20,6 +20,7 @@ from clcbook.writing import find, mentions, texts
 from clcbook.writing.document import HEADING_NOTE_LENGTH, DocumentError
 from clcbook.writing.headings import TITLE_LENGTH
 from clcbook.writing.outline import Item, Outline
+from clcbook.writing.pieces import Person
 from clcbook.writing.view import (
     MOST_FOUND,
     FoundOut,
@@ -204,6 +205,7 @@ def _changed(
         outline.is_admin,
         outline.put_back_in,
     )
+    view.tags_left = outline.tags_left
     if outline.made is not None:
         piece_id, heading_id = outline.made
         view.made = MadeOut(piece_id=piece_id, heading_id=heading_id)
@@ -371,7 +373,7 @@ class RefuseBody(_Request):
 @texts_router.post("/mentions/find")
 def find_mentions(body: MentionsBody, db: DbSession, user: Writer) -> MentionsOut:
     """It changes nothing. It looks for the names of all records, also when asked about one."""
-    return mentions_view(db, body.subject_id, body.refused)
+    return mentions_view(db, _person(user), body.subject_id, body.refused, datetime.now(UTC))
 
 
 @texts_router.post("/mentions/tag")
@@ -447,8 +449,8 @@ class RestoreBody(_Request):
     title: bool = False
 
 
-def _person(user: User) -> texts.Person:
-    return texts.Person(user.id, user.role == Role.ADMIN)
+def _person(user: User) -> Person:
+    return Person(user.id, user.role == Role.ADMIN)
 
 
 def _version_name(name: str) -> str:

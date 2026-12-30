@@ -69,7 +69,8 @@ def about(
     for names in (ways, [way.lower() for way in ways]):
         near = [
             spot
-            for spot in Names({0: names}, {}).places(words).get(0, [])
+            for _, spots in Names({0: names}, {}).places(words)
+            for spot in spots
             if spot[0] < offset <= spot[1] + NEAR
         ]
         if near:

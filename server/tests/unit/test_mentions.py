@@ -69,6 +69,12 @@ def found(names: dict[int, list[str]], *blocks: Any, ends: dict[int, int] | None
         ("Avery", "\U0001f3b9Avery\U0001f3b9", ["Avery"]),
         ("Avery", "Avery-Doe", ["Avery"]),
         ("\u2605", "\u2605 \u2605", []),
+        ("C. J. Avery", "C.J. Avery and C. J.  Avery", ["C.J. Avery", "C. J.  Avery"]),
+        ("C.J. Avery", "C.J. Avery, C. J. Avery\u2019s", ["C.J. Avery", "C. J. Avery"]),
+        ("Avery, J.R.R.", "J. R. R. Avery, J.R. R. Avery", ["J. R. R. Avery", "J.R. R. Avery"]),
+        ("C.J.", "\U0001f3b9 C. J. and Mac. J. came", ["C. J."]),
+        ("J. Avery", "Vitamin C. J. Avery sold it", ["J. Avery"]),
+        ("C.J. Avery", "C J Avery, C.J.Avery", []),
     ],
 )
 def test_what_is_a_name_and_what_only_looks_like_one(
@@ -184,7 +190,7 @@ def test_a_name_in_a_longer_one_waits_until_that_is_answered() -> None:
     mentions = look(names, "", made)
 
     def offered(*refused: tuple[int, str]) -> list[Any]:
-        return [(one.words, *one.subject_ids) for one in to_offer(mentions, set(refused))]
+        return [(one.words, *one.subject_ids) for one in to_offer(mentions, set(refused))[0]]
 
     assert offered() == [("Ruth Avery", 2), ("Hill Street Hall", 4)]
     key = {one.words: one.key for one in mentions}
@@ -194,9 +200,9 @@ def test_a_name_in_a_longer_one_waits_until_that_is_answered() -> None:
 
 def test_a_no_for_one_leaves_the_other() -> None:
     mentions = look(Names({1: ["Avery"], 2: ["Avery"]}, {}), "", check(doc(p("Avery came"))))
-    (left,) = to_offer(mentions, {(1, mentions[0].key)})
+    ((left,), _) = to_offer(mentions, {(1, mentions[0].key)})
     assert left.subject_ids == (2,)
-    assert to_offer(mentions, {(n, mentions[0].key) for n in (1, 2)}) == []
+    assert to_offer(mentions, {(n, mentions[0].key) for n in (1, 2)}) == ([], [])
 
 
 # --- tagging
@@ -330,11 +336,28 @@ def test_a_long_book_with_many_records_is_quick() -> None:
         start = time.perf_counter()
         known = Names(names, {})
         mentions = [
-            one for made in chapters for one in to_offer(look(known, "x", made), {(1, "x")})
+            one for made in chapters for one in to_offer(look(known, "x", made), {(1, "x")})[0]
         ]
         taken.append(time.perf_counter() - start)
     assert len(mentions) > 2_000
     assert min(taken) < 1
+
+
+def test_many_records_with_one_name_are_quick() -> None:
+    """Two names that five hundred have, and one of each, in long paragraphs."""
+    names = {n: [f"Avery, N{n}", "Avery", "Brother Avery"] for n in range(500)}
+    line = "Then Brother Avery came, and Avery left. " * 250
+    made = check(doc(*(p(line) for _ in range(8)), p("N7 Avery")))
+    start = time.perf_counter()
+    mentions = look(Names(names, {}), "", made)
+    assert time.perf_counter() - start < 2
+    assert [one.words for one in mentions[:2]] == ["Brother Avery", "Avery"]
+    assert len(mentions) == 4002
+    assert mentions[0].subject_ids == tuple(range(500))
+    assert [(one.words, len(one.subject_ids)) for one in mentions[-2:]] == [
+        ("N7 Avery", 1),
+        ("Avery", 499),
+    ]
 
 
 def test_a_long_paragraph_with_many_names_is_quick() -> None:

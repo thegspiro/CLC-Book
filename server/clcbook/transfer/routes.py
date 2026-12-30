@@ -18,11 +18,12 @@ from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.exports import jobs
-from clcbook.models import Import, Piece
+from clcbook.models import Import, Piece, Role
 from clcbook.subjects.routes import NewSubject
 from clcbook.transfer import WORD_IMPORT, answers, bring_in, files, index_marks, saved, store, view
 from clcbook.writing.document import DocumentError
 from clcbook.writing.outline import Outline
+from clcbook.writing.pieces import Person
 from clcbook.writing.routes import Admin, PathId, PieceId
 from clcbook.writing.view import OutlineOut, outline_view
 
@@ -304,7 +305,13 @@ def get_index_marks(import_id: PathId, db: DbSession, user: Admin) -> view.Index
     if found is None:
         raise ApiError(404, "not_found")
     pieces = {piece.id: piece for piece in db.scalars(select(Piece))}
-    return view.index_marks_view(found, index_marks.read(db, found, pieces), pieces)
+    return view.index_marks_view(
+        found,
+        index_marks.read(db, found, pieces),
+        pieces,
+        Person(user.id, user.role == Role.ADMIN),
+        datetime.now(UTC),
+    )
 
 
 class NameChoice(BaseModel):

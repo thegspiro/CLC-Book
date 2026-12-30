@@ -16,8 +16,8 @@ from clcbook.config import Settings
 from clcbook.models import PieceVersion, Role, Subject
 from clcbook.writing.document import Doc, plain_text, tags, textblocks, without_private
 from tests.integration.test_bring_in import Importer
-from tests.integration.test_mentions import record
-from tests.integration.test_outline import Json, everything, live_steps, split, written
+from tests.integration.test_mentions import opened, record, refined
+from tests.integration.test_outline import Json, Writer, everything, live_steps, split, written
 from tests.unit.test_document import p
 from tests.word_files import field, index, note_ref, par, run, word_file
 
@@ -198,6 +198,35 @@ def test_undo_after_somebody_wrote_on(
     admin.undo()
     assert tagged(db, pieces[0]) == []
     assert lines_of(written(db, pieces[0]))[-1] == "And so on."
+
+
+def test_a_tag_that_somebody_changed_or_moved_since(
+    admin: Importer, db: Session, ready: int, pieces: list[int]
+) -> None:
+    hall, mill = pieces
+    before = [written(db, each) for each in pieces]
+    take(admin, ready, new("Avery, Thomas"), new("Avery, Ruth"))
+    changed = refined(written(db, hall), sub="childhood")
+    admin.write(hall, *changed["content"][:2])
+    admin.write(mill, *written(db, mill)["content"], *changed["content"][2:])
+    assert [words for _, words, _ in tagged(db, mill)] == ["Ruth Avery", "Tom"]
+    assert admin.undo()["tags_left"] == 1
+    assert [each[1:] for each in tagged(db, hall)] == [("Thomas Avery", "childhood")]
+    assert written(db, mill)["content"] == before[1]["content"] + before[0]["content"][2:]
+
+
+def test_what_somebody_else_is_writing_in(
+    app: FastAPI, admin: Importer, db: Session, ready: int, pieces: list[int]
+) -> None:
+    hall, _ = pieces
+    opened(Writer(app, db, Role.CONTRIBUTOR), hall)
+    found = admin.call("GET", f"/{ready}/index-marks")
+    assert found["open"] == [{"id": hall, "title": "The hall", "chapter": 1, "mine": False}]
+    refused = {"error": "still_writing", "piece_id": hall}
+    assert take(admin, ready, new("Avery, Thomas"), status=409) == refused
+    # Nothing of it was done.
+    assert db.scalar(select(func.count()).select_from(Subject)) == 0
+    assert tagged(db, hall) == []
 
 
 def test_a_record_with_another_name_now_is_still_the_one(

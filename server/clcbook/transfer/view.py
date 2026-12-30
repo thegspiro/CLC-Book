@@ -5,6 +5,7 @@ The texts are not in it, only what a person needs to see of them.
 
 from collections import Counter
 from collections.abc import Iterator, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -31,6 +32,8 @@ from clcbook.writing.document import (
     typed_in,
 )
 from clcbook.writing.outline import chapters
+from clcbook.writing.pieces import Person
+from clcbook.writing.view import OpenPieceOut, open_view
 
 SHARP = 300  # dots for each inch, which a printer asks for
 _ROUNDED = 0.5  # what Word may have rounded away
@@ -345,13 +348,20 @@ class MarkedNameOut(BaseModel):
 
 
 class IndexMarksOut(BaseModel):
+    """`open` are those of the pieces with places that are open for writing."""
+
     id: int
     file_name: str
     names: list[MarkedNameOut]
+    open: list[OpenPieceOut]
 
 
 def index_marks_view(
-    held: Import, names: list[NameNow], pieces: Mapping[int, InBook]
+    held: Import,
+    names: list[NameNow],
+    pieces: Mapping[int, InBook],
+    person: Person,
+    now: datetime,
 ) -> IndexMarksOut:
     numbers = {piece.id: n for n, piece in enumerate(chapters(pieces.values()), start=1)}
 
@@ -381,7 +391,11 @@ def index_marks_view(
             tagged=sorted(place.tagged),
         )
 
+    having = {place.piece_id for one in names for place in one.places if place.why is None}
     return IndexMarksOut(
+        open=open_view(
+            [piece for piece in pieces.values() if piece.id in having], numbers, person, now
+        ),
         id=held.id,
         file_name=held.file_name,
         names=[

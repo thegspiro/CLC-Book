@@ -4,6 +4,7 @@ Like a search, this reads all texts every time, and stores nothing but where som
 Lines are those of find.py, and so are the letters that count as the same. A name is found where
 it stands as whole words: "Smith" in "Smith's", but not in "Smithson". A capital in a name has to
 be one in the text too, while a small letter can be either, as at the beginning of a sentence.
+Between initials a space makes no difference: "C.J. Avery" is "C. J. Avery".
 
 A no is kept with the record and a key, which is a fingerprint of the words and of those around
 them. So it holds wherever the text is moved, and does not hold once those words are others.
@@ -12,6 +13,7 @@ them. So it holds wherever the text is moved, and does not hold once those words
 import copy
 import hashlib
 import re
+from bisect import bisect
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -42,6 +44,7 @@ NAME_LENGTH = 60  # a tag on more than this in one line is about a passage, and 
 _SHOWN = 200  # characters of its sentence that are shown on each side of a place
 
 _WORD = re.compile(r"\w+")
+_BETWEEN_INITIALS = re.compile(r"(?<!\w)[^\W\d_]\.( )(?=[^\W\d_]\.)")
 
 
 @dataclass(frozen=True)
@@ -86,16 +89,21 @@ class Mention:
 
 def _even(words: str) -> tuple[str, Sequence[int]]:
     """The words as they are compared, still with their capitals, and for each character of that
-    the place it came from. Several spaces are one: there may be one beside a line break."""
+    the place it came from. Several spaces are one, as there may be one beside a line break, and
+    between initials they are none."""
     folded, given = fold(words, True)
     places = range(len(folded)) if given is None else given
-    if "  " not in folded:
-        return folded, places
-    kept = [at for at, char in enumerate(folded) if char != " " or folded[at - 1 : at] != " "]
-    return "".join(folded[at] for at in kept), [places[at] for at in kept]
+    if "  " in folded:
+        kept = [at for at, char in enumerate(folded) if char != " " or folded[at - 1 : at] != " "]
+        folded, places = "".join(folded[at] for at in kept), [places[at] for at in kept]
+    without = {match.start(1) for match in _BETWEEN_INITIALS.finditer(folded)}
+    if without:
+        kept = [at for at in range(len(folded)) if at not in without]
+        folded, places = "".join(folded[at] for at in kept), [places[at] for at in kept]
+    return folded, places
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class _Name:
     words: str  # in small letters
     capitals: tuple[int, ...]  # which of them have to be capitals
@@ -112,6 +120,8 @@ class Names:
         known: dict[str, _Name] = {}
         # By its first two words, or by its only one, so that few are tried at each word.
         self._by_words: dict[tuple[str, ...], list[_Name]] = {}
+        # For the names that are in a line, the records that have the same ones of them.
+        self._shared: dict[frozenset[_Name], list[tuple[tuple[int, ...], list[_Name]]]] = {}
         for subject_id, given in names.items():
             for way in {way for name in given for way in (name, spoken(name))}:
                 even = _even(way.strip())[0]
@@ -125,10 +135,10 @@ class Names:
                     self._by_words.setdefault(begins, []).append(known[even])
                 known[even].subject_ids.add(subject_id)
 
-    def places(self, line: str) -> dict[int, list[tuple[int, int]]]:
-        """For each record that is named in it, where. Of several of its names at one place it is
-        the longest."""
-        found: dict[int, list[tuple[int, int]]] = {}
+    def places(self, line: str) -> list[tuple[tuple[int, ...], list[tuple[int, int]]]]:
+        """For the records that are named in it, where. Those with the same names in it are
+        together. Of several names of a record at one place it is the longest."""
+        found: dict[_Name, list[tuple[int, int]]] = {}
         even, places = _even(line)
         low = even.lower()
         words = list(_WORD.finditer(low))
@@ -151,16 +161,32 @@ class Names:
                 # An accent that is a character of its own belongs to the letter before it.
                 while last < len(line) and fold(line[last], True)[0] == "":
                     last += 1
+                found.setdefault(name, []).append((places[start], last))
+        return [
+            (subject_ids, _longest([spot for name in names for spot in found[name]]))
+            for subject_ids, names in self._sharing(frozenset(found))
+        ]
+
+    def _sharing(self, names: frozenset[_Name]) -> list[tuple[tuple[int, ...], list[_Name]]]:
+        if names not in self._shared:
+            of_each: dict[int, list[_Name]] = {}
+            for name in names:
                 for subject_id in name.subject_ids:
-                    found.setdefault(subject_id, []).append((places[start], last))
-        return {subject_id: _longest(spots) for subject_id, spots in found.items()}
+                    of_each.setdefault(subject_id, []).append(name)
+            alike: dict[tuple[_Name, ...], list[int]] = {}
+            for subject_id, own in of_each.items():
+                alike.setdefault(tuple(own), []).append(subject_id)
+            self._shared[names] = [(tuple(sorted(ids)), list(own)) for own, ids in alike.items()]
+        return self._shared[names]
 
 
 def _longest(spots: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    # In the order of the line and none on another, so only two can be in the way of one more.
     kept: list[tuple[int, int]] = []
-    for start, end in sorted(spots, key=lambda spot: (spot[0] - spot[1], spot[0])):
-        if all(end <= first or last <= start for first, last in kept):
-            kept.append((start, end))
+    for spot in sorted(set(spots), key=lambda spot: (spot[0] - spot[1], spot[0])):
+        at = bisect(kept, spot)
+        if (at == 0 or kept[at - 1][1] <= spot[0]) and (at == len(kept) or spot[1] <= kept[at][0]):
+            kept.insert(at, spot)
     return kept
 
 
@@ -215,15 +241,16 @@ def look(names: Names, title: str, doc: Doc | None) -> list[Mention]:
         if number not in tagged:
             continue
         tags = tagged[number]
-        whose: dict[tuple[int, int], list[int]] = {}
-        for subject_id, spots in names.places(line.words).items():
-            own = [
-                tag for tag in tags.values()
-                if names.ends.get(tag.subject_id, tag.subject_id) == subject_id
-            ]  # fmt: skip
+        whose: dict[tuple[int, int], tuple[int, ...]] = {}
+        for subject_ids, spots in names.places(line.words):
             for spot in spots:
-                if not any(tag.is_on(*spot) for tag in own):
-                    whose.setdefault(spot, []).append(subject_id)
+                has = {
+                    names.ends.get(tag.subject_id, tag.subject_id)
+                    for tag in tags.values() if tag.is_on(*spot)
+                }  # fmt: skip
+                left = tuple(one for one in subject_ids if one not in has) if has else subject_ids
+                if left:
+                    whose[spot] = whose.get(spot, ()) + left
         named = [tag for tag_id, tag in tags.items() if on_lines[tag_id] == 1 and tag.is_name]
         found += [
             Mention(number, *spot, tuple(sorted(subject_ids)), line)
@@ -234,10 +261,12 @@ def look(names: Names, title: str, doc: Doc | None) -> list[Mention]:
     return found
 
 
-def to_offer(found: list[Mention], refused: Collection[tuple[int, str]]) -> list[Mention]:
-    """Without what somebody said no to, each a record and a key. A name that is part of a longer
-    one, as "Avery" in "Ruth Avery", waits until that is answered: with a yes it is inside a
-    tagged name, and with a no it comes."""
+def to_offer(
+    found: list[Mention], refused: Collection[tuple[int, str]]
+) -> tuple[list[Mention], list[Mention]]:
+    """Without what somebody said no to, each a record and a key. Then those that wait: a name
+    that is part of a longer one, as "Avery" in "Ruth Avery", until that is answered. With a yes
+    it is inside a tagged name, and with a no it comes."""
     left: list[Mention] = []
     for one in found:
         key = one.key if refused else ""
@@ -245,12 +274,13 @@ def to_offer(found: list[Mention], refused: Collection[tuple[int, str]]) -> list
         if ids:
             left.append(replace(one, subject_ids=ids))
     kept: list[Mention] = []
+    waiting: list[Mention] = []
     for one in sorted(left, key=lambda one: (one.line, one.start, -one.end)):
         # What begins earlier, or is longer, is there already.
         around = kept[-1] if kept else None
-        if around is None or around.line != one.line or one.end > around.end:
-            kept.append(one)
-    return kept
+        is_in = around is not None and around.line == one.line and one.end <= around.end
+        (waiting if is_in else kept).append(one)
+    return kept, waiting
 
 
 def refused_only(found: list[Mention], refused: Collection[tuple[int, str]]) -> list[Mention]:
