@@ -182,6 +182,30 @@ textarea {
   font-size: 1rem;
 }
 
+/* On a phone: who is signed in and the way out, in a list behind it. */
+.account-button {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0.5rem;
+  color: inherit;
+  cursor: pointer;
+}
+
+.account-button:hover,
+.account-button[aria-expanded="true"] {
+  background: var(--sel);
+}
+
+.account-button .icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
 .bar .notice {
   flex-basis: 100%;
 }
@@ -2695,12 +2719,14 @@ a.chapter-title:hover {
 }
 
 .sheet-chapters > .link,
-.sheet-chapters > .button {
+.sheet-areas {
   margin: 0 0.625rem;
 }
 
-.sheet-chapters > .button {
-  margin-top: 1rem;
+.sheet-areas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
 }
 
 .side-sheet .chapters {
@@ -3594,10 +3620,20 @@ dialog::backdrop {
     padding: 0.5rem 1rem;
   }
 
-  /* A row of its own below the menu, which comes first for the Tab key too. */
-  .menu + .account {
-    flex-basis: 100%;
-    justify-content: space-between;
+  /* One line: the heading says where the person is, and the links need the room of the name. */
+  .brand:has(+ .menu) {
+    display: none;
+  }
+
+  /* It wraps its links before it gives up its place beside the account. */
+  .menu {
+    flex: 1 1 0;
+    gap: 0.125rem;
+    margin-left: -0.5rem;
+  }
+
+  .menu a {
+    padding: 0 0.5rem;
   }
 
   .desk {

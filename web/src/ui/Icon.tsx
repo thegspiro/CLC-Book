@@ -19,6 +19,9 @@ const shapes = {
   note: <path d="M4 3.5h12v9L12 16.5H4zM7 7.5h6M7 11h3.5" />,
   more: <path d="M4.5 10h.01M10 10h.01M15.5 10h.01" />,
   handle: <path d="M7 4.5h.01M7 10h.01M7 15.5h.01M13 4.5h.01M13 10h.01M13 15.5h.01" />,
+  person: (
+    <path d="M10 10a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5zM3.75 17a6.25 5 0 0 1 12.5 0" />
+  ),
   menu: <path d="M3 5.5h14M3 10h14M3 14.5h10" />,
   close: <path d="M5 5l10 10M15 5L5 15" />,
   undo: <path d="M7.5 4L3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H9" />,

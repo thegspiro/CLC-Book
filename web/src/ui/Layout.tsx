@@ -6,11 +6,13 @@ import { useBackups } from "../backups";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
 import { useLeaving } from "../sources/useLeaving";
+import { useMedia } from "../useMedia";
 import { CalledOff, type Writing } from "../writing/CalledOff";
 import { may } from "../writing/places";
 import { forgetTaken } from "../writing/taken";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
+import { Menu } from "./Menu";
 import { Notice } from "./Notice";
 import { NotSaved, onlyInWindow } from "./NotSaved";
 import { useKeyboard } from "./useKeyboard";
@@ -46,7 +48,7 @@ export function Layout(props: Props) {
             <span className="brand">CLC Book</span>
             {menu && <Areas />}
             {state}
-            {account && <Account ask={askBeforeSignOut} />}
+            {account && <Account ask={askBeforeSignOut} besideMenu={menu} />}
           </>
         )}
       </header>
@@ -132,28 +134,50 @@ export function SignOutFailed({ code }: { code: string }) {
   );
 }
 
-function Account({ ask }: { ask: Props["askBeforeSignOut"] }) {
+function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean }) {
+  const { ask, besideMenu } = props;
+  // A phone has no room for both beside the links, and a second line would take it from the page.
+  const isFolded = !useMedia("(width >= 36rem)") && besideMenu;
   const { display_name } = useMe();
   const { busy, error, signOut } = useSignOut();
   const { isAtRisk } = useSession();
   const { askAboutSources, question } = useLeaving();
   const [asks, setAsks] = useState(false);
+  const askAndSignOut = () => {
+    askAboutSources(() => {
+      if (ask !== undefined) ask(signOut);
+      else if (isAtRisk()) setAsks(true);
+      else signOut();
+    });
+  };
   return (
     <>
       <div className="account">
-        <span className="account-name">{display_name}</span>
-        <Button
-          busy={busy}
-          onClick={() => {
-            askAboutSources(() => {
-              if (ask !== undefined) ask(signOut);
-              else if (isAtRisk()) setAsks(true);
-              else signOut();
-            });
-          }}
-        >
-          Sign out
-        </Button>
+        {isFolded ? (
+          <Menu
+            label="Account"
+            className="account-button"
+            off={busy}
+            items={() => [
+              [
+                {
+                  label: "Sign out",
+                  about: `Signed in as ${display_name}`,
+                  onSelect: askAndSignOut,
+                },
+              ],
+            ]}
+          >
+            <Icon name="person" />
+          </Menu>
+        ) : (
+          <>
+            <span className="account-name">{display_name}</span>
+            <Button busy={busy} onClick={askAndSignOut}>
+              Sign out
+            </Button>
+          </>
+        )}
       </div>
       {error !== null && <SignOutFailed code={error} />}
       {question}

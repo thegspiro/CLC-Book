@@ -1,5 +1,6 @@
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { addSources } from "./sources";
+import { pressSignOut } from "./screen";
 
 const sizes = [
   [390, 844],
@@ -136,7 +137,7 @@ test("two windows on one source, and signing out with something that is not save
   await expect(page.getByLabel("Date of the issue")).toHaveValue("May 1978");
   await page.getByRole("button", { name: "Bring mine back" }).click();
   await expect(page.getByLabel(name)).toHaveValue("The Lamp");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await pressSignOut(page);
   await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("link", { name: "Sources" })).toBeVisible();

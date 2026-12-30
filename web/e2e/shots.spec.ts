@@ -2,6 +2,7 @@ import { longBook, longChapter, markedBook, smallBook, writeBook, writtenBook } 
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { sql } from "./run";
 import { addSources } from "./sources";
+import { pressSignOut } from "./screen";
 
 /** Pictures of every screen, to look at: SHOTS_DIR=somewhere npx playwright test shots */
 const folder = process.env.SHOTS_DIR ?? "";
@@ -184,7 +185,7 @@ for (const scheme of ["light", "dark", "contrast"])
       await page.goto("/outline");
       await heading("Outline");
       await page.route("**/api/auth/sign-out", (route) => route.abort());
-      await page.getByRole("button", { name: "Sign out" }).click();
+      await pressSignOut(page);
       await expect(page.getByRole("alert")).toBeVisible();
       await shot("sign-out-failed");
       await page.unroute("**/api/auth/sign-out");
@@ -193,7 +194,7 @@ for (const scheme of ["light", "dark", "contrast"])
       await shot("not-found");
 
       // Signed out
-      await page.getByRole("button", { name: "Sign out" }).click();
+      await pressSignOut(page);
       await heading("Sign in");
       await shot("sign-in");
       await page.route("**/api/auth/verify", (route) =>
@@ -523,7 +524,7 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await button("Save").click();
       await expect(page.getByRole("alert")).toBeVisible();
       await shot("save-failed", false);
-      await button("Sign out").click();
+      await pressSignOut(page);
       await shot("sign-out", false);
       await button("Stay here").click();
       await page.unroute("**/api/sources/*");

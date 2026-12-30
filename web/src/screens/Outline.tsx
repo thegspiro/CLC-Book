@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { useMe } from "../session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -774,6 +774,14 @@ export function Outline() {
                 </Button>
                 {addOther}
               </div>
+            )}
+            {arranges && allIsEmpty && (
+              <p>
+                Is it already written in Word?{" "}
+                <Link className="link link-tall" to="/import">
+                  Bring in a Word file
+                </Link>
+              </p>
             )}
           </div>
         ) : (
