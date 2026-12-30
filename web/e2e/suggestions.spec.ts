@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { block, footnote, heading, line, said, words } from "../src/writing/sampleText";
 import { longChapter, smallBook, writeBook, type Piece } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
-import { isPhone, pressForApp, without } from "./screen";
+import { isPhone, pressForApp, toVersions, without } from "./screen";
 
 /** Suggested changes in the text, and the bar to accept or reject them with. */
 
@@ -398,6 +398,36 @@ test("a chapter that is only read here shows neither the bar nor what is suggest
   await expect(coming(other).first()).toBeHidden();
   await expect(gone(other).first()).toHaveCSS("text-decoration-line", "none");
   await context.close();
+});
+
+test("after all are rejected and the page was left, an earlier version brings them back", async ({
+  page,
+}) => {
+  await button(page, "More for suggested changes").click();
+  await page.getByRole("menuitem", { name: /^Reject all/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Reject all" }).click();
+  await saved(page);
+  expect(await counted(page)).toBe(0);
+  await page.reload();
+  await expect(text(page)).toHaveAttribute("contenteditable", "true");
+  await expect(bar(page)).toHaveCount(0);
+  await toVersions(page);
+  await page
+    .getByRole("region", { name: /^Today/ })
+    .getByRole("link")
+    .last()
+    .click();
+  await page.getByRole("link", { name: "Compare with now" }).click();
+  await expect(
+    page.getByText(
+      "No words are different. This version has 5 suggested changes, and the text now has none.",
+    ),
+  ).toBeVisible();
+  expect(await axeViolations(page)).toEqual([]);
+  await page.getByRole("button", { name: "Restore this version" }).click();
+  await expect(page).toHaveURL(/\/write\/3$/);
+  await head(page, "Suggested change 1 of 5");
+  expect(await counted(page)).toBe(5);
 });
 
 test("under the chapters each has its number, and leads to its text", async ({ page }) => {

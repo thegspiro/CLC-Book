@@ -37,7 +37,7 @@ export function Suggested(props: {
       {source !== null && (
         <p>
           {source === "open"
-            ? "If you confirm the footnote as a source, these changes are not brought along. Keep my words keeps them."
+            ? "If you confirm the footnote as a source, these changes are not brought along. “Keep my words” keeps them."
             : "It is confirmed as a source, so these changes are not brought along."}
         </p>
       )}

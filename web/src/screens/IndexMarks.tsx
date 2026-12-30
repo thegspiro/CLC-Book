@@ -64,6 +64,8 @@ export function IndexMarks() {
   const { subjects, error: failed, reload: readSubjects } = useSubjects();
   const [files, setFiles] = useState<WordFile[] | null>(null);
   const [marks, setMarks] = useState<Marks | null>(null);
+  /** The pieces in which there are suggested changes, as far as that is known. */
+  const [suggested, setSuggested] = useState<ReadonlySet<number>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const file = files?.find(({ id }) => id === of) ?? files?.[0] ?? null;
   const id = useId();
@@ -78,10 +80,17 @@ export function IndexMarks() {
     try {
       const all = files ?? (await server.inTheBook());
       const wanted = all.find((one) => one.id === of) ?? all[0];
-      const now = wanted === undefined ? null : await server.indexMarks(wanted.id);
+      const [now, pieces] =
+        wanted === undefined
+          ? [null, null]
+          : await Promise.all([
+              server.indexMarks(wanted.id),
+              server.suggested().catch(() => null), // The names can be looked at without it.
+            ]);
       if (mine !== turn.current) return;
       setFiles(all);
       setMarks(now);
+      if (pieces !== null) setSuggested(pieces);
       setError(null);
     } catch (cause) {
       if (mine !== turn.current) return;
@@ -164,7 +173,7 @@ export function IndexMarks() {
         ) : (
           <Names
             key={marks.id}
-            {...{ marks, subjects }}
+            {...{ marks, subjects, suggested }}
             onLook={() => {
               if (!reading.current) void load.current();
             }}
@@ -181,11 +190,12 @@ export function IndexMarks() {
 function Names(props: {
   marks: Marks;
   subjects: Subject[];
+  suggested: ReadonlySet<number>;
   /** To read the marks again. */
   onLook: () => void;
   onChanged: () => Promise<void>;
 }) {
-  const { marks, subjects, onLook, onChanged } = props;
+  const { marks, subjects, suggested, onLook, onChanged } = props;
   const { user_key } = useMe();
   const { change, error: failure, uncertain, reload, clearError } = useOutline();
   const [kept, setKept] = useState(() => keptFor(user_key, marks.id));
@@ -353,6 +363,11 @@ function Names(props: {
             cannot be read again. Where Word has a passage, only one word is offered here. So look
             at the places before you add a name, and tag passages by hand.
           </p>
+        </Notice>
+      )}
+      {open.some(({ places }) => places.some(({ piece }) => piece && suggested.has(piece.id))) && (
+        <Notice tone="attention">
+          <p>Do this before you accept suggested changes. Afterward some places cannot be found.</p>
         </Notice>
       )}
       <OpenPieces open={marks.open} onLook={onLook} />

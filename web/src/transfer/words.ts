@@ -80,8 +80,7 @@ const doubts: Record<string, string> = {
   highlight: "These words were highlighted. That was not kept.",
   raised: "These words were set higher than the others. That was not kept.",
   lowered: "These words were set lower than the others. That was not kept.",
-  deleted:
-    "You had deleted these words, with changes tracked in Word. They were not brought along.",
+  deleted: "These words were added and deleted again, with changes tracked in Word.",
   added:
     "These were added with changes tracked in Word, and are in the text already: whole paragraphs or lines, footnotes, pictures, or marks for the index. Take out what you do not want.",
   change_beside:

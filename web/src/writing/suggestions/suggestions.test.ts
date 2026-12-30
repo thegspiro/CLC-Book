@@ -861,7 +861,7 @@ test("copied from a page that has no editor, there are none", () => {
   expect(plainWords(text)).toContain("a teh[1]");
 });
 
-test("a comparison knows nothing of them", () => {
+test("a comparison takes them for no change of the words, and tells how many each has", () => {
   start(p("x"));
   const text = (...content: (string | object)[]) => block("doc", p(...content)) as unknown as Doc;
   const plain = text("a teh", footnote("fn", said(words("no way"))), " mill");
@@ -871,8 +871,10 @@ test("a comparison knows nothing of them", () => {
     footnote("fn", said(for_("no", "yes", "two"), words(" way"))),
     " mill",
   );
-  expect(compare(plain, full)).toMatchObject({ changes: 0, isOther: false });
-  expect(compare(full, plain)).toMatchObject({ changes: 0, isOther: false });
+  const none = { changes: 0, isOther: false };
+  expect(compare(plain, full)).toMatchObject({ ...none, suggested: { old: 0, now: 2 } });
+  expect(compare(full, plain)).toMatchObject({ ...none, suggested: { old: 2, now: 0 } });
+  expect(compare(full, structuredClone(full))).toMatchObject({ ...none, suggested: null });
 });
 
 // --- on the page
