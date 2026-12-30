@@ -29,7 +29,9 @@ export const sizeName = (size: string) => `${size.replace("x", " × ")} inches`;
 export function sizeOf(bytes: number): string {
   const megabytes = bytes / 1_000_000;
   if (megabytes < 1) return `${count(Math.max(1, Math.round(bytes / 1000)))} KB`;
-  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(megabytes)} MB`;
+  const isLarge = megabytes >= 999.95; // which would be printed as 1,000 MB
+  const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+  return isLarge ? `${number.format(megabytes / 1000)} GB` : `${number.format(megabytes)} MB`;
 }
 
 /** The first three, and how many more there are. */
@@ -39,12 +41,34 @@ export function listed(names: readonly string[]): string {
   return new Intl.ListFormat("en-US").format(shown);
 }
 
-const kinds: Record<Kind, string> = { draft: "PDF", word: "Word file" };
-export const kindName = (kind: Kind) => kinds[kind];
+const kinds: Record<Pdf["layout"], string> = {
+  ...{ draft: "PDF", word: "Word file", everything: "file of everything" },
+};
+export const kindName = (kind: Pdf["layout"]) => kinds[kind];
+/** Beside what is in it, which says "Everything" already. */
+export const formatName = (kind: Pdf["layout"]) =>
+  kind === "everything" ? "Zip file" : kinds[kind];
 
-export function contentsOf({ pieces, only }: Pick<Pdf, "pieces" | "only">): string {
+export function contentsOf({
+  layout,
+  pieces,
+  only,
+}: Pick<Pdf, "layout" | "pieces" | "only">): string {
+  if (layout === "everything") return "Everything";
   if (only === "bibliography") return "The bibliography";
   return pieces === null ? "The whole book" : listed(pieces.map(({ title }) => titled(title)));
+}
+
+/** What to know about a file that was made. */
+export function noticeOf(notice: string): string {
+  const [code = "", number] = notice.split(":");
+  if (code === "check_pages")
+    return "Look over the page numbers in the contents before you rely on them.";
+  if (code === "file_missing")
+    return Number(number) === 1
+      ? "1 file is missing from it, because the server could not find or read it. “Read me” in the zip file says which one. It may still be in the backups."
+      : `${count(Number(number))} files are missing from it, because the server could not find or read them. “Read me” in the zip file says which ones. They may still be in the backups.`;
+  return "Look it over before you rely on it.";
 }
 
 // --- the checks
@@ -162,21 +186,24 @@ export function placeName(outline: OutlineData | null, place: CheckPlace): strin
 
 // --- what is not saved
 
-/** Names what this window or this browser has and the server does not, of what would be printed. */
+/** Names what this window or this browser has and the server does not, of what would be in the file. */
 export function unsavedIn(
   drafts: Unsaved,
   { waiting, offers }: News,
   outline: OutlineData | null,
-  scope: Scope,
+  scope: Scope | "everything",
 ): string[] {
+  const isWhole = scope === null || scope === "everything";
   const inBook = (outline === null ? [] : everyPiece(outline)).filter(({ entry, shelf }) =>
-    scope === null ? shelf !== "loose" && shelf !== "aside" : scope.includes(entry.id),
+    isWhole
+      ? scope === "everything" || (shelf !== "loose" && shelf !== "aside")
+      : scope.includes(entry.id),
   );
   const isIn = (id: number) => outline === null || inBook.some(({ entry }) => entry.id === id);
   // The others are with the earlier versions, and the person was told.
   const lost = offers.filter(({ version }) => version === null);
   const texts = [...waiting, ...lost].filter(({ piece }) => isIn(piece));
-  const parts = scope !== null || outline === null ? [] : outline.body.filter(isPart);
+  const parts = !isWhole || outline === null ? [] : outline.body.filter(isPart);
   const titles = [...parts, ...inBook.flatMap(({ entry }) => [entry, ...flat(entry)])].filter(
     ({ id }) => drafts.titles.has(`${id}`),
   );

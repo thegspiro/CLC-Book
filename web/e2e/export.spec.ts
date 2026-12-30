@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { markedBook, smallBook, writeBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
@@ -5,7 +6,7 @@ import { line, words } from "../src/writing/sampleText";
 import { run, sql } from "./run";
 import { addSources } from "./sources";
 
-/** Making PDFs, against the real server, its database, and the process that makes them. */
+/** Making PDFs, Word files, and the file of everything, against the real server, its database, and the process that makes them. */
 
 const python = process.env.E2E_PYTHON ?? "";
 
@@ -114,6 +115,91 @@ test("a Word file, with its note and the way to it", async ({ page, setupUrl, st
   const inside = await run(python, ["-I", "-c", script, await file.path()]);
   expect(inside).toContain("On a wet Sunday");
   expect(inside).not.toContain("Say who doubted it"); // a private note
+});
+
+/** The names in the zip file, and the words of its Word files and texts. */
+async function readZip(path: string): Promise<Record<string, string>> {
+  const script = [
+    "import io, json, sys, zipfile",
+    "def words(name, data):",
+    "    if name.endswith('.docx'):",
+    "        return zipfile.ZipFile(io.BytesIO(data)).read('word/document.xml').decode()",
+    "    return data.decode() if name.endswith(('.txt', '.json')) else ''",
+    "with zipfile.ZipFile(sys.argv[1]) as file:",
+    "    assert file.testzip() is None",
+    "    print(json.dumps({name: words(name, file.read(name)) for name in file.namelist()}))",
+  ].join("\n");
+  return JSON.parse(await run(python, ["-I", "-c", script, path])) as Record<string, string>;
+}
+const makeAll = (page: Page) => page.getByRole("button", { name: "Make one file of everything" });
+
+test("one file of everything, and what is missing from it", async ({
+  page,
+  setupUrl,
+  stack,
+}, info) => {
+  test.setTimeout(120_000);
+  await setUp(page, setupUrl);
+  const [sent, server, script] = [
+    info.outputPath("A Hall of Our Own.docx"),
+    fileURLToPath(new URL("../../server", import.meta.url)),
+    fileURLToPath(new URL("word_book.py", import.meta.url)),
+  ];
+  await run(python, [script, sent], { env: { ...process.env, PYTHONPATH: server } });
+  await page.goto("/import");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Choose a Word file" }).click();
+  await (await chooser).setFiles(sent);
+  await expect(heading(page, "What was found")).toBeVisible({ timeout: 30_000 });
+  await addSources(page, [{ ...book("Avery", "Rented Rooms", 1988), note: "Ask Ruth." }]);
+  await writeBook(stack.database, [
+    ...markedBook,
+    { id: 90, kind: "page", title: "Missions", place: "loose", words: 8 },
+  ]);
+  const make = async () => {
+    await page.goto("/export");
+    await makeAll(page).click();
+    const [part, row] = [
+      page.getByRole("region", { name: "Download everything" }),
+      pdfs(page).getByRole("listitem").first(),
+    ];
+    await expect(part.getByText(/^Your file of everything is being made/)).toBeVisible();
+    await expect(part.getByText(/^Your file of everything is ready/)).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(row.getByText("Everything", { exact: true })).toBeVisible();
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      row.getByRole("link", { name: /^Download/ }).click(),
+    ]);
+    return { row, name: file.suggestedFilename(), inside: await readZip(await file.path()) };
+  };
+
+  const whole = await make();
+  expect(whole.name).toMatch(/everything, \d{4}-\d\d-\d\d\.zip$/);
+  await expect(whole.row.getByText(/missing/)).toHaveCount(0);
+  const names = Object.keys(whole.inside);
+  const own = names.find((name) => name.endsWith(".docx")) ?? "";
+  expect(names).toEqual(
+    expect.arrayContaining([
+      ...["Loose and set aside.docx", "Sources for Zotero.json", "Read me.txt"],
+      "Brought in/A Hall of Our Own.docx",
+    ]),
+  );
+  expect(names.some((name) => name.startsWith("Brought in/A Hall of Our Own, pictures/01."))).toBe(
+    true,
+  );
+  expect(whole.inside[own]).toContain("On a wet Sunday");
+  expect(whole.inside[own]).not.toContain("Say who doubted it"); // a private note
+  expect(whole.inside["Loose and set aside.docx"]).toContain("Missions");
+  expect(whole.inside["Sources for Zotero.json"]).toContain("Ask Ruth.");
+
+  // As if the drive had lost it.
+  await sql(`USE ${stack.database}; UPDATE imports SET sha256 = REPEAT('a', 32);`);
+  const less = await make();
+  await expect(less.row.getByText(/^1 file is missing from it/)).toBeVisible();
+  expect(Object.keys(less.inside)).not.toContain("Brought in/A Hall of Our Own.docx");
+  expect(less.inside["Read me.txt"]).toContain("1 file is missing");
 });
 
 const book = (family: string, title: string, year: number, more: object = {}) => ({
@@ -346,6 +432,7 @@ test("a contributor makes PDFs and does not change the look", async ({ page, set
   await page.goto("/export");
   await expect(page.getByText("Plain and open")).toBeVisible();
   await expect(page.getByRole("link", { name: "Change the look" })).toHaveCount(0);
+  await expect(makeAll(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Make PDF" }).click();
   await expect(pdfs(page).getByText("Being made")).toBeVisible();
   await page.goto("/export/layout");
@@ -362,6 +449,15 @@ for (const scheme of ["Light", "Dark", "High contrast"])
     await page.goto("/export");
     await page.getByRole("button", { name: "Make PDF" }).click();
     await expect(pdfs(page).getByText(/\d+ pages, /)).toBeVisible({ timeout: 30_000 });
+    await makeAll(page).click();
+    await expect(pdfs(page).getByText(/^Zip file, /)).toBeVisible();
+    await expect(pdfs(page).getByText("Being made")).toHaveCount(0, { timeout: 60_000 });
+    // As if a picture was gone. What it says is longer than anything else in the list.
+    await sql(
+      `USE ${stack.database}; UPDATE exports SET notices = '["file_missing:1"]' WHERE layout = 'everything';`,
+    );
+    await page.reload();
+    await expect(pdfs(page).getByText(/^1 file is missing from it/)).toBeVisible();
     await page.getByRole("radio", { name: "Only some chapters" }).check();
     await page.getByRole("checkbox", { name: "1. A rented hall" }).check();
     await page

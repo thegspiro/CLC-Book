@@ -10,16 +10,12 @@ import { isHomeScreenApp, ShareFile } from "../ui/ShareFile";
 import { counted } from "../writing/words";
 import type { Pdf } from "./types";
 import { isUnfinished, type useExports } from "./useExports";
-import { contentsOf, kindName, sizeOf } from "./words";
+import { contentsOf, formatName, kindName, noticeOf, sizeOf } from "./words";
 
 const local = (time: string) =>
   new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "short" }).format(
     new Date(time),
   );
-
-const noticeWords: Record<string, string> = {
-  check_pages: "Look over the page numbers in the contents before you rely on them.",
-};
 
 export function Past({ list }: { list: ReturnType<typeof useExports> }) {
   const { pdfs, error, isStalled, ask, remove } = list;
@@ -187,7 +183,7 @@ function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () =>
   const { why, look, refused, forget } = useRefused(pdf.id);
   const { layout, state, error, only, created_at, by, pages, bytes, notices } = pdf;
   const what = contentsOf(pdf);
-  const when = `${kindName(layout)}, ${local(created_at)}`;
+  const when = `${formatName(layout)}, ${local(created_at)}`;
   const which = <span className="sr-only">{` ${what}, ${when}`}</span>;
   return (
     <li data-pdf={pdf.id}>
@@ -214,9 +210,7 @@ function Row({ pdf, busy, onDelete }: { pdf: Pdf; busy: boolean; onDelete: () =>
         )}
         {why !== null && <p role="alert">{`It was not downloaded. ${exportMessage(why)}`}</p>}
         {notices.map((notice) => (
-          <p key={notice}>
-            {noticeWords[notice] ?? "Look over its pages before you rely on them."}
-          </p>
+          <p key={notice}>{noticeOf(notice)}</p>
         ))}
       </div>
       <div className="actions">

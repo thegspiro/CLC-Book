@@ -1,15 +1,15 @@
-/** What the server says about PDFs and Word files: see server/clcbook/exports/routes.py. */
+/** What the server says about PDFs, Word files, and the file of everything: see server/clcbook/exports/routes.py. */
 
 /** What can be made of the whole book instead of all of it. */
 export type Only = "bibliography";
 
-/** The editing draft is a PDF. */
+/** What can be made of what is chosen. The editing draft is a PDF. */
 export type Kind = "draft" | "word";
 
-/** A PDF, or a Word file. */
+/** A PDF, a Word file, or one zip file with everything, which only an admin gets to see. */
 export interface Pdf {
   id: number;
-  layout: Kind;
+  layout: Kind | "everything";
   state: "waiting" | "running" | "done" | "failed";
   error: string | null;
   created_at: string;
@@ -19,7 +19,7 @@ export interface Pdf {
   /** Null for the whole book, and for what `only` names. */
   pieces: { id: number; title: string }[] | null;
   only: Only | null;
-  /** Null for a Word file too: only Word knows them. */
+  /** Of a PDF only: those of a Word file only Word knows. */
   pages: number | null;
   bytes: number | null;
   notices: string[];

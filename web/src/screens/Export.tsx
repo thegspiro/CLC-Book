@@ -5,14 +5,16 @@ import { apiFor } from "../api";
 import { BookLayout } from "../exports/BookLayout";
 import { dropLook, keepLook, lookOf, settleLook } from "../exports/lookDrafts";
 import { Checks } from "../exports/Checks";
+import { Everything } from "../exports/Everything";
 import { LookPages, usePages, useVisit } from "../exports/LookPages";
+import { NotSavedYet } from "../exports/NotSavedYet";
 import { Past } from "../exports/Past";
 import { askedFor, type BookLayout as Layouts, type BookLook, type Pdf } from "../exports/types";
 import { useBookLayout } from "../exports/useBookLayout";
 import { useExports } from "../exports/useExports";
 import { useStay } from "../exports/useStay";
 import { onlyOf, useChoice, useScope, WhatToInclude, WhatToMake } from "../exports/WhatToInclude";
-import { kindName, listed, lookAbout, lookName, sizeName, unsavedIn } from "../exports/words";
+import { kindName, lookAbout, lookName, sizeName, unsavedIn } from "../exports/words";
 import { exportMessage } from "../messages";
 import { codeOf, useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
@@ -140,6 +142,12 @@ export function Export() {
           </section>
         </div>
         <Past list={list} />
+        {may(role, "arrange the book") && (
+          <Everything
+            list={list}
+            findUnsaved={() => unsavedIn(drafts, news, outline, "everything")}
+          />
+        )}
         <BookLayout />
         {may(role, "arrange the book") && (
           <p>
@@ -151,35 +159,13 @@ export function Export() {
         )}
       </div>
       {unsaved !== null && (
-        <Dialog
-          title="Some words are not saved yet"
+        <NotSavedYet
+          {...{ name, unsaved }}
+          onMake={make}
           onClose={() => {
             setUnsaved(null);
           }}
-        >
-          <p>
-            {`What you changed last in ${listed(unsaved)} is not saved yet, so it would not be in the ${name}.`}
-          </p>
-          <div className="actions">
-            <Button
-              onClick={() => {
-                setUnsaved(null);
-                make();
-              }}
-            >
-              Make it without them
-            </Button>
-            <Button
-              kind="main"
-              data-focus=""
-              onClick={() => {
-                setUnsaved(null);
-              }}
-            >
-              Not yet
-            </Button>
-          </div>
-        </Dialog>
+        />
       )}
     </Layout>
   );
