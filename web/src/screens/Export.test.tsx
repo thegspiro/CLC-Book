@@ -342,13 +342,13 @@ test("what the index leaves out leads to its places, for a Word file too", async
   });
   await open();
   const checks = region("Before you print");
-  const review = await checks.findByRole("link", { name: /^Review ?1 place is tagged with/ });
+  const review = await checks.findByRole("link", { name: /^Review ?1 tag is for/ });
   expect(review.getAttribute("href")).toBe("/write/11#findingahome");
   const character = checks.getByRole("link", { name: /^Review ?1 character/ });
   expect(character.getAttribute("href")).toBe("/people/6");
   fireEvent.click(radio("Word file"));
   expect(checks.queryByRole("link", { name: /^Review ?1 character/ })).toBeNull();
-  expect(checks.getByRole("link", { name: /^Review ?1 place is tagged with/ })).toBeTruthy();
+  expect(checks.getByRole("link", { name: /^Review ?1 tag is for/ })).toBeTruthy();
 });
 
 test("checks that fail say so, and can be tried again", async () => {

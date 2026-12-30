@@ -382,7 +382,7 @@ test("a tagged chapter gives an index, which can be made alone", async ({
   await page.reload();
   await onlyIndex.check();
   await expect(page.getByRole("radio", { name: "Word file" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: /^Review ?1 place is tagged with/ })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: /^Review ?1 tag is for/ })).toHaveAttribute(
     "href",
     "/write/1",
   );

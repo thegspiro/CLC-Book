@@ -102,12 +102,12 @@ const wordsFor: Record<string, (count: number) => string> = {
       : `${count(n)} places cite a source that is not there. They print as [source missing].`,
   subject_removed: (n) =>
     n === 1
-      ? "1 place is tagged with a person, place, or thing that was removed. The index leaves it out."
-      : `${count(n)} places are tagged with a person, place, or thing that was removed. The index leaves them out.`,
+      ? "1 tag is for a person, place, or thing that was removed. The index leaves it out."
+      : `${count(n)} tags are for people, places, or things that were removed. The index leaves them out.`,
   subject_missing: (n) =>
     n === 1
-      ? "1 place is tagged with a person, place, or thing that is not there. The index leaves it out."
-      : `${count(n)} places are tagged with a person, place, or thing that is not there. The index leaves them out.`,
+      ? "1 tag is for a person, place, or thing that is not there. The index leaves it out."
+      : `${count(n)} tags are for people, places, or things that are not there. The index leaves them out.`,
   unsure_note: (n) => `${counted(n, "footnote")} you are not sure of`,
   nothing_written: (n) =>
     n === 1
@@ -120,6 +120,25 @@ function missing(characters: string[]): string {
   if (characters.length === 1)
     return "1 character that this look does not have. It would print as an empty box. Another look may have it.";
   return `${count(characters.length)} characters that this look does not have. Each would print as an empty box. Another look may have them.`;
+}
+
+const MOST_NAMES = 3;
+
+/** Names the records whose entries in the index look the same. */
+function sameName(places: readonly CheckPlace[], kind: Kind): string {
+  const each = new Map<string, string>();
+  for (const { title } of places) {
+    const alike = title.toLowerCase().trim().replace(/\s+/g, " ");
+    if (!each.has(alike)) each.set(alike, `“${title.trim()}”`);
+  }
+  const names = [...each.values()];
+  const more = names.length - MOST_NAMES;
+  const said = [...names.slice(0, MOST_NAMES), ...(more > 0 ? [`${count(more)} more`] : [])];
+  const which =
+    said.length < 2 ? said.join("") : `${said.slice(0, -1).join("; ")} and ${said.at(-1) ?? ""}`;
+  return kind === "word"
+    ? `More than one person, place, or thing in the index has the same name: ${which}. Word makes one entry of them.`
+    : `More than one person, place, or thing in the index has the same name: ${which}. Nobody can tell their entries apart.`;
 }
 
 /** Not said of a Word file. Word takes a character that its font does not have from another font. */
@@ -160,7 +179,9 @@ export function checkLines(all: readonly Check[], kind: Kind = "draft"): CheckLi
       words:
         characters.length > 0
           ? missing(characters)
-          : (wordsFor[code]?.(all) ?? `${counted(all, "place")} to look at`),
+          : code === "same_name"
+            ? sameName(places, kind)
+            : (wordsFor[code]?.(all) ?? `${counted(all, "place")} to look at`),
       places: places.map((place) => ({
         ...{ ...place, about: null },
         excerpt: excerptOf(place.excerpt, code),

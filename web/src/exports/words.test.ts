@@ -51,8 +51,25 @@ test("every other check has a line of its own", () => {
     "1,200 places cite a source that is not there. They print as [source missing].",
   ]);
   expect(lines(check("subject_removed", 1), check("subject_missing", 2))).toEqual([
-    "1 place is tagged with a person, place, or thing that was removed. The index leaves it out.",
-    "2 places are tagged with a person, place, or thing that is not there. The index leaves them out.",
+    "1 tag is for a person, place, or thing that was removed. The index leaves it out.",
+    "2 tags are for people, places, or things that are not there. The index leaves them out.",
+  ]);
+  const named = (...titles: string[]) =>
+    check(
+      "same_name",
+      titles.length,
+      titles.map((title) => ({ ...place(null), title })),
+    );
+  expect(lines(named("Smith, John", "smith,  John "))).toEqual([
+    "More than one person, place, or thing in the index has the same name: “Smith, John”. Nobody can tell their entries apart.",
+  ]);
+  expect(
+    checkLines([named("Hall", "Hall", "Mill", "Mill", "Oak", "Oak", "Elm", "Elm")], "word"),
+  ).toMatchObject([
+    {
+      words:
+        "More than one person, place, or thing in the index has the same name: “Hall”; “Mill”; “Oak” and 1 more. Word makes one entry of them.",
+    },
   ]);
   // One that this page does not know yet is still said.
   expect(lines(check("something_new", 4))).toEqual(["4 places to look at"]);
