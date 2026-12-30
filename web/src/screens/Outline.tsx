@@ -755,6 +755,12 @@ export function Outline() {
           </div>
         </div>
         {!bookIsEmpty && <Advice />}
+        {!allIsEmpty && (
+          <Link className="link link-tall find-link" to="/find">
+            <Icon name="find" />
+            Find in the book
+          </Link>
+        )}
         <p id="rename-hint" hidden>
           Choose it to change the title
         </p>

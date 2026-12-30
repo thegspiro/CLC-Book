@@ -184,6 +184,25 @@ export const deleteForGood = (piece_id: number, title: string): Change => ({
   made: (_, now) => !isInTrash(now, piece_id) && findPiece(now, piece_id) === null,
 });
 
+/** Words in many texts at once, each place by its number. All of them or none. */
+export interface Replacing {
+  words: string;
+  match_case: boolean;
+  whole_words: boolean;
+  new: string;
+  pieces: { piece_id: number; state: string; numbers: number[] }[];
+}
+
+export const replace = (asked: Replacing): Change => ({
+  ...request("post", "/replace", asked),
+  failed: (was) => `“${asked.words}” ${was} replaced.`,
+  made: (before, now) => isNewStep(before, now, "replace"),
+  why: (code) =>
+    code === "changed_since"
+      ? "Nothing was replaced, because some of the text was changed since you searched. These are the places as they are now."
+      : undefined,
+});
+
 /** Only this step, so that the server never undoes another one in its place. */
 export const undo = (step: { id: number }): Change => ({
   ...request("post", "/undo", { step_id: step.id }),
@@ -211,4 +230,5 @@ export const undoNames: Record<StepCode, string> = {
   put_back: "Undo put back",
   import: "Undo bringing in the Word file",
   take_out: "Undo taking out the Word file",
+  replace: "Undo replace",
 };

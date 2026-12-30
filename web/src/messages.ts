@@ -27,6 +27,8 @@ export const messages = {
   bad_recovery_code: "That code is not right, or it has been used. Check each group and try again.",
   last_passkey: "This is your only passkey, so it cannot be removed. Add another one first.",
   not_possible: "That cannot be done here, so nothing was changed. Try another place.",
+  nothing_left:
+    "Nothing was replaced, because a title or a footnote would have no words left. Take the tick away from that place, or change it by hand.",
   changed_since:
     "This was changed since, so nothing was done now. Look at how it is now. Earlier versions has what was there before.",
   bad_title: "Give it a title of 1 to 300 characters, with no tabs or line breaks.",
