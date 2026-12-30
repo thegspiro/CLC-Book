@@ -96,6 +96,15 @@ test("only some, Review, and the way back", async ({ page, setupUrl, stack }) =>
   await expect(page.getByText(/There are none yet/)).toBeVisible();
 });
 
+/** The text of a Word file as it is stored. */
+async function readWord(path: string): Promise<string> {
+  const script = [
+    "import sys, zipfile",
+    "print(zipfile.ZipFile(sys.argv[1]).read('word/document.xml').decode())",
+  ].join("\n");
+  return run(python, ["-I", "-c", script, path]);
+}
+
 test("a Word file, with its note and the way to it", async ({ page, setupUrl, stack }) => {
   await setUp(page, setupUrl);
   await writeBook(stack.database, markedBook);
@@ -109,11 +118,7 @@ test("a Word file, with its note and the way to it", async ({ page, setupUrl, st
     page.getByRole("link", { name: /^Download/ }).click(),
   ]);
   expect(file.suggestedFilename()).toMatch(/Word file, \d{4}-\d\d-\d\d\.docx$/);
-  const script = [
-    "import sys, zipfile",
-    "print(zipfile.ZipFile(sys.argv[1]).read('word/document.xml').decode())",
-  ].join("\n");
-  const inside = await run(python, ["-I", "-c", script, await file.path()]);
+  const inside = await readWord(await file.path());
   expect(inside).toContain("On a wet Sunday");
   expect(inside).not.toContain("Say who doubted it"); // a private note
 });
@@ -350,6 +355,25 @@ test("a tagged chapter gives an index, which can be made alone", async ({
   const [entry = ""] = /Avery, Thomas,? \d+/.exec(whole.text) ?? [];
   expect(entry).not.toBe("");
   expect(whole.text).toMatch(/Ellison, Ruth her piano,? \d+/);
+
+  // Word makes its own, from marks in the text.
+  await page.getByRole("radio", { name: "Word file" }).check();
+  await expect(page.getByText(/Word makes the index when you open the file\./)).toBeVisible();
+  await page.getByRole("button", { name: "Make Word file" }).click();
+  await expect(pdfs(page).getByText(/^Word file, /)).toBeVisible();
+  await expect(pdfs(page).getByText("Being made")).toHaveCount(0, { timeout: 30_000 });
+  const [word] = await Promise.all([
+    page.waitForEvent("download"),
+    page
+      .getByRole("link", { name: /^Download/ })
+      .first()
+      .click(),
+  ]);
+  const inWord = (await readWord(await word.path())).replace(/<[^>]+>/g, "");
+  expect(inWord).toContain('XE "Avery, Thomas"');
+  expect(inWord).toContain('XE "Tom" \\t "See Avery, Thomas"');
+  expect(inWord).toContain('XE "Ellison, Ruth:her piano"');
+  expect(inWord).toContain("INDEX");
 
   // Removed, it is left out, and that is said first and leads to the place.
   const headers = { Origin: new URL(page.url()).origin };

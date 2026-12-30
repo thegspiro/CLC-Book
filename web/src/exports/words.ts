@@ -122,15 +122,12 @@ function missing(characters: string[]): string {
   return `${count(characters.length)} characters that this look does not have. Each would print as an empty box. Another look may have them.`;
 }
 
-/**
- * Not said of a Word file. Word takes a character that its font does not have from another font,
- * and the file has no index yet.
- */
-const notInWord = new Set(["missing_characters", "subject_removed", "subject_missing"]);
+/** Not said of a Word file. Word takes a character that its font does not have from another font. */
+const notInWord = "missing_characters";
 
 /** One line for each check, in the server's order. The two kinds of marks share one. */
 export function checkLines(all: readonly Check[], kind: Kind = "draft"): CheckLine[] {
-  const checks = all.filter(({ code }) => kind !== "word" || !notInWord.has(code));
+  const checks = all.filter(({ code }) => kind !== "word" || code !== notInWord);
   const back = checks.find(({ code }) => code === "come_back");
   const edit = checks.find(({ code }) => code === "re_edit");
   const lines: CheckLine[] = [];

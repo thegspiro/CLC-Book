@@ -292,7 +292,10 @@ test("the index is offered when there is one, for a PDF only", async () => {
   ]);
   const about = () =>
     document.getElementById(radio("Word file").getAttribute("aria-describedby") ?? "")?.textContent;
-  expect(about()).toContain("those of a PDF. The index is not in it yet.");
+  expect(about()).toContain("those of a PDF. Word makes the index when you open");
+  fireEvent.click(radio("Only the bibliography"));
+  expect(about()).not.toContain("index");
+  fireEvent.click(radio("The whole book"));
   fireEvent.click(radio("Word file"));
   expect(screen.queryByRole("radio", { name: "Only the index" })).toBeNull();
   fireEvent.click(radio("Editing draft (PDF)"));
@@ -328,7 +331,7 @@ test("a book with nothing tagged offers no index, and says why if it went meanwh
   ).not.toContain("index");
 });
 
-test("what the index leaves out leads to its places, and is not said of a Word file", async () => {
+test("what the index leaves out leads to its places, for a Word file too", async () => {
   const removed = { ...place(11, "Avery, Thomas", "findingahome"), subject_id: 5 };
   const named = { ...place(null, "漢"), subject_id: 6, title: "Lunde, 漢" };
   serve({
@@ -344,7 +347,8 @@ test("what the index leaves out leads to its places, and is not said of a Word f
   const character = checks.getByRole("link", { name: /^Review ?1 character/ });
   expect(character.getAttribute("href")).toBe("/people/6");
   fireEvent.click(radio("Word file"));
-  expect(checks.getByText("Nothing needs another look")).toBeTruthy();
+  expect(checks.queryByRole("link", { name: /^Review ?1 character/ })).toBeNull();
+  expect(checks.getByRole("link", { name: /^Review ?1 place is tagged with/ })).toBeTruthy();
 });
 
 test("checks that fail say so, and can be tried again", async () => {

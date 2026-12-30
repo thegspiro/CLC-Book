@@ -84,7 +84,8 @@ export function WhatToInclude(props: {
   const isSome = what === "some";
   const id = useId();
   const groups = useMemo(() => (outline === null ? [] : groupsOf(outline)), [outline]);
-  // A Word file has no index yet. What was chosen stays, also if the last tag is gone meanwhile.
+  // Word makes the index from the pages of the whole book, so it is no Word file by itself. What was
+  // chosen stays, also if the last tag is gone meanwhile.
   const isOffered = (one: Choice["what"]) =>
     one !== "index" || what === one || (hasIndex && choice.kind === "draft");
   const toggle = (piece: number) => {
@@ -183,7 +184,10 @@ export function WhatToMake(props: {
             </label>
             <p id={`${id}-${kind}`} className="quiet tick-about">
               {about}
-              {kind === "word" && hasIndex && " The index is not in it yet."}
+              {kind === "word" &&
+                hasIndex &&
+                choice.what === "whole" &&
+                " Word makes the index when you open the file. If it asks whether to update the fields, choose Yes."}
             </p>
           </div>
         ))}
