@@ -1,0 +1,164 @@
+import { writeBook, writtenBook } from "./books";
+import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
+import { addPeople } from "./people";
+import { isPhone, pressSignOut } from "./screen";
+
+const sizes = [
+  [390, 844],
+  [820, 1180],
+  [1280, 800],
+] as const;
+
+for (const [width, height] of sizes)
+  test(`people and places from the first to two that are one, at ${width}`, async ({
+    page,
+    setupUrl,
+  }) => {
+    test.setTimeout(90_000);
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    const button = (name: string | RegExp) => page.getByRole("button", { name });
+    const dialog = page.getByRole("dialog");
+    const isSaved = () => expect(page.getByText("All changes saved")).toBeVisible();
+    let number = 0;
+    /** In every scheme, last in the light one, as it is now. With SHOTS_DIR it is also there to look at. */
+    const isFine = async (name: string) => {
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      number += 1;
+      const chosen = await page.evaluate(() => document.documentElement.dataset.scheme);
+      for (const scheme of ["dark", "contrast", chosen]) {
+        await page.evaluate((one) => (document.documentElement.dataset.scheme = one), scheme);
+        expect(await axeViolations(page), `${name}, ${scheme}`).toEqual([]);
+        if (process.env.SHOTS_DIR)
+          await page.screenshot({
+            path: `${process.env.SHOTS_DIR}/${String(number).padStart(2, "0")}-${name}-${scheme}-${width}.png`,
+            fullPage: !(await dialog.isVisible()),
+          });
+      }
+    };
+
+    await page.getByRole("link", { name: "People and places" }).click();
+    await expect(page.getByText(/This is the list of the people and places/)).toBeVisible();
+    const bar = await page.locator(".bar").boundingBox();
+    expect(bar?.height).toBeLessThan(64);
+    await isFine("empty");
+    await page.getByRole("link", { name: "Add a person, place, or thing" }).click();
+    await button("Save").click();
+    await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+    await isFine("no-name");
+    await page.keyboard.type("Thomas van Avery");
+    await isFine("turn");
+    await button("Write it as “van Avery, Thomas”").click();
+    await page.getByLabel("Other name").fill("Tom");
+    await button("Add another name").click();
+    await page.keyboard.type("Brother Avery");
+    await page.getByRole("group", { name: "Other name 2 of 2" }).getByRole("checkbox").check();
+    await page.getByLabel("Private notes").fill("Ask Ruth about him.");
+    await isFine("typed");
+    await button("Save").click();
+    await isSaved();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("van Avery, Thomas");
+
+    // Found the way it is said, and without the accent.
+    await addPeople(page);
+    await page.getByRole("link", { name: "All people and places" }).click();
+    await expect(page.getByText("8 in the list")).toBeVisible();
+    await isFine("list");
+    await page.getByRole("searchbox").fill("zoe simek");
+    await expect(page.getByText("1 of 8 in the list")).toBeVisible();
+    await page.getByRole("searchbox").fill("thomas avery");
+    await expect(page.getByText("2 of 8 in the list")).toBeVisible();
+    await page.getByRole("link", { name: "Avery, Thomas", exact: true }).click();
+
+    // A reload with something that is not saved, and an earlier version.
+    const name = page.getByLabel("Name", { exact: true });
+    await name.fill("Avery, Thomas B.");
+    await expect(page.getByText("Not saved yet")).toBeVisible();
+    await page.reload();
+    await expect(name).toHaveValue("Avery, Thomas B.");
+    await isFine("not-saved");
+    await button("Save").click();
+    await isSaved();
+    await button("Earlier versions").click();
+    await expect(button(/^Put back/)).toBeVisible();
+    await isFine("versions");
+
+    // Twice in the list.
+    await button("Merge with another").click();
+    await expect(page.getByLabel("Find the other one")).toBeFocused();
+    await page.keyboard.type("avery");
+    await isFine("find");
+    await dialog.getByRole("button", { name: /^Avery, T\. B\./ }).click();
+    // Not on a button, so that a key held too long merges nothing.
+    await expect(dialog.getByRole("heading", { name: "Merge these two?" })).toBeFocused();
+    await isFine("side-by-side");
+    const sides = dialog.getByRole("region");
+    const [one, other] = [await sides.nth(0).boundingBox(), await sides.nth(1).boundingBox()];
+    if (one === null || other === null) throw new Error("not to be seen");
+    if (isPhone(page)) expect(other.y).toBeGreaterThan(one.y);
+    else expect(other.y).toBe(one.y);
+    await button("The other way around").click();
+    await dialog.getByRole("button", { name: "Merge", exact: true }).click();
+    await expect(page.getByText("“Avery, Thomas B.” is merged into this one now.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Avery, T. B.");
+    await expect(page.getByLabel("Private notes")).toHaveValue(/^On the list of 1951\.\n\nAvery,/);
+    await isFine("merged");
+    await page.getByRole("link", { name: "Avery, Thomas B." }).click();
+    await expect(page.getByText(/^This was merged into/)).toBeVisible();
+    await isFine("goes");
+    await button("Take apart again").click();
+    await expect(page.getByText(/^This is in the list again/)).toBeVisible();
+    await isFine("apart");
+
+    await page.locator(".source-head").getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByText("“Avery, Thomas B.” was removed.")).toBeVisible();
+    await button("Removed").click();
+    await isFine("removed");
+    await button("Undo").click();
+    await expect(page.getByRole("link", { name: "Avery, Thomas B." })).toBeFocused();
+  });
+
+test("two windows on one record, and signing out with something that is not saved", async ({
+  page,
+  setupUrl,
+}) => {
+  await setUp(page, setupUrl);
+  const [id] = await addPeople(page);
+  await page.goto(`/people/${id}`);
+  const other = await page.context().newPage();
+  await other.goto(`/people/${id}`);
+  await page.getByLabel("Name", { exact: true }).fill("Mine");
+  await other.getByLabel("Private notes").fill("Theirs");
+  await other.getByRole("button", { name: "Save" }).click();
+  await expect(other.getByText("All changes saved")).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog")).toContainText("The other: Theirs");
+  expect(await axeViolations(page)).toEqual([]);
+  await page.getByRole("button", { name: "Take the other" }).click();
+  await expect(page.getByLabel("Private notes")).toHaveValue("Theirs");
+  await page.getByRole("button", { name: "Bring mine back" }).click();
+  await pressSignOut(page);
+  await expect(page.getByRole("dialog")).toContainText("What you typed under People and places");
+  await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("link", { name: "People and places" })).toBeVisible();
+  await page.goto(`/people/${id}`);
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Mine");
+});
+
+test("on a phone the way there is in the chapters beside the text too", async ({
+  page,
+  setupUrl,
+  stack,
+}) => {
+  await setUp(page, setupUrl);
+  await writeBook(stack.database, writtenBook);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/write/3");
+  await page.getByRole("button", { name: "Chapters", exact: true }).click();
+  expect(await axeViolations(page)).toEqual([]);
+  if (process.env.SHOTS_DIR)
+    await page.screenshot({ path: `${process.env.SHOTS_DIR}/99-chapters-390.png` });
+  await page.getByRole("dialog").getByRole("link", { name: "People and places" }).click();
+  await expect(page.getByRole("heading", { name: "People and places" })).toBeVisible();
+});

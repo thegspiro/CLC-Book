@@ -415,7 +415,7 @@ test("only an admin can make one file of everything", async () => {
   const about = part.getByText(/every Word file that was brought in, with its pictures/);
   expect(about.textContent).toContain("those set aside, if there are any");
   expect(part.getByText(/^It is no backup/).textContent).toContain(
-    "your notes in the outline, the status of each piece, marks, comments, earlier versions, the trash, and sources that were removed are not in it",
+    "your notes in the outline, the status of each piece, marks, comments, earlier versions, the trash, your people, places, and things, and sources that were removed are not in it",
   );
   expect(part.getByText(/very large, so it is best downloaded on a computer/)).toBeTruthy();
   expect(part.getByRole("button", { name: makeAll })).toBeTruthy();

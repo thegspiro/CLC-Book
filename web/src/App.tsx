@@ -8,6 +8,8 @@ import { LastPiece } from "./screens/LastPiece";
 import { NotFound } from "./screens/NotFound";
 import { Outdated } from "./screens/Outdated";
 import { Outline } from "./screens/Outline";
+import { People } from "./screens/People";
+import { AddPerson, PersonPage } from "./screens/Person";
 import { Problem } from "./screens/Problem";
 import { RecoveryCode } from "./screens/RecoveryCode";
 import { AddSource, SourcePage } from "./screens/Source";
@@ -178,6 +180,13 @@ function Pages() {
                       />
                     )}
                     <Route path="/sources/:sourceId" element={<SourcePage />} />
+                    {may(state.me.role, "work in a chapter") && (
+                      <Route path="/people">
+                        <Route index element={<People />} />
+                        <Route path="new" element={<AddPerson />} />
+                        <Route path=":subjectId" element={<PersonPage />} />
+                      </Route>
+                    )}
                     {may(state.me.role, "work in a chapter") && (
                       <Route
                         path="/export"
