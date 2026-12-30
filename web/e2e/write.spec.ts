@@ -9,7 +9,7 @@ import { schema } from "../src/writing/schema";
 import { longChapter, notedChapter, writeBook, writtenBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
 import { run } from "./run";
-import { deviceHere, intoText, isPhone, toChapter, without } from "./screen";
+import { deviceHere, intoText, isPhone, toChapter, without, pressSignOut } from "./screen";
 
 type Dom = HTMLElement & { editor: Editor };
 
@@ -512,7 +512,7 @@ test("the editor is loaded after signing in, and a page that is too old for it s
   page.on("request", (request) => asked.push(new URL(request.url()).pathname));
   const editorFile = /\/assets\/(Write|canShow)-/;
   await page.goto("/outline");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await pressSignOut(page);
   await page.getByRole("button", { name: "Sign in" }).waitFor();
   asked.length = 0;
   await page.goto("/write/3");

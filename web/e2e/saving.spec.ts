@@ -6,7 +6,7 @@ import { longChapter, writeBook, writtenBook } from "./books";
 import { addReader, axeViolations, expect, overflow, setUp, test, watchFor } from "./fixtures";
 import type { PieceText } from "../src/writing/types";
 import { sql } from "./run";
-import { isPhone, notSent, toOutline, without } from "./screen";
+import { isPhone, notSent, toOutline, without, pressSignOut } from "./screen";
 
 /** Every way in which a save can go wrong, against the real server. */
 
@@ -612,7 +612,7 @@ test("only in this window, and on another page of it: closing asks, and so does 
   await toOutline(page);
   await page.getByRole("dialog").getByRole("button", { name: "Go on" }).click();
   await offeredOnOutline(page);
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await pressSignOut(page);
   await expect(page.getByRole("dialog")).toContainText("Copy them first");
   await page.getByRole("button", { name: "Stay here" }).click();
   expect(await closing(page)).toBe(true);

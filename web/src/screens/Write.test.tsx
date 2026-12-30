@@ -254,6 +254,9 @@ test("on a phone both are sheets", async () => {
   expect(screen.queryByRole("navigation", { name: "Chapters" })).toBeNull();
   fireEvent.click(button("Chapters"));
   const sheet = within(screen.getByRole("dialog", { name: "Chapters" }));
+  const areas = { Sources: "/sources", Export: "/export", Settings: "/settings" };
+  for (const [name, href] of Object.entries(areas))
+    expect(sheet.getByRole("link", { name }).getAttribute("href")).toBe(href);
   fireEvent.click(sheet.getByRole("link", { name: "Finding a home" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   await settle(200);

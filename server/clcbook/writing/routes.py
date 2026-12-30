@@ -1,6 +1,7 @@
 """The outline and the texts over HTTP. Every answer of the outline is the whole of it as it
 now is."""
 
+import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, Self
@@ -15,15 +16,18 @@ from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.models import PieceKind, PieceStatus, Place, Role, User
-from clcbook.writing import texts
+from clcbook.writing import find, texts
 from clcbook.writing.document import HEADING_NOTE_LENGTH, DocumentError
 from clcbook.writing.headings import TITLE_LENGTH
 from clcbook.writing.outline import Item, Outline
 from clcbook.writing.view import (
+    MOST_FOUND,
+    FoundOut,
     MadeOut,
     MarksOut,
     NotesOut,
     OutlineOut,
+    found_view,
     marks_view,
     notes_view,
     outline_view,
@@ -114,6 +118,52 @@ class Reshape(_Request):
     def one_thing(self) -> Self:
         if [self.into, self.combine_with_previous, self.split_before].count(None) != 2:
             raise ValueError("one of the three")
+        return self
+
+
+def _one_line(words: str) -> str:
+    """Refuses what cannot be in a line of a text, such as a tab or a new line."""
+    if any(unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp") for char in words):
+        raise ValueError("not one line of text")
+    return words
+
+
+Sought = Annotated[str, Field(min_length=1, max_length=200), AfterValidator(_one_line)]
+NewWords = Annotated[str, Field(max_length=1_000), AfterValidator(_one_line)]
+
+
+class FindBody(_Request):
+    words: Sought
+    match_case: bool = False
+    whole_words: bool = False
+
+    def query(self) -> find.Query:
+        return find.Query(self.words, self.match_case, self.whole_words)
+
+
+class LookBody(FindBody):
+    """With `new`, the answer says of each place what it would become."""
+
+    new: NewWords | None = None
+
+
+class Chosen(_Request):
+    piece_id: PieceId
+    state: Annotated[str, Field(max_length=64)]
+    numbers: Annotated[
+        list[Annotated[int, Field(ge=0, lt=MOST_FOUND)]],
+        Field(min_length=1, max_length=MOST_FOUND),
+    ]
+
+
+class ReplaceBody(FindBody):
+    new: NewWords
+    pieces: Annotated[list[Chosen], Field(min_length=1, max_length=MOST_FOUND)]
+
+    @model_validator(mode="after")
+    def each_once(self) -> Self:
+        if len({one.piece_id for one in self.pieces}) != len(self.pieces):
+            raise ValueError("a piece is named twice")
         return self
 
 
@@ -218,6 +268,20 @@ def reshape(body: Reshape, request: Request, db: DbSession, user: Writer) -> Out
             outline.combine(item)
 
     return _changed(request, db, user, change)
+
+
+@router.post("/find")
+def find_words(body: LookBody, db: DbSession, user: Writer) -> FoundOut:
+    """It changes nothing. It is a POST so that no log has the words, which can be a name."""
+    return found_view(db, body.query(), body.new)
+
+
+@router.post("/replace")
+def replace_words(body: ReplaceBody, request: Request, db: DbSession, user: Writer) -> OutlineOut:
+    chosen = {one.piece_id: (one.state, one.numbers) for one in body.pieces}
+    return _changed(
+        request, db, user, lambda outline: outline.replace(body.query(), body.new, chosen)
+    )
 
 
 @router.post("/trash")

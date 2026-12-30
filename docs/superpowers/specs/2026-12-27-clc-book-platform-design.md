@@ -124,6 +124,17 @@ You asked for a way to write an article or a section before you know where it be
 - Loose pieces stay out of the book until you place them. You can export one by itself at any time.
 - Set aside is different: it holds writing you have taken out of the book.
 
+### Finding words
+
+Gabriel chose this on 2026-12-29, with replacing. The details are my proposal.
+
+- Find in the book is above the chapter list and on the outline. It looks through every chapter, title, and footnote, and what is loose or set aside, but not the trash, earlier versions, or private notes.
+- Part of a word is enough. Capitals, accents, and the style of quotation marks make no difference, unless Match capitals or Whole words only is ticked.
+- Each place is shown with the words around it, in the order of the book. Pressing one opens the chapter there with the words highlighted, and Back returns to the same place in the list.
+- Only an administrator can replace. Every place shows what it will say before anything is changed, and can be left out. New words keep the capitals and the bold or italic of the old ones.
+- Replacing is one step, however many chapters it touches: all of it is done or none, and one Undo takes it all back. If a chapter was changed after the search, nothing is replaced. If one was written in after the replacing, Undo is refused, and earlier versions still have the old text.
+- The texts are read at each search. Nothing is stored for it, so the database stays as it is.
+
 ### Sources
 
 This is a searchable list of every book, article, newspaper, letter, sermon, interview, church record, archive item, and website you use. Each one has a form with the right fields for its type, a preview of its footnote and bibliography entry, and a list of every place you cite it. Sources can also be brought in from Zotero.

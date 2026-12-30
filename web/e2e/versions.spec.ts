@@ -564,6 +564,8 @@ test("left while it is restored: what came of it is said on the page that is the
     await expect(page.locator(".change-now")).toBeFocused();
     await expect.poll(gaps).toBeGreaterThanOrEqual(0);
   }
+  /** The page puts it right in the frames after it was turned, which a busy computer draws late. */
+  const clear = (message: string) => expect.poll(gaps, { message }).toBeGreaterThanOrEqual(0);
   // Nor does the change go under them when a tablet or a phone is turned.
   const turn = async (order: string) => {
     for (const [wide, high] of [
@@ -576,7 +578,7 @@ test("left while it is restored: what came of it is said on the page that is the
         await expect.poll(gaps).toBeGreaterThanOrEqual(0);
         await page.setViewportSize({ width: wide, height: high });
         await page.waitForTimeout(300);
-        expect(await gaps(), `${key}, turned to ${wide}, ${order}`).toBeGreaterThanOrEqual(0);
+        await clear(`${key}, turned to ${wide}, ${order}`);
       }
   };
   await turn("as it comes");
@@ -614,7 +616,7 @@ test("left while it is restored: what came of it is said on the page that is the
   ] as const) {
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(300);
-    expect(await gaps(), `gone on while turned to ${width}`).toBeGreaterThanOrEqual(0);
+    await clear(`gone on while turned to ${width}`);
   }
 });
 

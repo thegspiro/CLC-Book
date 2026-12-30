@@ -182,6 +182,30 @@ textarea {
   font-size: 1rem;
 }
 
+/* On a phone: who is signed in and the way out, in a list behind it. */
+.account-button {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0.5rem;
+  color: inherit;
+  cursor: pointer;
+}
+
+.account-button:hover,
+.account-button[aria-expanded="true"] {
+  background: var(--sel);
+}
+
+.account-button .icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
 .bar .notice {
   flex-basis: 100%;
 }
@@ -1497,7 +1521,7 @@ html[data-text-size="24"] {
 }
 
 .side:not(.side-details) > .side-head > h2,
-.side:not(.side-details) > .link {
+.side-ways {
   padding-left: 0.625rem;
 }
 
@@ -2695,12 +2719,14 @@ a.chapter-title:hover {
 }
 
 .sheet-chapters > .link,
-.sheet-chapters > .button {
+.sheet-areas {
   margin: 0 0.625rem;
 }
 
-.sheet-chapters > .button {
-  margin-top: 1rem;
+.sheet-areas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
 }
 
 .side-sheet .chapters {
@@ -3594,10 +3620,20 @@ dialog::backdrop {
     padding: 0.5rem 1rem;
   }
 
-  /* A row of its own below the menu, which comes first for the Tab key too. */
-  .menu + .account {
-    flex-basis: 100%;
-    justify-content: space-between;
+  /* One line: the heading says where the person is, and the links need the room of the name. */
+  .brand:has(+ .menu) {
+    display: none;
+  }
+
+  /* It wraps its links before it gives up its place beside the account. */
+  .menu {
+    flex: 1 1 0;
+    gap: 0.125rem;
+    margin-left: -0.5rem;
+  }
+
+  .menu a {
+    padding: 0 0.5rem;
   }
 
   .desk {
@@ -3743,6 +3779,213 @@ dialog::backdrop {
     font-size: 20pt;
     font-weight: 700;
     letter-spacing: 0.03em;
+  }
+}
+
+/* Finding words in the book */
+
+.find {
+  display: grid;
+  align-content: start;
+  gap: 1.25rem;
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 1.75rem 1.25rem 6rem;
+}
+
+.find form {
+  gap: 0.5rem;
+}
+
+.find-how {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.75rem;
+}
+
+.find-count {
+  min-height: 1.55em;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.find-count:focus {
+  outline: none;
+}
+
+.find-link {
+  gap: 0.375rem;
+}
+
+.find-link .icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.outline > .find-link {
+  justify-self: start;
+}
+
+.side-ways {
+  display: grid;
+  justify-items: start;
+}
+
+.find-replace {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
+.find-replace-with {
+  display: grid;
+  justify-items: start;
+  gap: 1rem;
+  width: 100%;
+  padding: 1.25rem;
+  border: var(--hairline);
+  border-radius: 0.75rem;
+}
+
+.find-replace-with .field {
+  width: 100%;
+}
+
+.find .button-main {
+  min-height: 2.75rem;
+  padding: 0.375rem 1rem;
+  font-size: 1rem;
+}
+
+.find-piece {
+  border: var(--hairline);
+  border-radius: 0.75rem;
+}
+
+.find-piece-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1rem;
+  min-height: 3rem;
+  padding: 0.25rem 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.find-piece-head h2 {
+  font-size: 1.0625rem;
+}
+
+.find-piece-head .link-button {
+  margin-left: auto;
+}
+
+.find-piece ul {
+  list-style: none;
+}
+
+.find-place {
+  border-top: var(--hairline);
+}
+
+.find-place-ticks {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.find-tick {
+  display: grid;
+  justify-items: center;
+  width: 3.25rem;
+  padding-top: 0.75rem;
+  cursor: pointer;
+}
+
+.find-tick input {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--pri);
+}
+
+.find-tick input:not(:checked) {
+  appearance: none;
+  background: var(--page);
+  border: 2px solid var(--ctl);
+  border-radius: 0.25rem;
+}
+
+.find-place a {
+  display: grid;
+  gap: 0.125rem;
+  min-height: 2.75rem;
+  padding: 0.6875rem 1.125rem;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.find-place-ticks a {
+  padding-left: 0;
+}
+
+.find-place:last-child a {
+  border-radius: 0 0 0.6875rem 0.6875rem;
+}
+
+.find-place a:hover .find-words {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+}
+
+.find-place a:focus-visible {
+  outline-offset: -3px;
+}
+
+.find-words {
+  font-family: var(--serif);
+}
+
+.find-place .quiet {
+  font-size: 0.9375rem;
+}
+
+/* The line under them tells them from the rest without the color. */
+.find-words mark,
+.found {
+  padding: 0.1em 0;
+  background: var(--sel);
+  color: inherit;
+  box-shadow: 0 2px 0 var(--pri);
+}
+
+.find-words mark,
+.find-words ins {
+  font-weight: 700;
+}
+
+.find-words del {
+  color: var(--mut);
+  text-decoration: line-through;
+}
+
+.find-words ins {
+  text-decoration: none;
+  background: var(--sel);
+  box-shadow: 0 2px 0 var(--pri);
+}
+
+/* What was done floats over the end of the window. */
+html:has(.find ~ .float) {
+  scroll-padding-bottom: 9rem;
+}
+
+@media (forced-colors: active) {
+  .found,
+  .find-words mark,
+  .find-words ins {
+    outline: 1px solid;
   }
 }
 

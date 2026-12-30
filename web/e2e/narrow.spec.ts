@@ -3,7 +3,7 @@ import { expect, overflow, setUp, test } from "./fixtures";
 import { addSources } from "./sources";
 
 /** As when a tablet is turned, or its screen shared with another app: the page stays loaded. */
-const pages = ["/settings", "/outline", "/sources", "one source", "/export", "/write/3"];
+const pages = ["/settings", "/outline", "/find", "/sources", "one source", "/export", "/write/3"];
 for (const name of [...pages, "/write/3/versions"])
   test(`${name} made narrow has no sideways scrolling`, async ({ page, setupUrl, stack }) => {
     await page.setViewportSize({ width: 1280, height: 900 });

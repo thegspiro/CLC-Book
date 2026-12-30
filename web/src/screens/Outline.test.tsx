@@ -66,6 +66,8 @@ test("an empty book says what to do, with one main button", async () => {
   expect(document.querySelector(".button-main")?.textContent).toBe("Add chapter");
   for (const name of ["Loose pieces", "Set aside", "Trash"])
     expect(screen.queryByRole("heading", { name })).toBeNull();
+  const word = screen.getByRole("link", { name: "Bring in a Word file" });
+  expect(word.getAttribute("href")).toBe("/import");
 });
 
 test("the focus goes to the chapter that was added, not to one that someone else added", async () => {

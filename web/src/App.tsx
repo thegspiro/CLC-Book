@@ -5,6 +5,7 @@ import { api } from "./api";
 import { BackupsProvider } from "./backups";
 import { BackupSettings } from "./screens/BackupStatus";
 import { LastPiece } from "./screens/LastPiece";
+import { Find } from "./screens/Find";
 import { NotFound } from "./screens/NotFound";
 import { Outdated } from "./screens/Outdated";
 import { Outline } from "./screens/Outline";
@@ -160,6 +161,9 @@ function Pages() {
                       </Suspense>
                     }
                   />
+                  {may(state.me.role, "work in a chapter") && (
+                    <Route path="/find" element={<Find />} />
+                  )}
                   <Route path="/sources" element={<Sources />} />
                   <Route path="/sources/new" element={<AddSource />} />
                   <Route path="/sources/:sourceId" element={<SourcePage />} />

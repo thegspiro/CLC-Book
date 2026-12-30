@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { axeViolations, expect, overflow, setUp, setUpAndSignOut, test } from "./fixtures";
+import { pressSignOut } from "./screen";
 
 const schemes = ["Light", "Dark", "High contrast"] as const;
 
@@ -45,7 +46,7 @@ for (const width of [390, 820, 1280])
     await page.getByRole("button", { name: "Continue" }).click();
     // The screen before it has a "Sign out" too, which only asks.
     await page.getByRole("heading", { name: "Outline", exact: true }).waitFor();
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await pressSignOut(page);
     await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
     await check();
     await page.getByRole("link", { name: "Use my recovery code" }).click();
@@ -94,7 +95,7 @@ for (const width of [390, 820])
       await openAt(page, path, width);
       await check(heading);
     }
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await pressSignOut(page);
     await check("Sign in");
     await page.getByRole("link", { name: "Use my recovery code" }).click();
     await check("Use your recovery code");
@@ -121,9 +122,32 @@ for (const width of [390, 1280])
       .locator(".bar a, .bar button")
       .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.left]));
     const sorted = places.toSorted(([a = 0, b = 0], [c = 0, d = 0]) => a - c || b - d);
-    expect(places).toHaveLength(5); // Write, Sources, Export, Settings, and Sign out
+    expect(places).toHaveLength(5); // Write, Sources, Export, Settings, and the way out
     expect(places).toEqual(sorted);
   });
+
+test("the bar of a phone is one line, with the account in a list behind a button", async ({
+  page,
+  setupUrl,
+}) => {
+  await setUp(page, setupUrl);
+  for (const path of ["/outline", "/sources", "/export", "/settings"]) {
+    await openAt(page, path, 390);
+    const bar = await page.locator(".bar").boundingBox();
+    expect(bar?.height, path).toBeLessThan(64);
+  }
+  for (const width of [390, 320]) {
+    await openAt(page, "/settings", width);
+    await page.getByRole("button", { name: "Account" }).click();
+    await expect(page.getByRole("menuitem", { name: /Signed in as Test Admin/ })).toBeVisible();
+    expect(await axeViolations(page)).toEqual([]);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Account" })).toBeFocused();
+  }
+  await pressSignOut(page);
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+});
 
 test("text in the settings keeps to a width that can be read", async ({ page, setupUrl }) => {
   await setUp(page, setupUrl);

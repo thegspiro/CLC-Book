@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { expect, test } from "vitest";
 import { App, Start } from "./App";
-import { fakeServer, me } from "./testing";
+import { fakeServer, me, setWidth } from "./testing";
 
 const site = { public_origin: "https://book.example.org" };
 const show = () => render(<App origin={site.public_origin} site={site} />);
@@ -103,6 +103,29 @@ test("signing out goes home, and a failure to sign out is said", async () => {
   fireEvent.click(button);
   expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
   expect(location.pathname).toBe("/");
+});
+
+test("on a phone the name and Sign out are in a list behind one button", async () => {
+  setWidth(24);
+  history.replaceState(null, "", "/settings");
+  const server = fakeServer({
+    "GET /me": me,
+    "POST /auth/sign-out": { error: "unavailable", status: 503 },
+  });
+  show();
+  const account = await screen.findByRole("button", { name: "Account" });
+  expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+  const signOut = () => {
+    fireEvent.click(account);
+    const choice = screen.getByRole("menuitem", { name: /^Sign out/ });
+    expect(choice.textContent).toContain("Signed in as Test Admin");
+    fireEvent.click(choice);
+  };
+  signOut();
+  expect((await screen.findByRole("alert")).textContent).toContain("You may still be signed in");
+  server.routes["POST /auth/sign-out"] = null;
+  signOut();
+  expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
 });
 
 test("the notes kept from a cut go with Sign out, and stay if that fails", async () => {
