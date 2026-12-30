@@ -415,7 +415,7 @@ test("only an admin can make one file of everything", async () => {
   const about = part.getByText(/every Word file that was brought in, with its pictures/);
   expect(about.textContent).toContain("those set aside, if there are any");
   expect(part.getByText(/^It is no backup/).textContent).toContain(
-    "your notes in the outline, the status of each piece, marks, comments, earlier versions, and the trash are not in it",
+    "your notes in the outline, the status of each piece, marks, comments, earlier versions, the trash, and sources that were removed are not in it",
   );
   expect(part.getByText(/very large, so it is best downloaded on a computer/)).toBeTruthy();
   expect(part.getByRole("button", { name: makeAll })).toBeTruthy();
@@ -516,13 +516,19 @@ test("two files that end in one answer are told beside the button pressed last",
 });
 
 test.each([
-  ["Make PDF", "What to include", "PDF"],
-  [makeAll, "Download everything", "file of everything"],
+  ["Make PDF", "What to include", "PDF", null],
+  [makeAll, "Download everything", "file of everything", null],
+  [makeAll, "Download everything", "file of everything", 503],
 ])(
-  "after a lost connection it is not known whether it was begun: %s",
-  async (press, part, name) => {
+  "without an answer it is not known whether it was begun: %s, %s, %s, %s",
+  async (press, part, name, status) => {
     const server = serve({
-      routes: { "POST /exports": () => Promise.reject(new TypeError("no connection")) },
+      routes: {
+        "POST /exports": () =>
+          status === null
+            ? Promise.reject(new TypeError("no connection"))
+            : Promise.resolve(new Response('{"error":"unavailable"}', { status })),
+      },
     });
     await open();
     await screen.findByText(/There are none yet/);
@@ -530,7 +536,7 @@ test.each([
     fireEvent.click(button(press));
     const alert = await region(part).findByRole("alert");
     expect(alert.textContent).toBe(
-      `The connection was lost, so it is not known whether the ${name} was begun. Look under Your files first. If it is not there, make it again.`,
+      `No answer came, so it is not known whether the ${name} was begun. Look under Your files first. If it is not there, make it again.`,
     );
     // The list is asked for anew, as it would not show it otherwise.
     expect(await region("Your files").findByText("Being made")).toBeTruthy();

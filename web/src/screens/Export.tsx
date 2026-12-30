@@ -15,7 +15,7 @@ import { useExports } from "../exports/useExports";
 import { useStay } from "../exports/useStay";
 import { onlyOf, useChoice, useScope, WhatToInclude, WhatToMake } from "../exports/WhatToInclude";
 import { kindName, lookAbout, lookName, sizeName, unsavedIn } from "../exports/words";
-import { exportMessage, notBegunMessage } from "../messages";
+import { exportMessage, isUnanswered, notBegunMessage } from "../messages";
 import { codeOf, useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -79,7 +79,7 @@ export function Export() {
       } catch (cause) {
         const code = codeOf(cause);
         if (code === "not_found") void reload(); // the list is of what is there now
-        if (code === "offline") void list.ask(); // it may have been begun
+        if (isUnanswered(code)) void list.ask(); // it may have been begun
         throw cause;
       }
     });

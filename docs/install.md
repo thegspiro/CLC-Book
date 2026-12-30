@@ -292,7 +292,7 @@ You should see: many lines, and at the end a list like this, in some order:
  ✔ Container clcbook-backup-1   Healthy
 ```
 
-`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done. `worker` makes the PDFs and Word files of your book, and reads the Word files that you bring in.
+`Healthy` means that this part is running and answers. `Exited` is right for `migrate`: it prepares the database and is then done. `worker` makes the PDFs, the Word files and the file of everything, and reads the Word files that you bring in.
 
 **2. Ask the site itself.**
 
@@ -474,7 +474,7 @@ You should see: `Total reclaimed space`, or `Total`, and a number.
 docker compose logs migrate
 ```
 
-You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports`, `Imports` and `Full downloads`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs and Word files, and reads the Word files that you bring in. At the end of the whole book is the bibliography. It lists the sources that your footnotes cite, and those that you marked to be listed always. Then read [what to know when you write](#what-to-know-when-you-write).
+You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports`, `Imports` and `Full downloads`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs, the Word files and the file of everything, and reads the Word files that you bring in. At the end of the whole book is the bibliography. It lists the sources that your footnotes cite, and those that you marked to be listed always. Then read [what to know when you write](#what-to-know-when-you-write).
 
 If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
 

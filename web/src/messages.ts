@@ -128,11 +128,13 @@ export function exportMessage(code: string): string {
   return messageFor(code);
 }
 
+/** The server may have heard it all the same. "unavailable" is said by what stands before it. */
+export const isUnanswered = (code: string) => code === "offline" || code === "unavailable";
+
 /** What is said when a file was asked for, such as "PDF", and there is none in the list for it. */
 export function notBegunMessage(name: string, code: string): string {
-  // The server may have heard it all the same.
-  if (code === "offline")
-    return `The connection was lost, so it is not known whether the ${name} was begun. Look under Your files first. If it is not there, make it again.`;
+  if (isUnanswered(code))
+    return `No answer came, so it is not known whether the ${name} was begun. Look under Your files first. If it is not there, make it again.`;
   return `The ${name} was not begun. ${exportMessage(code)}`;
 }
 

@@ -75,6 +75,7 @@ _MONTHS = (
     *("August", "September", "October", "November", "December"),
 )
 _ABOUT = {"circa", "ca", "c", "about", "around", "approximately"}
+_TO = {"to", "until", "through"}
 _ERA = re.compile(r"\b(?:(b\.?\s?c(?:\.?\s?e)?)|a\.?\s?d|c\.?\s?e)\b")
 _WORD = re.compile(r"[^\W_]+")
 
@@ -285,14 +286,26 @@ def _with_words(days: list[list[int]], season: str, words: str, circa: bool) -> 
     said = {str(abs(number)) for day in days for number in day}
     for month in (_MONTHS[day[1] - 1].lower() for day in days if len(day) > 1):
         said |= {month, month[:3]}
-    for word in _words(_ERA.sub(" ", beside)):
+    left = _words(_ERA.sub(" ", beside))
+    # "reprinted 1987" is not the end of anything.
+    may_end = all(
+        word.isdigit() or word in said | _ABOUT | _TO or word in _SEASONS for word in left
+    )
+    for word in left:
         if word.lstrip("0") in said:
             continue
         if word in _ABOUT:
             circa = True
         elif word.isalpha() and more.get("season", _SEASONS.get(word)) == _SEASONS.get(word, 0):
             more["season"] = _SEASONS[word]
-        elif len(days) == 1 and re.fullmatch("[1-9][0-9]{3}", word) and int(word) > days[0][0]:
+        elif word in _TO and may_end:
+            continue
+        elif (
+            may_end
+            and len(days) == 1
+            and re.fullmatch("[1-9][0-9]{3}", word)
+            and int(word) > days[0][0]
+        ):
             days = [*days, [int(word)]]
             said.add(word)
         else:

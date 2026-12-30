@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { useAction } from "../action";
 import { apiFor } from "../api";
-import { notBegunMessage } from "../messages";
+import { isUnanswered, notBegunMessage } from "../messages";
 import { codeOf, useMe } from "../session";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
@@ -29,7 +29,7 @@ export function Everything(props: {
       try {
         list.add(await apiFor(user_key).post<Pdf>("/exports", body));
       } catch (cause) {
-        if (codeOf(cause) === "offline") void list.ask(); // it may have been begun
+        if (isUnanswered(codeOf(cause))) void list.ask(); // it may have been begun
         throw cause;
       }
     });
@@ -50,7 +50,7 @@ export function Everything(props: {
       </p>
       <p>
         It is no backup: your notes in the outline, the status of each piece, marks, comments,
-        earlier versions, and the trash are not in it.
+        earlier versions, the trash, and sources that were removed are not in it.
       </p>
       <div className="actions">
         <Button busy={making.busy} onClick={start}>

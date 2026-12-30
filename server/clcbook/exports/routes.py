@@ -171,8 +171,8 @@ class LayoutOut(BaseModel):
 
 
 def _may_see(export: Export, user: User) -> bool:
-    """Everything has the private notes of the sources and the Word files that were sent, which
-    are for admins. So whoever asked for it and is no longer one does not see it either."""
+    """Everything has the Word files that were sent and what is set aside in one file, which is
+    for admins. So whoever asked for it and is no longer one does not see it either."""
     return user.role == Role.ADMIN or export.layout != Layout.EVERYTHING
 
 

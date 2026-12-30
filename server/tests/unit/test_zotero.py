@@ -305,6 +305,7 @@ def test_more_names_than_a_source_holds() -> None:
         ({"date-parts": [["1998"]], "season": "around"}, {"date-parts": [[1998]], "circa": True}),
         ({"date-parts": [["1998"]], "season": "2004"}, {"date-parts": [[1998], [2004]]}),
         ({"date-parts": [["1998", 5]], "season": "-2004"}, {"date-parts": [[1998, 5], [2004]]}),
+        ({"date-parts": [["1998"]], "season": "to 2004"}, {"date-parts": [[1998], [2004]]}),
         (
             {"date-parts": [["1998"]], "season": "ca. Spring -2004"},
             {"date-parts": [[1998], [2004]], "season": 1, "circa": True},
@@ -382,6 +383,7 @@ def test_a_date_that_is_none(wrong: object) -> None:
         ({"date-parts": [[1998]], "season": ["x"]}, {"date-parts": [[1998]]}),
         ({"date-parts": [[1998]], "season": "1997"}, {"date-parts": [[1998]]}),
         ({"date-parts": [[1998], [1999]], "season": "2004"}, {"date-parts": [[1998], [1999]]}),
+        ({"date-parts": [[1998, 5]], "season": "reprinted 2004"}, {"date-parts": [[1998, 5]]}),
         ({"date-parts": [[1998]], "season": "before"}, {"date-parts": [[1998]]}),
         ({"date-parts": [[1998]], "literal": "1998?"}, {"date-parts": [[1998]]}),
         (
