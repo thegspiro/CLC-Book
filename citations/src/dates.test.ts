@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { dateWords, parseDate } from "./dates.ts";
 import type { CslDate } from "./types.ts";
@@ -72,4 +73,13 @@ void test("every month and season is read as it is shown", () => {
     const date = { "date-parts": [[1950]], season };
     assert.deepEqual(parseDate(dateWords(date)), date);
   }
+});
+
+// The server writes dates in the same words, and reads the same cases.
+const CASES = JSON.parse(
+  readFileSync(new URL("../../shared/sources/date-cases.json", import.meta.url), "utf8"),
+) as { date: CslDate; words: string }[];
+
+void test("dates are said as the server says them", () => {
+  for (const { date, words } of CASES) assert.equal(dateWords(date), words);
 });

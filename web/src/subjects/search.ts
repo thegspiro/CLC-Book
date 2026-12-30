@@ -15,7 +15,6 @@ interface Known {
   /** Each name, as it is and as it is said, with the record's own name first. */
   names: string[][];
   all: string;
-  note: string;
 }
 
 // A record is never changed, only replaced, so this stays true.
@@ -30,8 +29,20 @@ function know(subject: Subject): Known {
   ]);
   // A word that is looked for has no end of a line in it, so it is found within one name.
   const all = names.map(([name]) => name).join("\n");
-  const found: Known = { names, all, note: plain(subject.note) };
+  const found: Known = { names, all };
   known.set(subject, found);
+  return found;
+}
+
+const knownNotes = new WeakMap<Subject, string>();
+
+/** The private notes, and what is known of it. They may be long, so they wait until a search needs them. */
+function notesOf(subject: Subject): string {
+  const before = knownNotes.get(subject);
+  if (before !== undefined) return before;
+  const { story = "", rows = [] } = subject.facts ?? {};
+  const found = plain([subject.note, ...rows.map(({ words }) => words), story].join("\n"));
+  knownNotes.set(subject, found);
   return found;
 }
 
@@ -51,7 +62,7 @@ const NAMES_TOGETHER = 10; // after the last of them, for an other name
 const WITH_NOTE = 11;
 
 function place(subject: Subject, wanted: string[], notes: boolean): number | null {
-  const { names, all, note } = know(subject);
+  const { names, all } = know(subject);
   const words = wanted.join(" ");
   const fits = names.flatMap((ways, index) =>
     ways.flatMap((name) => {
@@ -61,7 +72,8 @@ function place(subject: Subject, wanted: string[], notes: boolean): number | nul
   );
   if (fits.length > 0) return Math.min(...fits);
   if (wanted.every((word) => all.includes(word))) return NAMES_TOGETHER;
-  if (notes && wanted.every((word) => all.includes(word) || note.includes(word))) return WITH_NOTE;
+  if (notes && wanted.every((word) => all.includes(word) || notesOf(subject).includes(word)))
+    return WITH_NOTE;
   return null;
 }
 

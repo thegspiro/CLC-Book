@@ -1,9 +1,22 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vitest";
 import { App } from "../App";
+import { cafe, rivers, sourcesModel } from "../sources/sample";
+import { titleOf } from "../sources/words";
 import { draftsOf, forgetHere } from "../subjects/drafts";
-import { gone, hill, some, subject, subjectsModel, thomas, tommy, zoe } from "../subjects/sample";
-import type { Subject } from "../subjects/types";
+import {
+  gone,
+  hill,
+  known,
+  link,
+  some,
+  subject,
+  subjectsModel,
+  thomas,
+  tommy,
+  zoe,
+} from "../subjects/sample";
+import type { FamilyLink, Subject } from "../subjects/types";
 import { fakeServer, me } from "../testing";
 
 const site = { public_origin: "https://book.example.org" };
@@ -11,10 +24,20 @@ const contributor = { ...me, role: "contributor" };
 
 beforeEach(forgetHere);
 
-async function open(at: number | "new", start: Subject[] = some, who: object = me) {
+async function open(
+  at: number | "new",
+  start: Subject[] = some,
+  who: object = me,
+  links: FamilyLink[] = [],
+) {
   history.replaceState(null, "", `/people/${at}`);
-  const model = subjectsModel(start);
-  const server = fakeServer({ "GET /me": who, "POST /auth/sign-out": null, ...model.routes });
+  const model = subjectsModel(start, links);
+  const server = fakeServer({
+    "GET /me": who,
+    "POST /auth/sign-out": null,
+    ...sourcesModel().routes,
+    ...model.routes,
+  });
   const show = () => render(<App origin={site.public_origin} site={site} />);
   const view = show();
   await screen.findByRole("heading", { level: 1 });
@@ -54,7 +77,7 @@ test("a new one is made with its kind, name, other names, and notes, and is then
   await isSaved();
   expect(server.bodies["POST /subjects"]).toEqual({
     key: expect.stringMatching(/^[a-z0-9]{12}$/) as string,
-    ...{ kind: "person", thing: null, name: "Avery, Thomas", note: "Ask Ruth." },
+    ...{ kind: "person", thing: null, name: "Avery, Thomas", note: "Ask Ruth.", facts: {} },
     others: [
       { name: "Tom", points: false },
       { name: "Brother A.", points: true },
@@ -239,6 +262,202 @@ test("one that is gone when it is saved is offered as a new one, with all that w
   click("Save");
   await isSaved();
   expect(now.subjects.at(-1)).toMatchObject({ name: "Hill Hall", kind: "place" });
+});
+
+// --- what is known of it
+
+const group = (name: string | RegExp) => within(screen.getByRole("group", { name }));
+const put = (name: string, label: string, value: string) => {
+  fireEvent.change(group(name).getByLabelText(label), { target: { value } });
+};
+const factKinds = () =>
+  group("Add a fact:")
+    .getAllByRole("button")
+    .map((one) => one.textContent);
+
+test("facts and a long text are saved with the rest, and nothing asks for them", async () => {
+  const { find, reload } = await open(thomas.id);
+  expect(factKinds()).toEqual(["Born", "Died", "Role", "Something else"]);
+  click("Role");
+  expect(group("Role").getByLabelText("What the role was")).toBe(document.activeElement);
+  put("Role", "What the role was", "Miller");
+  put("Role", "From", "about 1950");
+  put("Role", "To", "1960");
+  click("Born");
+  put("Born", "Date", "5/3/1901");
+  expect(group("Born").getByText("Read as May 3, 1901")).toBeTruthy();
+  expect(screen.queryByText("Read as 1960")).toBeNull(); // which it says already
+  type("Biography", "Born near the river.\n\nHe wrote letters. ");
+  await reload();
+  await screen.findByText("Not saved yet");
+  click("Save");
+  await isSaved();
+  expect(find(thomas.id).facts).toMatchObject({
+    story: "Born near the river.\n\nHe wrote letters.",
+    rows: [
+      { kind: "born", from: { "date-parts": [[1901, 5, 3]] }, to: null },
+      { kind: "role", words: "Miller", from: { circa: true }, to: { "date-parts": [[1960]] } },
+    ],
+  });
+});
+
+test("a place and a thing have facts of their own, and none is lost with the kind", async () => {
+  const { find } = await open(known.id, [known]);
+  type("Kind", "place");
+  expect(factKinds()).toEqual(["Address", "In use", "Used for", "Something else"]);
+  expect(screen.getByLabelText("History")).toHaveProperty("value", known.facts?.story);
+  expect(group("Born").getByLabelText("Date")).toHaveProperty("value", "about May 1901");
+  type("Kind", "publication");
+  expect(factKinds()).toEqual(["Date", "Where it is now", "Something else"]);
+  click("Save");
+  await isSaved();
+  expect(find(known.id)).toMatchObject({ kind: "thing", facts: known.facts });
+});
+
+test("a fact is taken out, and the focus stays among them", async () => {
+  const { find } = await open(known.id, [known]);
+  click("Remove Born");
+  expect(group("Role").getByLabelText("What the role was")).toBe(document.activeElement);
+  click("Remove Role");
+  expect(document.activeElement?.textContent).toBe("Born");
+  type("Biography", "");
+  click("Save");
+  await isSaved();
+  expect(find(known.id).facts).toEqual({});
+});
+
+test("a fact names its source from the library, and leads there", async () => {
+  const { find } = await open(known.id, [known]);
+  click("Name its source for Born");
+  const dialog = within(screen.getByRole("dialog", { name: "Which source says so?" }));
+  fireEvent.click(await dialog.findByRole("option", { name: new RegExp(titleOf(rivers)) }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const link = await group("Born").findByRole("link", { name: titleOf(rivers) });
+  expect(link.getAttribute("href")).toBe(`/sources/${rivers.id}`);
+  expect(group("Born").getByLabelText("Pages")).toBe(document.activeElement);
+  put("Born", "Pages", "12–14");
+  click("Save");
+  await isSaved();
+  expect(find(known.id).facts?.rows?.[0]).toMatchObject({ source_id: rivers.id, pages: "12–14" });
+  click("Take it off as the source of Born");
+  click("Save");
+  await waitFor(() => {
+    expect(find(known.id).facts?.rows?.[0]).toMatchObject({ source_id: null, pages: "" });
+  });
+  click("Earlier versions");
+  expect(await screen.findByText(new RegExp(`Source: ${titleOf(rivers)}.*12–14`))).toBeTruthy();
+});
+
+test("the pages are those of the source, so they go when it is another one", async () => {
+  await open(known.id, [known]);
+  const choose = async (at: typeof rivers) => {
+    click(/^(Name its source|Choose another source) for Born$/);
+    const dialog = within(screen.getByRole("dialog", { name: "Which source says so?" }));
+    fireEvent.click(await dialog.findByRole("option", { name: new RegExp(titleOf(at)) }));
+  };
+  const pages = () => group("Born").getByLabelText<HTMLInputElement>("Pages").value;
+  await choose(rivers);
+  put("Born", "Pages", "12–14");
+  await choose(rivers);
+  expect(pages()).toBe("12–14");
+  await choose(cafe);
+  expect(pages()).toBe("");
+});
+
+test("the list is read once for a page that is opened directly", async () => {
+  const { server } = await open(thomas.id);
+  await screen.findByText("No place is tagged with them yet.");
+  await settle();
+  expect(server.count("GET /subjects")).toBe(1);
+});
+
+test("the list is read again for the next person, who is reached by a link", async () => {
+  const { server } = await open(thomas.id, some, me, [link(thomas, zoe, "spouse")]);
+  fireEvent.click(await screen.findByRole("link", { name: "Šimek, Zoë" }));
+  await waitFor(() => {
+    expect(heading()).toBe("Šimek, Zoë");
+  });
+  await settle();
+  expect(server.count("GET /subjects")).toBe(2);
+});
+
+const familyStays = /^Family links show on the one that stays\./;
+const wouldHave = /would then have a family/;
+
+test("before a merge it is said what becomes of family links, if there are any", async () => {
+  const place = { ...hill, name: "Hill Street Hall" };
+  await open(zoe.id, [thomas, zoe, place, gone], me, [link(gone, zoe, "parent")]);
+  click("Merge with another");
+  click(/^Avery, Thomas/);
+  expect(await screen.findByText(familyStays)).toBeTruthy();
+  expect(screen.queryByText(wouldHave)).toBeNull();
+  click("Choose another");
+  click(/^Hill Street Hall/);
+  expect(screen.queryByText(wouldHave)).toBeNull();
+  click("The other way around");
+  expect(
+    screen.getByText(/“Hill Street Hall” is a place, and would then have a family/),
+  ).toBeTruthy();
+});
+
+test("a merge without family links says nothing of them", async () => {
+  const { server } = await open(zoe.id);
+  await waitFor(() => {
+    expect(server.count("GET /subjects/links")).toBe(1);
+  });
+  click("Merge with another");
+  click(/^Hill Street Hall/);
+  await waitFor(() => {
+    expect(server.count("GET /subjects/links")).toBe(2);
+  });
+  await settle();
+  expect(screen.queryByText(familyStays)).toBeNull();
+  expect(screen.queryByText(wouldHave)).toBeNull();
+});
+
+test("a source that is no longer there takes nothing of the fact with it", async () => {
+  const rows = (known.facts?.rows ?? []).map((row) => ({ ...row, source_id: 9999, pages: "4" }));
+  const { find } = await open(known.id, [{ ...known, facts: { rows } }]);
+  expect(await screen.findAllByText("one that is no longer in your library")).toHaveLength(2);
+  type("Private notes", "Look for it.");
+  click("Save");
+  await isSaved();
+  expect(find(known.id).facts?.rows).toEqual(rows);
+});
+
+test("a fact that is too long is said and gone to", async () => {
+  const { server } = await open(known.id, [known]);
+  put("Role", "What the role was", "x".repeat(501));
+  click("Save");
+  await settle();
+  expect(document.activeElement).toBe(group("Role").getByLabelText("What the role was"));
+  expect(screen.getByText(/“Facts” needs a look/)).toBeTruthy();
+  expect(server.calls).not.toContain(`PUT /subjects/${known.id}`);
+});
+
+test("facts changed in two places are shown side by side in words", async () => {
+  const { save, find } = await open(known.id, [known]);
+  put("Role", "What the role was", "Baker");
+  save(known.id, { facts: {} });
+  click("Save");
+  const dialog = within(await screen.findByRole("dialog"));
+  const said = dialog.getByText("Facts").parentElement?.textContent;
+  expect(said).toContain("Yours: Born: about May 1901, Springfield");
+  expect(said).toContain("Role: 1920 to 1931, Baker");
+  expect(said).toContain("The other: nothing");
+  fireEvent.click(dialog.getByRole("button", { name: "Keep mine" }));
+  await isSaved();
+  expect(find(known.id).facts?.rows).toHaveLength(2);
+});
+
+test("what is known of one that was removed can still be read", async () => {
+  const [born] = known.facts?.rows ?? [];
+  if (born === undefined) throw new Error("no fact");
+  const rows = [{ ...born, source_id: rivers.id, pages: "12" }];
+  await open(known.id, [{ ...known, removed: true, facts: { ...known.facts, rows } }]);
+  expect(screen.getByText("about May 1901, Springfield")).toBeTruthy();
+  expect(await screen.findByRole("link", { name: titleOf(rivers) })).toBeTruthy();
+  expect(screen.getByText(known.facts?.story ?? "")).toBeTruthy();
 });
 
 // --- merging

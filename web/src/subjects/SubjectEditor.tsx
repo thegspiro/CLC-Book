@@ -1,17 +1,20 @@
 /** The form of a person, a place, or a thing, and all that saving it needs. */
 
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { EditorFrame } from "../forms/EditorFrame";
 import { useDraft } from "../forms/useDraft";
 import { useEditor, type Way } from "../forms/useEditor";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
+import { Dialog } from "../ui/Dialog";
+import { SourcePicker } from "../writing/notes/SourcePicker";
 import { subjectDrafts, type Draft } from "./drafts";
-import { contentOf, emptyForm, formOf, labelOf, problemsOf, type Form } from "./form";
+import { completed, contentOf, emptyForm, formOf, labelOf, problemsOf, type Form } from "./form";
 import { isListed } from "./search";
 import { SubjectForm } from "./SubjectForm";
 import { useSubjects } from "./SubjectsProvider";
 import type { Content, Subject } from "./types";
+import { useSourceNames } from "./useSourceNames";
 import { differences, isSame } from "./words";
 
 export const way: Way<Subject, Content, Form, Draft> = {
@@ -57,7 +60,7 @@ export function SubjectEditor(props: Props) {
   return (
     <Editor
       {...{ ...props, keptFor }}
-      begun={found.draft}
+      begun={found.draft && { ...found.draft, form: completed(found.draft.form, subject) }}
       isElsewhere={found.elsewhere.length > 0}
       own={(key) => {
         own.current(key);
@@ -78,14 +81,23 @@ interface EditorProps extends Props {
 function Editor(props: EditorProps) {
   const { subject, keptFor, begun, isElsewhere, own, onDraft, onMade, children } = props;
   const { role } = useMe();
-  const { add, save, reload } = useSubjects();
+  const { add, save, reload } = useSubjects(false);
   const editor = useEditor({
     ...{ way, keptFor, begun, own, onDraft, onMade },
     one: subject,
     server: { make: add, save, reload },
     toMend: (_, form) => [...problemsOf(form).keys()][0] ?? null,
   });
-  const { form, error, tried, isChanged } = editor;
+  const { form, content, choice, error, tried, isChanged } = editor;
+  const nameOf = useSourceNames([content, subject]);
+  /** The fact whose source is being chosen. */
+  const [asks, setAsks] = useState<string | null>(null);
+  // Then the pages are next. The button that asked for the source is gone.
+  const [named, setNamed] = useState<{ fact: string } | null>(null);
+  useEffect(() => {
+    if (named === null) return;
+    document.querySelector<HTMLElement>(`[data-field="fact-${named.fact}-pages"]`)?.focus();
+  }, [named]);
   const problems = useMemo(
     () => (tried ? problemsOf(form) : new Map<string, string>()),
     [tried, form],
@@ -95,15 +107,51 @@ function Editor(props: EditorProps) {
   if (error === "subject_removed" && role !== "admin") alarm = askSomeone;
   else if (error !== null) alarm = messageFor(error);
   else if (toMend !== undefined)
-    alarm = `“${labelOf(toMend)}” needs a look before this can be saved.`;
-  return (
+    alarm = `“${labelOf(toMend, form.kind)}” needs a look before this can be saved.`;
+  const frame = (
     <EditorFrame
-      {...{ editor, isElsewhere, alarm }}
+      {...{ isElsewhere, alarm }}
+      editor={{
+        ...editor,
+        choice: choice &&
+          subject && { ...choice, differences: differences(content, subject, nameOf) },
+      }}
       isCalm={error === null} // the wrong field says aloud itself what is wrong with it
       changed="This was changed in another place"
       below={children?.(isChanged)}
     >
-      <SubjectForm {...{ form, problems }} onChange={editor.change} />
+      <SubjectForm {...{ form, problems }} onChange={editor.change} onSource={setAsks} />
     </EditorFrame>
+  );
+  // Not in the form, as it has one of its own.
+  return (
+    <>
+      {frame}
+      {asks !== null && (
+        <Dialog
+          title="Which source says so?"
+          onClose={() => {
+            setAsks(null);
+          }}
+        >
+          <SourcePicker
+            onDone={({ source_id }) => {
+              const facts = form.facts.map((one) =>
+                one.id !== asks
+                  ? one
+                  : // The pages are those of the source that was there.
+                    { ...one, source_id, pages: one.source_id === source_id ? one.pages : "" },
+              );
+              setAsks(null);
+              setNamed({ fact: asks });
+              editor.change({ ...form, facts });
+            }}
+            onCancel={() => {
+              setAsks(null);
+            }}
+          />
+        </Dialog>
+      )}
+    </>
   );
 }

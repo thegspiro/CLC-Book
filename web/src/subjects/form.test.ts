@@ -10,7 +10,7 @@ const other = (id: string, name: string, points = false) => ({ id, name, points 
 test("a record comes out of its form as it went in", () => {
   for (const one of [thomas, lantern]) {
     const { kind, thing, name, others, note } = one;
-    expect(contentOf(formOf(one))).toEqual({ kind, thing, name, others, note });
+    expect(contentOf(formOf(one))).toEqual({ kind, thing, name, others, note, facts: {} });
   }
 });
 
@@ -21,7 +21,7 @@ test("names are saved in one line, and those with nothing in them are left out",
     others: [other("one", " "), other("two", " Tom\t", true)],
   };
   expect(contentOf(form)).toEqual({
-    ...{ kind: "person", thing: null, name: "Avery, Thomas", note: "Ask.\n\nTwice." },
+    ...{ kind: "person", thing: null, name: "Avery, Thomas", note: "Ask.\n\nTwice.", facts: {} },
     others: [{ name: "Tom", points: true }],
   });
 });

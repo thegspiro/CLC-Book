@@ -11,7 +11,7 @@ from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.models import Role, Subject, User
-from clcbook.subjects import store
+from clcbook.subjects import links, store
 
 router = APIRouter(prefix="/api/subjects")
 Writer = Annotated[User, require(Role.ADMIN, Role.CONTRIBUTOR)]
@@ -34,11 +34,13 @@ class _Content(_Request):
     name: str
     others: list[OtherName]
     note: str
+    # Left out by a page from before there were any, which then changes none.
+    facts: Any = None
 
     def content(self) -> store.Content:
         others = [other.model_dump() for other in self.others]
         try:
-            return store.clean(self.kind, self.thing, self.name, others, self.note)
+            return store.clean(self.kind, self.thing, self.name, others, self.note, self.facts)
         except ValueError:
             raise ApiError(422, "bad_subject") from None
 
@@ -55,6 +57,31 @@ class MergeBody(_Request):
     into: Annotated[int, Field(ge=1, lt=2**63)]
 
 
+class NewLink(_Request):
+    from_id: Annotated[int, Field(ge=1, lt=2**63)]
+    to_id: Annotated[int, Field(ge=1, lt=2**63)]
+    kind: str
+    words: str
+
+
+class LinksBack(_Request):
+    # As many as can read the same after merges, and far more.
+    links: Annotated[list[NewLink], Field(max_length=1000)]
+    newest: Annotated[int, Field(ge=0, lt=2**63)]
+
+
+class LinksOut(BaseModel):
+    """All there are, between those that the records were merged into."""
+
+    links: list[links.Link]
+
+
+class TakenOut(LinksOut):
+    # Both are sent again if it is undone.
+    taken: list[links.Stored]
+    newest: int  # the number of the newest link that was there
+
+
 class SubjectOut(BaseModel):
     id: int
     kind: str
@@ -62,6 +89,7 @@ class SubjectOut(BaseModel):
     name: str
     others: list[dict[str, Any]]
     note: str
+    facts: dict[str, Any]
     revision: int
     updated_at: datetime
     removed: bool
@@ -79,6 +107,7 @@ class SubjectVersionOut(BaseModel):
     name: str
     others: list[dict[str, Any]]
     note: str
+    facts: dict[str, Any]
     created_at: datetime
     by: str | None
 
@@ -91,6 +120,7 @@ def _view(subject: Subject) -> SubjectOut:
         name=subject.name,
         others=subject.others,
         note=subject.note,
+        facts=subject.facts,
         revision=subject.revision,
         updated_at=subject.updated_at,
         removed=subject.removed_at is not None,
@@ -106,6 +136,39 @@ def list_subjects(db: DbSession, user: Writer) -> SubjectsOut:
 @router.post("")
 def add_subject(body: NewSubject, db: DbSession, user: Writer) -> SubjectOut:
     return _view(store.add(db, body.key, body.content(), user.id, datetime.now(UTC)))
+
+
+@router.get("/links")
+def list_links(db: DbSession, user: Writer) -> LinksOut:
+    return LinksOut(links=links.every(db))
+
+
+def _clean_words(link: NewLink) -> str:
+    try:
+        return links.clean_words(link.kind, link.words)
+    except ValueError:
+        raise ApiError(422, "bad_subject") from None
+
+
+@router.post("/links")
+def add_link(body: NewLink, db: DbSession, user: Writer) -> LinksOut:
+    links.add(db, body.from_id, body.to_id, body.kind, _clean_words(body))
+    return LinksOut(links=links.every(db))
+
+
+@router.delete("/links/{link_id}")
+def remove_link(link_id: PathId, db: DbSession, user: Writer) -> TakenOut:
+    taken, newest = links.remove(db, link_id)
+    return TakenOut(links=links.every(db), taken=taken, newest=newest)
+
+
+@router.post("/links/put-back")
+def put_links_back(body: LinksBack, db: DbSession, user: Writer) -> LinksOut:
+    taken = [
+        links.Stored(one.from_id, one.to_id, one.kind, _clean_words(one)) for one in body.links
+    ]
+    links.put_back(db, taken, body.newest)
+    return LinksOut(links=links.every(db))
 
 
 @router.put("/{subject_id}")
@@ -126,6 +189,7 @@ def list_versions(subject_id: PathId, db: DbSession, user: Writer) -> list[Subje
             name=version.name,
             others=version.others,
             note=version.note,
+            facts=version.facts,
             created_at=version.created_at,
             by=by,
         )
@@ -153,7 +217,9 @@ def merge_subject(
 ) -> SubjectOut:
     """Answers with the one that went. What the other says now is in the list."""
     now, ip = datetime.now(UTC), client_ip(request)
-    return _view(store.merge(db, subject_id, body.into, user.id, ip, now))
+    merged = store.merge(db, subject_id, body.into, user.id, ip, now)
+    links.check_merge(db, merged.id)
+    return _view(merged)
 
 
 @router.post("/{subject_id}/unmerge")

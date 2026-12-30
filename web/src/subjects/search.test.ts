@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { gone, hill, lantern, some, subject, thomas, tommy, zoe } from "./sample";
 import { endIn, isListed, searchSubjects } from "./search";
 import type { Subject } from "./types";
@@ -41,6 +41,26 @@ test("the private notes are looked through only if that is asked for, and come l
   expect(
     searchSubjects([...all, letters], "letters", { notes: true }).map(({ name }) => name),
   ).toEqual(["Letters", "Avery, Thomas"]);
+});
+
+test("the long texts are only gone through for a search that needs them, and then once", () => {
+  const long = subject("Long, Ann", { note: "Millrace", facts: { story: "By the river." } });
+  const among = [...all, long];
+  const normalize = vi.spyOn(String.prototype, "normalize");
+  const times = () =>
+    normalize.mock.contexts.filter((words) => String(words).includes("By the river")).length;
+  const search = (words: string) => searchSubjects(among, words, { notes: true });
+  try {
+    search("");
+    expect(searchSubjects(among, "river")).toEqual([]);
+    expect(search("long ann")).toEqual([long]);
+    expect(times()).toBe(0);
+    expect(search("river")).toEqual([long]);
+    expect(search("ann millrace")).toEqual([long]);
+    expect(times()).toBe(1);
+  } finally {
+    normalize.mockRestore();
+  }
 });
 
 test("the best comes first: the whole name, then its beginning, then its words, then parts", () => {

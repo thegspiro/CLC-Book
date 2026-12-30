@@ -35,6 +35,8 @@ from clcbook.config import Settings
 from clcbook.exports import draft, everything, files, leftovers, pictures, typesetting, worker
 from clcbook.exports.worker import HANDLERS, Running
 from clcbook.models import Export, Import, Job, JobState, Layout, Piece, Role, User
+from clcbook.subjects import links
+from clcbook.subjects import store as subjects
 from clcbook.transfer import files as sent_files
 from clcbook.transfer import saved
 from clcbook.word.model import Book as WordBook
@@ -49,6 +51,7 @@ from tests.pdfs import fonts, page_texts, squash
 from tests.unit.test_book import NEEDED
 from tests.unit.test_document import A, doc, footnote, h, p, private, source, stop, tag
 from tests.unit.test_document import text as words_of
+from tests.unit.test_facts import facts, row
 from tests.unit.test_typesetting import is_running
 from tests.unit.test_word_file import footnotes
 from tests.word_files import par, picture, png, run, word_file
@@ -499,6 +502,30 @@ def test_everything_of_a_book_with_little_in_it(
     some = int(admin.call("POST", "", EVERYTHING, 201)["id"])
     make_all()
     assert opened(admin, some).namelist() == always
+
+
+def test_the_records_are_in_the_file_of_everything(admin: Maker, make_all: Make) -> None:
+    letter = add_source(admin, "Willow Water", "Marsh")
+    known = facts(row(kind="born", words="Springfield", source_id=letter), story="Born here.")
+    made = subjects.clean("person", None, "Avery, Thomas", [], "Ask Ruth.", known)
+    user_id = admin.db.scalars(select(User.id)).one()
+    thomas = subjects.add(admin.db, "a" * 12, made, user_id, NOW)
+    lee = subjects.add(
+        admin.db, "b" * 12, subjects.clean("person", None, "Lee, Ann", [], ""), user_id, NOW
+    )
+    links.add(admin.db, lee.id, thomas.id, "parent", "")
+    admin.db.commit()
+    export_id = int(admin.call("POST", "", EVERYTHING, 201)["id"])
+    make_all()
+    said = opened(admin, export_id).read("People and places.txt").decode()
+    for words in (
+        "Avery, Thomas",
+        "Born: Springfield (Source: ",
+        "Willow Water",
+        "Ask Ruth.",
+        "Child of Lee, Ann",
+    ):
+        assert words in said
 
 
 def test_word_files_with_the_same_name_and_the_same_file(
