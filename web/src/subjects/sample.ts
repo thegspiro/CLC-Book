@@ -47,7 +47,6 @@ export function subjectsModel(start: Subject[] = some) {
       const one = subject(content.name, content);
       made.set(key, one.id);
       now.subjects = [...now.subjects, one];
-      addRoutes(one.id);
       return one;
     },
   };
@@ -96,5 +95,7 @@ export function subjectsModel(start: Subject[] = some) {
     routes[`POST /subjects/${id}/unmerge`] = () => put(id, { merged_into: null });
   }
   for (const { id } of start) addRoutes(id);
+  // Also of those that are made later, as fakeServer copies the routes at the beginning.
+  for (let more = 1; more <= 20; more += 1) addRoutes(ids + more);
   return { now, find, save, put, routes };
 }

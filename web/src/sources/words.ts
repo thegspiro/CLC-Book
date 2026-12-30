@@ -1,5 +1,6 @@
 /** Names, dates, and whole sources in words, for lists and comparisons. */
 
+import type { Difference } from "../forms/useEditor";
 import { dateWords } from "./formatter";
 import { fieldLabels, isDateField, isNameField, kinds, labelIn } from "./kinds";
 import type { Content, FieldName, Fields, Kind, Name, SourceDate } from "./types";
@@ -91,12 +92,6 @@ export function valueWords(field: FieldName, fields: Fields): string {
     return date === undefined ? "" : dateWords(date);
   }
   return fields[field] ?? "";
-}
-
-export interface Difference {
-  label: string;
-  one: string;
-  other: string;
 }
 
 /** What two states of a source do not have in common, in the order of the form. */

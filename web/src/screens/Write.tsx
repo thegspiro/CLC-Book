@@ -964,9 +964,14 @@ function WritePiece({ id }: { id: number }) {
                     Sources
                   </Link>
                   {may(role, "work in a chapter") && (
-                    <Link className="link link-tall" to="/export">
-                      Export
-                    </Link>
+                    <>
+                      <Link className="link link-tall" to="/people">
+                        People and places
+                      </Link>
+                      <Link className="link link-tall" to="/export">
+                        Export
+                      </Link>
+                    </>
                   )}
                   <Link className="link link-tall" to="/settings">
                     Settings

@@ -5,7 +5,7 @@ import { api } from "../api";
 import { useBackups } from "../backups";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
-import { useLeaving } from "../sources/useLeaving";
+import { useLeaving } from "../useLeaving";
 import { useMedia } from "../useMedia";
 import { CalledOff, type Writing } from "../writing/CalledOff";
 import { may } from "../writing/places";
@@ -76,7 +76,17 @@ function Areas() {
         Write
       </Link>
       <NavLink to="/sources">Sources</NavLink>
-      {may(role, "work in a chapter") && <NavLink to="/export">Export</NavLink>}
+      {may(role, "work in a chapter") && (
+        <>
+          <NavLink to="/people">
+            {/* A phone has no room to show all of it, but it is still read aloud. */}
+            <span>
+              People<span className="menu-rest"> and places</span>
+            </span>
+          </NavLink>
+          <NavLink to="/export">Export</NavLink>
+        </>
+      )}
       <NavLink to="/settings">Settings</NavLink>
     </nav>
   );
@@ -141,10 +151,10 @@ function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean })
   const { display_name } = useMe();
   const { busy, error, signOut } = useSignOut();
   const { isAtRisk } = useSession();
-  const { askAboutSources, question } = useLeaving();
+  const { askAboutForms, question } = useLeaving();
   const [asks, setAsks] = useState(false);
   const askAndSignOut = () => {
-    askAboutSources(() => {
+    askAboutForms(() => {
       if (ask !== undefined) ask(signOut);
       else if (isAtRisk()) setAsks(true);
       else signOut();

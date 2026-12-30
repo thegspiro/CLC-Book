@@ -1,8 +1,9 @@
 /** The records of people, places, and things, shared by the screens that show them. */
 
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { codeOf, isEnded, useMe, useSession } from "../session";
 import { useOnce } from "../useOnce";
+import { isOnlyHere } from "./drafts";
 import { endIn } from "./search";
 import { subjectsServer } from "./server";
 import type { Content, Kind, Subject, Version } from "./types";
@@ -42,6 +43,11 @@ interface Shared {
 
 const Context = createContext<Shared | null>(null);
 
+/** Before the window closes over words that are nowhere else, on every page. */
+const askToStay = (event: BeforeUnloadEvent) => {
+  if (isOnlyHere()) event.preventDefault();
+};
+
 /** Those that are the same stay the same objects, so that a form that shows one stays as it is. */
 function renewed(before: Subject[] | null, now: Subject[]): Subject[] {
   const known = new Map(before?.map((one) => [one.id, one]));
@@ -53,7 +59,7 @@ function renewed(before: Subject[] | null, now: Subject[]): Subject[] {
 
 export function SubjectsProvider({ children }: { children: ReactNode }) {
   const { user_key } = useMe();
-  const { ended } = useSession();
+  const { ended, hold } = useSession();
   const [server] = useState(() => subjectsServer(user_key));
   const [subjects, setSubjects] = useState<Subject[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +69,11 @@ export function SubjectsProvider({ children }: { children: ReactNode }) {
   const reading = useRef<Promise<Subject[] | null> | null>(null);
   // How many changes were sent or answered. An answer to reading from before one is too old.
   const changes = useRef(0);
+
+  useEffect(() => hold(() => isOnlyHere(user_key), { asksItself: true }), [hold, user_key]);
+  useEffect(() => {
+    window.addEventListener("beforeunload", askToStay); // and it stays there
+  }, []);
 
   const read = async (): Promise<Subject[] | null> => {
     setBusy(true);

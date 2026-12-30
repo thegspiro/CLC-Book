@@ -122,7 +122,7 @@ for (const width of [390, 1280])
       .locator(".bar a, .bar button")
       .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.left]));
     const sorted = places.toSorted(([a = 0, b = 0], [c = 0, d = 0]) => a - c || b - d);
-    expect(places).toHaveLength(5); // Write, Sources, Export, Settings, and the way out
+    expect(places).toHaveLength(6); // Write, Sources, People, Export, Settings, and the way out
     expect(places).toEqual(sorted);
   });
 
@@ -131,11 +131,12 @@ test("the bar of a phone is one line, with the account in a list behind a button
   setupUrl,
 }) => {
   await setUp(page, setupUrl);
-  for (const path of ["/outline", "/sources", "/export", "/settings"]) {
-    await openAt(page, path, 390);
-    const bar = await page.locator(".bar").boundingBox();
-    expect(bar?.height, path).toBeLessThan(64);
-  }
+  for (const width of [390, 360])
+    for (const path of ["/outline", "/sources", "/people", "/export", "/settings"]) {
+      await openAt(page, path, width);
+      const bar = await page.locator(".bar").boundingBox();
+      expect(bar?.height, `${path} at ${width}`).toBeLessThan(64);
+    }
   for (const width of [390, 320]) {
     await openAt(page, "/settings", width);
     await page.getByRole("button", { name: "Account" }).click();
