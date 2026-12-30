@@ -185,7 +185,7 @@ class _TagHere:
         return self.spots[0][0] <= start and end <= self.spots[-1][1]
 
 
-def _can_have_tags(line: Line) -> bool:
+def can_have_tags(line: Line) -> bool:
     """Not the title of a piece, nor the words before and after a source."""
     return line.block is not None or any(run.key == "text" for run in line.runs)
 
@@ -208,7 +208,7 @@ def look(names: Names, title: str, doc: Doc | None) -> list[Mention]:
     """Every place that names a record and that a tag for it could still be put on, in the order
     of the text. Where a place names several records, it is one place."""
     every = list(enumerate(lines({"title": title}, doc)))
-    tagged = {number: _tags_in(line) for number, line in every if _can_have_tags(line)}
+    tagged = {number: _tags_in(line) for number, line in every if can_have_tags(line)}
     on_lines = Counter(tag_id for here in tagged.values() for tag_id in here)
     found: list[Mention] = []
     for number, line in every:
@@ -275,23 +275,24 @@ class Tagging:
     start: int
     end: int
     subject_id: int
+    sub: str = ""
 
 
 def put_tags(doc: Doc, places: Iterable[Tagging]) -> Doc:
-    """The text with a tag of its own on each place: listed, and without a subheading. No word
-    changes. IndexError for a place that is not there, or that can have no tag."""
+    """The text with a tag of its own on each place, which is listed. No word changes. IndexError
+    for a place that is not there, or that can have no tag."""
     result = copy.deepcopy(doc)
     every = list(lines({"title": ""}, result))
     # For each line, by the first thing in it.
     wanted: dict[int, list[tuple[int, int, Node]]] = {}
     for place in places:
         line = every[place.line] if place.line >= 0 else None
-        if line is None or not _can_have_tags(line):
+        if line is None or not can_have_tags(line):
             raise IndexError(place.line)
         if not 0 <= place.start < place.end <= len(line.words):
             raise IndexError(place.start)
-        attrs = {"id": new_id(), "subject_id": place.subject_id, "sub": "", "listed": True}
-        mark = {"type": TAG, "attrs": attrs}
+        attrs = {"id": new_id(), "subject_id": place.subject_id}
+        mark = {"type": TAG, "attrs": attrs | {"sub": place.sub, "listed": True}}
         spots = wanted.setdefault(id(line.runs[0].holder), [])
         spots.append((place.start, place.end, mark))
     for holder in list(_with_words(result)):

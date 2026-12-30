@@ -687,29 +687,42 @@ class Outline:
         """Puts these tags on in each piece, or none at all. With them comes the state in which
         the piece was when it was looked through, as for replace()."""
         ends = mentions.in_use(self.db)
-        made: dict[str, dict[str, int]] = {}
+        counted: dict[int, list[mentions.Tagging]] = {}
         for piece_id, (state, places) in chosen.items():
             piece = self._open(piece_id)
             if find.state_of(piece.title, piece.revision) != state:
                 _changed_since()
-            text = text_of(piece)
-            there = {attrs["id"] for _, attrs in tag_marks(text["content"])}
             try:
                 # One that was merged since stands for the other. If it was removed, nobody would
                 # see what they have said yes to.
                 now = [replace(one, subject_id=ends[one.subject_id]) for one in places]
-                tagged = mentions.put_tags(text, mentions.counted_here(text, now))
+                counted[piece_id] = mentions.counted_here(text_of(piece), now)
             except KeyError:
                 raise ApiError(409, "subject_removed") from None
             except IndexError:
                 not_possible()
+        self.put_tags(counted)
+
+    def put_tags(self, chosen: Mapping[int, Sequence[mentions.Tagging]]) -> None:
+        """The same for places in the texts as they are now, counted as they count here."""
+        made: dict[str, dict[str, int]] = {}
+        subs: dict[str, str] = {}
+        for piece_id, places in chosen.items():
+            piece = self._open(piece_id)
+            text = text_of(piece)
+            there = {attrs["id"] for _, attrs in tag_marks(text["content"])}
+            try:
+                tagged = mentions.put_tags(text, places)
+            except IndexError:
+                not_possible()
             self.write(piece, tagged, words_change=False)
-            made[str(piece_id)] = {
-                attrs["id"]: attrs["subject_id"]
-                for _, attrs in tag_marks(tagged["content"])
+            new = [
+                attrs for _, attrs in tag_marks(tagged["content"])
                 if attrs["id"] not in there
-            }
-        self._by_ids = {"way": "untag", "tags": made}
+            ]  # fmt: skip
+            made[str(piece_id)] = {attrs["id"]: attrs["subject_id"] for attrs in new}
+            subs |= {attrs["id"]: attrs["sub"] for attrs in new if attrs["sub"]}
+        self._by_ids = {"way": "untag", "tags": made, "subs": subs}
         self._finish("tag")
 
     def move(
@@ -1155,7 +1168,7 @@ class Outline:
     ) -> None:
         """What hangs on a heading goes where that goes, and nothing else goes anywhere."""
         if how["way"] == "untag":
-            self._untag(how["tags"])
+            self._untag(how["tags"], how.get("subs", {}))
             return
         piece, heading_id = self.pieces[how["piece"]], how["heading"]
         text = text_of(piece)
@@ -1195,16 +1208,17 @@ class Outline:
             self._hang_back(changed, source, ids)
         self.write(source, restored)
 
-    def _untag(self, tags: dict[str, dict[str, int]]) -> None:
+    def _untag(self, tags: dict[str, dict[str, int]], subs: dict[str, str]) -> None:
         """Takes off the tags of a step, in a text as it is now. One that was taken off since is
         gone already. What somebody has made of one is theirs, and not of the step."""
         for key, made in tags.items():
             piece = self.pieces[int(key)]
             text = text_of(piece)
             for _, attrs in tag_marks(text["content"]):
-                subject_id = made.get(attrs["id"], attrs["subject_id"])
-                changed = attrs["subject_id"] != subject_id or attrs["sub"] or not attrs["listed"]
-                if attrs["id"] in made and changed:
+                if attrs["id"] not in made:
+                    continue
+                was = (made[attrs["id"]], subs.get(attrs["id"], ""), True)
+                if (attrs["subject_id"], attrs["sub"], attrs["listed"]) != was:
                     _changed_since()
             self.write(piece, mentions.without_tags(text, made), words_change=False)
 
