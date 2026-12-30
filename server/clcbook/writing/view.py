@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.models import Piece, PieceKind, PieceStatus, Place
+from clcbook.writing import find
 from clcbook.writing.document import (
     EMPTY,
     MarkPlace,
@@ -225,6 +226,47 @@ class TagsOut(BaseModel):
     pieces: list[PieceTagsOut]
 
 
+class MatchOut(BaseModel):
+    """`number` counts the matches of the piece. In a paragraph or heading, `block` is which one
+    of the text it is, and `start` and `end` are places in its words as the browser counts them.
+    `becomes` is null unless new words were asked about."""
+
+    number: int
+    where: find.Where
+    heading_id: str | None
+    heading: str | None
+    note_id: str | None
+    block: int | None
+    start: int
+    end: int
+    before: str
+    words: str
+    after: str
+    becomes: str | None
+
+
+class PieceFoundOut(BaseModel):
+    """`state` goes back with what is to be replaced, so that it is refused if the piece is not
+    as it was. `count` is of all its matches, of which some may not be shown."""
+
+    id: int
+    kind: PieceKind
+    place: Place
+    title: str
+    chapter: int | None
+    state: str
+    count: int
+    matches: list[MatchOut]
+
+
+class FoundOut(BaseModel):
+    """In the order of the outline. `total` is of all matches, also those that are not shown."""
+
+    total: int
+    shown: int
+    pieces: list[PieceFoundOut]
+
+
 def _come_back(found: list[MarkPlace]) -> int:
     return sum(mark.kind == "comeBack" for mark in found)
 
@@ -340,6 +382,69 @@ def _in_order(db: Session) -> list[Piece]:
     before, after = members(pieces, Place.FRONT), members(pieces, Place.BACK)
     loose, aside = members(pieces, Place.LOOSE), members(pieces, Place.ASIDE)
     return [*before, *body, *after, *loose, *aside]
+
+
+MOST_FOUND = 500
+
+
+def found_view(db: Session, query: find.Query, new: str | None) -> FoundOut:
+    """Every place outside the trash where these words are, or the first so many of them."""
+    pieces = list(db.scalars(select(Piece).where(Piece.place != Place.TRASH)))
+    numbers = {piece.id: n for n, piece in enumerate(chapters(pieces), start=1)}
+    ordered: list[Piece] = []
+    for place in (Place.FRONT, Place.BODY, Place.BACK, Place.LOOSE, Place.ASIDE):
+        for piece in members(pieces, place):
+            ordered.append(piece)
+            if piece.kind == PieceKind.PART:
+                ordered += members(pieces, place, piece.id)
+    found: list[PieceFoundOut] = []
+    total = shown = 0
+    for piece in ordered:
+        matches = find.find(query, piece.title, piece.text)
+        total += len(matches)
+        some = matches[: MOST_FOUND - shown]
+        if not some:
+            continue
+        shown += len(some)
+        titles = {
+            one.id: one.title
+            for section in sections(piece.text or EMPTY)
+            for one in (section, *section.topics)
+        }
+        found.append(
+            PieceFoundOut(
+                id=piece.id,
+                kind=piece.kind,
+                place=piece.place,
+                title=piece.title,
+                chapter=numbers.get(piece.id),
+                state=find.state_of(piece.title, piece.revision),
+                count=len(matches),
+                matches=[_match(n, one, titles, query, new) for n, one in enumerate(some)],
+            )
+        )
+    return FoundOut(total=total, shown=shown, pieces=found)
+
+
+def _match(
+    number: int, match: find.Match, titles: dict[str, str], query: find.Query, new: str | None
+) -> MatchOut:
+    line = match.line
+    start, end = match.place()
+    return MatchOut(
+        number=number,
+        where=line.where,
+        heading_id=line.section_id,
+        heading=None if line.section_id is None else titles.get(line.section_id),
+        note_id=line.note_id,
+        block=line.block,
+        start=start,
+        end=end,
+        before=match.before,
+        words=match.words,
+        after=match.after,
+        becomes=None if new is None else find.becomes(query, match.words, new),
+    )
 
 
 def marks_view(db: Session) -> MarksOut:

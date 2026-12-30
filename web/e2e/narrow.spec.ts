@@ -5,7 +5,7 @@ import { addSources } from "./sources";
 
 /** As when a tablet is turned, or its screen shared with another app: the page stays loaded. */
 const pages = [
-  ...["/settings", "/outline", "/sources", "one source", "/people", "one person"],
+  ...["/settings", "/outline", "/find", "/sources", "one source", "/people", "one person"],
   ...["/export", "/write/3"],
 ];
 for (const name of [...pages, "/write/3/versions"])

@@ -346,6 +346,22 @@ for (const scheme of ["light", "dark", "contrast"])
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Fold all" }).click();
       await shot("long-folded");
+
+      // Finding words, and other words in their place
+      await page.goto("/find");
+      await expect(page.getByRole("heading", { name: "Find in the book" })).toBeVisible();
+      await shot("find");
+      await page.getByRole("searchbox").fill("story 1");
+      await expect(page.locator(".find-count")).toContainText("place");
+      await shot("find-places");
+      await page.getByRole("button", { name: "Replace these words" }).click();
+      await page.getByLabel("Replace with").fill("Tale 1");
+      await expect(page.locator("ins").first()).toBeVisible();
+      await page.getByRole("checkbox", { name: "Replace here" }).nth(1).uncheck();
+      await shot("find-replace");
+      await page.getByRole("button", { name: /^Replace \d/ }).click();
+      await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+      await shot("find-replaced", false);
     });
 
 for (const scheme of ["Light", "Dark", "High contrast"])

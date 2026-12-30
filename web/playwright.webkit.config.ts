@@ -22,6 +22,7 @@ export default defineConfig<object, { passkeys: boolean }>({
       "cite",
       "claims",
       "tags",
+      "find",
     ],
   ].map((name) => `${name}.spec.ts`),
   globalSetup: "./e2e/mysql.ts",

@@ -30,6 +30,7 @@ import { ChapterList } from "../writing/ChapterList";
 import { setHeading, typeIn } from "../writing/commands";
 import { elementAt, showCursor, toMark } from "../writing/cursor";
 import { Editor } from "../writing/Editor";
+import { passageOf, rangeOf, showFound } from "../writing/found";
 import { forgetPlace, keepPlace, placeIn } from "../writing/lastPlace";
 import { ask } from "../writing/asked";
 import {
@@ -100,6 +101,7 @@ export function Write() {
 const FOLLOW_MS = 150;
 
 const LINK_GONE = "What this link led to is not in the text any more.";
+const WORDS_GONE = "The words you looked for are not at this place any more.";
 const NOTES_MISSING = "The private notes stayed in the browser where you cut or copied this.";
 const TAGS_MISSING =
   "The tags of people and places stayed in the browser where you cut or copied this.";
@@ -150,7 +152,9 @@ function WritePiece({ id }: { id: number }) {
   const desks = useDesks();
   const { opened, saving, busy, flush, keep } = here;
   const navigate = useNavigate();
-  const { hash } = useLocation();
+  const address = useLocation();
+  const { hash } = address;
+  const passage = passageOf(address.state);
   const [panels, showPanel] = usePanels(user_key);
   const [sheet, setSheet] = useState<Side | null>(null);
   const [editor, setEditor] = useState<TextEditor | null>(null);
@@ -315,11 +319,16 @@ function WritePiece({ id }: { id: number }) {
     const { doc, tr } = made.state;
     const asked = hash === "" ? null : positionOf(doc, hash.slice(1));
     const mark = hash === "" || asked !== null ? null : placeOf(doc, hash.slice(1));
-    if (hash !== "" && asked === null && mark === null) setNotice(LINK_GONE);
+    const spot = passage === null ? null : rangeOf(doc, passage);
+    const isTitle = passage?.block === null;
+    if (passage !== null && !isTitle && spot === null) setNotice(WORDS_GONE);
+    else if (hash !== "" && spot === null && asked === null && mark === null) setNotice(LINK_GONE);
     const { size } = doc.content;
     const last = placeIn(user_key, { piece: id, revision: here.revision(), size });
-    const at = asked === null ? (mark ?? last ?? 0) : asked + 1;
-    made.view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(at))));
+    const place = asked === null ? (mark ?? (isTitle ? 0 : last) ?? 0) : asked + 1;
+    const at = spot === null ? place : spot.to;
+    tr.setSelection(TextSelection.near(doc.resolve(at), spot === null ? 1 : -1));
+    made.view.dispatch(spot === null ? tr : showFound(tr, spot));
     // Whoever has gone somewhere else while it was opening stays there.
     const active = document.activeElement;
     const isTyping = typedAhead.words() !== "";
@@ -340,6 +349,10 @@ function WritePiece({ id }: { id: number }) {
     });
     window.scrollTo(0, 0);
     if (at <= 1) return;
+    if (spot !== null) {
+      made.view.dom.querySelector(".found")?.scrollIntoView({ block: "center" });
+      return;
+    }
     elementAt(made)?.scrollIntoView({ block: asked === null ? "center" : "start" });
   };
   const arrived = useRef(arrive);
@@ -361,9 +374,10 @@ function WritePiece({ id }: { id: number }) {
   });
   // So that opening it again leads to where it was left, and not to the section of the link.
   const isThere = editor !== null;
+  const isSent = passage !== null;
   useEffect(() => {
-    if (isThere && hash !== "") void navigate(`/write/${id}`, { replace: true });
-  }, [isThere, hash, id, navigate]);
+    if (isThere && (hash !== "" || isSent)) void navigate(`/write/${id}`, { replace: true });
+  }, [isThere, hash, isSent, id, navigate]);
 
   // --- leaving, only when nothing is lost by it
 
@@ -924,7 +938,9 @@ function WritePiece({ id }: { id: number }) {
                 <h2>Chapters</h2>
                 {hide("chapters")}
               </div>
-              <ToOutline />
+              <div className="side-ways">
+                <ToBook />
+              </div>
               {list}
             </nav>
           )}
@@ -954,30 +970,30 @@ function WritePiece({ id }: { id: number }) {
             }}
           >
             <nav aria-label="Chapters" className="sheet-chapters">
-              {isWide ? (
-                <ToOutline />
-              ) : (
-                // The bar of a phone has no links to the other parts.
-                <div className="sheet-areas">
-                  <ToOutline />
-                  <Link className="link link-tall" to="/sources">
-                    Sources
-                  </Link>
-                  {may(role, "work in a chapter") && (
-                    <>
-                      <Link className="link link-tall" to="/people">
-                        People and places
-                      </Link>
-                      <Link className="link link-tall" to="/export">
-                        Export
-                      </Link>
-                    </>
-                  )}
-                  <Link className="link link-tall" to="/settings">
-                    Settings
-                  </Link>
-                </div>
-              )}
+              <div className="sheet-areas">
+                <ToBook />
+                {/* The bar of a phone has no links to the other parts. */}
+                {!isWide && (
+                  <>
+                    <Link className="link link-tall" to="/sources">
+                      Sources
+                    </Link>
+                    {may(role, "work in a chapter") && (
+                      <>
+                        <Link className="link link-tall" to="/people">
+                          People and places
+                        </Link>
+                        <Link className="link link-tall" to="/export">
+                          Export
+                        </Link>
+                      </>
+                    )}
+                    <Link className="link link-tall" to="/settings">
+                      Settings
+                    </Link>
+                  </>
+                )}
+              </div>
               {list}
             </nav>
           </Dialog>
@@ -1069,10 +1085,17 @@ function headingAt(live: Heading[] | null, id: string | null): Heading | null {
   return live.flatMap((one) => [one, ...one.topics]).find((one) => one.id === id) ?? null;
 }
 
-const ToOutline = () => (
-  <a className="link link-tall" href="/outline">
-    Open outline
-  </a>
+/** Both are for the whole book, and not only for the chapter that is open. */
+const ToBook = () => (
+  <>
+    <a className="link link-tall" href="/outline">
+      Open outline
+    </a>
+    <a className="link link-tall find-link" href="/find">
+      <Icon name="find" />
+      Find in the book
+    </a>
+  </>
 );
 
 function SideButton(props: {
