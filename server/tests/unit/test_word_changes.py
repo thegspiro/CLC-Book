@@ -666,6 +666,16 @@ def test_a_caption_keeps_its_words() -> None:
     # The number alone is not a change of it.
     result = book(par("One", CHAPTER) + par(picture()) + par(label + run(" - Barn"), "Caption"))
     assert doubts(result) == []
+    # Nor is a sign that was added behind it, also inside the field.
+    label = run("Figure ") + field(" SEQ Figure ", run("1") + ins(" -"))
+    result = book(par("One", CHAPTER) + par(picture()) + par(label + run(" Barn"), "Caption"))
+    assert doubts(result) == []
+
+
+def test_a_caption_with_a_number_that_shows_nothing() -> None:
+    for number in (field(" SEQ Figure "), field(" SEQ Figure ", ins("1"))):
+        result = book(par("One", CHAPTER) + par(picture()) + par(number + run("Barn"), "Caption"))
+        assert result.pieces[0].pictures[0].caption == [{"type": "text", "text": "Barn"}]
 
 
 def test_only_the_number_of_a_caption_is_dropped() -> None:
@@ -674,10 +684,12 @@ def test_only_the_number_of_a_caption_is_dropped() -> None:
         (ins("1950 ") + run("Figure 3. The barn"), "1950 The barn"),
         (run("Figure 3") + ins("4") + run(". The ") + ins("old ") + run("barn"), "The old barn"),
         (run("Figure 3. ") + ins("1950 ") + run("The barn"), "1950 The barn"),
+        (run("Figure 3") + gone(". ") + ins(" - Old. ") + run("The barn"), "Old. The barn"),
+        (run("Figure 3 ") + gone("-") + ins(":") + run(" The barn"), None),
     ):
         result = book(par("One", CHAPTER) + par(picture()) + par(content, "Caption"))
         assert result.pieces[0].pictures[0].caption == [{"type": "text", "text": "The barn"}]
-        assert doubts(result) == [("change_beside", words)]
+        assert doubts(result) == ([("change_beside", words)] if words else [])
 
 
 def test_credits_and_the_bibliography_keep_their_words() -> None:

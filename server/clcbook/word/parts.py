@@ -229,11 +229,18 @@ def without_label(atoms: list[Atom]) -> list[Atom]:
     if not end:
         return atoms
     new = _new_numbers(atoms, end)
+    behind = max((i for i in range(end) if atoms[i].what != "between"), default=-1) + 1
     while end < len(atoms) and (
         atoms[end].what in ("between", "break")
         or (atoms[end].what == "char" and str(atoms[end].value) in _AFTER_LABEL)
     ):
         end += 1
+    for i in range(behind, end):  # signs that were added behind the label are no words either
+        value = atoms[i].value
+        if i not in new and isinstance(value, Coming) and value.atom.what == "char":
+            if str(value.atom.value) not in _AFTER_LABEL:
+                break
+            new.add(i)
     return [
         atom
         for i, atom in enumerate(atoms)
