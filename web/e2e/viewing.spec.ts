@@ -159,7 +159,7 @@ test("the bar is one line between a phone and a desk, with nothing of it cut off
     await page.locator(".account-name").evaluate((name) => {
       name.textContent = "Margaret Annabelle Worthington";
     });
-    for (const width of [576, 640, 768, 820, 1024]) {
+    for (const width of [576, 640, 768, 820, 1024, 1152]) {
       await page.setViewportSize({ width, height: 900 });
       await page.waitForTimeout(100);
       await isWhole(`${path} at ${width}`);

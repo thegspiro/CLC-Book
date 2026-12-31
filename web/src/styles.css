@@ -6926,7 +6926,7 @@ dialog:has(> .subject-sides) {
 }
 
 /* The other links and the name need the room. It is still read aloud. */
-@media (width < 60rem) {
+@media (width < 72rem) {
   .menu-rest {
     position: absolute;
     clip-path: inset(50%);
@@ -6945,6 +6945,14 @@ dialog:has(> .subject-sides) {
 @media (width < 60rem) {
   .bar:has(> .save-state) {
     column-gap: 0.75rem;
+  }
+
+  /* In two lines before the way out is cut off */
+  .bar > .save-state {
+    flex: 0 1 auto;
+    min-width: 0;
+    line-height: 1.25;
+    white-space: normal;
   }
 
   .bar:has(> .save-state) .menu {
@@ -6967,7 +6975,7 @@ dialog:has(> .subject-sides) {
   }
 }
 
-/* Five links in one line beside the account, also on the narrowest of the phones in use. */
+/* The links in one line beside the account, also on the narrowest of the phones in use. */
 @media (width < 40rem) {
   .bar:has(> .menu) {
     column-gap: 0;
