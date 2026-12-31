@@ -17,6 +17,9 @@ export interface About {
 
 const WORDS_LENGTH = 1000;
 const SIDE_LENGTH = 60;
+// In characters: words that have fewer are short, and what has to agree on a side for it to hold.
+const LONG = 20;
+const HOLDS = 10;
 
 // Written out, as \s is not the same here and on the server.
 const SPACE = "[\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
@@ -57,7 +60,13 @@ function said(run: Run): string {
 /**
  * Where the words stand now, or null if they are nowhere. Of all places that have them it is the
  * one with the most characters around it that agree, and of those the nearest to where they
- * stood. If nothing matches as it is, all runs of white space count as one space.
+ * stood.
+ *
+ * Short words are in many places, also inside other words. So they are only where one side holds:
+ * where it agrees in ten characters, or in all it has if that is less. With nothing on either side
+ * they have to be the whole text.
+ *
+ * If they are nowhere as they are, all runs of white space count as one space, in all of this.
  */
 export function find(text: string, about: About): number | null {
   if (about.words === "") return null;
@@ -93,13 +102,17 @@ function best(text: string, about: About, given: (at: number) => number): number
   const { words, place } = about;
   const before = Array.from(about.before).reverse();
   const after = Array.from(about.after);
+  const isShort = Array.from(words).length < LONG;
+  if (isShort && before.length === 0 && after.length === 0) return text === words ? 0 : null;
   let found: number | null = null;
   let most = -1;
   for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
     const end = at + words.length;
-    const there = Array.from(text.slice(Math.max(at - about.before.length, 0), at)).reverse();
-    const agrees =
-      alike(before, there) + alike(after, Array.from(text.slice(end, end + about.after.length)));
+    const there = text.slice(Math.max(at - about.before.length, 0), at);
+    const agreeBefore = alike(before, Array.from(there).reverse());
+    const agreeAfter = alike(after, Array.from(text.slice(end, end + about.after.length)));
+    if (isShort && !holds(before, agreeBefore) && !holds(after, agreeAfter)) continue;
+    const agrees = agreeBefore + agreeAfter;
     const isNearer = found === null || Math.abs(given(at) - place) < Math.abs(given(found) - place);
     if (agrees > most || (agrees === most && isNearer)) {
       found = at;
@@ -108,6 +121,9 @@ function best(text: string, about: About, given: (at: number) => number): number
   }
   return found;
 }
+
+const holds = (side: readonly string[], agree: number) =>
+  side.length > 0 && agree >= Math.min(side.length, HOLDS);
 
 /** How many characters they have in common before the first that differs. */
 function alike(one: readonly string[], other: readonly string[]): number {
