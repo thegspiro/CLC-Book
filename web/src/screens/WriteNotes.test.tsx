@@ -674,7 +674,7 @@ test("a chapter that is open elsewhere shows its notes, and lets nothing be chan
   await settle(200);
   expect(details().getByRole<HTMLInputElement>("textbox", { name: "Page" }).readOnly).toBe(true);
   expect(details().getByRole("link", { name: "Open source" })).toBeTruthy();
-  for (const name of ["Change source", "Remove footnote", "Add words", "Add a source"])
+  for (const name of ["Change source", "Remove footnote", "Add words", "Add another source"])
     expect(screen.queryByRole("button", { name })).toBeNull();
   await goTo("cold00000000");
   expect(

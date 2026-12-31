@@ -19,7 +19,7 @@ export interface NeededAttrs {
   note: string;
 }
 
-const PARTS = 20;
+export const MOST_PARTS = 20;
 export const WORDS_LENGTH = 10_000;
 export const BESIDE_LENGTH = 500;
 export const PLACE_LENGTH = 100;
@@ -71,7 +71,7 @@ function isPart(value: unknown, isCopied: boolean): value is Part {
 /** `isCopied`: they come from the clipboard, where a tag has only its id. */
 export function areParts(value: unknown, isCopied = false): value is Part[] {
   const isOne = (part: unknown): part is Part => isPart(part, isCopied);
-  if (!isList(value) || value.length < 1 || value.length > PARTS || !value.every(isOne))
+  if (!isList(value) || value.length < 1 || value.length > MOST_PARTS || !value.every(isOne))
     return false;
   const words = value.flatMap((part) => (part.type === "words" ? part.content : []));
   return words.reduce((sum, { text }) => sum + lengthOf(text), 0) <= WORDS_LENGTH;

@@ -3116,6 +3116,11 @@ a.chapter-title:hover {
   border-top: var(--hairline);
 }
 
+/* A list that was opened is over a notice that is there already. */
+.tools-below:has(.menu-list) {
+  z-index: 11;
+}
+
 .tools-below .toolbar {
   gap: 0.375rem;
 }
@@ -5988,6 +5993,48 @@ a.check-place:hover .check-place-name {
 
 .source-picker-more {
   flex-wrap: wrap;
+}
+
+/* The sources that were chosen for the same footnote before this one */
+.cite-chosen {
+  padding: 0.25rem 0.25rem 0.25rem 0.875rem;
+  background: var(--bg);
+  border: var(--hairline);
+  border-radius: 0.5rem;
+}
+
+.cite-chosen > ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: chosen;
+}
+
+.cite-chosen li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  counter-increment: chosen;
+}
+
+.cite-chosen li + li {
+  border-top: var(--hairline);
+}
+
+.cite-chosen li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cite-chosen li > span::before {
+  color: var(--mut);
+  content: counter(chosen) ". ";
+}
+
+.source-picker-another {
+  justify-self: start;
 }
 
 .source-picker-more > :first-child:not(:last-child) {
