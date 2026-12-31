@@ -10,6 +10,7 @@ export const without = {
   devtools: "only Chromium can be told to do this, by its own developer tools",
   clipboard: "only Chromium lets a test read the clipboard",
   wheel: "WebKit has no mouse wheel on a tablet or phone",
+  engine: "this is about the server and the order of saving, which is the same in every browser",
   speed: "the limit is for Chromium, and is measured there",
 };
 
@@ -47,9 +48,9 @@ export async function pressSignOut(page: Page) {
   await page.getByRole("button", { name: "Account" }).click();
   await page.getByRole("menuitem", { name: /^Sign out/ }).click();
 }
-/** The narrowest windows have it in that list too. */
+/** Narrow windows have it in that list too. */
 export async function toSettings(page: Page) {
-  if ((page.viewportSize()?.width ?? 1280) >= 576) {
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
     await page.getByRole("link", { name: "Settings" }).click();
     return;
   }

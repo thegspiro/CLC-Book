@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { addPeople } from "./people";
 import { addPhotos, drawn, type Details } from "./photos";
+import { without } from "./screen";
 
 const sizes = [
   [390, 844],
@@ -228,7 +229,9 @@ for (const [width, height] of sizes) {
 test("two thousand photos are there within a second on a slow phone", async ({
   page,
   setupUrl,
+  browserName,
 }) => {
+  test.skip(browserName !== "chromium", without.speed);
   await setUp(page, setupUrl);
   await page.setViewportSize({ width: 390, height: 844 });
   const [id] = await addPhotos(page, [{}]);
@@ -275,7 +278,13 @@ test("two thousand photos are there within a second on a slow phone", async ({
 });
 
 for (const [width, height] of sizes)
-  test(`photos from a folder on the server, at ${width}`, async ({ page, setupUrl, stack }) => {
+  test(`photos from a folder on the server, at ${width}`, async ({
+    page,
+    setupUrl,
+    stack,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", without.engine);
     test.setTimeout(240_000);
     const incoming = join(stack.data, "incoming");
     await rm(incoming, { recursive: true, force: true });

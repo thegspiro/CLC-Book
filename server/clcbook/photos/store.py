@@ -434,7 +434,9 @@ def try_again(db: Session, photo_id: int, user_id: int, now: datetime) -> Photo:
 
 
 def ask_for_copies(db: Session, user_id: int | None, now: datetime) -> None:
-    """The worker makes those of every photo that waits."""
+    """The worker makes those of every photo that waits. As a rule one job for that waits. Photos
+    that are added at the same moment do not see each other's, and then a few do: those that come
+    later find nothing left to do."""
     jobs.add_unless_waiting(db, PHOTOS, user_id, now)
 
 

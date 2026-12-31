@@ -256,6 +256,7 @@ const warnings: Record<string, (n: number) => string> = {
     n === 1
       ? "1 place cites a source that was removed from your list. Readers still see it."
       : `${count(n)} places cite a source that was removed from your list. Readers still see them.`,
+  photos: (n) => `${counted(n, "photo")} in it ${n === 1 ? "is" : "are"} not shown to readers yet.`,
   left_out: (n) =>
     n === 1
       ? "1 thing in it cannot be shown to readers yet, and is left out."
