@@ -13,6 +13,7 @@ import {
   toChapter,
   toVersions,
   without,
+  toSettings,
 } from "./screen";
 
 /** Earlier versions, against the real server and its database. */
@@ -483,7 +484,7 @@ test("a second restore while one is on its way says so, and does not offer to ta
   await page.goto("/write/3/versions?version=70");
   const restore = await heldRestore(page);
   await restore.start();
-  await page.getByRole("link", { name: "Settings" }).click();
+  await toSettings(page);
   await expect(page.locator("h1")).toBeFocused();
   await page.goBack();
   await page.getByRole("button", { name: "Restore this version" }).click();
@@ -529,7 +530,7 @@ test("left while it is restored: what came of it is said on the page that is the
   await page.goto("/write/3/versions?version=70");
   const restore = await heldRestore(page);
   await restore.start();
-  await page.getByRole("link", { name: "Settings" }).click();
+  await toSettings(page);
   await expect(page.locator("h1")).toBeFocused();
   restore.letGo();
   const said = page.getByText(/has the text from .* again\. What was there before/);
@@ -631,7 +632,7 @@ for (const [width, height] of [
     await page.goto("/write/3/versions?version=70");
     const restore = await heldRestore(page);
     await restore.start();
-    await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Sources" }).click();
     await page.goBack();
     // The way to another chapter that is on both widths.
     await page.evaluate(() => {

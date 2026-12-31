@@ -17,13 +17,15 @@ interface Props {
   /** The question when it was changed in two places. */
   changed: string;
   children: ReactNode;
+  /** Before the form, or beside it where there is room. */
+  before?: ReactNode;
   /** Beside the form, or below it where there is no room. */
   beside?: ReactNode;
   below?: ReactNode;
 }
 
 export function EditorFrame(props: Props) {
-  const { editor, isElsewhere, alarm, isCalm, changed, children, beside, below } = props;
+  const { editor, isElsewhere, alarm, isCalm, changed, children, before, beside, below } = props;
   const { box, submit, busy, isChanged, bringBack, choice } = editor;
   const id = useId();
   const bar = useSaveBar();
@@ -38,6 +40,7 @@ export function EditorFrame(props: Props) {
       }}
     >
       <div className="source-columns">
+        {before}
         <form
           ref={box}
           id={`${id}-form`}
@@ -142,7 +145,7 @@ function SaveWords({ editor, isElsewhere }: Pick<Props, "editor" | "isElsewhere"
 const orNothing = (words: string) => (words === "" ? <i>nothing</i> : words);
 
 /** Two windows have changed the same. Neither is lost before someone has chosen. */
-function Choose(props: { title: string } & NonNullable<Editor["choice"]>) {
+export function Choose(props: { title: string } & NonNullable<Editor["choice"]>) {
   const { title, differences, onKeep, onTake, onClose } = props;
   return (
     <Dialog title={title} onClose={onClose}>

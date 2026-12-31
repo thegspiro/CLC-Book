@@ -5,7 +5,7 @@ import type { Subject } from "./types";
 import { spoken } from "./words";
 
 /** Also the same for "C.J. O’Neal" as for "cj oneal". */
-const plain = (words: string) =>
+export const plain = (words: string) =>
   folded(words)
     .replace(/\./g, "")
     .replace(/[,;\s]+/g, " ")

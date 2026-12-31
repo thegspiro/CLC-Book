@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { photoDrafts } from "./photos/drafts";
 import { useMe } from "./session";
 import { NotSaved } from "./ui/NotSaved";
 import { count } from "./writing/words";
@@ -11,6 +12,7 @@ import { subjectDrafts } from "./subjects/drafts";
 const forms = [
   { about: "sources", drafts: sourceDrafts, what: "What you typed for a source" },
   { about: "people", drafts: subjectDrafts, what: "What you typed under People and places" },
+  { about: "photos", drafts: photoDrafts, what: "What you typed about a photo" },
 ];
 const kept =
   "is not saved, so nobody else can see it. This browser keeps it, and it is here again when you come back.";

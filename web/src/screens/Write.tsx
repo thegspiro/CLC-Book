@@ -65,6 +65,8 @@ import { useOutline } from "../writing/outline";
 import { PageTitle } from "../writing/PageTitle";
 import { usePanels, type Side } from "../writing/panels";
 import { may } from "../writing/places";
+import { NOT_PASTED, useTextPhotos } from "../writing/photos/useTextPhotos";
+import { useShownPhotos } from "../writing/photos/useShownPhotos";
 import { countWords, headingsOf, positionOf, type Place } from "../writing/reading";
 import { SaidAloud, SaveState } from "../writing/SaveState";
 import type { SaveState as State } from "../writing/saving";
@@ -166,7 +168,7 @@ function WritePiece({ id }: { id: number }) {
   const [editor, setEditor] = useState<TextEditor | null>(null);
   const [text, setText] = useState<Node | null>(null);
   const [place, setPlace] = useState<Place>({
-    ...{ heading_id: null, marks: [], tags: [], in_title: false, note: null },
+    ...{ heading_id: null, marks: [], tags: [], in_title: false, note: null, photo: null },
   });
   /** The mark or note that was made or pressed last, until the cursor moves. */
   const [asked, setAsked] = useState<string | null>(null);
@@ -185,6 +187,10 @@ function WritePiece({ id }: { id: number }) {
 
   const piece =
     opened.is === "open" ? opened.desk.piece : opened.is === "elsewhere" ? opened.piece : null;
+  const shownPhotos = useShownPhotos(
+    id,
+    opened.is === "open" ? opened.text : opened.is === "elsewhere" ? opened.piece.text : null,
+  );
   const editable = opened.is === "open" && !saving.locked && may(role, "work in a chapter");
 
   const openAgain = (take: boolean) => {
@@ -674,6 +680,28 @@ function WritePiece({ id }: { id: number }) {
       if (!hasFinger) toText();
     },
   });
+  const photos = useTextPhotos({
+    ...{ facts: shownPhotos.facts, editor, editable, text, place },
+    onChanged: () => {
+      settle.current();
+    },
+    onRemoved: () => {
+      setSheet(null);
+      if (!hasFinger) toText();
+    },
+    onLeave: () => {
+      // The keys of a phone would cover the photo that was just put in.
+      if (!hasFinger) toText();
+    },
+    onFiles: () => {
+      setNotice(NOT_PASTED);
+    },
+  });
+  const beginPhoto = () => {
+    stay();
+    newNote.end();
+    photos.begin();
+  };
   const isAsked = (mark: MarkPlace) => mark.id === asked;
   const isOfSection = ofSection.some(isAsked);
   const marksHere = isOfSection ? [] : atCursor;
@@ -681,7 +709,11 @@ function WritePiece({ id }: { id: number }) {
   const tagsHere = isOfSection || isFocus ? false : tags.panel;
   const [only] = marksHere;
   const detailsTitle =
-    (newNote.panel === null ? noteHere?.title : newNote.title) ??
+    (newNote.panel === null
+      ? photos.panel === false
+        ? noteHere?.title
+        : "Photo"
+      : newNote.title) ??
     (only === undefined
       ? tagsHere === false
         ? headingTitle
@@ -718,6 +750,7 @@ function WritePiece({ id }: { id: number }) {
       cite("source");
     },
     tag: tags.begin,
+    photo: beginPhoto,
   });
   // Focus takes the button away that was pressed with a key, and so does leaving it.
   const wasFocus = useRef(isFocus);
@@ -732,8 +765,8 @@ function WritePiece({ id }: { id: number }) {
   const said = useMemo(() => {
     const line = notes.lines.find(({ id }) => id === place.note);
     const its = line === undefined ? "" : `Footnote ${line.number}. ${wordsOf(line.runs)}`;
-    return `${its} ${spoken(heard)} ${isFocus ? "" : tags.said}`.trim();
-  }, [heardOf, place.note, tags.said, isFocus]);
+    return `${its} ${spoken(heard)} ${isFocus ? "" : tags.said} ${photos.said}`.trim();
+  }, [heardOf, place.note, tags.said, photos.said, isFocus]);
 
   // --- the screen
 
@@ -760,6 +793,8 @@ function WritePiece({ id }: { id: number }) {
   const panel =
     newNote.panel !== null ? (
       newNote.panel
+    ) : photos.panel !== false ? (
+      photos.panel
     ) : noteHere !== null || marksHere.length > 0 || tagsHere !== false ? (
       <>
         {noteHere !== null && editor !== null && text !== null && place.note !== null && (
@@ -866,6 +901,7 @@ function WritePiece({ id }: { id: number }) {
             <Toolbar
               {...{ editor, editable, view, onStop: stop, onCite: cite }}
               onTag={tags.begin}
+              onPhoto={beginPhoto}
             />
             {hasFinger && <UndoButtons editor={editor} editable={editable} />}
             {fits.details && hasSize && <TextSize />}
@@ -891,7 +927,7 @@ function WritePiece({ id }: { id: number }) {
             />
           )}
           {opened.is === "open" && !editable && <HeldWords inNotice />}
-          {piece === null ? (
+          {piece === null || !shownPhotos.isReady ? (
             <p className="loading" role="status">
               {replacing.includes(id)
                 ? "An earlier version of this is being restored. It opens when that is done."
@@ -919,6 +955,7 @@ function WritePiece({ id }: { id: number }) {
                 text={opened.is === "open" ? opened.text : piece.text}
                 editable={editable}
                 label={`Text of ${titled(title)}`}
+                photos={shownPhotos.facts}
                 onChange={(doc) => {
                   if (opened.is === "open") opened.desk.changed(() => doc.toJSON() as object);
                   soon();
@@ -938,8 +975,14 @@ function WritePiece({ id }: { id: number }) {
                   if (editor !== null) ask(editor, note);
                   if (!isShown("details") || isFocus) setSheet("details");
                 }}
+                onPhoto={() => {
+                  newNote.end();
+                  if (!isShown("details") || isFocus) setSheet("details");
+                }}
                 onNotesMissing={(what) => {
-                  setNotice(what === "tags" ? TAGS_MISSING : NOTES_MISSING);
+                  setNotice(
+                    { notes: NOTES_MISSING, tags: TAGS_MISSING, pictures: NOT_PASTED }[what],
+                  );
                 }}
                 onReady={ready}
               />
@@ -959,6 +1002,7 @@ function WritePiece({ id }: { id: number }) {
             <Toolbar
               {...{ editor, editable, view, onStop: stop, onCite: cite }}
               onTag={tags.begin}
+              onPhoto={beginPhoto}
             />
             <ViewSwitch view={view} onView={setView} />
           </div>
@@ -1076,6 +1120,11 @@ function WritePiece({ id }: { id: number }) {
         {cites && editor !== null && (
           <div className="contents" {...staying}>
             <CiteDialog {...{ editor, editable, onClose: backToText }} />
+          </div>
+        )}
+        {photos.dialog !== false && (
+          <div className="contents" {...staying}>
+            {photos.dialog}
           </div>
         )}
         {tags.dialog !== false && (

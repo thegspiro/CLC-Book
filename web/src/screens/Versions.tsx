@@ -22,6 +22,7 @@ import { deviceName } from "../writing/device";
 import { displaced, type Displaced } from "../writing/displaced";
 import { same } from "../writing/drafts";
 import { Editor } from "../writing/Editor";
+import { useShownPhotos } from "../writing/photos/useShownPhotos";
 import { kinds } from "../writing/kinds";
 import { toMark } from "../writing/cursor";
 import { placeOf } from "../writing/marking";
@@ -855,6 +856,7 @@ function Reading(props: {
   const [current, setCurrent] = useState<string | null>(null);
   const { text, title } = version;
   const [isShown] = useState(() => canShow(text));
+  const photos = useShownPhotos(version.piece_id, isShown ? text : null);
   const notes = useMemo(() => notesOf(text), [text]);
   const hasMarks = notes.hasMarks && isShown;
   return (
@@ -877,11 +879,14 @@ function Reading(props: {
             {titled(title)}
           </h2>
         </div>
-        {isShown ? (
+        {!photos.isReady ? (
+          <Loading />
+        ) : isShown ? (
           <>
             <Editor
               text={text}
               editable={false}
+              photos={photos.facts}
               label={`${titled(title)} as it was then`}
               onChange={nothing}
               onPlace={({ note }) => {

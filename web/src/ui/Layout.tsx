@@ -5,6 +5,7 @@ import { api } from "../api";
 import { useSendingFiles } from "../attached/AttachedProvider";
 import { useBackups } from "../backups";
 import { messageFor } from "../messages";
+import { useSendingPhotos } from "../photos/PhotosProvider";
 import { useMe, useSession } from "../session";
 import { useLeaving } from "../useLeaving";
 import { useMedia } from "../useMedia";
@@ -66,9 +67,13 @@ export function Layout(props: Props) {
   );
 }
 
+/** It has no room for all the links and the account in one line, and a second is taken from the page. */
+const useIsPhone = () => !useMedia("(width >= 36rem)");
+
 function Areas() {
   const { pathname } = useLocation();
   const { role } = useMe();
+  const isPhone = useIsPhone();
   // The outline belongs to writing, but the link leads from it to the page.
   const writes = /^\/write(\/|$)/.test(pathname) ? "page" : pathname === "/outline" && "true";
   return (
@@ -85,10 +90,11 @@ function Areas() {
               People<span className="menu-rest"> and places</span>
             </span>
           </NavLink>
+          <NavLink to="/photos">Photos</NavLink>
           <NavLink to="/export">Export</NavLink>
         </>
       )}
-      <NavLink to="/settings">Settings</NavLink>
+      {!isPhone && <NavLink to="/settings">Settings</NavLink>}
     </nav>
   );
 }
@@ -147,17 +153,18 @@ export function SignOutFailed({ code }: { code: string }) {
 
 function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean }) {
   const { ask, besideMenu } = props;
-  // A phone has no room for both beside the links, and a second line would take it from the page.
-  const isFolded = !useMedia("(width >= 36rem)") && besideMenu;
+  const isFolded = useIsPhone() && besideMenu;
   const { display_name } = useMe();
   const { busy, error, signOut } = useSignOut();
   const { isAtRisk } = useSession();
   const { askAboutForms, question } = useLeaving();
   const [asks, setAsks] = useState(false);
   const isSending = useSendingFiles();
+  const navigate = useNavigate();
+  const isSendingPhotos = useSendingPhotos();
   const [asksForFiles, setAsksForFiles] = useState(false);
   const askAndSignOut = () => {
-    if (isSending()) setAsksForFiles(true);
+    if (isSending() || isSendingPhotos()) setAsksForFiles(true);
     else askForWords();
   };
   const askForWords = () => {
@@ -176,6 +183,12 @@ function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean })
             className="account-button"
             off={busy}
             items={() => [
+              [
+                {
+                  label: "Settings",
+                  onSelect: () => void navigate("/settings"),
+                },
+              ],
               [
                 {
                   label: "Sign out",

@@ -7,6 +7,9 @@ import { isId } from "../ids";
 import { areWords, type NewWords } from "../suggestions/shape";
 import { has } from "../values";
 
+/** The name of the node. */
+export const PHOTO = "photo";
+
 export type PhotoSize = "text" | "half" | "page";
 export type Caption = readonly NewWords[];
 
@@ -26,7 +29,7 @@ export const sizes: Readonly<Record<PhotoSize, string>> = {
   page: "on a page of its own",
 };
 
-const CAPTION_LENGTH = 2_000;
+export const CAPTION_LENGTH = 2_000;
 
 /** Each by itself, as the editor asks for them. */
 export const isRight: Readonly<Record<keyof PhotoAttrs, (value: unknown) => boolean>> = {
@@ -101,4 +104,17 @@ export function photoHtml(attrs: PhotoAttrs): string {
   });
   const said = words.join("") || "Photo";
   return `<figure data-photo="${escaped(JSON.stringify(attrs))}"><figcaption>${said}</figcaption></figure>`;
+}
+
+// --- in print
+
+/** As server/clcbook/exports/photos.py has them: inches on the page, and pixels for each. */
+const [WIDE, HIGH, PER_INCH] = [5.5, 9, 300];
+
+/** Whether it has too few pixels to be sharp where it is printed. */
+export function isSmall(size: PhotoSize, width: number | null, height: number | null): boolean {
+  if (!width || !height) return false;
+  const widest = size === "half" ? WIDE / 2 : WIDE;
+  const highest = size === "page" ? HIGH : (HIGH * 2) / 3;
+  return width < Math.floor(Math.min(widest, (highest * width) / height) * PER_INCH);
 }

@@ -26,16 +26,16 @@ router = APIRouter(prefix="/api/photos")
 SubjectId = Annotated[int, Field(ge=1, lt=2**63)]
 
 
-class _Request(BaseModel):
+class Body(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
 
-class NewPhoto(_Request):
+class NewPhoto(Body):
     key: Annotated[str, Field(pattern=r"^[a-z0-9]{12}$")]
     upload_id: Annotated[int, Field(ge=1, lt=2**63)]
 
 
-class PhotoChange(_Request):
+class PhotoChange(Body):
     revision: int
     caption: Any
     credit: str

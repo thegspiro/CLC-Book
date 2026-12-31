@@ -61,6 +61,8 @@ class Short:
     words: str
     credit: str
     year: int | None
+    dated: bool  # also with a date in which no year is found
+    permitted: bool
     place_id: int | None
     people: list[int]
     state: PhotoState
@@ -161,22 +163,22 @@ def some(db: Session, ids: Collection[int]) -> dict[int, Photo]:
     return {photo.id: photo for photo in db.scalars(rows)} if ids else {}
 
 
-def _followed(ids: Iterable[int], ends: dict[int, int]) -> list[int]:
+def followed(ids: Iterable[int], ends: dict[int, int]) -> list[int]:
     """Each once, though two of them may be one person by now."""
     return list(dict.fromkeys(ends.get(one, one) for one in ids))
 
 
-def _chosen(db: Session, photo_id: int) -> list[int]:
+def chosen_people(db: Session, photo_id: int) -> list[int]:
     """The people as they were chosen, before any merge. In a change this is asked with the row of
     the photo held, and has to be of now and not of when the request began."""
     rows = select(PhotoPerson.subject_id).where(PhotoPerson.photo_id == photo_id)
     return list(db.scalars(rows.order_by(PhotoPerson.position).with_for_update(read=True)))
 
 
-def _content(photo: Photo, people: list[int], ends: dict[int, int]) -> Content:
+def content_of(photo: Photo, people: list[int], ends: dict[int, int]) -> Content:
     place_id = None if photo.place_id is None else ends.get(photo.place_id, photo.place_id)
     return Content(
-        *(photo.caption, photo.credit, photo.taken, place_id, _followed(people, ends)),
+        *(photo.caption, photo.credit, photo.taken, place_id, followed(people, ends)),
         *(photo.permission, photo.note),
     )
 
@@ -184,7 +186,7 @@ def _content(photo: Photo, people: list[int], ends: dict[int, int]) -> Content:
 def whole(db: Session, photo: Photo) -> Whole:
     rows = select(PhotoPerson.subject_id).where(PhotoPerson.photo_id == photo.id)
     people = list(db.scalars(rows.order_by(PhotoPerson.position)))
-    return Whole(photo, _content(photo, people, subjects.ends(db)))
+    return Whole(photo, content_of(photo, people, subjects.ends(db)))
 
 
 def every(db: Session) -> list[Short]:
@@ -199,7 +201,7 @@ def every(db: Session) -> list[Short]:
         select(
             *(Photo.id, Photo.revision, Photo.caption, Photo.credit, Photo.taken, Photo.place_id),
             *(Photo.state, Photo.problem, Photo.removed_at, Photo.width, Photo.height),
-            Photo.file_name,
+            *(Photo.file_name, (Photo.permission != "").label("permitted")),
         ).order_by(Photo.id.desc())
     )
     return [
@@ -209,8 +211,10 @@ def every(db: Session) -> list[Short]:
             words=words_of(row.caption)[:WORDS_LENGTH],
             credit=row.credit,
             year=year_of(row.taken),
+            dated=row.taken is not None,
+            permitted=row.permitted,
             place_id=ends.get(row.place_id, row.place_id),
-            people=_followed(people.get(row.id, ()), ends),
+            people=followed(people.get(row.id, ()), ends),
             state=row.state,
             problem=row.problem,
             removed=row.removed_at is not None,
@@ -242,7 +246,7 @@ def versions(db: Session, photo_id: int) -> list[tuple[PhotoVersion, Content, st
                 place_id=ends.get(version.place_id, version.place_id)
                 if version.place_id is not None
                 else None,
-                people=_followed(version.people, ends),
+                people=followed(version.people, ends),
                 permission=version.permission,
                 note=version.note,
             ),
@@ -303,34 +307,39 @@ def save(
     photo = _hold(db, photo_id)
     if photo.removed_at is not None:
         raise ApiError(409, "photo_removed")
-    chosen, ends = _chosen(db, photo_id), subjects.ends(db)
-    before = _content(photo, chosen, ends)
+    chosen, ends = chosen_people(db, photo_id), subjects.ends(db)
+    before = content_of(photo, chosen, ends)
     place_id = content.place_id
     content = replace(
         content,
-        people=_followed(content.people, ends),
+        people=followed(content.people, ends),
         place_id=None if place_id is None else ends.get(place_id, place_id),
     )
     if before == content:
         return photo  # also when the answer to the first try was lost
     if photo.revision != revision:
         raise ApiError(409, "photo_changed")
-    _need(db, set(content.people) - set(before.people), "person")
+    need(db, set(content.people) - set(before.people), "person")
     if content.place_id is not None and content.place_id != before.place_id:
-        _need(db, {content.place_id}, "place")
-    # Those that stay are stored as they were chosen, so that taking apart what was merged gives
-    # back who was meant.
+        need(db, {content.place_id}, "place")
+    change(db, photo, chosen, as_chosen(photo, chosen, content, ends), user_id, now)
+    return photo
+
+
+def as_chosen(photo: Photo, chosen: list[int], content: Content, ends: dict[int, int]) -> Content:
+    """The people and the place that stay are stored as they were chosen, so that taking apart what
+    was merged gives back who was meant."""
     by_end: dict[int, list[int]] = {}
     for one in chosen:
         by_end.setdefault(ends.get(one, one), []).append(one)
     people = [one for person in content.people for one in by_end.get(person, [person])]
-    if content.place_id == before.place_id:
-        content = replace(content, place_id=photo.place_id)
-    _change(db, photo, chosen, replace(content, people=people), user_id, now)
-    return photo
+    stays = photo.place_id is not None and content.place_id == ends.get(
+        photo.place_id, photo.place_id
+    )
+    return replace(content, people=people, place_id=photo.place_id if stays else content.place_id)
 
 
-def _need(db: Session, ids: set[int], kind: str) -> None:
+def need(db: Session, ids: set[int], kind: str) -> None:
     """Asked only of those that are new, so that nobody has to mend a record to save a photo."""
     if ids:
         there = select(Subject.id).where(Subject.id.in_(ids), Subject.kind == kind)
@@ -338,7 +347,7 @@ def _need(db: Session, ids: set[int], kind: str) -> None:
             raise ApiError(422, "bad_photo")
 
 
-def _change(
+def change(
     db: Session,
     photo: Photo,
     chosen: list[int],
@@ -429,8 +438,8 @@ def copies_made(
     photo.width, photo.height = width, height
     if photo.revision != 1:
         return
-    chosen = _chosen(db, photo_id)
-    before = _content(photo, chosen, {})
+    chosen = chosen_people(db, photo_id)
+    before = content_of(photo, chosen, {})
     content = clean(
         replace(
             before,
@@ -441,7 +450,7 @@ def copies_made(
     )
     if content != before:
         # As a change of its own. A form that was opened before would otherwise write over it.
-        _change(db, photo, chosen, replace(content, people=chosen), photo.created_by, now)
+        change(db, photo, chosen, replace(content, people=chosen), photo.created_by, now)
 
 
 def cannot_be_shown(db: Session, photo_id: int, problem: str) -> None:

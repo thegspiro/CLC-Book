@@ -123,7 +123,9 @@ for (const width of [390, 1280])
       .locator(".bar a, .bar button")
       .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.left]));
     const sorted = places.toSorted(([a = 0, b = 0], [c = 0, d = 0]) => a - c || b - d);
-    expect(places).toHaveLength(6); // Write, Sources, People, Export, Settings, and the way out
+    // Write, Sources, People, Photos, Export, Settings, and the way out. A phone has the last two
+    // in a list behind one button.
+    expect(places).toHaveLength(width === 390 ? 6 : 7);
     expect(places).toEqual(sorted);
   });
 
@@ -157,7 +159,7 @@ test("the bar is one line between a phone and a desk, with nothing of it cut off
     await page.locator(".account-name").evaluate((name) => {
       name.textContent = "Margaret Annabelle Worthington";
     });
-    for (const width of [576, 640, 768, 820, 1024]) {
+    for (const width of [576, 640, 768, 820, 1024, 1152]) {
       await page.setViewportSize({ width, height: 900 });
       await page.waitForTimeout(100);
       await isWhole(`${path} at ${width}`);
@@ -183,7 +185,7 @@ test("the bar of a phone is one line, with the account in a list behind a button
 }) => {
   await setUp(page, setupUrl);
   for (const width of [390, 360])
-    for (const path of ["/outline", "/sources", "/people", "/export", "/settings"]) {
+    for (const path of ["/outline", "/sources", "/people", "/photos", "/export", "/settings"]) {
       await openAt(page, path, width);
       const bar = await page.locator(".bar").boundingBox();
       expect(bar?.height, `${path} at ${width}`).toBeLessThan(64);

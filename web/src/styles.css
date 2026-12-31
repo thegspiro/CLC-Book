@@ -1689,7 +1689,8 @@ html[data-text-size="24"] {
 }
 
 .tool-cite,
-.tool-tag {
+.tool-tag,
+.tool-photo {
   margin-inline: 0.25rem;
   padding: 0 0.75rem;
   background: var(--page);
@@ -1985,17 +1986,112 @@ kbd {
   border-radius: 0.25rem;
 }
 
-/* A photo, as far as it is only its caption. */
+/* A photo in the text, with its caption and credit. */
 .text figure {
-  border: 2px solid var(--ctl);
+  position: relative;
+  margin-block: 1.4em;
   border-radius: 0.25rem;
-  padding: 0.75em 1em;
   text-align: center;
+  white-space: normal;
+  cursor: default;
+}
+
+/*
+ * Two of them, or one at the start: room to press between them and before it, to write there.
+ * Behind the last one all that is below it can be pressed.
+ */
+.text > figure + figure,
+.text > figure + .ProseMirror-gapcursor + figure {
+  margin-top: 2.75rem;
+}
+
+.text:has(> figure:first-child, > .ProseMirror-gapcursor:first-child) {
+  padding-top: 2.75rem;
+}
+
+.text > figure:first-child,
+.text > .ProseMirror-gapcursor:first-child + figure {
+  margin-top: 0;
 }
 
 .text figure.ProseMirror-selectednode {
   background: var(--sel);
-  outline: 2px solid var(--pri);
+  outline: 3px solid var(--pri);
+  outline-offset: 0.375rem;
+}
+
+.text-photo-frame {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+.text-photo-half .text-photo-frame {
+  max-width: 50%;
+}
+
+/* It has the shape of the photo, and is as wide as it can be. See photos/look.ts. */
+.text-photo-room {
+  display: block;
+  max-width: 100%;
+  max-height: var(--photo-high, 72vh);
+}
+
+.text-photo-picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.text-photo-frame.text-photo-waits,
+.text-photo-frame.text-photo-gone {
+  background: var(--bg);
+  outline: var(--outline);
+  outline-offset: calc(-1 * var(--bw));
+}
+
+.text p.text-photo-says {
+  padding: 0.75rem 1rem;
+  font: 1rem/1.45 var(--sans);
+  text-align: center;
+}
+
+.text-photo-waits > .text-photo-says {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  overflow: hidden;
+}
+
+.text-photo-frame.text-photo-gone {
+  width: 100%;
+}
+
+.text p.text-photo-page {
+  width: fit-content;
+  margin: 0 auto 0.5rem;
+  padding: 0.125rem 0.625rem;
+  border: var(--outline);
+  border-radius: 0.375rem;
+  font: 600 0.875rem/1.4 var(--sans);
+}
+
+.text figcaption {
+  max-width: 34em;
+  margin: 0.4em auto 0;
+  padding: 0.2em 0.5em 0.3em;
+  font-size: 0.9em;
+  line-height: 1.45;
+  text-align: center;
+  unicode-bidi: plaintext;
+}
+
+.text-photo-credit {
+  color: var(--mut);
 }
 
 /* The private marks. What each view shows of them is decided here, and not in the editor. */
@@ -2257,7 +2353,7 @@ kbd {
     gap: 0.25rem;
   }
 
-  .toolbar-marks :is(.tool-cite, .tool-tag) {
+  .toolbar-marks :is(.tool-cite, .tool-tag, .tool-photo) {
     margin: 0;
   }
 
@@ -3088,13 +3184,27 @@ a.chapter-title:hover {
 }
 
 @media (48rem <= width < 90rem) {
-  .tools :is(.tool-cite, .tool-tag) {
+  .tools :is(.tool-cite, .tool-tag, .tool-photo) {
     margin-inline: 0.0625rem;
     padding: 0 0.375rem;
   }
 
   .tools .toolbar ~ .views .tool {
     padding: 0 0.375rem;
+  }
+
+  /* With six to press and the views, all of it is one row still. */
+  .tools:has(.toolbar-marks) {
+    gap: 0 0.375rem;
+    padding-inline: 0.375rem;
+  }
+
+  .toolbar-marks {
+    gap: 0.25rem;
+  }
+
+  .toolbar-marks .tool-mark {
+    padding: 0 0.5rem;
   }
 }
 
@@ -3480,6 +3590,32 @@ a.chapter-title:hover {
 
 .compared .line-scene {
   text-align: center;
+}
+
+/* A photo among the words that are compared. */
+.compared-photo {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.compared-photo-small {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 7.5rem;
+  height: 5.625rem;
+  background: var(--bg);
+  outline: var(--outline);
+  font: 0.875rem/1.3 var(--sans);
+  text-align: center;
+}
+
+.compared-photo-small img {
+  display: block;
+  width: 7.5rem;
+  height: 5.625rem;
+  object-fit: contain;
 }
 
 .compared .line-quote {
@@ -5891,6 +6027,31 @@ dialog .tag-new {
   gap: 0.75rem;
 }
 
+/* The details of a photo */
+.photo-sizes {
+  min-width: 0;
+  border: 0;
+}
+
+.photo-sizes legend {
+  padding: 0;
+  font-weight: 650;
+}
+
+.photo-sizes .tick input[type="radio"]:not(:checked) {
+  border-radius: 50%;
+}
+
+.about-caption {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.about-caption h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
 .about-tag + .about-tag,
 .about:not([hidden]) + .about:has(> .about-tag) {
   padding-top: 0.75rem;
@@ -6926,7 +7087,7 @@ dialog:has(> .subject-sides) {
 }
 
 /* The other links and the name need the room. It is still read aloud. */
-@media (width < 60rem) {
+@media (width < 72rem) {
   .menu-rest {
     position: absolute;
     clip-path: inset(50%);
@@ -6945,6 +7106,14 @@ dialog:has(> .subject-sides) {
 @media (width < 60rem) {
   .bar:has(> .save-state) {
     column-gap: 0.75rem;
+  }
+
+  /* In two lines before the way out is cut off */
+  .bar > .save-state {
+    flex: 0 1 auto;
+    min-width: 0;
+    line-height: 1.25;
+    white-space: normal;
   }
 
   .bar:has(> .save-state) .menu {
@@ -6967,7 +7136,7 @@ dialog:has(> .subject-sides) {
   }
 }
 
-/* Five links in one line beside the account, also on the narrowest of the phones in use. */
+/* The links in one line beside the account, also on the narrowest of the phones in use. */
 @media (width < 40rem) {
   .bar:has(> .menu) {
     column-gap: 0;
@@ -7437,4 +7606,682 @@ button.attached-time:focus-visible,
 
 .note-finding .attached-places {
   max-height: 16rem;
+}
+
+/* The library of photos. They are what one sees of it, so all else keeps still. */
+
+.photos {
+  max-width: 90rem;
+}
+
+.photo-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(10rem, 40%), 1fr));
+  gap: 0.75rem;
+  margin: 0 -0.375rem; /* so that the photos begin where the words above them do */
+  padding: 0;
+  list-style: none;
+}
+
+/* Those far from the screen are not drawn, and keep their place. */
+.photo-wall > li {
+  min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 13rem;
+}
+
+/* Its line of focus is inside, as what is not drawn far away is cut off at its edge. */
+.photo-tile {
+  display: grid;
+  align-content: start;
+  gap: 0.375rem;
+  width: 100%;
+  height: 100%;
+  padding: 0.375rem;
+  background: none;
+  border: 0;
+  border-radius: 0.625rem;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.photo-tile:focus-visible {
+  outline-offset: -3px;
+}
+
+.photo-frame {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  aspect-ratio: 1;
+  background: var(--bg);
+  border-radius: 0.375rem;
+}
+
+.photo-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* Faces are more often in the upper half. */
+  object-position: center 35%;
+}
+
+.photo-tile:hover .photo-frame {
+  box-shadow: 0 0 0 2px var(--ctl);
+}
+
+.photo-none {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.75rem;
+  border: var(--hairline);
+  border-radius: inherit;
+  color: var(--mut);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.photo-none .icon {
+  stroke: var(--acc);
+}
+
+.photo-tile-words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  padding: 0 0.125rem;
+  font-size: 0.9375rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* Those on their way: one line, that opens to a list */
+.photo-sending {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.625rem 1rem;
+  border: var(--hairline);
+  border-radius: 0.75rem;
+}
+
+.photo-sending-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 1rem;
+}
+
+.photo-sending-line progress {
+  width: 8rem;
+}
+
+.photo-sending-line p {
+  flex: 1 1 14rem;
+}
+
+.photo-sending .button {
+  min-height: 2.75rem;
+  padding-block: 0.375rem;
+}
+
+.photo-sending ul {
+  max-height: 20rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.photo-sending li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1rem;
+  min-height: 2.75rem;
+  border-top: var(--hairline);
+}
+
+.photo-sending-name {
+  overflow-wrap: anywhere;
+}
+
+.photo-drop {
+  position: fixed;
+  z-index: 20;
+  inset: 0.75rem;
+  display: grid;
+  place-items: center;
+  background: var(--sel);
+  border: 3px dashed var(--pri);
+  border-radius: 0.75rem;
+  font-size: 1.3125rem;
+  opacity: 0.95;
+  pointer-events: none;
+}
+
+/* As a dialog to choose one. As large from the first, so that nothing jumps. */
+.photo-chooser {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.photo-chooser > .sources-head {
+  justify-content: flex-end;
+}
+
+dialog:has(> .photo-chooser) {
+  grid-template-rows: auto 1fr;
+  width: min(64rem, calc(100vw - 2.5rem));
+  height: 100%;
+}
+
+@media (width < 48rem) {
+  dialog:has(> .photo-chooser) {
+    width: calc(100vw - 1rem);
+    padding: 1rem;
+  }
+
+  /* The first photos are what one came for. The words are still read aloud. */
+  :is(.photos, .photo-chooser) .source-narrow p {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  :is(.photos, .photo-chooser) .source-narrow {
+    gap: 0.625rem;
+  }
+}
+
+/* One photo: large, with what is written about it beside it */
+
+.photo-ways,
+.captions-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.photo-ways .button {
+  min-height: 2.75rem;
+  padding: 0.375rem 1rem;
+}
+
+.photo {
+  max-width: 90rem;
+}
+
+.photo h1 {
+  font-size: 1.375rem;
+  overflow-wrap: anywhere;
+}
+
+.photo-large {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  min-width: 0;
+}
+
+.photo-large-picture {
+  display: grid;
+  place-items: center;
+  max-width: 100%;
+  min-height: 0;
+  cursor: zoom-in;
+}
+
+.photo-large-picture:not(:has(img)) {
+  width: 100%;
+  cursor: auto;
+}
+
+.photo-large img {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: min(70vh, 46rem);
+  border-radius: 0.375rem;
+  background: var(--bg);
+}
+
+.photo-large .photo-none {
+  width: 100%;
+  min-height: 14rem;
+  border-radius: 0.375rem;
+  font-size: 1rem;
+}
+
+.photo-look {
+  justify-self: end;
+}
+
+@media (width >= 60rem) {
+  .photo .source-columns {
+    grid-template-columns: minmax(0, 1fr) minmax(22rem, 28rem);
+    gap: 2.5rem;
+    align-items: start;
+  }
+
+  .photo .photo-large {
+    position: sticky;
+    top: calc(1.5rem + var(--notice, 0px));
+  }
+}
+
+/* As large as it is, and moved about like a map */
+dialog:has(> .photo-closer) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: calc(100vw - 2rem);
+  height: 100%;
+  padding: 1rem;
+}
+
+.photo-closer {
+  overflow: auto;
+  background: var(--bg);
+}
+
+.photo-closer img {
+  display: block;
+  width: auto;
+  min-width: 100%;
+  max-width: none;
+  height: auto;
+}
+
+/* The caption: its name and the looks in one line, and the words below */
+.photo-label {
+  font-weight: 600;
+}
+
+.photo-caption {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+.photo-caption .note-words {
+  display: contents;
+}
+
+.photo-caption :is(.note-words > :not(.note-words-looks), p) {
+  grid-column: 1 / -1;
+}
+
+.photo-caption .note-words-text {
+  font-size: 1.125rem;
+}
+
+.photo-caption .note-words-text p {
+  margin: 0;
+}
+
+/* People and places, each with the way out of it */
+.photo-people {
+  gap: 0.5rem;
+}
+
+.photo-names,
+.photo-names ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.photo-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  background: var(--sel);
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.photo-name > span {
+  padding: 0.25rem 0 0.25rem 0.75rem;
+}
+
+.photo-name button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0.5rem;
+  color: inherit;
+  cursor: pointer;
+}
+
+.photo-name .icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+.photo-offer {
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  background: none;
+  border: var(--bw) dashed var(--ctl);
+  border-radius: 0.5rem;
+  color: inherit;
+  font-size: 1rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.photo-offer:hover {
+  background: var(--sel);
+}
+
+.photo-offer-all {
+  font-weight: 600;
+}
+
+/* Writing captions: all of the window is for the photo and its words, and nothing jumps. */
+
+.captions {
+  display: grid;
+  height: calc(100vh - 3.8125rem - var(--notice, 0px));
+  height: calc(100dvh - 3.8125rem - var(--notice, 0px));
+}
+
+.captions-photo {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+
+.captions .photo-large {
+  position: relative;
+  grid-template-rows: minmax(0, 1fr);
+  align-content: stretch;
+  min-height: 0;
+}
+
+/* On the photo, which has all the height that there is */
+.captions .photo-look {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  background: var(--page);
+  border: var(--hairline);
+}
+
+.captions .photo-large-picture {
+  width: 100%;
+  height: 100%;
+}
+
+.captions .photo-large img {
+  max-height: 100%;
+}
+
+.captions .photo-large-picture :is(img, .photo-none) {
+  min-height: 0;
+}
+
+.captions .note-words-text {
+  min-height: 7rem;
+}
+
+.captions-details {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.captions-details > .field {
+  width: 100%;
+}
+
+.captions-details .field input {
+  min-height: 2.75rem;
+  padding-block: 0.375rem;
+}
+
+.captions-go {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.captions-buttons .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+.captions-buttons .button-main {
+  flex: 1;
+}
+
+.captions-buttons kbd {
+  background: none;
+  border-color: currentcolor;
+  color: inherit;
+}
+
+.captions-bar {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+@media (width >= 60rem) {
+  .captions {
+    grid-template-columns: minmax(0, 1fr) 25rem;
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    gap: 1rem 2rem;
+    padding: 1.25rem 1.5rem;
+  }
+
+  .captions > * {
+    grid-column: 2;
+  }
+
+  .captions-photo {
+    grid-row: 1 / -1;
+    grid-column: 1;
+  }
+
+  .captions-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 1rem;
+  }
+
+  .captions-head .source-back {
+    flex-basis: 100%;
+  }
+
+  .captions-head h1 {
+    font-size: 1.375rem;
+  }
+
+  /* What is typed all the time and what is pressed all the time stand together. */
+  .captions-go {
+    grid-row: 3;
+  }
+
+  .captions-details {
+    grid-row: 4;
+    overflow-y: auto;
+    margin: -0.375rem;
+    padding: 0.375rem;
+  }
+}
+
+/* The photo has what the rest leaves, also above the keys of a phone. */
+@media (width < 60rem) {
+  .captions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    height: calc(100vh - 3.8125rem - var(--notice, 0px) - var(--keyboard, 0px));
+    height: calc(100dvh - 3.8125rem - var(--notice, 0px) - var(--keyboard, 0px));
+    padding: 0.5rem 1rem;
+  }
+
+  /* The bar says it. The heading still names the page. */
+  .captions-head {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .captions-head .link,
+  .captions-head p {
+    display: none;
+  }
+
+  .captions-photo {
+    flex: 1 1 8rem;
+    min-height: 4.5rem;
+  }
+
+  .captions .note-words-text {
+    min-height: 4rem;
+    max-height: 8rem;
+    overflow-y: auto;
+  }
+
+  .captions .photo-caption > p.quiet {
+    display: none;
+  }
+
+  /* What can be pressed says it. */
+  .captions .photo-people > .photo-label {
+    display: none;
+  }
+
+  .captions .photo-people {
+    width: 100%;
+  }
+
+  /* One line, moved sideways if they are many */
+  .captions .photo-names[role="group"] {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: -0.25rem;
+    padding: 0.25rem;
+  }
+
+  .captions .photo-names[role="group"] > * {
+    flex: none;
+  }
+
+  .captions-details {
+    flex: 0 100 auto; /* it can be scrolled, and the photo is to be seen */
+    min-height: 3.5rem;
+    max-height: 45%;
+    margin: 0 -0.375rem;
+    padding: 0.375rem;
+    overflow-y: auto;
+  }
+
+  /* The people of the photo before are there also above the keys. */
+  .captions-details:has(.photo-names[role="group"]) {
+    min-height: 6.75rem;
+  }
+}
+
+/* No such key to press there, or it is on the screen and says so itself. */
+@media (any-pointer: coarse) and (hover: none) {
+  .captions-buttons kbd {
+    display: none;
+  }
+}
+
+/* Many photos at once */
+
+.photo-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.75rem;
+  margin-bottom: -0.75rem;
+}
+
+.photo-count .sources-count {
+  margin: 0;
+  padding: 0;
+}
+
+.photo-tick {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  background: var(--page);
+  border: 2px solid var(--ctl);
+  border-radius: 0.375rem;
+}
+
+[aria-checked="true"] .photo-tick {
+  background: var(--pri);
+  border-color: var(--pri);
+  color: var(--on);
+}
+
+.photo-tile[aria-checked="true"] .photo-frame {
+  box-shadow: 0 0 0 3px var(--pri);
+}
+
+.photo-picking > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+}
+
+.photo-picking-why {
+  font-weight: 600;
+}
+
+.photo-many {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.photo-out {
+  min-width: 0;
+  border: 0;
+}
+
+.photo-out legend {
+  padding: 0;
+  font-weight: 600;
 }
