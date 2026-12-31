@@ -545,3 +545,24 @@ def test_a_piece_of_pictures_alone(admin: Importer, db: Session, settings: Setti
     admin.undo()
     admin.write(piece_id, p("Words of today."))
     assert states(admin, import_id) == ["gone", "gone"]
+
+
+def test_the_same_picture_twice_with_words_under_one_of_them_only(
+    admin: Importer, db: Session, settings: Settings
+) -> None:
+    body = par("One", "Heading1") + par(MILL) + par(shown(0)) + par(PIANO) + par(shown(0))
+    body += par("The mill", "Caption") + par(WINTER) + par(shown(1)) + par(SPRING)
+    import_id = admin.read(settings, file_with(body))
+    (piece,) = [each["id"] for each in admin.bring(import_id)["pieces"]]
+
+    def captions(piece_id: int) -> list[Any]:
+        found = [one for one in written(db, piece_id)["content"] if one["type"] == "photo"]
+        return [one["attrs"]["caption"] for one in found]
+
+    both(admin, import_id, 0, 1, 2)
+    # The second has the words of the library, and so has the third once somebody writes some.
+    assert captions(piece) == [[], None, None]
+    admin.undo()
+    admin.call("POST", f"/{import_id}/take-out")
+    (piece,) = [each["id"] for each in admin.bring(import_id)["pieces"]]
+    assert captions(piece) == [[], None, None]

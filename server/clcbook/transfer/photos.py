@@ -75,6 +75,7 @@ class PictureNow:
     why: Why | None = None
     is_there: bool = False
     was_taken_out: bool = False
+    is_bare: bool = False  # it had no caption in Word, and the same picture elsewhere had one
 
     @property
     def size(self) -> Literal["half", "text"]:
@@ -83,10 +84,12 @@ class PictureNow:
     def block(self, block_id: str) -> Block:
         assert self.photo is not None
         words = caption_of(self.picture)
+        # Without words of its own it says what the library says of it, also later. But those can
+        # be the words that Word had under the same picture in another place only.
+        is_its_own = self.is_bare or words not in ([], self.photo.caption)
         attrs = {
             **{"id": block_id, "photo_id": self.photo.id, "size": self.size},
-            # Without words of its own it says what the library says of it, also later.
-            "caption": None if words in ([], self.photo.caption) else words,
+            "caption": words if is_its_own else None,
         }
         return {"type": "photo", "attrs": attrs}
 
@@ -131,6 +134,11 @@ def _pictures(found: Saved) -> list[tuple[int, Picture, str]]:
     """Each with the number of its piece and the name of its file."""
     each = [(at, one) for at, piece in enumerate(found.book.pieces) for one in piece.pictures]
     return [(at, one, name) for (at, one), name in zip(each, found.pictures, strict=True)]
+
+
+def _captioned(every: Iterable[tuple[int, Picture, str]]) -> set[str]:
+    """The files that have a caption somewhere."""
+    return {name for _, picture, name in every if caption_of(picture)}
 
 
 def _sum_of(name: str) -> bytes:
@@ -308,6 +316,7 @@ def read(
     texts = TextsNow(db, pieces, held, found.book)
     every = _pictures(found)
     photos = _by_file(db, {_sum_of(name) for *_, name in every})
+    captioned = _captioned(every)
     numbers = {_block_id(held.id, n): n for n in range(len(every))}
     ever = set(held.pieces.get("photos", ()))
     shown = {
@@ -335,7 +344,8 @@ def read(
         before = next((one.row.words for one in lines if one.is_before), "")
         after = next((one.row.words for one in lines if not one.is_before), "")
         now = PictureNow(
-            *(n, index, picture, name, before.strip()[-_CLOSE:], after.strip()[:_CLOSE], photo)
+            *(n, index, picture, name, before.strip()[-_CLOSE:], after.strip()[:_CLOSE], photo),
+            is_bare=name in captioned and not caption_of(picture),
         )
         if n in its_own:
             result.append(replace(now, piece_id=its_own[n], is_there=True))
@@ -521,12 +531,14 @@ def of_new(
     every = _pictures(found)
     photos = _by_file(db, {_sum_of(name) for *_, name in every})
     blocks: dict[int, list[tuple[int, Block]]] = {}
+    captioned = _captioned(every)
     numbers = []
     for n, (index, picture, name) in enumerate(every):
         photo = photos.get(_sum_of(name))
         if photo is None or photo.removed_at is not None or picture.at.note is not None:
             continue
-        one = PictureNow(n, index, picture, name, "", "", photo)
+        is_bare = name in captioned and not caption_of(picture)
+        one = PictureNow(n, index, picture, name, "", "", photo, is_bare=is_bare)
         gap = _gap_in_word(found.book.pieces[index], picture)
         blocks.setdefault(index, []).append((gap, one.block(_block_id(held.id, n))))
         numbers.append(n)
