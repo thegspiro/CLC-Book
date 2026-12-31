@@ -15,6 +15,7 @@ from clcbook.exports import files, stand_ins, typesetting
 from clcbook.exports.book import (
     PieceNotFound,
     chosen,
+    printed_photos,
     read_layout,
     read_photos,
     read_pieces,
@@ -106,8 +107,10 @@ def read_book(db: Session, data_dir: Path, job_id: int, kind: Kind) -> Book:
     # The day in the time zone of TZ, as for every date that is printed.
     today, library = date.today(), store.for_formatter(db)
     layout, subjects, names_note = read_layout(db), subject_store.every(db), ""
+    photos = read_photos(db, data_dir)
     if scope.get("names") == "published":  # older ones do not say, and have the real names
-        changed = stand_ins.change(entries, subjects, refusals(db, subject_store.ends(db)))
+        seen = printed_photos(entries, photos)
+        changed = stand_ins.change(entries, subjects, refusals(db, subject_store.ends(db)), seen)
         entries, subjects = changed.entries, changed.subjects
         names_note = layout.names_note if whole and changed.is_changed else ""
     return to_book(
@@ -117,7 +120,7 @@ def read_book(db: Session, data_dir: Path, job_id: int, kind: Kind) -> Book:
         whole=whole,
         only=only,
         kind=kind,
-        library_of_photos=read_photos(db, data_dir),
+        library_of_photos=photos,
         photo_list=scope.get("photo_list", False),
     )
 

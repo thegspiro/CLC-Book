@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from clcbook.exports.book import Entry
+from clcbook.exports.photos import Placed, Record
 from clcbook.exports.stand_ins import Changed, _People, beside, change
 from clcbook.models import Source, Subject
 from clcbook.subjects.links import Link
@@ -333,6 +334,41 @@ def nothing(**more: Any) -> Any:
     given: dict[str, Any] = {"entries": [], "subjects": [HALE], "links": [], "sources": []}
     given |= {"title_page": []} | more
     return [(one.kind, one.subject_id, one.words, one.source_id) for one in beside(**given)]
+
+
+def in_photo(credit: str = "", caption: str = "", own: str | None = None, *people: int) -> Placed:
+    record = Record([text(caption)] if caption else [], credit, people=people)
+    its = None if own is None else [text(own)]
+    return Placed(0, None, ids("a"), 7, "text", its, record)
+
+
+def test_each_place_of_a_photo_that_names_somebody() -> None:
+    """The credit is changed in the library, and the caption for this place in the text."""
+
+    def told(photo: Placed) -> Any:
+        left = beside([], [HALE], [], [], [], [photo])
+        return [(one.kind, one.words, one.photo_id) for one in left]
+
+    said = "photo_names_person"
+    assert told(in_photo("Lent by Thomas Avery", "The mill", "Thomas Avery at home")) == [
+        (said, "Lent by Thomas Avery", 7),
+        (said, "Thomas Avery at home", None),
+    ]
+    assert told(in_photo("Thomas Avery", "Thomas Avery")) == [(said, "Thomas Avery", 7)]
+    assert told(in_photo("Ann", "Thomas Avery, son of Thomas Avery")) == [
+        (said, "Thomas Avery, son of Thomas Avery", 7)
+    ]
+
+
+def test_somebody_who_is_only_in_a_photo_has_a_published_name_in_the_index() -> None:
+    entries = [Entry(piece(1, text=doc(p("The mill."))), 1)]
+    merged = someone(RUTH, "Avery, Tom", merged_into=THOMAS)
+    away = someone(JONES, "Jones, Ida", "Marsh, Ruth", removed_at=NOW)
+    people = [HALE, merged, away]
+    for who, is_changed in ((THOMAS, True), (RUTH, True), (JONES, False), (99, False)):
+        photo = in_photo("", "The mill", None, who)
+        assert change(entries, people, (), [photo]).is_changed is is_changed
+    assert not change(entries, people, ()).is_changed
 
 
 def test_the_title_page() -> None:

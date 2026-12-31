@@ -465,9 +465,14 @@ def test_who_is_in_a_photo_has_the_published_name(
     [ann] = [one for one in subjects.every(admin.db) if one.name == "Berg, Ann"]
     publish(admin, ann.id, "Marsh, Ruth")
     copy = ask(admin, layout="reading", names="published")
+    word = ask(admin, layout="word", names="published")
     make_all()
     every = squash("".join(page_texts(admin.pdf(copy))))
-    assert "Marsh,Ruth,4" in every and "Berg" not in every
+    # With the page that tells of the changed names, though no text names anybody.
+    assert "Marsh,Ruth,5" in every and "Berg" not in every
+    assert squash(NAMES_NOTE) in every
+    said = all_in(admin.word(word))
+    assert "Marsh, Ruth" in said and NAMES_NOTE in said
 
 
 def test_the_parts_alone_have_the_page_numbers_of_the_reading_copy(
