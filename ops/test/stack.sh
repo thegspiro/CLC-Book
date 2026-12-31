@@ -467,7 +467,26 @@ wait_for 60 photo_is_made || fail "the photo is not prepared within a minute"
 [ "$(send original GET /photos/1/file/original)" = 200 ] || fail "the original does not come down"
 check_headers original
 cmp "$tmp/photo" "$tmp/original.body" || fail "the original is not as it was sent"
-ok "a photo of an iPhone is sent, prepared by the worker on its read-only filesystem, and shown"
+# many PATH [OTHER]: how often each status comes when a visitor asks for it 120 times at once, as over
+# HTTP/2, and for the other 40 times
+many() {
+    awk -v url="$origin$1" -v other="${2:+$origin$2}" -v out="$tmp/many" 'BEGIN {
+        for (i = 0; i < (other == "" ? 120 : 160); i++)
+            printf "url = \"%s\"\noutput = \"%s\"\n", (i < 120 ? url : other), out
+    }' >"$tmp/many.urls"
+    curl -sS --noproxy localhost,127.0.0.1 --max-time 60 --parallel --parallel-immediate \
+        --parallel-max 160 -H 'CF-Connecting-IP: 203.0.113.20' -H "Cookie: __Host-clc_session=$session" \
+        -w '%{http_code}\n' -K "$tmp/many.urls" | sort | uniq -c | awk '{ printf "%s:%s ", $2, $1 }'
+}
+for size in small large; do
+    answers=$(many "/api/photos/1/file/$size" /api/photos)
+    [ "$answers" = "200:160 " ] || fail "a wall of $size photos: $answers"
+done
+case $(many /api/photos/1/file/original) in
+*429:*) ;;
+*) fail "one visitor may take more than 50 connections" ;;
+esac
+ok "a photo of an iPhone is sent, prepared by the worker on its read-only filesystem, and shown, also 120 at once"
 
 # 18, the list of records is long, as each brings its biography
 long=$(awk 'BEGIN { for (i = 0; i < 1500; i++) printf "She kept the mill by the stone river. " }')

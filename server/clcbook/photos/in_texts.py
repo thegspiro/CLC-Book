@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.photos import files, store
-from clcbook.photos.routes import copy_of
+from clcbook.photos.routes import copy_of, in_turn
 from clcbook.writing import texts
 from clcbook.writing.document import photos
 from clcbook.writing.routes import PathId, TextReader, Writer
@@ -60,7 +60,11 @@ def list_shown(piece_id: PathId, db: DbSession, user: TextReader) -> list[ShownO
     ]
 
 
-@router.get("/pieces/{piece_id}/photos/{photo_id}/{size}", response_class=FileResponse)
+@router.get(
+    "/pieces/{piece_id}/photos/{photo_id}/{size}",
+    response_class=FileResponse,
+    dependencies=[in_turn],
+)
 def get_shown(
     piece_id: PathId,
     photo_id: PathId,
@@ -69,6 +73,8 @@ def get_shown(
     db: DbSession,
     user: TextReader,
 ) -> Response:
+    """For who may read this text, but gets nothing of the library. No screen asks for it yet: it is
+    kept for the pages of such readers."""
     text = texts.read_text(db, piece_id, datetime.now(UTC))
     if photo_id not in {placed.photo_id for placed in photos(text)}:
         raise ApiError(404, "not_found")

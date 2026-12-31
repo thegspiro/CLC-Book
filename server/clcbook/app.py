@@ -1,5 +1,6 @@
 """The web application, and the checks that run in front of every route."""
 
+import asyncio
 import logging
 import re
 from http import HTTPStatus
@@ -216,6 +217,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.engine = make_engine(settings)  # connects on first use
     app.state.pictures = Pictures()
     app.state.drawing = attached.Drawing()
+    app.state.photo_turns = asyncio.Semaphore(photos.AT_ONCE)
     app.add_exception_handler(HTTPException, _http_error)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, _invalid_request)  # type: ignore[arg-type]
     app.add_exception_handler(ApiError, _api_error)  # type: ignore[arg-type]

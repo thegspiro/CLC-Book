@@ -14,8 +14,10 @@ interface Props {
   lazy?: boolean;
 }
 
-/** How long after each failure it is asked for again. */
+/** How long after each failure it is asked for again, and up to twice as long. */
 const WAITS_MS = [1_000, 4_000, 15_000];
+/** A wall of them fails together, and asking together again could fail as well. */
+const spread = (wait: number) => wait * (1 + Math.random());
 
 /** A photo as far as it can be shown, and else why not. */
 export function Picture(props: Props) {
@@ -44,7 +46,7 @@ export function Picture(props: Props) {
 }
 
 function Loaded({ photo, size, alt, lazy = false }: Props) {
-  const { reload } = usePhotos(false);
+  const { reloadSoon } = usePhotos(false);
   const [failed, setFailed] = useState(0);
   const [tries, setTries] = useState(0);
   const isOut = failed > tries;
@@ -52,17 +54,21 @@ function Loaded({ photo, size, alt, lazy = false }: Props) {
     if (!isOut) return;
     const again = () => {
       // The copy may have been lost. Once it was asked for, the list says that it is being made.
-      void reload();
+      reloadSoon();
       setTries(failed);
     };
     const wait = WAITS_MS[failed - 1];
-    const timer = wait === undefined ? undefined : setTimeout(again, wait);
-    window.addEventListener("online", again);
+    let timer = wait === undefined ? undefined : setTimeout(again, spread(wait));
+    const online = () => {
+      clearTimeout(timer);
+      timer = setTimeout(again, Math.random() * 1_000);
+    };
+    window.addEventListener("online", online);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener("online", again);
+      window.removeEventListener("online", online);
     };
-    // `reload` is another one at each render, and any of them will do.
+    // `reloadSoon` is another one at each render, and any of them will do.
   }, [isOut, failed]);
   if (isOut && failed > WAITS_MS.length)
     return (

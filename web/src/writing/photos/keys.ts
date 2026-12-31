@@ -23,6 +23,20 @@ function placeBehind(): HTMLElement {
   return place;
 }
 
+/**
+ * Safari decides whether anything can be written at a selection as that is made. For a press that
+ * is before the place behind the photo is there, and it forgets it with the focus. The editor
+ * leaves alone what looks right to it.
+ */
+function selectAgain(view: EditorView): void {
+  if (view.isDestroyed || !view.editable || !view.hasFocus()) return;
+  const from = selectedPhoto(view.state)?.from;
+  const photo = from === undefined ? null : view.nodeDOM(from);
+  if (photo?.parentNode !== view.dom) return;
+  const at = [...view.dom.childNodes].indexOf(photo as ChildNode);
+  document.getSelection()?.setBaseAndExtent(view.dom, at, view.dom, at + 1);
+}
+
 export function photoKeys(): Plugin {
   /** The text with an empty line below a photo, made for a key that did not say which it is. */
   let made: { doc: Node; photo: number } | null = null;
@@ -34,6 +48,13 @@ export function photoKeys(): Plugin {
     return true;
   };
   return new Plugin({
+    view: () => ({
+      update: (view, before) => {
+        if (selectedPhoto(view.state) === null || view.state.selection.eq(before.selection)) return;
+        // Once the browser is done with the press.
+        setTimeout(selectAgain, 0, view);
+      },
+    }),
     props: {
       decorations: (state) => {
         const photo = selectedPhoto(state);
@@ -54,6 +75,10 @@ export function photoKeys(): Plugin {
       },
       handleTextInput: (view, _from, _to, words) => below(view, words),
       handleDOMEvents: {
+        focus: (view) => {
+          setTimeout(selectAgain, 0, view);
+          return false;
+        },
         compositionstart: (view) => {
           below(view);
           return false;

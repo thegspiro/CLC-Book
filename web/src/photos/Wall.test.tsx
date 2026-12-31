@@ -129,7 +129,7 @@ test("a picture that does not come is asked for again, and then waits with the l
   fireEvent.error(picture() as Element);
   // Its copy was lost, and is made again.
   put(5, { state: "waits" });
-  await act(() => vi.advanceTimersByTimeAsync(1_100));
+  await act(() => vi.advanceTimersByTimeAsync(2_100));
   expect(await screen.findByText("Being prepared")).toBeTruthy();
   put(5, { state: "ready" });
   await act(() => vi.advanceTimersByTimeAsync(4_100));
@@ -137,6 +137,28 @@ test("a picture that does not come is asked for again, and then waits with the l
   const asked = server.count("GET /photos");
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(server.count("GET /photos")).toBe(asked); // nothing is waited for any more
+});
+
+test("many pictures that do not come are asked for again one after another, and the list once or twice", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { server } = await open(Array.from({ length: 60 }, (_, at) => photo(at + 1)));
+  await list();
+  const before = server.count("GET /photos");
+  const pictures = [...document.querySelectorAll(".photo-wall img")];
+  expect(pictures).toHaveLength(60);
+  for (const one of pictures) fireEvent.error(one);
+  const again = () => pictures.filter((one) => !one.isConnected).length;
+  await act(() => vi.advanceTimersByTimeAsync(700));
+  expect(again()).toBe(0);
+  await act(() => vi.advanceTimersByTimeAsync(700));
+  expect(again()).toBeGreaterThan(5);
+  expect(again()).toBeLessThan(55);
+  await act(() => vi.advanceTimersByTimeAsync(900));
+  expect(again()).toBe(60);
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  const asked = server.count("GET /photos") - before;
+  expect(asked).toBeGreaterThan(0);
+  expect(asked).toBeLessThanOrEqual(2);
 });
 
 test("photos are added, and said to be here already if they are", async () => {

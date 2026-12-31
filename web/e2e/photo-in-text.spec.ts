@@ -248,6 +248,44 @@ test("a word that is put together with a photo selected stands below it once", a
   expect(wrong).toEqual([]);
 });
 
+test("what is typed or said with a photo pressed stands below it, wherever it is", async ({
+  page,
+  stack,
+}) => {
+  test.setTimeout(120_000);
+  await page.goto("/outline");
+  const [one = 0, two = 0] = ids;
+  const [a, b] = [line(words("Above")), line(words("Beneath"))];
+  const wrong: string[] = [];
+  let piece = 200;
+  for (const [place, blocks, expected] of [
+    ["alone", [photo(one, "one")], ["P", "hello"]],
+    ["between", [a, photo(one, "one"), b], ["Above", "P", "hello", "Beneath"]],
+    ["last", [a, photo(one, "one")], ["Above", "P", "hello"]],
+    ["before another", [photo(one, "one"), photo(two, "two")], ["P", "hello", "P"]],
+  ] as const)
+    for (const way of ["keys", "no key"]) {
+      await write(stack.database, block("doc", ...blocks), ++piece);
+      await open(page, piece);
+      await figures(page).first().locator(".text-photo-frame").click();
+      await expect(chosen(page)).toHaveCount(1);
+      // Where the details are not beside the text they are over it now.
+      if (await page.getByRole("dialog").isVisible()) await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await text(page).focus();
+      await expect(chosen(page)).toHaveCount(1);
+      if (way === "keys") await page.keyboard.type("hello");
+      // As a voice does it, or a list of emoji.
+      else for (const part of ["hel", "lo"]) await page.keyboard.insertText(part);
+      await page.waitForTimeout(100);
+      const found = await order(page);
+      if (found.join() !== expected.join()) wrong.push(`${place}, ${way}: ${found.join("|")}`);
+      await saved(page);
+      await page.goto("/outline");
+    }
+  expect(wrong).toEqual([]);
+});
+
 test("from the page of a photo to its place in the text", async ({ page }) => {
   await page.goto(`/photos/${ids[3]}`);
   await page.getByRole("link", { name: /A rented hall/ }).click();
@@ -307,10 +345,10 @@ test("Ctrl+Home goes before a photo that is first, and Ctrl+End behind one that 
   );
   await open(page, 90);
   await go(page, "Middle");
-  const [first, last] =
-    process.platform === "darwin"
-      ? ["Meta+ArrowUp", "Meta+ArrowDown"]
-      : ["Control+Home", "Control+End"];
+  const isApple = await page.evaluate(() => /Mac/.test(navigator.userAgent));
+  const [first, last] = isApple
+    ? ["Meta+ArrowUp", "Meta+ArrowDown"]
+    : ["Control+Home", "Control+End"];
   await page.keyboard.press(first);
   await page.keyboard.type("Before");
   await page.keyboard.press(last);
@@ -377,7 +415,8 @@ test("the panel: size, a caption for this place, moving, and taking it out", asy
   await panel(page).getByLabel("Use the caption of the library").uncheck();
   const caption = panel(page).getByRole("textbox", { name: "Caption for this place" });
   await caption.click();
-  await page.keyboard.press("End");
+  // The end of its last line, wherever it was pressed.
+  for (const key of ["ArrowDown", "ArrowDown", "End"]) await page.keyboard.press(key);
   await page.keyboard.type(", all of them");
   await expect(figures(page).first().locator("figcaption")).toHaveText(
     "Eleven people before the hall, the first winter, all of them Photo: Ann Lee",

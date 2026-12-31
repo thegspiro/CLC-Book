@@ -1,11 +1,12 @@
 """The library of photos over HTTP. Where a text shows one is for the routes of the texts."""
 
 import os
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -24,6 +25,19 @@ PURPOSE = uploads.Purpose("photo", LARGEST, extension_of)
 uploads.register(PURPOSE)
 
 router = APIRouter(prefix="/api/photos")
+
+# How many pictures are looked up at once. A wall asks for more than a hundred. Each would hold a
+# connection to the database and wait for a thread, and each thread would wait for a connection.
+AT_ONCE = 4
+
+
+async def _turn(request: Request) -> AsyncIterator[None]:
+    """Not a plain function: that would need one of the threads that it is to keep free."""
+    async with request.app.state.photo_turns:
+        yield
+
+
+in_turn = Depends(_turn, scope="function")  # over before the file is sent
 
 Admin = Annotated[User, require(Role.ADMIN)]
 SubjectId = Annotated[int, Field(ge=1, lt=2**63)]
@@ -310,7 +324,7 @@ def try_photo_again(photo_id: PathId, db: DbSession, user: Writer) -> PhotoOut:
     return _view(db, store.try_again(db, photo_id, user.id, datetime.now(UTC)))
 
 
-@router.get("/{photo_id:int}/file/{size}", response_class=FileResponse)
+@router.get("/{photo_id:int}/file/{size}", response_class=FileResponse, dependencies=[in_turn])
 def get_file(
     photo_id: PathId,
     size: Literal["small", "large", "original"],

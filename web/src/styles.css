@@ -7159,9 +7159,34 @@ dialog:has(> .subject-sides) {
   }
 }
 
+/* It is more to the point than who is signed in, and fonts are wider on some computers. */
+@media (width < 100rem) {
+  .save-state-failed + .account .account-name {
+    display: none;
+  }
+}
+
+/* The short words, as on a phone */
+@media (width < 60rem) {
+  .bar > .save-state .save-state-words:has(> .save-state-short) > :not(.save-state-short) {
+    display: none;
+  }
+
+  .bar > .save-state .save-state-short {
+    display: inline;
+  }
+}
+
 /* A long name would take the way out to a second line. */
 @media (width < 64rem) {
   .menu ~ .account .account-name {
+    display: none;
+  }
+}
+
+/* They are in the list of the account there. The page learns the width a moment later than this. */
+@media (width < 48rem) {
+  .menu a:is([href="/sharing"], [href="/settings"]) {
     display: none;
   }
 }
