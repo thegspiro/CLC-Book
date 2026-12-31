@@ -154,7 +154,7 @@ export function aboutProblem(
     case "name_out_of_reach": {
       const isInText = heading_id !== null || at.title.includes(words.trim());
       return {
-        says: `The real name of ${name} is where no tag can be: in a title, a subheading, or beside a source. Readers would see it, so change it yourself.`,
+        says: `The real name of ${name} is where no tag can be: in a title, a subheading, an address, or beside a source. Readers would see it, so change it yourself.`,
         excerpt,
         links: isInText
           ? [text]

@@ -26,7 +26,7 @@ from clcbook.exports.book import Entry, Library, read_layout, to_blocks, to_book
 from clcbook.exports.printed import printed_strings
 from clcbook.exports.typesetting import TypesettingError, put_into_words
 from clcbook.models import Audience, BookLayout, Piece, Place, Share, Source, Subject
-from clcbook.sharing.names import holders, in_names_of_sources, plain
+from clcbook.sharing.names import Addresses, holders, in_names_of_sources, is_in, last_names, plain
 from clcbook.sources import store
 from clcbook.subjects import store as subject_store
 from clcbook.subjects.names import spoken
@@ -278,7 +278,7 @@ def _named(
 ) -> list[Subject]:
     """Whoever has a published name and is named anywhere in it, tagged or not, in a source that
     it cites, or on the title page."""
-    sources = list(sources)
+    sources, title_page = list(sources), list(title_page)
     known = {one.id: one for one in subjects if has_one(one)}
     names = Names({one.id: names_said(one) for one in known.values()}, {})
     found = {
@@ -287,6 +287,9 @@ def _named(
         for subject_ids, _ in names.places(words)
         for subject_id in subject_ids
     }
+    addresses = Addresses(known.values())
+    for words in [*_every_line(part, []), *title_page]:
+        found |= {subject_id for _, _, subject_id in addresses.places(words)}
     found |= {one.subject_id for one in in_names_of_sources(known.values(), sources, set())}
     return [known[subject_id] for subject_id in sorted(found)]
 
@@ -294,10 +297,15 @@ def _named(
 def _every_line(part: Piece, sources: Iterable[store.Json]) -> Iterator[str]:
     text = _text(part)
     yield from (line.words for line in lines({"title": part.title}, text))
-    for note in footnotes(text):
-        yield from (one["locator"]["value"] for one in note["parts"] if one.get("locator"))
+    yield from _locators(text)
     for source in sources:
         yield from printed_strings(source["kind"], source["fields"])
+
+
+def _locators(text: Doc) -> Iterator[str]:
+    """The words that say where in a source it is."""
+    for note in footnotes(text):
+        yield from (one["locator"]["value"] for one in note["parts"] if one.get("locator"))
 
 
 # --- the copy
@@ -398,7 +406,41 @@ def _with_published_names(
     found = _copy(part, part.title, {"type": "doc", "content": made["content"][:-1]})
     # What it tells of the index is about subheadings, which no reader of this gets.
     left = [one for one in changed.left if not one.is_in_index]
-    return found, [*left, *_left_of_tagged_names(longer, subjects)]
+    left += [*_left_of_tagged_names(longer, subjects), *_in_addresses(found, subjects)]
+    return found, left
+
+
+def _in_addresses(part: Piece, subjects: list[Subject]) -> Iterator[stand_ins.Left]:
+    """Whose last name is in an address in the part with published names. No tag changes one in
+    small letters."""
+    said = [(line.words, line.section_id) for line in lines({"title": part.title}, _text(part))]
+    said += [(words, None) for words in _locators(_text(part))]
+    for words, section_id in said:
+        for one in _addresses_in(words, subjects):
+            yield replace(one, piece=0, section_id=section_id)
+
+
+def _addresses_in(words: str, subjects: list[Subject]) -> Iterator[stand_ins.Left]:
+    """Not where a name stands with its capitals as a word of its own, as in "www.Avery.org": that
+    was told, changed, or settled like any other."""
+    places = list(Addresses(subjects).places(words))
+    if not places:
+        return
+    known = {one.id: one for one in subjects if has_one(one)}
+    names = Names({one: names_said(known[one]) for _, _, one in places}, {})
+    settled = [
+        (start, end, one)
+        for ids, spots in names.places(words)
+        for start, end in spots
+        for one in ids
+        if any(is_in(last, plain(words[start:end])) for last in last_names(known[one]))
+    ]
+    for start, end, subject_id in places:
+        if not any(
+            subject_id == one and first < end and start < last for first, last, one in settled
+        ):
+            near = stand_ins._around(words, start, end)
+            yield stand_ins.Left("name_out_of_reach", subject_id, near)
 
 
 def _left_of_tagged_names(part: Piece, subjects: list[Subject]) -> Iterator[stand_ins.Left]:
@@ -583,6 +625,7 @@ def _all_problems(
     title_page = _title_page(layout)
     # Whoever has the same last name is told by holders(), related or not.
     beside = stand_ins.beside([], subjects, [], used, title_page)
+    beside += [one for words in title_page for one in _addresses_in(words, subjects)]
     told = {(one.source_id, one.subject_id) for one in beside if one.source_id is not None}
     beside += in_names_of_sources(subjects, by_source.values(), set(told))
     by_id = {one.id: one for one in subjects}

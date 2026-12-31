@@ -5,9 +5,10 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
+from clcbook.models import Subject
 from tests.integration.conftest import NOW
-from tests.integration.test_release import Desk
-from tests.unit.test_document import footnote, p, source, tag, text
+from tests.integration.test_release import Desk, said
+from tests.unit.test_document import A, footnote, h, p, source, tag, text
 from tests.unit.test_index import ids
 
 
@@ -122,3 +123,99 @@ def test_they_are_the_same_each_time(desk: Desk, tom: int) -> None:
     for _ in range(10):
         again = desk.make(piece_id)
         assert (again.problems, again.names_digest) == (first.problems, first.names_digest)
+
+
+# --- names in addresses, and in small letters
+
+
+HIM = "Thomas Avery"
+UNREACHED = [("name_out_of_reach", HIM)]
+IN_SOURCE = [("source_names_person", HIM)]
+
+
+@pytest.mark.parametrize(
+    ("line", "times"),
+    [
+        ("Write to t.avery@example.org.", 1),
+        ("See www.averyfamily.org.", 1),
+        ("See https://example.org/people/thomas-avery?a=1", 1),
+        ("See averyhouse.net and avery.example.org.", 2),
+        ("See WWW.AVERYHOUSE.NET", 1),
+        ("They came at ten.Nobody knew.", 0),
+        ("See www.example.org.", 0),
+        ("They went to the aviary.", 0),
+    ],
+)
+def test_an_address_with_a_name_in_it(desk: Desk, tom: int, line: str, times: int) -> None:
+    assert told(desk, p(line)) == UNREACHED * times
+    assert told(desk, p("So", footnote(line))) == UNREACHED * times
+    assert told(desk, p("So", footnote(source(desk.source("Rivers"), suffix=line)))) == (
+        UNREACHED * times
+    )
+    release = desk.make(desk.chapter(h(1, A), p(line)), A)
+    assert [one.heading_id for one in release.problems] == [A] * times
+
+
+def test_an_address_on_the_title_page_or_in_a_title(desk: Desk, tom: int) -> None:
+    assert told(desk, p("So"), title="averyhouse.net") == UNREACHED
+    desk.book(title="averyhouse.net")
+    assert told(desk, p("So")) == UNREACHED
+
+
+def test_an_address_is_told_once(desk: Desk, tom: int) -> None:
+    # Find mentions knows the first, and a tag changes it.
+    assert told(desk, p("See www.Avery.org.")) == [("name_untagged", HIM)]
+    line = p("See www.", text("Avery", tag(ids("1"), tom)), ".org.")
+    release = desk.make(desk.chapter(line))
+    assert (release.problems, said(release.blocks)) == ([], "See www.Hale.org.|")
+    # A tag on the first name leaves the last one there.
+    line = p("Write to ", text("Thomas", tag(ids("1"), tom)), ".avery@example.org.")
+    assert told(desk, line) == UNREACHED
+
+
+@pytest.mark.parametrize(
+    ("line", "is_told"),
+    [
+        ("ann.lee@example.org", True),
+        ("annlee.example.org", True),
+        ("www.leeann.org", True),
+        ("a.lee@example.org", True),
+        ("alee@example.org", True),
+        ("lee_1960@example.org", True),
+        ("www.sleep.org", False),
+        ("www.leeward.org", False),
+    ],
+)
+def test_a_short_last_name_in_an_address(desk: Desk, line: str, is_told: bool) -> None:
+    desk.person("Lee, Ann", "Marsh, Eve")
+    assert told(desk, p(line)) == [("name_out_of_reach", "Ann Lee")] * is_told
+
+
+@pytest.mark.parametrize(
+    ("fields", "is_told"),
+    [
+        ({"URL": "https://example.org/averyhouse"}, True),
+        ({"DOI": "10.1000/AVERY.5"}, True),
+        ({"publisher": "avery press"}, True),
+        ({"publisher": "AVERY PRESS"}, True),
+        ({"publisher": "aviary press"}, False),
+        ({"archive": "avery papers"}, False),  # a book does not print it
+        ({"kind": "archive", "archive": "avery papers"}, True),
+        ({"URL": "https://example.org/thomas"}, False),
+    ],
+)
+def test_a_source_that_has_a_name_in_small_letters(
+    desk: Desk, tom: int, fields: dict[str, str], is_told: bool
+) -> None:
+    book = desk.source("Rivers", **fields)
+    assert told(desk, p("So", footnote(source(book)))) == IN_SOURCE * is_told
+
+
+def test_an_address_with_the_name_of_somebody_who_gets_a_published_one(desk: Desk) -> None:
+    tom = desk.person("Avery, Thomas")
+    book = desk.source("Rivers", URL="https://example.org/averyhouse")
+    chapters = [desk.chapter(p("averyhouse.net")), desk.chapter(p("So", footnote(source(book))))]
+    before = [desk.make(one).names_digest for one in chapters]
+    desk.db.get_one(Subject, tom).published = "Hale, Bertram"
+    desk.db.commit()
+    assert not {desk.make(one).names_digest for one in chapters} & set(before)
