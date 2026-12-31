@@ -99,8 +99,8 @@ function Finding(props: Props & { files: ReturnType<typeof filesOf> }) {
         <ul className="attached-places">
           {its.flatMap(({ file, matches }) =>
             matches.map((match) => {
-              const { n, last, start, starts_ms } = match;
-              const place = locatorAt(file, { n, last, ms: starts_ms });
+              const { n, last, start, starts_ms, ends_ms } = match;
+              const place = locatorAt(file, { n, last, ms: starts_ms, ends: ends_ms });
               const where = (
                 <span className="quiet">
                   {starts_ms === null ? placeName(file, n) : timeWords(starts_ms)}

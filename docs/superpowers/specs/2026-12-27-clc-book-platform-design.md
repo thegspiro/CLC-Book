@@ -225,8 +225,9 @@ You agreed to attach the full text of a source to its entry, and asked to hear t
 - Scans. The scanned page sits beside its text, so you can check a quote. If a scan has no text, the platform can read it for you and you correct the result (my call).
 - Recordings. Attach the audio and a transcript you made elsewhere, as an SRT or VTT file. These are the two common formats that carry time codes. Click any line to hear it.
 - Search. One search covers every attached text and transcript.
-- Cite from a passage. Select the words and press Cite. The page number, or the time in the recording, is filled in for you.
-- Hear a footnote. A footnote that cites a recording has a Play button on the writing screen. It starts a few seconds before the cited time.
+- Cite from a passage. Select the words and press Cite. The page number, or the start and end time in the recording, is filled in for you.
+- Hear a footnote. A footnote that cites a recording has a Play button on the writing screen. It starts a few seconds before the cited time and stops at its end.
+- Passages. You asked for this on 2026-12-31. What is said between the two times is kept with the citation, as a copy that stays when the transcript is corrected, beside your own notes about it. The notes are never printed. You can also mark a passage while you listen and save it for later.
 - Fixing a transcript. You can correct its wording here, and the times stay attached. The file you uploaded is kept as it was.
 - These files are only for you and contributors, and are part of the nightly backup. Recordings can be large, so the backup folder needs room for them. They never appear on guest or public pages.
 

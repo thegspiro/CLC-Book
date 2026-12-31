@@ -63,6 +63,7 @@ async function open(
   const now = { files };
   const server = fakeServer({
     ...{ "GET /me": who, ...model.routes, "GET /source-files": () => ({ files: now.files }) },
+    [`GET /source-passages?source_id=${cafe.id}`]: { passages: [] },
     ...more,
   });
   render(<App origin={site.public_origin} site={site} />);
@@ -289,7 +290,7 @@ test("a transcript leads to its recording, and a line is corrected where it stan
 
 test("words are found in all of them, and cited from there", async () => {
   const match = {
-    ...{ n: 1, last: 2, start: 3, end: 9, starts_ms: null },
+    ...{ n: 1, last: 2, start: 3, end: 9, starts_ms: null, ends_ms: null },
     ...{ before: "on ", words: "Maple", after: " Street" },
   };
   const { server } = await open("/sources/find?words=maple", [text], {

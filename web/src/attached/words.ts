@@ -2,7 +2,7 @@
 
 import type { Locator } from "../../../citations/src/types.ts";
 import { counted } from "../writing/words";
-import type { FileKind, SourceFile } from "./types";
+import type { FileKind, Range, SourceFile } from "./types";
 
 /** Such as 0:05, 12:34, or 1:02:03. */
 export function timeWords(ms: number): string {
@@ -20,6 +20,31 @@ export function msOf(words: string): number | null {
   if (seconds === undefined || seconds > 59 || minutes === undefined || hours === undefined)
     return null;
   return ((hours * 60 + minutes) * 60 + seconds) * 1000;
+}
+
+const TIME = String.raw`(?:\d{1,2}:)?\d{1,3}:\d{2}(?![\d:])`;
+const RANGE = new RegExp(String.raw`^\s*(${TIME})(?:\s*(?:[-–—]|to)\s*(${TIME})\s*$)?`, "i");
+
+/** From when to when, in seconds, as in 12:34–13:10. `ends` is null where only one time stands. */
+export function timesIn(words: string): { starts: number; ends: number | null } | null {
+  const found = RANGE.exec(words);
+  const [starts, ends] = [msOf(found?.[1] ?? ""), msOf(found?.[2] ?? "")];
+  return starts === null
+    ? null
+    : { starts: starts / 1000, ends: ends === null ? null : ends / 1000 };
+}
+
+export const rangeWords = ({ starts, ends }: Range) =>
+  `${timeWords(starts * 1000)}–${timeWords(ends * 1000)}`;
+
+/**
+ * Whole seconds with all of these thousandths in them, or null without an end. Something that is
+ * over at once lasts a second.
+ */
+export function rangeOver(starts: number, ends: number | null): Range | null {
+  if (ends === null) return null;
+  const first = Math.floor(starts / 1000);
+  return { starts: first, ends: Math.max(first + 1, Math.ceil(ends / 1000)) };
 }
 
 type Paged = Pick<SourceFile, "has_pages" | "first_page" | "parts">;
@@ -49,9 +74,18 @@ export function placeName(file: Paged, n: number): string {
 /** Where to cite what begins here, or null if it can only be cited as a whole. */
 export function locatorAt(
   file: Paged & Pick<SourceFile, "kind">,
-  { n, last = n, ms }: { n: number; last?: number; ms: number | null },
+  {
+    n,
+    last = n,
+    ms,
+    ends = null,
+  }: { n: number; last?: number; ms: number | null; ends?: number | null },
 ): Locator | null {
-  if (file.kind !== "text") return ms === null ? null : { type: "time", value: timeWords(ms) };
+  if (file.kind !== "text") {
+    if (ms === null) return null;
+    const range = rangeOver(ms, ends);
+    return { type: "time", value: range === null ? timeWords(ms) : rangeWords(range) };
+  }
   const [first, end] = [pageOf(file, n), pageOf(file, last)];
   if (first === null) return null;
   return { type: "page", value: end === null || end === first ? `${first}` : `${first}–${end}` };

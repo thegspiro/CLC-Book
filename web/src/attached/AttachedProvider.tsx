@@ -318,6 +318,12 @@ export function pairOf(files: readonly SourceFile[], file: SourceFile) {
   return { recording: recording ?? null, transcript: file };
 }
 
+/** What the passages of this one belong to: the recording if it is there. Null for a text. */
+export function heardIn(files: readonly SourceFile[], file: SourceFile): number | null {
+  const { recording, transcript } = pairOf(files, file);
+  return (recording ?? transcript)?.id ?? null;
+}
+
 const never = () => false;
 
 /** Whether files are on their way that signing out would throw away. */

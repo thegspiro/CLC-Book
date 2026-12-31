@@ -186,9 +186,33 @@ for (const width of [390, 1280])
     await expect(found.locator("mark")).toHaveText("the piano");
     // Words that are selected are cited, and not heard.
     await page.locator("[data-line='29'] .attached-line").dblclick();
-    await expect(button(page, "Cite 1:56")).toBeVisible();
-    await button(page, "Cite 1:56").click();
-    await expect(page.getByText(/^Ready to cite: 1:56/)).toBeVisible();
+    await expect(button(page, "Cite 1:56–2:00")).toBeVisible();
+    await button(page, "Cite 1:56–2:00").click();
+    await expect(page.getByText(/^Ready to cite: 1:56–2:00/)).toBeVisible();
+    // What is said there is kept, with notes about it.
+    const notes = page.getByRole("textbox", { name: "Your notes" });
+    await notes.fill("Ask who carried it.");
+    await button(page, "Save the notes").click();
+    await expect(button(page, "Save the notes")).toBeHidden();
+    await isFine(page);
+    await shot(page, "passage");
+    // Another is marked while listening.
+    await page.locator("audio").evaluate((player: HTMLAudioElement) => {
+      player.currentTime = 40.6;
+    });
+    await button(page, "Start here").click();
+    await page.locator("audio").evaluate((player: HTMLAudioElement) => {
+      player.currentTime = 47.2;
+    });
+    await button(page, "End here").click();
+    await expect(button(page, "Cite 0:40–0:48")).toBeVisible();
+    await isFine(page);
+    await page.evaluate(() => {
+      scrollTo(0, 0);
+    });
+    await shot(page, "marked");
+    await button(page, "Save the passage").click();
+    await expect(page.getByText("2 passages with your notes")).toBeVisible();
 
     await button(page, "Correct the words").click();
     await found.getByRole("button", { name: /We carried/ }).click();
@@ -199,12 +223,16 @@ for (const width of [390, 1280])
 
     await toChapter(page);
     await button(page, "Cite").click();
-    await page.getByRole("menuitem", { name: /^Cite 1:56/ }).click();
+    await page.getByRole("menuitem", { name: /^Cite 1:56–2:00/ }).click();
     const details = await openNote(page);
-    await expect(details.getByRole("textbox", { name: "Time" })).toHaveValue("1:56");
+    await expect(details.getByRole("textbox", { name: "Time" })).toHaveValue("1:56–2:00");
     // It comes last and lifts the sheet. A press in the middle of that is lost.
     await expect(details.getByText("How it will print")).toBeVisible();
-    await details.getByRole("button", { name: "Play from 1:56" }).click();
+    await expect(details.getByText("This is line 30 of what was said.")).toBeVisible();
+    await expect(details.getByRole("textbox", { name: "Your notes" })).toHaveValue(
+      "Ask who carried it.",
+    );
+    await details.getByRole("button", { name: "Play 1:56–2:00" }).click();
     await expect(details.getByRole("button", { name: "Stop" })).toBeVisible();
     await expect.poll(heard).toBeGreaterThan(113);
     expect(await heard()).toBeLessThan(118);

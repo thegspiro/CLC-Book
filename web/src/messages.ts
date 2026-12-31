@@ -129,6 +129,8 @@ export const messages = {
   scan_failed:
     "The program on the server that reads scans does not work. The person who runs the server can see why in its log.",
   words_changed: "Somebody corrected this meanwhile. Reload the page to see what it says now.",
+  note_changed: "Somebody changed these notes meanwhile. Reload the page to see what they say now.",
+  passage_removed: "This passage was removed meanwhile, so nothing in it can be changed.",
   has_transcript: "This recording has a transcript already. Remove that one first.",
   recording_removed:
     "The recording that this belongs to was removed meanwhile. Press Close, then add the transcript again.",

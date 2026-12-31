@@ -36,6 +36,7 @@ class Match:
     start: int
     end: int
     starts_ms: int | None
+    ends_ms: int | None  # of the line that it ends in
     before: str
     words: str
     after: str
@@ -151,6 +152,7 @@ def _match(
         start=browser_length(part.words[:start]),
         end=browser_length(part.words[:end]),
         starts_ms=part.starts_ms,
+        ends_ms=parts[last].ends_ms,
         before=_before(_line([*earlier, part.words[max(start - _NEAR, 0) : start]])),
         words=" ".join(said.split()),
         after=_after(_line([rest, *later])),

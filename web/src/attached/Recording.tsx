@@ -4,12 +4,14 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
+import { useAction } from "../action";
 import { attachedMessage } from "../messages";
 import { codeOf, isEnded, useMe, useSession } from "../session";
 import { Button } from "../ui/Button";
@@ -21,11 +23,14 @@ import { Correct } from "./Correct";
 import { Around, FindHere } from "./FindHere";
 import { Highlighted } from "./Highlighted";
 import { begunIn } from "./kept";
+import { PassageList } from "./PassageList";
 import { usePlace } from "./Reader";
 import { pathOf, type AttachedServer } from "./server";
-import type { Match, Part, SourceFile } from "./types";
+import type { Match, Part, Passage, Range, SourceFile } from "./types";
+import { isOver } from "./until";
 import { useFoundIn } from "./useFoundIn";
-import { timeWords } from "./words";
+import { usePassages } from "./usePassages";
+import { msOf, rangeOver, rangeWords, timeWords } from "./words";
 
 const none: readonly Match[] = [];
 
@@ -80,9 +85,9 @@ function useLines(transcript: SourceFile | null) {
   };
 }
 
-/** The first line in which words are selected, or null. */
-function useSelected(list: RefObject<HTMLElement | null>): number | null {
-  const [first, setFirst] = useState<number | null>(null);
+/** The first and the last line in which words are selected, or null. */
+function useSelected(list: RefObject<HTMLElement | null>): readonly [number, number] | null {
+  const [lines, setLines] = useState<readonly [number, number] | null>(null);
   useEffect(() => {
     const look = () => {
       const selection = document.getSelection();
@@ -90,21 +95,29 @@ function useSelected(list: RefObject<HTMLElement | null>): number | null {
         selection === null || selection.isCollapsed || selection.rangeCount === 0
           ? null
           : selection.getRangeAt(0);
-      const begins = range?.startContainer;
-      const element = begins instanceof Element ? begins : begins?.parentElement;
-      const line = element?.closest<HTMLElement>("[data-line]");
-      setFirst(
-        line !== null && line !== undefined && list.current?.contains(line)
+      const lineOf = (node: Node | undefined) => {
+        const element = node instanceof Element ? node : node?.parentElement;
+        const line = element?.closest<HTMLElement>("[data-line]");
+        return line !== null && line !== undefined && list.current?.contains(line)
           ? Number(line.dataset.line)
-          : null,
-      );
+          : null;
+      };
+      const first = lineOf(range?.startContainer);
+      // Three presses select a line up to where the next one begins, with nothing of that.
+      const last = lineOf(range?.endContainer);
+      const isAtItsStart = range?.endOffset === 0 && last !== null && last > (first ?? last);
+      const now =
+        first === null
+          ? null
+          : ([first, Math.max(first, (last ?? first) - (isAtItsStart ? 1 : 0))] as const);
+      setLines((before) => (before?.[0] === now?.[0] && before?.[1] === now?.[1] ? before : now));
     };
     document.addEventListener("selectionchange", look);
     return () => {
       document.removeEventListener("selectionchange", look);
     };
   }, [list]);
-  return first;
+  return lines;
 }
 
 export function Recording(props: {
@@ -119,7 +132,23 @@ export function Recording(props: {
   const { n, isNamed, find, go, setFind } = usePlace(transcript?.parts ?? 0);
   const finding = useFoundIn(find, { file: transcript?.id ?? 0 });
   const source = transcript?.source_id ?? recording?.source_id ?? 0;
-  const { taken, cite } = useCite({ id: source, title });
+  const passages = usePassages(source === 0 ? null : source);
+  const { put: putPassage } = passages;
+  /** Which one was kept a moment ago, so that it can be seen. */
+  const [fresh, setFresh] = useState<number | null>(null);
+  const kept = useCallback(
+    (passage: Passage) => {
+      putPassage(passage);
+      setFresh(passage.id);
+    },
+    [putPassage],
+  );
+  const { taken, unkept, cite } = useCite({ id: source, title }, kept);
+  const saving = useAction();
+  /** What the person has marked while listening, as it stands in the fields. */
+  const [mark, setMark] = useState({ starts: "", ends: "" });
+  /** Where what is heard is to stop. */
+  const until = useRef<number | null>(null);
   const player = useRef<HTMLAudioElement>(null);
   const list = useRef<HTMLOListElement>(null);
   /** What is heard now, or was before it was stopped. Null until something is played. */
@@ -144,9 +173,10 @@ export function Recording(props: {
     return found;
   }, [finding.found]);
 
-  const play = useCallback((ms: number) => {
+  const play = useCallback((ms: number, ends: number | null = null) => {
     const element = player.current;
     if (element === null) return;
+    until.current = ends;
     element.currentTime = ms / 1000;
     setSecond(ms / 1000);
     // What goes wrong is told by the player itself.
@@ -185,9 +215,32 @@ export function Recording(props: {
   }, [now]);
 
   if (shared === null) return null;
-  const at = selected ?? (now >= 0 ? now : null);
-  const ms = at === null || lines === null ? (second ?? 0) * 1000 : (lines[at]?.starts_ms ?? 0);
-  const hasPlace = at !== null || second !== null;
+  const own = (recording ?? transcript)?.id ?? 0;
+  const marked = markOf(mark);
+  const isMarking = mark.starts !== "" || mark.ends !== "";
+  const [from, to] = selected ?? [now, now];
+  const words = lines === null ? [] : lines.slice(Math.max(from, 0), to + 1);
+  const begins = words[0]?.starts_ms ?? null;
+  // Of the words that are selected, else of what was marked, else of the line that is heard.
+  const range =
+    (selected === null ? marked : null) ??
+    (begins === null || (selected === null && isMarking)
+      ? null
+      : rangeOver(begins, Math.max(...words.map(({ ends_ms }) => ends_ms ?? 0))));
+  const place =
+    range !== null
+      ? rangeWords(range)
+      : second !== null && !isMarking
+        ? timeWords(second * 1000)
+        : null;
+  const heardNow = () => player.current?.currentTime ?? second ?? 0;
+  const save = () => {
+    if (range === null) return;
+    void saving.run(async () => {
+      kept(await passages.add(own, range));
+      setMark({ starts: "", ends: "" });
+    });
+  };
   return (
     <div className="attached-recording">
       <div className="attached-player">
@@ -199,7 +252,12 @@ export function Recording(props: {
             aria-label={recording.file_name}
             src={`/api${pathOf(recording.id)}`}
             onTimeUpdate={(event) => {
-              setSecond(event.currentTarget.currentTime);
+              const { currentTime } = event.currentTarget;
+              setSecond(currentTime);
+              const over = until.current === null ? null : isOver(currentTime, until.current);
+              if (over === null) return;
+              until.current = null;
+              if (over === "over") event.currentTarget.pause();
             }}
             onSeeked={(event) => {
               setSecond(event.currentTarget.currentTime);
@@ -224,12 +282,66 @@ export function Recording(props: {
               Back 10 seconds
             </Button>
           )}
-          <CiteButton
-            locator={hasPlace ? { type: "time", value: timeWords(ms) } : null}
-            onCite={cite}
-          />
+          {recording !== null &&
+            (mark.starts === "" || mark.ends !== "" ? (
+              <Button
+                onClick={() => {
+                  setMark({ starts: timeWords(heardNow() * 1000), ends: "" });
+                }}
+              >
+                Start here
+              </Button>
+            ) : (
+              <Button
+                onClick={() => {
+                  // Whoever presses in the same second means that second.
+                  const least = (msOf(mark.starts) ?? 0) / 1000 + 1;
+                  const ends = Math.max(least, Math.ceil(heardNow()));
+                  setMark({ ...mark, ends: timeWords(ends * 1000) });
+                }}
+              >
+                End here
+              </Button>
+            ))}
+          {(range !== null || !isMarking) && (
+            <CiteButton
+              locator={place === null ? null : { type: "time", value: place }}
+              onCite={(locator) => {
+                cite(locator, own);
+              }}
+            />
+          )}
+          {range !== null && (selected !== null || isMarking) && (
+            <Button
+              busy={saving.busy}
+              onPointerDown={(event) => {
+                event.preventDefault(); // or the words would not be selected any more
+              }}
+              onClick={save}
+            >
+              Save the passage
+            </Button>
+          )}
         </div>
       </div>
+      {isMarking && (
+        <Marked
+          {...{ mark, setMark }}
+          isWrong={mark.starts !== "" && mark.ends !== "" && marked === null}
+          onHear={
+            marked === null
+              ? null
+              : () => {
+                  play(marked.starts * 1000, marked.ends);
+                }
+          }
+        />
+      )}
+      {saving.error !== null && (
+        <Notice tone="error">
+          <p>{attachedMessage(saving.error)}</p>
+        </Notice>
+      )}
       {isGone && recording !== null && (
         <Notice tone="error">
           <p>
@@ -238,7 +350,15 @@ export function Recording(props: {
           </p>
         </Notice>
       )}
-      <Taken taken={taken} />
+      <Taken {...{ taken, unkept }} />
+      <PassageList
+        {...{ passages, source, fresh }}
+        files={[recording?.id, transcript?.id]}
+        play={recording === null ? null : play}
+        onCite={(range) => {
+          cite({ type: "time", value: rangeWords(range) }, own);
+        }}
+      />
       {transcript === null && recording !== null && (
         <div className="attached-no-lines">
           <p className="quiet">
@@ -296,8 +416,8 @@ export function Recording(props: {
             {corrects
               ? "Press the words of a line to correct them. Its times stay."
               : recording === null
-                ? "Its recording is not here, so it cannot be heard. Select words to cite their time."
-                : "Press a line to hear it. Select words to cite their time."}
+                ? "Its recording is not here, so it cannot be heard. Select words to cite from when to when they are said."
+                : "Press a line to hear it. Select words to cite from when to when they are said."}
           </p>
           {lines === null && error === null && <p className="loading">Opening the transcript</p>}
           {lines !== null && (
@@ -321,6 +441,69 @@ export function Recording(props: {
   );
 }
 
+interface Mark {
+  starts: string;
+  ends: string;
+}
+
+/** Null until both are times, one after the other. */
+function markOf({ starts, ends }: Mark): Range | null {
+  const [first, last] = [msOf(starts), msOf(ends)];
+  return first === null || last === null || last <= first
+    ? null
+    : { starts: first / 1000, ends: last / 1000 };
+}
+
+/** The passage that is being marked. A press comes late now and then, so its times can be typed. */
+function Marked(props: {
+  mark: Mark;
+  setMark: (mark: Mark) => void;
+  isWrong: boolean;
+  /** Null until it has an end. */
+  onHear: (() => void) | null;
+}) {
+  const { mark, setMark, isWrong, onHear } = props;
+  const id = useId();
+  const field = (name: keyof Mark, label: string) => (
+    <div className="field">
+      <label htmlFor={`${id}-${name}`}>{label}</label>
+      <input
+        id={`${id}-${name}`}
+        type="text"
+        autoComplete="off"
+        maxLength={12}
+        aria-invalid={isWrong || undefined}
+        aria-describedby={isWrong ? `${id}-wrong` : undefined}
+        value={mark[name]}
+        onChange={(event) => {
+          setMark({ ...mark, [name]: event.target.value });
+        }}
+      />
+    </div>
+  );
+  return (
+    <section className="attached-mark" aria-label="Passage that you mark">
+      <div className="attached-mark-times">
+        {field("starts", "Start")}
+        {field("ends", "End")}
+        {onHear !== null && <Button onClick={onHear}>Hear it</Button>}
+        <Button
+          onClick={() => {
+            setMark({ starts: "", ends: "" });
+          }}
+        >
+          Clear
+        </Button>
+      </div>
+      {isWrong && (
+        <p id={`${id}-wrong`} role="alert">
+          Type two times, such as 12:34 and 13:10, with the end after the start.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function isSeen(element: Element): boolean {
   const { top, bottom } = element.getBoundingClientRect();
   return bottom > 0 && top < window.innerHeight;
@@ -331,7 +514,7 @@ interface LineProps {
   file: number;
   server: AttachedServer;
   /** Null without a recording. */
-  play: ((ms: number) => void) | null;
+  play: ((ms: number, until?: number) => void) | null;
   corrects: boolean;
   isNow: boolean;
   isOpen: boolean;
