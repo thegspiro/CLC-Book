@@ -139,6 +139,9 @@ class Package:
     def __contains__(self, name: str) -> bool:
         return name in self._sizes
 
+    def picture(self, name: str) -> bytes:
+        return self.data(name)
+
     def data(self, name: str) -> bytes:
         """A part, unpacked bit by bit, so that one that lies about its size stops at that size."""
         try:

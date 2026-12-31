@@ -77,7 +77,10 @@ from clcbook.writing.document import typed_in
 
 def read(file: BinaryIO) -> Book:
     """The book in a .docx file. WordError if it cannot be read as one."""
-    package = Package(file)
+    return book_in(Package(file))
+
+
+def book_in(package: Package) -> Book:
     found = read_lines(package)
     lines, rest = without_blanks(found.lines)
     captions = caption_marks(lines)

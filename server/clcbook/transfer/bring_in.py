@@ -17,6 +17,7 @@ What was made stands in imports.pieces, also after it was taken out:
 
 from collections.abc import Mapping
 from datetime import datetime
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -36,7 +37,9 @@ from clcbook.writing.hidden import holder_of, is_hidden
 from clcbook.writing.outline import Incoming, Outline
 
 
-def bring_in(db: Session, user: User, import_id: int, now: datetime, ip: str | None) -> list[Json]:
+def bring_in(
+    db: Session, user: User, import_id: int, data_dir: Path, now: datetime, ip: str | None
+) -> list[Json]:
     """The pieces, each as {id, title}. If the book is there already, nothing more is made."""
     outline = Outline(db, user, now, ip)
     held = store.hold(db, import_id)
@@ -49,7 +52,7 @@ def bring_in(db: Session, user: User, import_id: int, now: datetime, ip: str | N
     answers = stored(db, import_id, newest=True)
     adding = _Adding(db, outline.user_id, now, ip, _left_by_imports(db))
     source_ids = adding.add(found, answers)
-    with_photos, numbers = photos.of_new(db, held, found)
+    with_photos, numbers = photos.of_new(db, held, found, data_dir)
     pieces = incoming(found, answers, source_ids, with_photos)
     try:
         ids = outline.bring_in(pieces)

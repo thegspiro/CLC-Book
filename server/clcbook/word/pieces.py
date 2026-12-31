@@ -196,7 +196,7 @@ class Maker:
                 else Spot(-1, offset),
             )
         for shown in self.piece.pictures:
-            shown.alone = True
+            self._stands_alone(shown)
         self._fresh = {}
         if not is_whole:
             self._doubt("long_title", title)
@@ -248,8 +248,11 @@ class Maker:
         self._fresh = {}
         self._beside(settle(line.atoms)[1], Spot(self._count))
         for shown in self._fresh.values():
-            shown.alone = True
+            self._stands_alone(shown)
             self._credited = shown
+
+    def _stands_alone(self, shown: Picture) -> None:
+        shown.alone, shown.above = True, len(self._blocks)
 
     def _captioned(self, found: list[Found], in_row: int) -> Picture | None:
         """The picture that a caption with these things in it belongs to.
@@ -284,7 +287,7 @@ class Maker:
             self._fresh = {}
             self._beside(own, Spot(self._count))
             for shown in self._fresh.values():
-                shown.alone = True
+                self._stands_alone(shown)
         excused = len(self._excused)
         captioned = self._captioned(found, in_row)
         if captioned is None:

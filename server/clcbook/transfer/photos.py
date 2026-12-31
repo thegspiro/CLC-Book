@@ -25,8 +25,8 @@ from clcbook.errors import ApiError
 from clcbook.models import Import, Photo, PhotoFile, PhotoVersion, Piece, Place
 from clcbook.photos import store as library
 from clcbook.photos.kinds import extension_of
-from clcbook.transfer import files, store
-from clcbook.transfer.index_marks import Row, Spot, TextsNow
+from clcbook.transfer import breaks_again, files, store
+from clcbook.transfer.index_marks import Row, Spot, Text, TextsNow
 from clcbook.transfer.saved import Saved
 from clcbook.uploads import files as kept
 from clcbook.uploads.store import Kept
@@ -165,10 +165,14 @@ def _tops(blocks: Iterable[Block]) -> list[int]:
 def _gap_in_word(piece: Found, picture: Picture) -> int:
     """Before which block of the text that came out of Word it stands. Within a list or a quote no
     photo can be, so there it comes after it."""
-    tops = _tops(piece.text["content"])
+    content = piece.text["content"]
+    if picture.above is not None:
+        return min(picture.above, len(content))
+    # An import from before that was kept: then it comes after the breaks, if there are any.
+    tops = _tops(content)
     at = picture.at.block
     if at >= len(tops):
-        return len(piece.text["content"])
+        return len(content)
     is_first = at == 0 or tops[at - 1] != tops[at]
     return tops[at] if picture.alone and is_first else tops[at] + 1
 
@@ -179,15 +183,25 @@ class _Beside:
 
     row: Row
     is_before: bool
+    is_above: bool  # its block is. A later line of a list or a quote is in one that is above too
+    between: int  # blocks without words between the two: breaks, and empty lines
     places: list[int]
 
 
 def _beside(texts: TextsNow, index: int, picture: Picture) -> list[_Beside]:
-    """The line before it and the one after it, the better one first."""
+    """The line before it and the one after it, the better one first: the one with less between."""
     lines = [row for row in texts.was(index).lines if not row.is_note and row.words.strip()]
+    piece = texts.book.pieces[index]
+    tops, gap = _tops(piece.text["content"]), _gap_in_word(piece, picture)
     at = picture.at.block
     before = [row for row in lines if _number(row) < at + (not picture.alone)]
     after = [row for row in lines if _number(row) >= at + (not picture.alone)]
+
+    def beside(row: Row, is_before: bool, places: list[int]) -> _Beside:
+        top = tops[_number(row)]
+        is_above = top < gap
+        return _Beside(row, is_before, is_above, gap - top - 1 if is_above else top - gap, places)
+
     found = []
     if before:
         row = before[-1]
@@ -196,22 +210,27 @@ def _beside(texts: TextsNow, index: int, picture: Picture) -> list[_Beside]:
         if not picture.alone and _number(row) == at:
             # If the line was divided right there, the picture stood behind the first half.
             places = [min(picture.at.offset, end), 0, end]
-        found.append(_Beside(row, True, places))
+        found.append(beside(row, True, places))
     if after:
         row = after[0]
-        found.append(_Beside(row, False, [0, len(row.words), len(row.words) // 2]))
-    # An empty line between tells that it belonged to the other one.
-    if before and after and _number(after[0]) == at and _number(before[-1]) < at - 1:
-        found.reverse()
-    return found
+        found.append(beside(row, False, [0, len(row.words), len(row.words) // 2]))
+    return sorted(found, key=lambda one: one.between)
 
 
 def _number(row: Row) -> int:
     return -1 if row.line.block is None else row.line.block
 
 
-def _find(texts: TextsNow, index: int, picture: Picture) -> tuple[Piece, Row | None, bool] | Why:
-    """The piece, and the line that it stands behind or, without `is_before`, ahead of."""
+@dataclass(frozen=True)
+class _Next:
+    """The line of today that it is to stand next to, and what it is to have between."""
+
+    row: Row | None  # None at the beginning of a text without words
+    is_above: bool
+    between: int
+
+
+def _find(texts: TextsNow, index: int, picture: Picture) -> tuple[Piece, _Next] | Why:
     beside = _beside(texts, index, picture)
     why: Why = "gone"
     for one in beside:
@@ -219,7 +238,7 @@ def _find(texts: TextsNow, index: int, picture: Picture) -> tuple[Piece, Row | N
             found = texts.look(index, Spot(one.row, place, place))
             if not isinstance(found, str):
                 piece, spot = found
-                return piece, spot.line, one.is_before
+                return piece, _Next(spot.line, one.is_above, one.between)
             if found == "trash":
                 why = "trash"
     if beside:
@@ -232,13 +251,13 @@ def _find(texts: TextsNow, index: int, picture: Picture) -> tuple[Piece, Row | N
         if its.place == Place.TRASH:
             why = "trash"
         elif not any(row.words.strip() for row in texts.now(its).lines):
-            return its, None, True
+            return its, _Next(None, True, _gap_in_word(texts.book.pieces[index], picture))
     return why
 
 
 @dataclass
 class _Shown:
-    """The photos that stand in a text now."""
+    """The blocks that stand in a text now."""
 
     blocks: list[Block]
     tops: list[int] = field(init=False)
@@ -246,29 +265,46 @@ class _Shown:
     def __post_init__(self) -> None:
         self.tops = _tops(self.blocks)
 
-    def gap(self, row: Row | None, is_before: bool, n: int, numbers: Mapping[str, int]) -> int:
-        """Next to the line, and among the pictures that stand there already in their order."""
+    def gap(self, beside: _Next, words: Text, n: int, numbers: Mapping[str, int]) -> int:
+        """Next to the line, past as many breaks as there were between, if they are still there,
+        and among the pictures that stand there already in their order."""
+        lines = [row for row in words.lines if not row.is_note and row.words.strip()]
+        worded = {self.tops[_number(row)] for row in lines}
+        is_down, step = beside.is_above, 1 if beside.is_above else -1
 
-        def number(at: int) -> int | None:
+        def comes_first(at: int) -> bool | None:
+            """Whether the picture there is one of this file that comes before this one, from
+            where the line is. None if it is something else."""
             block = self.blocks[at]
-            return numbers.get(block["attrs"]["id"]) if block["type"] == "photo" else None
+            own = numbers.get(block["attrs"]["id"]) if block["type"] == "photo" else None
+            return None if own is None else (own < n) == is_down
 
-        # Without a line the piece has no words, and they come at its beginning.
-        gap = 0 if row is None else self.tops[_number(row)] + is_before
-        if is_before:
-            while gap < len(self.blocks) and (one := number(gap)) is not None and one < n:
-                gap += 1
-        else:
-            while gap > 0 and (one := number(gap - 1)) is not None and one > n:
-                gap -= 1
-        return gap
+        gap = 0 if beside.row is None else self.tops[_number(beside.row)] + is_down
+        # The numbers of the blocks that come next, away from the line.
+        away = range(gap, len(self.blocks)) if is_down else range(gap - 1, -1, -1)
+        left = beside.between
+        passed = 0
+        for count, at in enumerate(away, 1):
+            if left == 0 or at in worded or comes_first(at) is False:
+                break
+            if self.blocks[at]["type"] != "photo":
+                left -= 1
+                passed = count
+        for at in away[passed:]:
+            if not comes_first(at):
+                break
+            passed += 1
+        return gap + step * passed
 
 
-def read(db: Session, held: Import, pieces: Mapping[int, Piece]) -> list[PictureNow]:
+def read(
+    db: Session, held: Import, pieces: Mapping[int, Piece], data_dir: Path
+) -> list[PictureNow]:
     """Every picture, with where it is or would be in the texts as these pieces have them."""
     if held.pieces is None:
         raise ApiError(409, "not_brought_in")
     found = store.read(db, held)
+    breaks_again.tell(found.book, data_dir, held.sha256)
     texts = TextsNow(db, pieces, held, found.book)
     every = _pictures(found)
     photos = _by_file(db, {_sum_of(name) for *_, name in every})
@@ -311,7 +347,7 @@ def read(db: Session, held: Import, pieces: Mapping[int, Piece]) -> list[Picture
         if isinstance(place, str):
             result.append(replace(now, why=place, was_taken_out=n in ever))
             continue
-        piece, row, is_before = place
+        piece, beside = place
         pasted = next(
             (
                 key for key, photo_id in others.items()
@@ -323,7 +359,7 @@ def read(db: Session, held: Import, pieces: Mapping[int, Piece]) -> list[Picture
             del others[pasted]
             result.append(replace(now, piece_id=piece.id, is_there=True))
             continue
-        gap = shown[piece.id].gap(row, is_before, n, numbers)
+        gap = shown[piece.id].gap(beside, texts.now(piece), n, numbers)
         why: Why | None = "removed" if photo is not None and photo.removed_at is not None else None
         result.append(replace(now, piece_id=piece.id, gap=gap, why=why, was_taken_out=n in ever))
     return result
@@ -428,7 +464,12 @@ class Put:
 
 
 def put_into_texts(
-    db: Session, outline: Outline, import_id: int, numbers: Collection[int], now: datetime
+    db: Session,
+    outline: Outline,
+    import_id: int,
+    numbers: Collection[int],
+    data_dir: Path,
+    now: datetime,
 ) -> Put:
     """Puts these where they stood. It is one step of the outline, which can be undone.
 
@@ -436,7 +477,7 @@ def put_into_texts(
     there may not be here yet, and nobody should have to choose between that and the photos.
     """
     held = store.hold(db, import_id)
-    every = read(db, held, outline.pieces)
+    every = read(db, held, outline.pieces, data_dir)
     if any(n >= len(every) for n in numbers):
         raise ApiError(404, "not_found")
     person = Person(outline.user_id, outline.is_admin)
@@ -471,9 +512,12 @@ def put_into_texts(
     return done
 
 
-def of_new(db: Session, held: Import, found: Saved) -> tuple[dict[int, Doc], list[int]]:
+def of_new(
+    db: Session, held: Import, found: Saved, data_dir: Path
+) -> tuple[dict[int, Doc], list[int]]:
     """For a file that comes in now: the text of each piece that has photos, by its number in the
     file, and which pictures these are. Only those that are in the library already."""
+    breaks_again.tell(found.book, data_dir, held.sha256)
     every = _pictures(found)
     photos = _by_file(db, {_sum_of(name) for *_, name in every})
     blocks: dict[int, list[tuple[int, Block]]] = {}

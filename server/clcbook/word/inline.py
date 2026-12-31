@@ -840,7 +840,7 @@ class _Shared:
     def data(self, name: str) -> bytes:
         """A picture. One that is used many times is kept in memory once."""
         if name not in self._pictures:
-            self._pictures[name] = self.package.data(name)
+            self._pictures[name] = self.package.picture(name)
         return self._pictures[name]
 
 

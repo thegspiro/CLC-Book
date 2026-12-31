@@ -264,7 +264,8 @@ class BroughtInOut(BaseModel):
 
 @router.post("/{import_id}/bring-in")
 def bring_it_in(import_id: PathId, request: Request, db: DbSession, user: Admin) -> BroughtInOut:
-    pieces = bring_in.bring_in(db, user, import_id, datetime.now(UTC), client_ip(request))
+    now, ip = datetime.now(UTC), client_ip(request)
+    pieces = bring_in.bring_in(db, user, import_id, _data_dir(request), now, ip)
     return BroughtInOut(pieces=[BroughtIn(**piece) for piece in pieces])
 
 
@@ -325,7 +326,7 @@ def get_photos(
     pieces = {piece.id: piece for piece in db.scalars(select(Piece))}
     titles = [piece.title for piece in store.read(db, found).book.pieces]
     person = Person(user.id, user.role == Role.ADMIN)
-    every = photos.read(db, found, pieces)
+    every = photos.read(db, found, pieces, _data_dir(request))
     return view.photos_view(
         found, every, pieces, titles, _data_dir(request), person, datetime.now(UTC)
     )
@@ -349,7 +350,7 @@ def put_into_texts(
     now = datetime.now(UTC)
     outline = Outline(db, user, now, client_ip(request))
     try:
-        done = photos.put_into_texts(db, outline, import_id, body.numbers, now)
+        done = photos.put_into_texts(db, outline, import_id, body.numbers, _data_dir(request), now)
     except DocumentError:
         raise ApiError(409, "not_possible") from None
     shown = outline_view(db, outline.pieces.values(), outline.user_id, outline.is_admin, None)
