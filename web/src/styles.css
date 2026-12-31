@@ -7960,6 +7960,34 @@ dialog:has(> .photo-closer) {
   color: inherit;
 }
 
+.captions-news {
+  display: grid;
+  gap: 0.5rem;
+}
+
+/* With nothing to say it takes no room, and is still heard when it has. */
+.captions-news:not(:has(.captions-unsaved)):has(.captions-held:empty) {
+  position: absolute;
+}
+
+.captions-unsaved {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border: var(--outline);
+  border-radius: 0.5rem;
+}
+
+.captions-unsaved > p {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.captions-unsaved .icon {
+  flex: none;
+  margin-top: 0.1875rem;
+}
+
 .captions-bar {
   display: flex;
   flex: 1;
@@ -7971,7 +7999,7 @@ dialog:has(> .photo-closer) {
 @media (width >= 60rem) {
   .captions {
     grid-template-columns: minmax(0, 1fr) 25rem;
-    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto minmax(0, 1fr);
     gap: 1rem 2rem;
     padding: 1.25rem 1.5rem;
   }
@@ -8006,8 +8034,12 @@ dialog:has(> .photo-closer) {
     grid-row: 3;
   }
 
-  .captions-details {
+  .captions-news {
     grid-row: 4;
+  }
+
+  .captions-details {
+    grid-row: 5;
     overflow-y: auto;
     margin: -0.375rem;
     padding: 0.375rem;

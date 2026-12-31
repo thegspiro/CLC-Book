@@ -249,3 +249,12 @@ test("for a damaged one it is of no use to try again", async () => {
   expect(screen.getByText(/its file is damaged/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
+
+test("the way from photo to photo does not read the whole list again", async () => {
+  const { server } = await open(17);
+  await caption();
+  fireEvent.click(screen.getByRole("link", { name: "Next" }));
+  await screen.findByRole("heading", { name: "scan 16.jpg" });
+  await caption();
+  expect(server.calls.filter((call) => call === "GET /photos")).toHaveLength(1);
+});

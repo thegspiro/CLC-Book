@@ -5,7 +5,7 @@ import { useDrafts } from "../forms/useDrafts";
 import { useForThisVisit } from "../forms/useForThisVisit";
 import { photoMessage } from "../messages";
 import { photoDrafts, type Draft } from "../photos/drafts";
-import { notNarrowed, usePhotos } from "../photos/PhotosProvider";
+import { notNarrowed, usePhotos, useSavingNow } from "../photos/PhotosProvider";
 import { Wall } from "../photos/Wall";
 import type { Revised } from "../photos/types";
 import { captionWords } from "../photos/words";
@@ -30,7 +30,10 @@ export function Photos() {
   const { user_key } = useMe();
   const { news, tell, putBack, unfill, narrow } = usePhotos(false);
   const undoing = useAction();
-  const drafts = useDrafts(photoDrafts, user_key);
+  const onTheirWay = useSavingNow().filter(({ is }) => is !== "wrong");
+  const drafts = useDrafts(photoDrafts, user_key, true).filter(
+    (draft) => !onTheirWay.some(({ photo }) => photo === draft.photo),
+  );
   useForThisVisit(tell);
   // Which one to go to, once it is there.
   const wanted = useRef<number | null>(null);

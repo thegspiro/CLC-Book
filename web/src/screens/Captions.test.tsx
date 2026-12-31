@@ -55,17 +55,14 @@ test("each caption is saved with Enter, and the next photo is there with the fie
   await at(8);
   expect(document.activeElement).toBe(field());
   expect(screen.getAllByText("3 left").length).toBeGreaterThan(0);
-  const same = field();
   type("The tent in the rain ");
   expect(button("Save and next")).toBeTruthy();
   enter();
   await at(7);
   expect(find(8).caption).toEqual([said("The tent in the rain")]);
   expect(screen.getAllByText("2 left").length).toBeGreaterThan(0);
-  // The same field, or a phone would take its keys away.
-  expect(field()).toBe(same);
-  expect(document.activeElement).toBe(same);
-  expect(same.textContent).toBe("");
+  expect(document.activeElement).toBe(field());
+  expect(field().textContent).toBe("");
   // The one after that is read ahead.
   await waitFor(() => {
     expect(server.calls).toContain("GET /photos/5");
@@ -166,19 +163,69 @@ test("what was typed and not saved is there again, here and on the list of what 
   });
 });
 
-test("one that cannot be saved stays, and says why", async () => {
-  const { server } = await open();
+test("one that cannot be saved is said to be so, and the way leads back to it", async () => {
+  const { server, find } = await open();
   await at(8);
   const put = server.routes["PUT /photos/8"];
-  server.routes["PUT /photos/8"] = { error: "unavailable", status: 503 };
+  server.routes["PUT /photos/8"] = { error: "bad_photo", status: 422 };
   type("Kept");
   enter();
-  expect(await screen.findByRole("alert")).toBeTruthy();
-  expect(field().textContent).toBe("Kept");
-  expect(address()).not.toBe("7");
+  await at(7);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("1 caption is not saved");
+  type("The next one");
+  enter();
+  await at(5);
+  await waitFor(() => {
+    expect(find(7).caption).toEqual([said("The next one")]);
+  });
+  fireEvent.click(button("Go to it"));
+  await at(8);
+  await waitFor(() => {
+    expect(field().textContent).toBe("Kept");
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  // Only looked at, it is still said.
   server.routes["PUT /photos/8"] = put as object;
   enter();
-  await at(7);
+  await at(5);
+  await waitFor(() => {
+    expect(find(8).caption).toEqual([said("Kept")]);
+  });
+  expect(photoDrafts.draftsOf("a")).toEqual([]);
+});
+
+test("the end is honest about what is not saved, and it is tried again from there", async () => {
+  const { server, find } = await open("/photos/captions", [photo(9)]);
+  await at(9);
+  const put = server.routes["PUT /photos/9"];
+  server.routes["PUT /photos/9"] = { error: "bad_photo", status: 422 };
+  type("Last");
+  enter();
+  await screen.findByText("1 caption is not saved");
+  await screen.findByRole("heading", { name: "You are at the end" });
+  server.routes["PUT /photos/9"] = put as object;
+  fireEvent.click(button("Try again"));
+  await screen.findByRole("heading", { name: "Every photo has its caption" });
+  await waitFor(() => {
+    expect(find(9).caption).toEqual([said("Last")]);
+  });
+});
+
+test("when the session ends the captions wait, and are saved after signing in", async () => {
+  const { server, find } = await open();
+  await at(8);
+  const put = server.routes["PUT /photos/8"];
+  server.routes["PUT /photos/8"] = { error: "not_signed_in", status: 401 };
+  type("Waits");
+  enter();
+  await screen.findByRole("dialog", undefined, { timeout: 3000 });
+  expect(photoDrafts.draftsOf("a")).toHaveLength(1);
+  server.routes["PUT /photos/8"] = put as object;
+  fireEvent(window, new Event("focus")); // signed in in another window
+  await waitFor(() => {
+    expect(find(8).caption).toEqual([said("Waits")]);
+  });
 });
 
 test("when somebody else wrote about it meanwhile, that is chosen first", async () => {
@@ -187,12 +234,43 @@ test("when somebody else wrote about it meanwhile, that is chosen first", async 
   type("Mine");
   save(8, { credit: "Theirs" });
   enter();
-  const dialog = await screen.findByRole("dialog");
+  await at(7);
+  await screen.findByText("1 caption is not saved");
+  fireEvent.click(button("Go to it"));
+  await at(8);
+  await waitFor(() => {
+    expect(field().textContent).toBe("Mine");
+  });
+  enter();
+  let dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/Theirs/)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Take the other" }));
+  expect(field().textContent).toBe("");
+  // It can come back, as on the page of the photo.
+  fireEvent.click(button("Bring mine back"));
+  expect(field().textContent).toBe("Mine");
+  enter();
+  dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Keep mine" }));
   await waitFor(() => {
     expect(find(8).caption).toEqual([said("Mine")]);
   });
+});
+
+test("one that was removed is only passed over, and keeps what was typed", async () => {
+  const { put } = await open();
+  await at(8);
+  type("Typed");
+  put(8, { removed: true });
+  enter();
+  await screen.findByText("1 caption is not saved");
+  fireEvent.click(button("Go to it"));
+  await at(8);
+  expect(await screen.findByRole("button", { name: "Next" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save and next" })).toBeNull();
+  fireEvent.click(button("Next"));
+  await at(7);
+  expect(photoDrafts.draftsOf("a")).toHaveLength(1);
 });
 
 test("with words it goes only through the photos that have them", async () => {

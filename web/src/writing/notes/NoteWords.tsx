@@ -116,6 +116,11 @@ interface Props {
   /** The id of what else is said of it. */
   about?: string | undefined;
   onEnter?: () => void;
+  /**
+   * Given what tells the words as they are in the field, with a word that is still being composed,
+   * and null when the field goes.
+   */
+  onMade?: (field: { read: () => Words; isComposing: () => boolean } | null) => void;
   /** At every key. Each time the person comes to the field is another visit. */
   onChange: (words: Words, visit: number) => Stored;
 }
@@ -177,6 +182,7 @@ export function NoteWords(props: Props) {
       },
     });
     startBeside(made);
+    const { onMade } = latest.current;
     const read = (): Words => (inOne(made.state.doc.content).toJSON() as Words | null) ?? [];
     /** With what is in the text, and the cursor where it was then. */
     let good = made.state;
@@ -191,7 +197,7 @@ export function NoteWords(props: Props) {
       }
       sent.clear();
       setKept(null);
-      show(made, latest.current.value);
+      show(made, latest.current.value, onlyLooks);
       good = made.state;
     };
     showLatest.current = matchText;
@@ -234,7 +240,19 @@ export function NoteWords(props: Props) {
       setKept(null);
     });
     setEditor(made);
+    onMade?.({
+      read: () => {
+        // ProseMirror reads what is composed a moment later, which its types keep to themselves.
+        const { domObserver } = made.view as unknown as {
+          domObserver: { forceFlush: (always: boolean) => void };
+        };
+        domObserver.forceFlush(true);
+        return read();
+      },
+      isComposing: () => made.view.composing,
+    });
     return () => {
+      onMade?.(null);
       setEditor(null);
       clearTimeout(timer);
       showLatest.current = null;
@@ -311,11 +329,14 @@ export function NoteWords(props: Props) {
  * That is no change of the person's, so it is none to undo here. Nor is anything before it, as
  * that would bring back in the field what is gone from the text.
  */
-function show(editor: Editor, words: Words): void {
+function show(editor: Editor, words: Words, isFromEnd = false): void {
   const { state, view, schema } = editor;
   const doc = schema.nodeFromJSON(docOf(words));
   if (doc.eq(state.doc)) return;
-  const at = Math.min(state.selection.head, doc.content.size);
+  const { head } = state.selection;
+  // What came may stand before what is being typed.
+  const from = isFromEnd ? doc.content.size - (state.doc.content.size - head) : head;
+  const at = Math.max(0, Math.min(from, doc.content.size));
   const selection = TextSelection.near(doc.resolve(at), -1);
   view.updateState(EditorState.create({ doc, selection, plugins: state.plugins }));
   startBeside(editor);
