@@ -442,7 +442,8 @@ if has_line subject_versions "$work/now"; then
     ask "SET @fresh = $fresh; $(cat "$AFTER_RESTORE_SUBJECTS")" || give_up "$why"
 fi
 # Nothing stays shared. Each of the statements there is for one table, and is run if that table is
-# there: an update or a downgrade that was cut off leaves only some of them.
+# there: an update or a downgrade that was cut off leaves only some of them. What guests wrote stays:
+# only the author sees it, and each guest their own once the part is published again.
 for table in shares guest_passwords guest_devices; do
     if has_line "$table" "$work/now"; then
         ask "$(grep -E "^(UPDATE|DELETE FROM) $table( |;)" "$AFTER_RESTORE_SHARING")" ||

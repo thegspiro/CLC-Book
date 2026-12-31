@@ -14,6 +14,7 @@ from tests.integration.test_exports_migration import add_layout, write_a_book
 from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
     ATTACHED_TABLES,
+    COMMENT_TABLES,
     EXPECTED_TABLES,
     PHOTO_TABLES,
     SHARING_TABLES,
@@ -29,6 +30,7 @@ EARLIER_TABLES = EXPECTED_TABLES - {
     *UPLOAD_TABLES,
     *ATTACHED_TABLES,
     *SHARING_TABLES,
+    *COMMENT_TABLES,
     *PHOTO_TABLES,
 }
 

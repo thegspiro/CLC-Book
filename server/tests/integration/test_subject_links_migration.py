@@ -13,6 +13,7 @@ from tests.integration.conftest import Alembic
 from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
     ATTACHED_TABLES,
+    COMMENT_TABLES,
     EXPECTED_TABLES,
     LINK_TABLES,
     PHOTO_TABLES,
@@ -30,6 +31,7 @@ EARLIER_TABLES = EXPECTED_TABLES - {
     *UPLOAD_TABLES,
     *ATTACHED_TABLES,
     *SHARING_TABLES,
+    *COMMENT_TABLES,
     *PHOTO_TABLES,
 }
 

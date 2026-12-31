@@ -700,6 +700,55 @@ class GuestDevice(Base):
     expires_at: Mapped[datetime]
 
 
+class Comment(Base):
+    """What a guest wrote about words of a part, or about all of it. It is kept until the author
+    deletes it, whatever becomes of the part."""
+
+    __tablename__ = "comments"
+    __table_args__ = (UniqueConstraint("key", "writer_hash"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    share_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("shares.id", ondelete="SET NULL")
+    )
+    part_title: Mapped[str] = mapped_column(String(300))  # when it was written
+    # That the guest was in with. How many can wait is counted for each.
+    password_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("guest_passwords.id", ondelete="SET NULL")
+    )
+    # Of the device's own cookie, which opens nothing.
+    writer_hash: Mapped[bytes] = mapped_column(mysql.BINARY(32), index=True)
+    # Made by the browser, so that what was sent twice is kept once. The guest knows the comment by
+    # it, as the id would tell how many there are.
+    key: Mapped[str] = mapped_column(mysql.CHAR(36))
+    name: Mapped[str] = mapped_column(String(80))
+    # As they were sent, and what the copy had on each side. All are "" for the whole part.
+    words: Mapped[str] = mapped_column(Text)
+    before: Mapped[str] = mapped_column(String(60))
+    after: Mapped[str] = mapped_column(String(60))
+    # Where they stood then, in the units of sharing/places.py. Null for the whole part.
+    place: Mapped[int | None]
+    said: Mapped[str] = mapped_column(Text)
+    written_at: Mapped[datetime]
+    dealt_with_at: Mapped[datetime | None]
+
+
+class CommentReply(Base):
+    """What the author answered. The guest is not told who wrote it."""
+
+    __tablename__ = "comment_replies"
+    __table_args__ = (UniqueConstraint("comment_id", "key"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    comment_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("comments.id", ondelete="CASCADE")
+    )
+    key: Mapped[str] = mapped_column(mysql.CHAR(36))
+    said: Mapped[str] = mapped_column(Text)
+    written_by: Mapped[int | None] = _user_or_null()
+    written_at: Mapped[datetime]
+
+
 class Photo(Base):
     """A photo of the library. Nothing deletes one for good. Its original is a file of the upload
     storage, and its smaller copies stand in DATA_DIR/made/: see photos/store.py."""

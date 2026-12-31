@@ -18,7 +18,9 @@ function open(path: string, routes: Routes = {}, who: object = me) {
     "GET /outline": sample(),
     "GET /sources": [],
     "GET /subjects": [],
-    "GET /sharing": { parts: [], passwords: [] } satisfies SharingData,
+    "GET /sharing": {
+      ...{ parts: [], passwords: [], comments_waiting: 0, has_comments: false },
+    } satisfies SharingData,
     ...routes,
   });
   render(<App origin={site.public_origin} site={site} />);

@@ -44,6 +44,7 @@ function guarded(isIn = false) {
     "GET /read": () => (guest.isIn ? inside : outside),
     "GET /read/the-mill": millText,
     "GET /read/the-flood": () => (guest.isIn ? floodText : refused),
+    "GET /read/the-flood/comments": { name: "", comments: [], can_write: true },
     "POST /read/enter": (body) => {
       if ((body as { password: string }).password !== "maple river")
         return { error: "bad_guest_password", status: 400 };
@@ -210,9 +211,9 @@ test("no answer is explained, and can be tried again", async () => {
   await heading("River Town");
 });
 
-/** An answer that comes only when it is let go. */
+/** An answer that comes only when it is let go, which waits until somebody has asked for it. */
 function held(answer: object) {
-  let release: () => void = () => undefined;
+  let release: (() => void) | null = null;
   const handler = () =>
     new Promise<object>((resolve) => {
       release = () => {
@@ -221,11 +222,15 @@ function held(answer: object) {
     });
   return {
     handler,
-    release: () =>
-      act(async () => {
-        release();
+    release: async () => {
+      await waitFor(() => {
+        expect(release).not.toBeNull();
+      });
+      await act(async () => {
+        release?.();
         await new Promise((resolve) => setTimeout(resolve));
-      }),
+      });
+    },
   };
 }
 

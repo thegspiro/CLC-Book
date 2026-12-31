@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { Link, useParams } from "react-router";
+import { useComments } from "../comments/CommentsProvider";
+import { LIST, waitWords } from "../comments/words";
 import { sharingMessage } from "../messages";
 import { Copy } from "../sharing/Copy";
 import { aroundOf, itemOfShared, previewPath } from "../sharing/parts";
@@ -7,7 +9,7 @@ import { PartList, settingId, type TakeDown } from "../sharing/PartList";
 import { Passwords } from "../sharing/Passwords";
 import { Preview } from "../sharing/Preview";
 import { useSharing } from "../sharing/SharingProvider";
-import type { Shared } from "../sharing/types";
+import type { Shared, SharingData } from "../sharing/types";
 import { addressFor, downWords, failedWords, readers } from "../sharing/words";
 import { Button } from "../ui/Button";
 import { Float } from "../ui/Float";
@@ -65,6 +67,7 @@ export function Sharing() {
             All is private until you publish it. Readers get a copy, so what you change later stays
             private until you publish again.
           </p>
+          {sharing !== null && <ToComments {...sharing} />}
         </div>
         {publishing.map(({ id, work }) => (
           <p key={id} role="status">
@@ -114,6 +117,23 @@ export function Sharing() {
         </div>
       </Float>
     </Layout>
+  );
+}
+
+/** How many comments of guests wait. Nothing if there are none, and no reply is left of one. */
+function ToComments({ comments_waiting: n, has_comments }: SharingData) {
+  const { hasUnsent } = useComments();
+  if (!has_comments && !hasUnsent) return null;
+  return (
+    <p>
+      <Link className="link link-tall" to={LIST}>
+        {!has_comments
+          ? "A reply that you have not sent"
+          : n > 0
+            ? waitWords(n)
+            : "Comments that are dealt with"}
+      </Link>
+    </p>
   );
 }
 

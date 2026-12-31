@@ -1,0 +1,866 @@
+{
+  "plain": [
+    {
+      "name": "nothing",
+      "blocks": [],
+      "text": ""
+    },
+    {
+      "name": "a paragraph",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "It rained."
+            }
+          ]
+        }
+      ],
+      "text": "It rained."
+    },
+    {
+      "name": "paragraphs and headings",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "One."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "level": 1,
+          "runs": [
+            {
+              "t": "text",
+              "s": "Rain"
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "Two."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "level": 2,
+          "runs": [
+            {
+              "t": "text",
+              "s": "Snow"
+            }
+          ]
+        }
+      ],
+      "text": "One.\nRain\nTwo.\nSnow"
+    },
+    {
+      "name": "words that look different",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "It "
+            },
+            {
+              "t": "text",
+              "s": "rained",
+              "i": true
+            },
+            {
+              "t": "text",
+              "s": " all",
+              "b": true,
+              "sc": true
+            },
+            {
+              "t": "text",
+              "s": " day."
+            }
+          ]
+        }
+      ],
+      "text": "It rained all day."
+    },
+    {
+      "name": "a line break",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "One,"
+            },
+            {
+              "t": "br"
+            },
+            {
+              "t": "text",
+              "s": "two."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "Three."
+            }
+          ]
+        }
+      ],
+      "text": "One,\ntwo.\nThree."
+    },
+    {
+      "name": "a footnote is nothing",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "It rained"
+            },
+            {
+              "t": "note",
+              "runs": [
+                {
+                  "t": "text",
+                  "s": "As they said."
+                }
+              ]
+            },
+            {
+              "t": "text",
+              "s": " all day."
+            }
+          ]
+        }
+      ],
+      "text": "It rained all day."
+    },
+    {
+      "name": "paragraphs in a quotation",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "One."
+            }
+          ]
+        },
+        {
+          "t": "quote",
+          "blocks": [
+            {
+              "t": "p",
+              "runs": [
+                {
+                  "t": "text",
+                  "s": "Two."
+                }
+              ]
+            },
+            {
+              "t": "p",
+              "runs": [
+                {
+                  "t": "text",
+                  "s": "Three."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "Four."
+            }
+          ]
+        }
+      ],
+      "text": "One.\nTwo.\nThree.\nFour."
+    },
+    {
+      "name": "a list in a list",
+      "blocks": [
+        {
+          "t": "list",
+          "ordered": true,
+          "items": [
+            [
+              {
+                "t": "p",
+                "runs": [
+                  {
+                    "t": "text",
+                    "s": "One."
+                  }
+                ]
+              },
+              {
+                "t": "list",
+                "ordered": false,
+                "items": [
+                  [
+                    {
+                      "t": "p",
+                      "runs": [
+                        {
+                          "t": "text",
+                          "s": "Two."
+                        }
+                      ]
+                    }
+                  ],
+                  [
+                    {
+                      "t": "p",
+                      "runs": [
+                        {
+                          "t": "text",
+                          "s": "Three."
+                        }
+                      ]
+                    }
+                  ]
+                ]
+              }
+            ],
+            [
+              {
+                "t": "p",
+                "runs": [
+                  {
+                    "t": "text",
+                    "s": "Four."
+                  }
+                ]
+              }
+            ]
+          ]
+        }
+      ],
+      "text": "One.\nTwo.\nThree.\nFour."
+    },
+    {
+      "name": "a scene break is nothing at all",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "One."
+            }
+          ]
+        },
+        {
+          "t": "break"
+        },
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "Two."
+            }
+          ]
+        }
+      ],
+      "text": "One.\nTwo."
+    },
+    {
+      "name": "a paragraph without words is a line",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "One."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "runs": []
+        },
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "Two."
+            }
+          ]
+        }
+      ],
+      "text": "One.\n\nTwo."
+    },
+    {
+      "name": "an empty quotation is nothing",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "One."
+            }
+          ]
+        },
+        {
+          "t": "quote",
+          "blocks": []
+        },
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "Two."
+            }
+          ]
+        }
+      ],
+      "text": "One.\nTwo."
+    },
+    {
+      "name": "what is not known is nothing",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "One"
+            },
+            {
+              "t": "wave",
+              "s": "x"
+            },
+            {
+              "t": "text",
+              "s": "."
+            }
+          ]
+        },
+        {
+          "t": "table",
+          "runs": [
+            {
+              "t": "text",
+              "s": "x"
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "Two."
+            }
+          ]
+        }
+      ],
+      "text": "One.\nTwo."
+    },
+    {
+      "name": "spaces stay as they are",
+      "blocks": [
+        {
+          "t": "p",
+          "runs": [
+            {
+              "t": "text",
+              "s": "  One\u00a0 two. "
+            }
+          ]
+        }
+      ],
+      "text": "  One\u00a0 two. "
+    }
+  ],
+  "find": [
+    {
+      "name": "the only place",
+      "text": "It rained all day.",
+      "words": "rained",
+      "before": "It ",
+      "after": " all day.",
+      "place": 3,
+      "found": 3
+    },
+    {
+      "name": "at the beginning",
+      "text": "It rained.",
+      "words": "It",
+      "before": "",
+      "after": " rained.",
+      "place": 0,
+      "found": 0
+    },
+    {
+      "name": "at the end",
+      "text": "It rained.",
+      "words": "rained.",
+      "before": "It ",
+      "after": "",
+      "place": 3,
+      "found": 3
+    },
+    {
+      "name": "the whole text",
+      "text": "It rained.",
+      "words": "It rained.",
+      "before": "",
+      "after": "",
+      "place": 0,
+      "found": 0
+    },
+    {
+      "name": "nowhere",
+      "text": "It snowed.",
+      "words": "rained",
+      "before": "It ",
+      "after": ".",
+      "place": 3,
+      "found": null
+    },
+    {
+      "name": "in other capitals it is not the same",
+      "text": "It Rained.",
+      "words": "rained",
+      "before": "It ",
+      "after": ".",
+      "place": 3,
+      "found": null
+    },
+    {
+      "name": "no words are nowhere",
+      "text": "It rained.",
+      "words": "",
+      "before": "It ",
+      "after": "rained.",
+      "place": 3,
+      "found": null
+    },
+    {
+      "name": "nothing is in no text",
+      "text": "",
+      "words": "rained",
+      "before": "",
+      "after": "",
+      "place": 0,
+      "found": null
+    },
+    {
+      "name": "the same words again, unchanged",
+      "text": "The river rose. The river fell. The river froze.",
+      "words": "river",
+      "before": "fell. The ",
+      "after": " froze.",
+      "place": 36,
+      "found": 36
+    },
+    {
+      "name": "after words were added before them",
+      "text": "It was May. The river rose. The river fell. The river froze.",
+      "words": "river",
+      "before": "rose. The ",
+      "after": " fell.",
+      "place": 20,
+      "found": 32
+    },
+    {
+      "name": "after words were taken out before them",
+      "text": "The river fell. The river froze.",
+      "words": "river",
+      "before": "fell. The ",
+      "after": " froze.",
+      "place": 36,
+      "found": 20
+    },
+    {
+      "name": "what stands around counts more than the place",
+      "text": "The river rose. The river fell. The river froze.",
+      "words": "river",
+      "before": "The ",
+      "after": " froze.",
+      "place": 4,
+      "found": 36
+    },
+    {
+      "name": "only what stands after agrees",
+      "text": "A river rose. My river fell.",
+      "words": "river",
+      "before": "The ",
+      "after": " fell.",
+      "place": 2,
+      "found": 17
+    },
+    {
+      "name": "only what stands before agrees",
+      "text": "A river rose. My river fell.",
+      "words": "river",
+      "before": "My ",
+      "after": " froze.",
+      "place": 2,
+      "found": 17
+    },
+    {
+      "name": "before and after count together",
+      "text": "ab x cd. zb x cq. ab x qq.",
+      "words": "x",
+      "before": "ab ",
+      "after": " cd",
+      "place": 20,
+      "found": 3
+    },
+    {
+      "name": "of those alike the nearest",
+      "text": "so, so, so, so",
+      "words": "so",
+      "before": ", ",
+      "after": "",
+      "place": 9,
+      "found": 8
+    },
+    {
+      "name": "of two as near the first",
+      "text": "so, so, so, so",
+      "words": "so",
+      "before": ", ",
+      "after": "",
+      "place": 6,
+      "found": 4
+    },
+    {
+      "name": "with nothing around that agrees the nearest",
+      "text": "The river rose in the spring. The river rose in the spring.",
+      "words": "river rose in the spring",
+      "before": "xyz",
+      "after": "xyz",
+      "place": 30,
+      "found": 34
+    },
+    {
+      "name": "words that overlap themselves",
+      "text": "ababab",
+      "words": "abab",
+      "before": "ab",
+      "after": "",
+      "place": 0,
+      "found": 2
+    },
+    {
+      "name": "a place beyond the end",
+      "text": "so, so",
+      "words": "so",
+      "before": ", ",
+      "after": "",
+      "place": 900,
+      "found": 4
+    },
+    {
+      "name": "a line break where a space was",
+      "text": "It\nrained all day.",
+      "words": "It rained",
+      "before": "",
+      "after": " all day.",
+      "place": 0,
+      "found": 0
+    },
+    {
+      "name": "a space where a line break was",
+      "text": "One. Two. Three.",
+      "words": "One.\nTwo.",
+      "before": "",
+      "after": "\nThree.",
+      "place": 0,
+      "found": 0
+    },
+    {
+      "name": "several spaces count as one",
+      "text": "Then:  it \u00a0 rained  hard.",
+      "words": "it rained",
+      "before": "Then: ",
+      "after": " hard.",
+      "place": 6,
+      "found": 7
+    },
+    {
+      "name": "one space where several were",
+      "text": "Then: it rained.",
+      "words": "it   rained",
+      "before": "Then:  ",
+      "after": ".",
+      "place": 7,
+      "found": 6
+    },
+    {
+      "name": "a match with its spaces goes before one without",
+      "text": "It\nrained. It rained.",
+      "words": "It rained",
+      "before": "",
+      "after": ".",
+      "place": 0,
+      "found": 11
+    },
+    {
+      "name": "spaces are evened around the words too",
+      "text": "a \n b  c. x b  c.",
+      "words": "b c",
+      "before": "a ",
+      "after": ".",
+      "place": 14,
+      "found": 4
+    },
+    {
+      "name": "a space is not nothing",
+      "text": "It rained.",
+      "words": "itrained",
+      "before": "",
+      "after": ".",
+      "place": 0,
+      "found": null
+    },
+    {
+      "name": "spaces before the words are part of them",
+      "text": "One.\n\nTwo.",
+      "words": " Two.",
+      "before": "One.",
+      "after": "",
+      "place": 4,
+      "found": 4
+    },
+    {
+      "name": "after an emoji",
+      "text": "🌧🌧 It rained.",
+      "words": "rained",
+      "before": "It ",
+      "after": ".",
+      "place": 8,
+      "found": 8
+    },
+    {
+      "name": "the words are in an old script",
+      "text": "𐌰𐌱 and 𐌲𐌳",
+      "words": "𐌲𐌳",
+      "before": " and ",
+      "after": "",
+      "place": 9,
+      "found": 9
+    },
+    {
+      "name": "an emoji came before them",
+      "text": "🌧 It rained.",
+      "words": "rained",
+      "before": "It ",
+      "after": ".",
+      "place": 3,
+      "found": 6
+    },
+    {
+      "name": "the place is now in the middle of an emoji",
+      "text": "so 🌧 so",
+      "words": "so",
+      "before": " ",
+      "after": "",
+      "place": 4,
+      "found": 6
+    },
+    {
+      "name": "nearness is counted in units too",
+      "text": "so, 🌧🌧🌧 so,",
+      "words": "so",
+      "before": "",
+      "after": ",",
+      "place": 5,
+      "found": 0
+    },
+    {
+      "name": "an emoji and several spaces",
+      "text": "🌧  It\n\nrained.",
+      "words": "It rained",
+      "before": " ",
+      "after": ".",
+      "place": 3,
+      "found": 4
+    },
+    {
+      "name": "agreement is counted in characters",
+      "text": "🌧x. ab x.",
+      "words": "x",
+      "before": "🌧",
+      "after": "",
+      "place": 9,
+      "found": 2
+    },
+    {
+      "name": "half an emoji that agrees is no agreement",
+      "text": "🌧x. a x.",
+      "words": "x",
+      "before": "🌨",
+      "after": ".",
+      "place": 7,
+      "found": 7
+    },
+    {
+      "name": "an emoji counts as one letter",
+      "text": "🌧x. a xb",
+      "words": "x",
+      "before": "🌧",
+      "after": "b",
+      "place": 7,
+      "found": 7
+    },
+    {
+      "name": "short words inside another word are gone",
+      "text": "And then they left.",
+      "words": "he",
+      "before": "and ",
+      "after": " went",
+      "place": 4,
+      "found": null
+    },
+    {
+      "name": "short words with nothing on either side are gone",
+      "text": "so, so, so",
+      "words": "so",
+      "before": "",
+      "after": "",
+      "place": 4,
+      "found": null
+    },
+    {
+      "name": "unless they are the whole text, in other spaces too",
+      "text": "It  rained.",
+      "words": "It rained.",
+      "before": "",
+      "after": "",
+      "place": 0,
+      "found": 0
+    },
+    {
+      "name": "nine characters on one side are too few for short words",
+      "text": "1234567890 rained",
+      "words": "rained",
+      "before": "_34567890 ",
+      "after": "",
+      "place": 11,
+      "found": null
+    },
+    {
+      "name": "ten characters on one side are enough",
+      "text": "On that day it rained, they say.",
+      "words": "rained",
+      "before": "So that day it ",
+      "after": " all night",
+      "place": 15,
+      "found": 15
+    },
+    {
+      "name": "a shorter side that agrees to its end is enough",
+      "text": "We say it rained, they say.",
+      "words": "rained",
+      "before": "it ",
+      "after": " all night",
+      "place": 10,
+      "found": 10
+    },
+    {
+      "name": "a shorter side that does not is too little",
+      "text": "We say it rained, they say.",
+      "words": "rained",
+      "before": "If it ",
+      "after": " all night",
+      "place": 10,
+      "found": null
+    },
+    {
+      "name": "nine on each side are too few",
+      "text": "ab3456789 rained 123456789 ab",
+      "words": "rained",
+      "before": "xb3456789 ",
+      "after": " 12345678x yes",
+      "place": 10,
+      "found": null
+    },
+    {
+      "name": "a place that agrees in ten on one side goes before one with nine on each",
+      "text": "x123456789so123456789x b123456789so.",
+      "words": "so",
+      "before": "ab123456789",
+      "after": "123456789ab",
+      "place": 10,
+      "found": 33
+    },
+    {
+      "name": "words of nineteen characters are short",
+      "text": "A walk by the old river then.",
+      "words": "by the old river th",
+      "before": "no ",
+      "after": "x",
+      "place": 7,
+      "found": null
+    },
+    {
+      "name": "words of twenty are not",
+      "text": "A walk by the old river then.",
+      "words": "by the old river the",
+      "before": "no ",
+      "after": "x",
+      "place": 7,
+      "found": 7
+    },
+    {
+      "name": "an emoji in short words is one character",
+      "text": "A walk 🌧 the old river then.",
+      "words": "🌧 the old river the",
+      "before": "no ",
+      "after": "x",
+      "place": 7,
+      "found": null
+    },
+    {
+      "name": "five emoji that agree are five characters",
+      "text": "no 🌧🌧🌧🌧🌧so on",
+      "words": "so",
+      "before": "yes, no, 🌧🌧🌧🌧🌧",
+      "after": " far",
+      "place": 13,
+      "found": null
+    },
+    {
+      "name": "if the words as they are do not hold, those in other spaces are looked for",
+      "text": "It rained at noon. It  rained all day.",
+      "words": "It rained",
+      "before": "at noon. ",
+      "after": " all day.",
+      "place": 0,
+      "found": 19
+    }
+  ]
+}

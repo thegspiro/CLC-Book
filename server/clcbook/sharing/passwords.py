@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Row, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from clcbook.auth.tokens import hash_token, new_token
@@ -181,19 +181,30 @@ def enter(db: Session, password: str, token: str | None, ip: str | None, now: da
     return token
 
 
-def is_in(db: Session, token: str, now: datetime) -> tuple[bool, bool]:
-    """Whether this device may read what is for guests, and whether this visit was noted, which
-    commits. Then its cookie is to be sent anew, so that it lasts as long."""
-    digest = hash_token(token)
-    row = db.execute(
+def _visitor(db: Session, token: str, now: datetime) -> Row[int, datetime] | None:
+    """The password that lets this device in, if it still does, and when it was last seen."""
+    return db.execute(
         select(GuestDevice.password_id, GuestDevice.last_seen_at)
         .join(GuestPassword, GuestDevice.password_id == GuestPassword.id)
         .where(
-            GuestDevice.token_hash == digest,
+            GuestDevice.token_hash == hash_token(token),
             GuestDevice.expires_at > now,
             GuestPassword.canceled_at.is_(None),
         )
     ).one_or_none()
+
+
+def in_with(db: Session, token: str, now: datetime) -> int | None:
+    """The id of the password that lets this device in. It only reads, so it can be asked while a
+    lock is held."""
+    row = _visitor(db, token, now)
+    return None if row is None else row.password_id
+
+
+def is_in(db: Session, token: str, now: datetime) -> tuple[bool, bool]:
+    """Whether this device may read what is for guests, and whether this visit was noted, which
+    commits. Then its cookie is to be sent anew, so that it lasts as long."""
+    row = _visitor(db, token, now)
     if row is None:
         return False, False
     if now - row.last_seen_at < TOUCH_AFTER:
@@ -205,7 +216,7 @@ def is_in(db: Session, token: str, now: datetime) -> tuple[bool, bool]:
         db,
         update(GuestDevice)
         # Checked again here: it may have left since the read.
-        .where(GuestDevice.token_hash == digest, GuestDevice.expires_at > now)
+        .where(GuestDevice.token_hash == hash_token(token), GuestDevice.expires_at > now)
         .values(last_seen_at=now, expires_at=now + DEVICE_LIFE),
     )
     db.commit()

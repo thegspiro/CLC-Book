@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
+import { listOf, waits } from "../comments/words";
 import { Icon } from "../ui/Icon";
 import { Menu } from "../ui/Menu";
 import { titled } from "../writing/tree";
@@ -183,6 +184,15 @@ function LineOf(props: { line: Line; closing: ReadonlySet<number>; takeDown: Tak
   );
 }
 
+/** The way to what guests wrote about it. */
+const Waiting = ({ shared: { id, open_comments: n }, title }: { shared: Shared; title: string }) =>
+  n > 0 && (
+    <Link className="link link-tall" to={listOf(id)}>
+      {waits(n)}
+      <span className="sr-only">{` on ${title}`}</span>
+    </Link>
+  );
+
 /** Its own setting says less than it seems to. */
 const InAround = ({ around }: { around: Around }) => (
   <p className="share-about share-around">
@@ -209,6 +219,7 @@ function OpenPart(props: { shared: Shared; title: string; busy: boolean; onTakeD
         </p>
       )}
       <div className="share-actions">
+        <Waiting {...{ shared, title }} />
         {since !== null && item !== null && (
           <Link className="link link-tall" to={previewPath(item, shared.audience)}>
             Publish again{about}
@@ -253,6 +264,7 @@ function Other(props: {
           <div className="share-about">
             <p>{whereItIs(one)}</p>
             <div className="share-actions">
+              <Waiting shared={one} title={title} />
               <button type="button" className="link-button" aria-disabled={busy} onClick={down}>
                 {one.is_there === "gone" ? "Take off the list" : "Take down"}
                 <span className="sr-only">{` ${title}`}</span>

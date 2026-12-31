@@ -47,7 +47,15 @@ SUBJECT_TABLES = ("subjects", "subject_versions", "subject_links")
 PHOTO_TABLES = ("photos", "photo_versions")
 WRITING_TABLES = ("pieces", "piece_versions", "outline_steps")
 SHARING_TABLES = ("shares", "guest_passwords", "guest_devices")
-TABLES = (*WRITING_TABLES, *SOURCE_TABLES, *SUBJECT_TABLES, *SHARING_TABLES, *PHOTO_TABLES)
+COMMENT_TABLES = ("comments", "comment_replies")
+TABLES = (
+    *WRITING_TABLES,
+    *SOURCE_TABLES,
+    *SUBJECT_TABLES,
+    *SHARING_TABLES,
+    *COMMENT_TABLES,
+    *PHOTO_TABLES,
+)
 # Those whose ids a page that is still open may name.
 # A device has no number of its own.
 COUNTED = (
@@ -451,7 +459,14 @@ def test_a_backup_from_before_the_sources(
             "piece_versions": 60_000_000,
             "outline_steps": 60_000_000,
         }
-        later = (*SOURCE_TABLES, *SUBJECT_TABLES, *PHOTO_TABLES, "shares", "guest_passwords")
+        later = (
+            *SOURCE_TABLES,
+            *SUBJECT_TABLES,
+            "shares",
+            "guest_passwords",
+            *COMMENT_TABLES,
+            *PHOTO_TABLES,
+        )
         assert min(ids[name] for name in later) >= 60_000_000
         if cut_off_at == "raised":
             assert ids["sources"] == 60_000_005

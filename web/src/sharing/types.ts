@@ -20,6 +20,8 @@ export interface Shared {
   names_changed: boolean;
   /** Readers can open it only if "yes". What is "gone" is in no text any more. */
   is_there: "yes" | "trash" | "gone";
+  /** How many comments of guests on it are not dealt with. */
+  open_comments: number;
 }
 
 export interface GuestPassword {
@@ -36,6 +38,10 @@ export interface GuestPassword {
 export interface SharingData {
   parts: Shared[];
   passwords: GuestPassword[];
+  /** How many comments of guests are not dealt with, also of those whose part is gone. */
+  comments_waiting: number;
+  /** Whether there are any at all. */
+  has_comments: boolean;
 }
 
 /** What has to be fixed, or ticked as fine, before anything is published. */

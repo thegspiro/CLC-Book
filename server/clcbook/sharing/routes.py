@@ -15,7 +15,9 @@ from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.models import Audience
-from clcbook.sharing import passwords, release, store
+from clcbook.sharing import comments, passwords, release, store
+from clcbook.sharing.comments import Listed
+from clcbook.sharing.reading import Key
 from clcbook.sharing.release import NotThere
 from clcbook.writing.routes import Admin, HeadingId, PathId, PieceId
 
@@ -77,7 +79,8 @@ class PreviewOut(BaseModel):
 class PartOut(BaseModel):
     """`piece_id` is where a section is now, or null if its chapter was deleted for good. Readers
     get it only while `is_there` is "yes". It is "gone" without a piece, or if its heading is in
-    no text."""
+    no text. `open_comments` is how many are not dealt with. A private part is not listed: what was
+    written about it is in GuestCommentsOut alone."""
 
     id: int
     slug: str
@@ -89,6 +92,7 @@ class PartOut(BaseModel):
     text_changed: bool
     names_changed: bool
     is_there: store.State
+    open_comments: int
 
 
 class PasswordOut(BaseModel):
@@ -104,8 +108,12 @@ class PasswordOut(BaseModel):
 
 
 class SharingOut(BaseModel):
+    """`comments_waiting` is how many are not dealt with in all, also on what is not in `parts`."""
+
     parts: list[PartOut]
     passwords: list[PasswordOut]
+    comments_waiting: int
+    has_comments: bool
 
 
 class NewPassword(_Request):
@@ -122,7 +130,64 @@ class PasswordId(BaseModel):
     id: int
 
 
+class AboutPart(BaseModel):
+    """`piece_id` is where it is now, as in PartOut."""
+
+    id: int
+    piece_id: int | None
+    heading_id: str | None
+    title: str
+
+
+class ReplyOut(BaseModel):
+    id: int
+    said: str
+    written_at: datetime
+
+
+class GuestCommentOut(BaseModel):
+    """`part` is null once it is off the list for good, and `part_title` is its title when this was
+    written. One of these is so:
+
+    - `is_whole`: it is about the whole part, and has no words.
+    - `place` is a number: its words stand there in the copy that readers get.
+    - `is_gone`: its words are nowhere in that copy.
+    - None of the three: the part is private now, or null, so there is no copy to look in.
+    """
+
+    id: int
+    part: AboutPart | None
+    part_title: str
+    place: int | None
+    is_whole: bool
+    is_gone: bool
+    words: str
+    before: str
+    after: str
+    name: str
+    said: str
+    written_at: datetime
+    dealt_with_at: datetime | None
+    replies: list[ReplyOut]
+
+
+class GuestCommentsOut(BaseModel):
+    comments: list[GuestCommentOut]
+
+
+class NewReply(_Request):
+    key: Key
+    # Generous, as the spaces around it do not count.
+    said: Annotated[str, Field(max_length=10_000)]
+
+
+class DealtWith(_Request):
+    dealt_with: bool
+
+
 def _view(db: Session) -> SharingOut:
+    listed = store.listed(db)  # first, as it may commit
+    waiting = comments.waiting(db)
     return SharingOut(
         parts=[
             PartOut(
@@ -136,8 +201,9 @@ def _view(db: Session) -> SharingOut:
                 text_changed=one.text_changed,
                 names_changed=one.names_changed,
                 is_there=one.spot.state,
+                open_comments=waiting.get(one.share.id, 0),
             )
-            for one in store.listed(db)
+            for one in listed
         ],
         passwords=[
             PasswordOut(
@@ -151,6 +217,8 @@ def _view(db: Session) -> SharingOut:
             )
             for one in passwords.every(db)
         ],
+        comments_waiting=sum(waiting.values()),
+        has_comments=comments.has_any(db),
     )
 
 
@@ -244,3 +312,67 @@ def add_password(body: NewPassword, db: DbSession, user: Admin) -> PasswordId:
 @router.post("/passwords/{password_id}/cancel", status_code=204)
 def cancel_password(password_id: PathId, db: DbSession, user: Admin) -> None:
     passwords.cancel(db, password_id, datetime.now(UTC))
+
+
+# --- what guests wrote
+
+
+def _comment(one: Listed) -> GuestCommentOut:
+    comment, share = one.placed.comment, one.share
+    return GuestCommentOut(
+        id=comment.id,
+        part=share
+        and AboutPart(
+            id=share.id,
+            piece_id=one.piece_id,
+            heading_id=share.heading_id or None,
+            title=share.title,
+        ),
+        part_title=comment.part_title,
+        place=one.placed.place,
+        is_whole=comment.place is None,
+        is_gone=one.placed.is_gone,
+        words=comment.words,
+        before=comment.before,
+        after=comment.after,
+        name=comment.name,
+        said=comment.said,
+        written_at=comment.written_at,
+        dealt_with_at=comment.dealt_with_at,
+        replies=[
+            ReplyOut(id=reply.id, said=reply.said, written_at=reply.written_at)
+            for reply in one.placed.replies
+        ],
+    )
+
+
+@router.get("/comments")
+def get_comments(db: DbSession, user: Admin, piece_id: PieceId | None = None) -> GuestCommentsOut:
+    """All of them, or with `piece_id` those about this chapter and the sections in it."""
+    return GuestCommentsOut(comments=[_comment(one) for one in comments.every(db, piece_id)])
+
+
+@router.post("/comments/{comment_id}/replies")
+def add_reply(comment_id: PathId, body: NewReply, db: DbSession, user: Admin) -> GuestCommentOut:
+    said = comments.clean_said(body.said)
+    comments.reply(db, comment_id, body.key, said, user.id, datetime.now(UTC))
+    return _comment(comments.one(db, comment_id))
+
+
+@router.delete("/comments/{comment_id}/replies/{reply_id}")
+def delete_reply(
+    comment_id: PathId, reply_id: PathId, db: DbSession, user: Admin
+) -> GuestCommentOut:
+    comments.delete_reply(db, comment_id, reply_id)
+    return _comment(comments.one(db, comment_id))
+
+
+@router.post("/comments/{comment_id}/dealt-with")
+def deal_with(comment_id: PathId, body: DealtWith, db: DbSession, user: Admin) -> GuestCommentOut:
+    comments.deal_with(db, comment_id, body.dealt_with, datetime.now(UTC))
+    return _comment(comments.one(db, comment_id))
+
+
+@router.delete("/comments/{comment_id}", status_code=204)
+def delete_comment(comment_id: PathId, db: DbSession, user: Admin) -> None:
+    comments.delete(db, comment_id)

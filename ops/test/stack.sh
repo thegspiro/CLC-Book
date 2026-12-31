@@ -222,7 +222,20 @@ done
 [ "$(visit 2001:db8:7:1::1 /api/auth/options)" = 200 ] || fail "another IPv6 visitor is limited too"
 [ "$(request other -H 'CF-Connecting-IP: 203.0.113.7' "$origin/api/health")" = 200 ] ||
     fail "the limit reaches beyond sign-in, setup and the guest password"
-ok "sign-in, setup and the guest password are limited to each visitor, answering 429 slow_down"
+# What guests write is counted apart, and reading it is not.
+comments=/api/read/aaaaaaaaaaaaaaaaaaaaaa/comments
+count=0
+while [ "$count" -lt 30 ] && [ "$(visit 203.0.113.9 "$comments")" = 422 ]; do
+    count=$((count + 1))
+done
+[ "$count" -ge 11 ] && [ "$count" -lt 30 ] || fail "$count comments from one visitor"
+[ "$(visit 203.0.113.9 "$comments")" = 429 ] || fail "comments are not limited"
+[ "$(cat "$tmp/limit.body")" = '{"error":"slow_down"}' ] || fail "what 429 says to a guest"
+[ "$(visit 203.0.113.10 "$comments")" = 422 ] || fail "another guest cannot comment"
+[ "$(visit 203.0.113.9 /api/read/enter)" = 422 ] || fail "comments count as guest passwords"
+[ "$(request other -H 'CF-Connecting-IP: 203.0.113.9' "$origin$comments")" = 404 ] ||
+    fail "the limit reaches who reads comments"
+ok "sign-in, setup, the guest password and comments are limited to each visitor, answering 429 slow_down"
 
 # 11
 dd if=/dev/zero of="$tmp/big" bs=1024 count=1100 2>/dev/null
