@@ -208,14 +208,19 @@ for (const [status, what] of [
     test.setTimeout(90_000);
     const { ids, go } = await begin(page, setupUrl, [{}, {}]);
     let isBroken = true;
+    let sayTyped = () => {};
+    const isTyped = new Promise<void>((resolve) => (sayTyped = resolve));
     await page.route(`**/api/photos/${ids[0]}`, async (route) => {
-      await later(600);
+      // The answer closes the field, so it must not come between two letters.
+      await isTyped;
       if (isBroken) await route.fulfill({ status, json: { error: "bad_photo" } });
       else await route.continue();
     });
     await go();
     await expect(field(page)).toBeFocused();
     await page.keyboard.type("For the first");
+    await expect(field(page)).toHaveText("For the first");
+    sayTyped();
     await expect(page.getByRole("button", { name: "Go on without it" })).toBeVisible();
     await expect(field(page)).toHaveAttribute("aria-readonly", "true");
     await expect(field(page)).toHaveText("For the first");
