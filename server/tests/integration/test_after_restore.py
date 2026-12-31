@@ -49,7 +49,7 @@ TABLES = (*WRITING_TABLES, *SOURCE_TABLES, *SUBJECT_TABLES, *SHARING_TABLES)
 # A device has no number of its own.
 COUNTED = (
     *(name for name in TABLES if name != "guest_devices"),
-    *("jobs", "exports", "imports", "uploads"),
+    *("jobs", "exports", "imports", "uploads", "source_files"),
 )
 LEAP = 1_000_000  # as in restore.sh
 

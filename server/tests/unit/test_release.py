@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from clcbook.models import Piece, Subject
+from clcbook.models import Audience, Piece, Subject
 from clcbook.sharing.release import NotThere, _Cleaning, _Problems, digests, part_of
 from clcbook.writing.document import Doc, check
 from tests.unit.test_book import NONE, piece
@@ -167,6 +167,14 @@ def test_a_source_that_names_them_counts_too() -> None:
     assert names_digest(not_cited, HALE, library=library) == nobody
 
 
+def test_a_source_that_has_only_a_part_of_the_last_name_counts_too() -> None:
+    fields = {"title": "Letters", "author": [{"family": "Dyke", "given": "A."}]}
+    library = "18", [{"id": 3, "kind": "book", "fields": fields, "always_listed": False}]
+    part = made(p("So", footnote(source(3))))
+    given = someone(THOMAS, "van Dyke, Ann", "Marsh, Eve")
+    assert names_digest(part, given, library=library) != names_digest(part, library=library)
+
+
 def test_who_is_not_named_does_not_count() -> None:
     part = made(p("Then Avery came."), h(1, A), p("Nobody."), heading_id=A)
     assert names_digest(part, HALE) == names_digest(part)
@@ -246,10 +254,19 @@ def test_only_what_is_known_goes_through() -> None:
 
 
 def keys(*places: tuple[str, int, str]) -> list[str]:
-    problems = _Problems()
+    problems = _Problems(Audience.PUBLIC)
     for kind, about, near in places:
         problems.add(kind, about, "Thomas Avery", near)
     return [one.key for one in problems.found()]
+
+
+def test_what_was_fine_for_guests_is_asked_again_for_anyone() -> None:
+    keys = set()
+    for audience in (Audience.GUESTS, Audience.PUBLIC):
+        problems = _Problems(audience)
+        problems.add("name_untagged", 1, "Thomas Avery", "Avery came", subject_id=1)
+        keys.add(problems.found()[0].key)
+    assert len(keys) == 2
 
 
 def test_a_tick_never_moves_to_another_place_with_the_same_words() -> None:

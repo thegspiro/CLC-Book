@@ -2,6 +2,7 @@ import "./leaving"; // before everything that listens to the same
 import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { api } from "./api";
+import { AttachedProvider } from "./attached/AttachedProvider";
 import { BackupsProvider } from "./backups";
 import { BackupSettings } from "./screens/BackupStatus";
 import { LastPiece } from "./screens/LastPiece";
@@ -15,6 +16,8 @@ import { AddPerson, PersonPage } from "./screens/Person";
 import { Problem } from "./screens/Problem";
 import { RecoveryCode } from "./screens/RecoveryCode";
 import { AddSource, SourcePage } from "./screens/Source";
+import { SourceFilePage } from "./screens/SourceFile";
+import { SourceFind } from "./screens/SourceFind";
 import { Sources } from "./screens/Sources";
 import { SignInWithCode } from "./screens/SignInWithCode";
 import { PasskeySettings } from "./screens/PasskeySettings";
@@ -23,7 +26,7 @@ import { Setup } from "./screens/Setup";
 import { SignIn } from "./screens/SignIn";
 import { SignInAgain, WordsOfSomeoneElse } from "./screens/SignInAgain";
 import { WrongAddress } from "./screens/WrongAddress";
-import { codeOf, SessionProvider, useSession } from "./session";
+import { codeOf, SessionProvider, useSession, type Me } from "./session";
 import { SourcesProvider } from "./sources/SourcesProvider";
 import { SubjectsProvider } from "./subjects/SubjectsProvider";
 import { Layout } from "./ui/Layout";
@@ -182,121 +185,132 @@ function Pages() {
             <DesksProvider>
               <SourcesProvider>
                 <SubjectsProvider>
-                  <Routes>
-                    <Route path="/" element={<LastPiece />} />
-                    <Route path="/outline" element={<Outline />} />
-                    <Route path="/write" element={<LastPiece />} />
-                    <Route
-                      path="/write/:pieceId"
-                      element={
-                        <Suspense fallback={<Loading />}>
-                          <Write />
-                        </Suspense>
-                      }
-                    />
-                    <Route
-                      path="/write/:pieceId/versions"
-                      element={
-                        <Suspense fallback={<Loading />}>
-                          <Versions />
-                        </Suspense>
-                      }
-                    />
-                    {may(state.me.role, "work in a chapter") && (
-                      <Route path="/find" element={<Find />} />
-                    )}
-                    <Route path="/sources" element={<Sources />} />
-                    <Route path="/sources/new" element={<AddSource />} />
-                    {may(state.me.role, "work in a chapter") && (
+                  <Attachments role={state.me.role}>
+                    <Routes>
+                      <Route path="/" element={<LastPiece />} />
+                      <Route path="/outline" element={<Outline />} />
+                      <Route path="/write" element={<LastPiece />} />
                       <Route
-                        path="/sources/zotero"
+                        path="/write/:pieceId"
                         element={
                           <Suspense fallback={<Loading />}>
-                            <Zotero />
+                            <Write />
                           </Suspense>
                         }
                       />
-                    )}
-                    <Route path="/sources/:sourceId" element={<SourcePage />} />
-                    {may(state.me.role, "work in a chapter") && (
-                      <Route path="/people">
-                        <Route index element={<People />} />
-                        <Route path="new" element={<AddPerson />} />
-                        <Route path="mentions" element={<Mentions />} />
-                        {state.me.role === "admin" && (
+                      <Route
+                        path="/write/:pieceId/versions"
+                        element={
+                          <Suspense fallback={<Loading />}>
+                            <Versions />
+                          </Suspense>
+                        }
+                      />
+                      {may(state.me.role, "work in a chapter") && (
+                        <Route path="/find" element={<Find />} />
+                      )}
+                      <Route path="/sources" element={<Sources />} />
+                      <Route path="/sources/new" element={<AddSource />} />
+                      {may(state.me.role, "work in a chapter") && (
+                        <Route
+                          path="/sources/zotero"
+                          element={
+                            <Suspense fallback={<Loading />}>
+                              <Zotero />
+                            </Suspense>
+                          }
+                        />
+                      )}
+                      <Route path="/sources/:sourceId" element={<SourcePage />} />
+                      {may(state.me.role, "work in a chapter") && (
+                        <Route path="/sources/find" element={<SourceFind />} />
+                      )}
+                      {may(state.me.role, "work in a chapter") && (
+                        <Route
+                          path="/sources/:sourceId/files/:fileId"
+                          element={<SourceFilePage />}
+                        />
+                      )}
+                      {may(state.me.role, "work in a chapter") && (
+                        <Route path="/people">
+                          <Route index element={<People />} />
+                          <Route path="new" element={<AddPerson />} />
+                          <Route path="mentions" element={<Mentions />} />
+                          {state.me.role === "admin" && (
+                            <Route
+                              path="index-marks"
+                              element={
+                                <Suspense fallback={<Loading />}>
+                                  <IndexMarks />
+                                </Suspense>
+                              }
+                            />
+                          )}
+                          <Route path=":subjectId" element={<PersonPage />} />
+                        </Route>
+                      )}
+                      {may(state.me.role, "work in a chapter") && (
+                        <Route
+                          path="/export"
+                          element={
+                            <Suspense fallback={<Loading />}>
+                              <Export />
+                            </Suspense>
+                          }
+                        />
+                      )}
+                      {state.me.role === "admin" && (
+                        <Route
+                          path="/export/layout"
+                          element={
+                            <Suspense fallback={<Loading />}>
+                              <ExportLook />
+                            </Suspense>
+                          }
+                        />
+                      )}
+                      {state.me.role === "admin" && (
+                        <Route
+                          path="/import/*"
+                          element={
+                            <Suspense fallback={<Loading />}>
+                              <Import />
+                            </Suspense>
+                          }
+                        />
+                      )}
+                      {state.me.role === "admin" && (
+                        <Route path="/sharing">
                           <Route
-                            path="index-marks"
+                            index
                             element={
                               <Suspense fallback={<Loading />}>
-                                <IndexMarks />
+                                <Sharing />
                               </Suspense>
                             }
                           />
-                        )}
-                        <Route path=":subjectId" element={<PersonPage />} />
-                      </Route>
-                    )}
-                    {may(state.me.role, "work in a chapter") && (
-                      <Route
-                        path="/export"
-                        element={
-                          <Suspense fallback={<Loading />}>
-                            <Export />
-                          </Suspense>
-                        }
-                      />
-                    )}
-                    {state.me.role === "admin" && (
-                      <Route
-                        path="/export/layout"
-                        element={
-                          <Suspense fallback={<Loading />}>
-                            <ExportLook />
-                          </Suspense>
-                        }
-                      />
-                    )}
-                    {state.me.role === "admin" && (
-                      <Route
-                        path="/import/*"
-                        element={
-                          <Suspense fallback={<Loading />}>
-                            <Import />
-                          </Suspense>
-                        }
-                      />
-                    )}
-                    {state.me.role === "admin" && (
-                      <Route path="/sharing">
-                        <Route
-                          index
-                          element={
-                            <Suspense fallback={<Loading />}>
-                              <Sharing />
-                            </Suspense>
-                          }
-                        />
-                        <Route
-                          path=":pieceId/:headingId?"
-                          element={
-                            <Suspense fallback={<Loading />}>
-                              <SharingPart />
-                            </Suspense>
-                          }
-                        />
-                      </Route>
-                    )}
-                    <Route path="/recover" element={<Navigate to="/" replace />} />
-                    <Route path="/settings" element={<Settings />}>
-                      <Route index element={<ViewingSettings />} />
-                      <Route path="passkeys" element={<PasskeySettings />} />
-                      <Route path="recovery-code" element={<RecoverySettings />} />
-                      {state.me.role === "admin" && (
-                        <Route path="backups" element={<BackupSettings />} />
+                          <Route
+                            path=":pieceId/:headingId?"
+                            element={
+                              <Suspense fallback={<Loading />}>
+                                <SharingPart />
+                              </Suspense>
+                            }
+                          />
+                        </Route>
                       )}
-                    </Route>
-                    <Route path="*" element={<NotFound />} />
-                  </Routes>
+                      <Route path="/recover" element={<Navigate to="/" replace />} />
+                      <Route path="/settings" element={<Settings />}>
+                        <Route index element={<ViewingSettings />} />
+                        <Route path="passkeys" element={<PasskeySettings />} />
+                        <Route path="recovery-code" element={<RecoverySettings />} />
+                        {state.me.role === "admin" && (
+                          <Route path="backups" element={<BackupSettings />} />
+                        )}
+                      </Route>
+                      <Route path="*" element={<NotFound />} />
+                    </Routes>
+                  </Attachments>
                 </SubjectsProvider>
               </SourcesProvider>
               <SignInAgain />
@@ -306,6 +320,12 @@ function Pages() {
         </BackupsProvider>
       );
   }
+}
+
+/** No reviewer is told that there are any. */
+function Attachments({ role, children }: { role: Me["role"]; children: ReactNode }) {
+  if (!may(role, "work in a chapter")) return children;
+  return <AttachedProvider>{children}</AttachedProvider>;
 }
 
 function Loading() {

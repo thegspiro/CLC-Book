@@ -52,7 +52,7 @@ from clcbook.writing.document import (
 )
 from clcbook.writing.find import lines
 from clcbook.writing.headings import find, levels, title_of
-from clcbook.writing.mentions import Names, can_have_tags, evened, refusals, tags_in
+from clcbook.writing.mentions import Names, TagHere, can_have_tags, evened, refusals, tags_in
 
 type Block = dict[str, Any]
 
@@ -65,15 +65,25 @@ _KNOWN = frozenset(
         *("listItem", "text", "hardBreak", "footnote", "sourceNeeded", "stop"),
     }
 )
-_MOST_WORDS_OF_A_NAME = 4
-# Where one of these is tagged, it can have a capital and still be no name.
+# What can have a capital beside a name, or where somebody is tagged, and gives nobody away. None of
+# these is a first name, as "Dean" and "Grace" are.
 _NO_NAMES = frozenset(
     {
         *("he", "him", "his", "himself", "she", "her", "hers", "herself"),
-        *("i", "me", "my", "mine", "myself", "you", "your", "yours"),
+        *("me", "my", "mine", "myself", "you", "your", "yours"),
         *("they", "them", "their", "theirs", "we", "us", "our", "ours", "who", "whose"),
+        *("an", "the", "this", "that", "these", "those", "and", "but", "or", "as", "at", "by"),
+        *("for", "from", "in", "of", "on", "to", "with", "when", "then", "so", "if"),
+        *("mr", "mrs", "ms", "miss", "mister", "sir", "dr", "doctor", "prof", "professor"),
+        *("rev", "revd", "reverend", "pastor", "elder", "bishop", "deacon", "minister", "fr"),
+        *("evangelist", "missionary", "preacher", "brother", "bro", "sister", "sr", "jr"),
+        *("father", "mother", "dad", "mom", "papa", "mama", "son", "daughter", "uncle", "aunt"),
+        *("cousin", "grandpa", "grandma", "grandfather", "grandmother", "president", "captain"),
+        *("old", "young", "little", "big", "dear", "late", "ii", "iii", "iv", "vi", "vii"),
     }
 )
+# An accent can be a character of its own after its letter.
+_WORD = re.compile(r"[^\W\d_](?:\w|[\u0300-\u036f])*")
 
 
 @dataclass(frozen=True)
@@ -223,6 +233,7 @@ def _named(
 ) -> list[Subject]:
     """Whoever has a published name and is named anywhere in it, tagged or not, or in a source
     that it cites."""
+    sources = list(sources)
     known = {one.id: one for one in subjects if has_one(one)}
     names = Names({one.id: names_said(one) for one in known.values()}, {})
     found = {
@@ -231,6 +242,7 @@ def _named(
         for subject_ids, _ in names.places(words)
         for subject_id in subject_ids
     }
+    found |= {one.subject_id for one in _in_names_of_sources(known.values(), sources, set())}
     return [known[subject_id] for subject_id in sorted(found)]
 
 
@@ -332,7 +344,7 @@ def _with_published_names(
     """
     text = _text(part)
     inside = {attrs["id"]: attrs for _, attrs in tag_marks(text["content"])}
-    outside = _count_tags(_text(_known_only(piece)[0])) - _count_tags(text)
+    outside = _count_tags(_with_known_lines(_text(piece))) - _count_tags(text)
     going_on = [{"type": TAG, "attrs": inside[one]} for one in outside if one in inside]
     more = [{"type": "text", "text": " ", "marks": going_on}] if going_on else []
     line = {"type": "paragraph", "content": more}
@@ -342,58 +354,68 @@ def _with_published_names(
     found = _copy(part, part.title, {"type": "doc", "content": made["content"][:-1]})
     # What it tells of the index is about subheadings, which no reader of this gets.
     left = [one for one in changed.left if not one.is_in_index]
-    return found, [*left, *_tagged_unchanged(longer, changed.entries[0].piece, subjects)]
+    return found, [*left, *_left_of_tagged_names(longer, subjects)]
 
 
-def _tagged_unchanged(
-    before: Piece, after: Piece, subjects: list[Subject]
-) -> Iterator[stand_ins.Left]:
-    """What a tag says is somebody with a published name, looks like a name, and is none that
-    their record has, as "Tommy" for Thomas. Each wording is told once."""
+def _left_of_tagged_names(part: Piece, subjects: list[Subject]) -> Iterator[stand_ins.Left]:
+    """Where a tag is on the name of somebody with a published one, and nothing stands in for a
+    part of it, as for "Tommy" in "Tommy Avery". That is each word with a capital that is none of
+    the ways to say their name, no title, and no common word. Rather one too many is told."""
     known = {one.id: one for one in subjects if has_one(one)}
     ends = subject_store.follow({one.id: one.merged_into for one in subjects if one.merged_into})
     names = Names({one.id: names_said(one) for one in known.values()}, {})
-    on_lines = _on_lines(before)
-    still = {(tag_id, words) for tag_id, _, words, _ in _on_lines(after)}
-    count = Counter(tag_id for tag_id, *_ in on_lines)
-    told: set[tuple[int, str]] = set()
-    for tag_id, subject_id, words, section_id in on_lines:
-        owner = ends.get(subject_id, subject_id)
-        if (
-            owner in known
-            and (owner, words) not in told
-            and count[tag_id] == 1  # or it is about a passage
-            and (tag_id, words) in still
-            and _looks_like_a_name(words)
-            # Then it is told already, or what stands in for it is the same.
-            and not any(owner in ids for ids, _ in names.places(words))
-        ):
-            told.add((owner, words))
-            yield stand_ins.Left("stand_in_missing", owner, words, 0, section_id)
-
-
-def _on_lines(part: Piece) -> list[tuple[str, int, str, str | None]]:
-    """Each tag on each line: its id, its record, the words it is on, and the heading above."""
-    return [
-        (
-            tag_id,
-            tag.subject_id,
-            "".join(line.words[start:end] for start, end in tag.spots).strip(),
-            line.section_id,
-        )
-        for line in lines({"title": part.title}, _text(part))
+    tagged = [
+        (line, tags_in(line)) for line in lines({"title": part.title}, _text(part))
         if can_have_tags(line)
-        for tag_id, tag in tags_in(line).items()
-    ]
+    ]  # fmt: skip
+    on_lines = Counter(tag_id for _, here in tagged for tag_id in here)
+    for line, here in tagged:
+        # A tag on more than one line, or on many words, is about a passage.
+        every = [tag for tag_id, tag in here.items() if on_lines[tag_id] == 1 and tag.is_name]
+        told: set[tuple[int, int]] = set()
+        for tag in every:
+            owner = ends.get(tag.subject_id, tag.subject_id)
+            if owner not in known:
+                continue
+            # What changes, or is told already where a name of theirs has nothing in its place.
+            theirs = [
+                spot for ids, spots in names.places(line.words) if owner in ids for spot in spots
+            ]
+            # As in stand_ins.py, of a tag within a tag the shorter one says whose name it is.
+            others = [
+                one for one in every
+                if ends.get(one.subject_id, one.subject_id) != owner and _length(one) < _length(tag)
+            ]  # fmt: skip
+            for word in _WORD.finditer(line.words):
+                start, end = word.span()
+                if (
+                    tag.is_on(start, end)
+                    and not any(first < end and start < last for first, last in theirs)
+                    and not any(one.is_on(start, end) for one in others)
+                    and word[0][0].isupper()
+                    and len(word[0]) > 1
+                    and _plain(word[0]) not in _NO_NAMES
+                ):
+                    if (owner, start) not in told:
+                        told.add((owner, start))
+                        near = stand_ins._around(line.words, start, end)
+                        yield stand_ins.Left("stand_in_missing", owner, near, 0, line.section_id)
+                    break  # one for each place, however many words are left there
 
 
-def _looks_like_a_name(words: str) -> bool:
-    said = [word for word in re.findall(r"[^\W_]\S*", words) if word[0].isalpha()]
-    return (
-        0 < len(said) <= _MOST_WORDS_OF_A_NAME
-        and all(word[0].isupper() for word in said)
-        and not all(re.sub(r"\W.*", "", word).lower() in _NO_NAMES for word in said)
-    )
+def _length(tag: TagHere) -> int:
+    return tag.spots[-1][1] - tag.spots[0][0]
+
+
+def _with_known_lines(text: Doc) -> Doc:
+    """With its blocks of an unknown kind, in which a tag can go on, and without what is unknown
+    in a line, as that is in the middle of the words of a tag."""
+    result = copy.deepcopy(text)
+    for block in result["content"]:
+        for line in textblocks(block):
+            if "content" in line:
+                line["content"] = [node for node in line["content"] if node["type"] in _KNOWN]
+    return result
 
 
 def _count_tags(text: Doc) -> Counter[str]:
@@ -416,7 +438,11 @@ def _in_order(left: Iterable[stand_ins.Left], every_line: Iterable[str]) -> list
 
 
 class _Problems:
-    def __init__(self) -> None:
+    """Their keys have in them for whom the part is. What was ticked as fine for guests is asked again
+    before it goes to anyone."""
+
+    def __init__(self, audience: Audience) -> None:
+        self._audience = audience
         self._found: list[tuple[list[Any], Problem]] = []  # each with what its key is made of
 
     def add(
@@ -431,7 +457,12 @@ class _Problems:
     ) -> None:
         """`about` is the record or the section. For a source all that it says counts for the key,
         as which of several names in it is told can be another each time."""
-        said = [kind, about, words if source is None else [source["kind"], source["fields"]]]
+        said = [
+            self._audience,
+            kind,
+            about,
+            words if source is None else [source["kind"], source["fields"]],
+        ]
         places = {"subject_id": None, "source_id": None, "heading_id": None} | where
         self._found.append((said, Problem("", kind, name, words, **places)))
 
@@ -454,16 +485,11 @@ class _Problems:
 # --- what is beside the text
 
 
-def _word(words: str) -> str:
-    """As words are compared: without accents, dots, and capitals."""
-    return evened(words.strip())[0].lower().rstrip(".")
-
-
 def _in_names_of_sources(
     subjects: Iterable[Subject], sources: Iterable[store.Json], told: set[tuple[int | None, int]]
 ) -> Iterator[stand_ins.Left]:
     """Who made a source and could be somebody with a published name: the last name is the same,
-    and the first one is too, or begins with the same letter, as "T. J. Avery" for Thomas.
+    and one of the first names begins with the same letter, as "T. J. Avery" for Thomas.
     stand_ins.beside() tells only of a name that is one of theirs. `told` has what it told."""
     known = {
         one.id: [parts(name) for name in (one.name, *(other["name"] for other in one.others))]
@@ -471,11 +497,11 @@ def _in_names_of_sources(
         if has_one(one)
     }
     for source in sources:
-        for said, given, lasts in _printed_names(source):
+        for said, given, last in _printed_names(source):
             for subject_id, theirs in known.items():
                 if (source["id"], subject_id) not in told and any(
-                    last and _word(last) in lasts and _could_be(first, given)
-                    for first, last, _ in theirs
+                    its_last and _could_be(its_first, its_last, given, last)
+                    for its_first, its_last, _ in theirs
                 ):
                     told.add((source["id"], subject_id))
                     yield stand_ins.Left(
@@ -483,9 +509,9 @@ def _in_names_of_sources(
                     )
 
 
-def _printed_names(source: store.Json) -> Iterator[tuple[str, str, set[str]]]:
-    """Each name of a person that it prints, as it is said, with the first names, and with what
-    could be the last one."""
+def _printed_names(source: store.Json) -> Iterator[tuple[str, str, str]]:
+    """Each name of a person or a group that it prints, as it is said, then the first names, and
+    what has the last one in it. The first names are "" if it does not say which these are."""
     printed = set(printed_strings(source["kind"], source["fields"]))
     order = ("literal", "given", "dropping-particle", "non-dropping-particle", "family")
     for field in NAMES:
@@ -495,22 +521,27 @@ def _printed_names(source: store.Json) -> Iterator[tuple[str, str, set[str]]]:
             said = " ".join(one[part] for part in order if part in one)
             if "literal" in one:
                 given, last, _ = parts(said)
-                yield said, given, {_word(last)}
+                yield said, given, last
+                yield said, "", given  # as "The Avery" in "The Avery Family"
             else:
-                after = [one[part] for part in order[2:] if part in one]
-                lasts = {_word(" ".join(after[n:])) for n in range(len(after))}
-                yield said, one.get("given", ""), lasts
+                last = " ".join(one[part] for part in order[2:] if part in one)
+                yield said, one.get("given", ""), last
 
 
-def _could_be(first: str, given: str) -> bool:
-    """Whether one of these first names is that one, or an initial of it. The first of them only
-    has to begin with the same letter, but a title can stand before it."""
-    name = _word(first.split()[0])
-    # "T.J." is two.
-    said = [_word(word) for word in re.sub(r"\.(?=\w)", ". ", given).split()]
-    return bool(name and said and said[0]) and (
-        said[0][0] == name[0] or any(word in (name, name[0]) for word in said)
-    )
+def _could_be(its_first: str, its_last: str, given: str, last: str) -> bool:
+    """Whether this can be somebody with these names. A last name can be a part of a longer one,
+    or have "Jr." after it. Without a first name nothing says that it is another person."""
+    mine, other = f" {_plain(its_last)} ", f" {_plain(last)} "
+    if not other.strip() or (mine not in other and other not in mine):
+        return False
+    begin = {word[0] for word in _plain(its_first).split()}
+    said = _plain(given).split()
+    return not said or any(word[0] in begin for word in said)
+
+
+def _plain(words: str) -> str:
+    """Words as they are compared, with one space between them and no signs."""
+    return " ".join(re.findall(r"\w+", evened(words)[0].lower()))
 
 
 def _with_relatives(part: Piece, subjects: Iterable[Subject]) -> Piece:
@@ -602,7 +633,7 @@ def _all_problems(
     beside += _in_names_of_sources(subjects, by_source.values(), set(told))
     by_id = {one.id: one for one in subjects}
     in_it = tagged | {one.id for one in _named(part, subjects, by_source.values())}
-    problems = _Problems()
+    problems = _Problems(audience)
     for one in [*_in_order(left, _every_line(part, [])), *_in_order(beside, title_page)]:
         # That one is told of the whole book, also of people who are not in this part.
         if one.kind != "stand_in_taken" or one.subject_id in in_it:

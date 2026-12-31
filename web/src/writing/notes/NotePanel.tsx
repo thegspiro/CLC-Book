@@ -14,6 +14,8 @@ import { NoteField } from "../NoteField";
 import type { Stored } from "../sent";
 import { claimAt } from "./claim";
 import { changeNote, removeNote } from "./commands";
+import { Hear } from "./Hear";
+import { InItsText } from "./InItsText";
 import { NeededPanel } from "./NeededPanel";
 import { NoteWords, type Words } from "./NoteWords";
 import { allNotes, notesOf } from "./numbers";
@@ -466,6 +468,16 @@ function SourcePart(props: {
         editable={editable}
         onChange={(place, visit) => onChange({ locator: place }, visit)}
       />
+      <Hear source={source_id} locator={locator} />
+      {editable && (
+        <InItsText
+          key={source_id}
+          source={source_id}
+          onPlace={(place) => {
+            onChange({ locator: place });
+          }}
+        />
+      )}
       {hasBeside && (
         <>
           {beside("Words before it", "prefix", prefix)}

@@ -519,18 +519,91 @@ def test_a_section_that_was_deleted_for_good_stays_closed(author: Author) -> Non
 
 
 def test_a_section_outlives_the_chapter_it_was_in(author: Author) -> None:
+    """The list notes where it is now, also of one that is private."""
+    piece_id = two_sections(author)
+    made, private = author.publish(piece_id, A), author.publish(piece_id, B)
+    author.call("POST", f"/{private['id']}/take-down")
+    other = author.chapter("Another", p("Before."))
+    author.move(piece_id, A, piece_id=other)
+    author.move(piece_id, B, piece_id=other)
+    assert author.part()["piece_id"] == other
+    assert author.share(made["id"]).piece_id == author.share(private["id"]).piece_id == other
+    delete_for_good(author, piece_id)
+    part = author.part()
+    assert (part["piece_id"], part["is_there"], part["slug"]) == (other, "yes", made["slug"])
+    assert author.is_readable(made["id"])
+    assert author.publish(other, B)["slug"] == private["slug"]
+
+
+def test_taking_down_notes_where_it_is(author: Author) -> None:
     piece_id = two_sections(author)
     made = author.publish(piece_id, A)
     other = author.chapter("Another", p("Before."))
     author.move(piece_id, A, piece_id=other)
-    delete_for_good(author, piece_id)
-    assert author.share(made["id"]).piece_id is None
-    part = author.part()
-    assert (part["piece_id"], part["is_there"], part["slug"]) == (other, "yes", made["slug"])
-    assert author.is_readable(made["id"])
-    author.call("POST", f"/{made['id']}/take-down")
+    author.db.rollback()
+    store.take_down(author.db, made["id"], author.id, None)
+    author.db.commit()
     assert author.share(made["id"]).piece_id == other
-    assert author.publish(other, A)["slug"] == made["slug"]
+
+
+def test_a_section_that_moved_and_was_never_looked_at_again(author: Author) -> None:
+    """Closed is the safe side. It can be published again under its link."""
+    piece_id = two_sections(author)
+    made = author.publish(piece_id, A)
+    other = author.chapter("Another", p("Before."))
+    author.move(piece_id, A, piece_id=other)
+    assert author.is_readable(made["id"])
+    delete_for_good(author, piece_id)
+    assert not author.is_readable(made["id"])
+    part = author.part()
+    assert (part["piece_id"], part["is_there"]) == (None, "gone")
+    again = author.publish(other, A)
+    assert (again["id"], again["slug"], again["is_there"]) == (made["id"], made["slug"], "yes")
+    assert author.is_readable(made["id"])
+
+
+def test_a_section_does_not_open_through_its_double(author: Author) -> None:
+    """It is in two chapters, and the one it was published from goes to the trash and then for
+    good. Nobody has asked for the other one to be read."""
+    piece_id = two_sections(author)
+    made = author.publish(piece_id, A)
+    author.chapter("Another", h(1, A, "Rain"), p("Not yet for anyone."))
+    author.ask("POST", "/trash", {"item": item(piece_id)})
+    assert author.part()["is_there"] == "trash"
+    assert author.share(made["id"]).piece_id == piece_id
+    author.ask("DELETE", f"/trash/{piece_id}")
+    for _ in range(2):
+        assert not author.is_readable(made["id"])
+        part = author.part()
+        assert (part["piece_id"], part["is_there"]) == (None, "gone")
+    assert author.call("POST", f"/{made['id']}/take-down")["parts"] == []
+
+
+def test_a_section_in_the_trash_does_not_open_through_its_double(author: Author) -> None:
+    piece_id = two_sections(author)
+    made = author.publish(piece_id, A)
+    author.chapter("Another", h(1, A, "Rain"), p("Not yet for anyone."))
+    author.ask("POST", "/trash", {"item": item(piece_id, A)})
+    assert not author.is_readable(made["id"])
+    part = author.part()
+    assert part["is_there"] == "trash"
+    author.ask("DELETE", f"/trash/{part['piece_id']}")
+    assert not author.is_readable(made["id"])
+    assert author.part()["is_there"] == "gone"
+
+
+def test_a_private_part_whose_chapter_is_gone_is_forgotten(author: Author) -> None:
+    rows = [author.publish(two_sections(author, title)) for title in ("One", "Two", "Three")]
+    for row in rows[:2]:
+        author.call("POST", f"/{row['id']}/take-down")
+    delete_for_good(author, rows[0]["piece_id"])
+    delete_for_good(author, rows[2]["piece_id"])
+    assert [one["id"] for one in author.parts()] == [rows[2]["id"]]
+    author.db.rollback()
+    assert list(author.db.scalars(select(Share.id).order_by(Share.id))) == [
+        rows[1]["id"],
+        rows[2]["id"],
+    ]
 
 
 def test_a_chapter_that_was_deleted_for_good(author: Author) -> None:

@@ -55,20 +55,29 @@ class Outline:
 
     def spot(self, share: Share) -> Spot:
         """Where it is now. A section is in the chapter it was published from, if that has its
-        heading, or else in whichever has it."""
-        own = None if share.piece_id is None else self.pieces[share.piece_id]
+        heading, or else in whichever has it, first in what went from there to the trash.
+
+        The same heading can be in two chapters, as an earlier version can bring back what has
+        moved. So once its own chapter was deleted for good nobody can tell whether another one
+        has it or its double, and it is gone until it is published again. See tidy()."""
+        if share.piece_id is None:
+            return Spot(None, "gone")
+        own = self.pieces[share.piece_id]
         if not share.heading_id:
-            return _spot(own) if own else Spot(None, "gone")
+            return _spot(own)
         # A piece that went into another keeps its old text, but its words are in the other one.
         seen = [piece for piece in self.pieces.values() if not is_hidden(piece)]
         holders = [piece for piece in seen if self._holds(piece, share.heading_id)]
         if holders:
-            return _spot(
-                min(holders, key=lambda one: (one is not own, one.place == Place.TRASH, one.id))
-            )
+
+            def rank(one: Piece) -> tuple[bool, bool, bool, int]:
+                is_from_it = (one.came_from or {}).get("piece_id") == own.id
+                return one is not own, not is_from_it, one.place == Place.TRASH, one.id
+
+            return _spot(min(holders, key=rank))
         if own in seen and own.place == Place.TRASH:
             return _spot(own)
-        return Spot(own.id if own else None, "gone")
+        return Spot(own.id, "gone")
 
     def _holds(self, piece: Piece, heading_id: str) -> bool:
         """Also if it is that section, put in the trash alone, where its heading is the title."""
@@ -142,6 +151,52 @@ def readable_parts(db: Session, *audiences: Audience) -> list[Share]:
 # --- for the author
 
 
+def tidy(db: Session) -> None:
+    """Notes where each part is now, as long as the chapter it was in is still there to tell, and
+    removes the private ones whose chapter was deleted for good. Commits if it changed anything."""
+    if _is_tidy(db):
+        return
+    lock(db)
+    shares, outline = _every(db), read_outline(db)
+    for share in shares:
+        if share.piece_id is not None:
+            _note_place(db, share, outline)
+        elif share.audience == Audience.PRIVATE:
+            db.delete(share)
+        db.flush()
+    db.commit()
+
+
+def _is_tidy(db: Session) -> bool:
+    shares = _every(db)
+    if any(one.piece_id is None and one.audience == Audience.PRIVATE for one in shares):
+        return False
+    if not any(one.heading_id for one in shares):
+        return True
+    outline = read_outline(db)
+    return not any(_new_place(db, share, outline) for share in shares)
+
+
+def _every(db: Session) -> list[Share]:
+    """Without the copies."""
+    return list(db.scalars(select(Share).options(defer(Share.body)).order_by(Share.id)))
+
+
+def _new_place(db: Session, share: Share, outline: Outline) -> int | None:
+    """The piece it is in, if that is another than its row says, and has no row of its own for
+    the same heading, as it would for a double."""
+    piece_id = outline.spot(share).piece_id
+    if piece_id is None or piece_id == share.piece_id:
+        return None
+    asked = select(Share.id).where(Share.piece_id == piece_id, Share.heading_id == share.heading_id)
+    return piece_id if db.scalar(asked) is None else None
+
+
+def _note_place(db: Session, share: Share, outline: Outline) -> None:
+    if piece_id := _new_place(db, share, outline):
+        share.piece_id = piece_id
+
+
 @dataclass(frozen=True)
 class Listed:
     share: Share
@@ -151,7 +206,8 @@ class Listed:
 
 
 def listed(db: Session) -> list[Listed]:
-    """All that is not private, with what has changed since it was published."""
+    """All that is not private, with what has changed since it was published. It may commit."""
+    tidy(db)
     if not (shares := _shared(db, Audience.GUESTS, Audience.PUBLIC)):
         return []
     outline = _read_with_texts(db)
@@ -188,7 +244,9 @@ def find(db: Session, piece_id: int, heading_id: str) -> Share | None:
         return own
     # It was published from another chapter and is in this one now.
     outline = read_outline(db)
-    return next((share for share in found if outline.spot(share).piece_id == piece_id), None)
+    moved = next((share for share in found if outline.spot(share).piece_id == piece_id), None)
+    # Or its chapter is gone for good. Publishing says that this is the one.
+    return moved or next((share for share in found if share.piece_id is None), None)
 
 
 def digest(made: Release, audience: Audience) -> str:
@@ -265,7 +323,7 @@ def publish(
 
 def take_down(db: Session, share_id: int, user_id: int, ip: str | None) -> None:
     """In the caller's transaction, which must commit. Its link and what was ticked stay, unless
-    it was deleted for good, as then nothing can be published there again."""
+    its chapter was deleted for good."""
     lock(db)
     share = db.get(Share, share_id)
     if share is None:
@@ -273,18 +331,9 @@ def take_down(db: Session, share_id: int, user_id: int, ip: str | None) -> None:
     if share.audience == Audience.PRIVATE:
         return
     log(db, "part_taken_down", user_id, ip, {"slug": share.slug})
-    piece_id = read_outline(db).spot(share).piece_id
-    if piece_id is None:
+    if share.piece_id is None:
         db.delete(share)
-        db.flush()
-        return
-    share.audience, share.body = Audience.PRIVATE, None
-    if piece_id != share.piece_id and not _has_row(db, piece_id, share.heading_id):
-        share.piece_id = piece_id
+    else:
+        share.audience, share.body = Audience.PRIVATE, None
+        _note_place(db, share, read_outline(db))
     db.flush()
-
-
-def _has_row(db: Session, piece_id: int, heading_id: str) -> bool:
-    """A section that an earlier version brought back is in two chapters, each with its own."""
-    asked = select(Share.id).where(Share.piece_id == piece_id, Share.heading_id == heading_id)
-    return db.scalar(asked) is not None
