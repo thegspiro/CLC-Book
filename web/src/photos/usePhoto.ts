@@ -8,7 +8,7 @@ import type { Photo } from "./types";
  * one, as after its file was read. What was known before is there at once.
  */
 export function usePhoto(id: number) {
-  const { photos, whole, open } = usePhotos();
+  const { photos, whole, open } = usePhotos(false); // its page has asked for the list
   const { state, ended } = useSession();
   const [problem, setProblem] = useState<{ id: number; code: string } | null>(null);
   const now = useRef({ open, ended });

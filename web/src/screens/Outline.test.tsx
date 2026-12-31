@@ -439,6 +439,20 @@ test("deleting for good asks first, and names the piece", async () => {
   expect(document.activeElement).not.toBe(document.body);
 });
 
+test.each([
+  [0, 1, /^It goes with its photo and all its earlier versions\. This cannot be undone\./],
+  [0, 2, /^It goes with its 2 photos and all its earlier versions/],
+  [40, 2, /^Its 40 words and 2 photos will be gone, with all its earlier versions/],
+  [40, 0, /^Its 40 words will be gone, with all its earlier versions\. This cannot be undone\.$/],
+])("deleting %i words and %i photos for good says so", async (words, photos, said) => {
+  await open({ ...sample(), trash: [trashedPiece(50, "The old sign", { words, photos })] });
+  fireEvent.click(button(/^Trash/));
+  click("Delete for good The old sign");
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(said)).toBeTruthy();
+  expect(dialog.queryByText(/stay in your photos|stays in your photos/) !== null).toBe(photos > 0);
+});
+
 test("there is nothing to drag by with a finger", async () => {
   setDeviceFinger(true);
   await open();

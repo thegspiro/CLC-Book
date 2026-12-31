@@ -103,6 +103,8 @@ export interface Revised {
 
 /** The same for many photos at once. Only what is there is changed. */
 export interface Fill {
+  /** The same key again is the same change, and is not made twice. */
+  key: string;
   photos: Revised[];
   set: Partial<Pick<Content, "credit" | "taken" | "place_id" | "permission">>;
   add_people?: number[];

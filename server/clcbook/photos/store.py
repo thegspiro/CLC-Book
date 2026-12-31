@@ -378,6 +378,7 @@ def change(
     content: Content,
     user_id: int | None,
     now: datetime,
+    key: str | None = None,
 ) -> None:
     """Keeps what is written about it as an earlier version, and gives it the new words."""
     db.add(
@@ -389,6 +390,7 @@ def change(
             taken=photo.taken,
             place_id=photo.place_id,
             people=chosen,
+            change_key=key,
             permission=photo.permission,
             note=photo.note,
             created_at=photo.updated_at,

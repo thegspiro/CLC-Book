@@ -57,12 +57,13 @@ export function headingsOf(doc: Node): Heading[] {
       all.push({
         ...{ id: id as string, level: level as 1 | 2, status: status as Status },
         ...{ title: plainText(block, " "), note: note as string, topics: [] },
-        ...{ words: 0, come_back: 0 },
+        ...{ words: 0, come_back: 0, photos: 0 },
       });
     }
     const { words, comeBack } = countedIn(block);
     const last = all.at(-1);
     if (last !== undefined) last.words += words;
+    if (last !== undefined && block.type.name === PHOTO) last.photos += 1;
     // A mark counts where it starts.
     for (const id of comeBack) {
       if (!seen.has(id) && last !== undefined) last.come_back += 1;

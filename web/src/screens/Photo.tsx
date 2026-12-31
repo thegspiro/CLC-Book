@@ -41,6 +41,9 @@ const draftsFor = (id: number, user: string) =>
 export function PhotoPage() {
   const { photoId = "" } = useParams();
   const { user_key } = useMe();
+  // Here and not for each photo, or the way to the next one would read all of them again.
+  usePhotos();
+  useSubjects(); // for the names
   const id = Number(photoId);
   if (!/^[1-9]\d{0,15}$/.test(photoId)) return <NotFound />;
   // Another photo has another form.

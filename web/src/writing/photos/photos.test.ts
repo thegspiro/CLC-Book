@@ -229,6 +229,52 @@ test("the cursor gets before a photo at the start and behind one at the end, and
   expect(chosen()).toBe("two");
 });
 
+test("Ctrl+Home and Ctrl+End go before a photo at the start, and behind one at the end", () => {
+  open(photo(1, "one"), p("a"), photo(2, "two"));
+  cursor(3);
+  press("Home", { ctrlKey: true });
+  expect(editor.state.selection).toBeInstanceOf(GapCursor);
+  expect(editor.state.selection.head).toBe(0);
+  press("x");
+  expect(shape()).toBe('paragraph("x"), photo, paragraph("a"), photo');
+  press("End", { ctrlKey: true });
+  expect(editor.state.selection).toBeInstanceOf(GapCursor);
+  press("y");
+  expect(shape()).toBe('paragraph("x"), photo, paragraph("a"), photo, paragraph("y")');
+  // Words are left to the browser, and so is a selection up to there.
+  const was = editor.state.selection;
+  press("Home", { ctrlKey: true });
+  press("Home", { ctrlKey: true, shiftKey: true });
+  expect(editor.state.selection.eq(was)).toBe(true);
+});
+
+test("a photo is still selected when the focus comes back other than by the mouse", async () => {
+  open(p("a"), photo(1, "one"), p("b"));
+  const button = document.body.appendChild(document.createElement("button"));
+  editor.view.dom.focus();
+  choose("one");
+  button.focus();
+  editor.view.dom.focus();
+  await new Promise((done) => setTimeout(done, 30));
+  expect(chosen()).toBe("one");
+  press("x");
+  expect(shape()).toBe('paragraph("a"), photo, paragraph("x"), paragraph("b")');
+});
+
+test("a key of a word that is put together makes its line first, whatever it is called", () => {
+  for (const key of ["Process", "Dead", "h"]) {
+    open(photo(1, "one"), photo(2, "two"));
+    choose("one");
+    editor.view.dom.dispatchEvent(
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- browsers tell it by this
+      new KeyboardEvent("keydown", { key, keyCode: 229, bubbles: true, cancelable: true }),
+    );
+    expect(shape()).toBe("photo, paragraph, photo");
+    editor.destroy();
+  }
+  open(p());
+});
+
 // --- putting one in
 
 test("a photo is put below the paragraph of the cursor, and is selected", () => {

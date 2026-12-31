@@ -1021,6 +1021,13 @@ function TrashList(props: {
 
 function AskToDelete(props: { piece: Trashed; onClose: (sure: boolean) => void }) {
   const { piece, onClose } = props;
+  const { words, photos } = piece;
+  const its = [
+    words > 0 && counted(words, "word"),
+    photos > 0 && (photos === 1 && words === 0 ? "photo" : counted(photos, "photo")),
+  ]
+    .filter(Boolean)
+    .join(" and ");
   return (
     <Dialog
       title={`Delete “${titled(piece.title)}” for good?`}
@@ -1029,10 +1036,12 @@ function AskToDelete(props: { piece: Trashed; onClose: (sure: boolean) => void }
       }}
     >
       <p>
-        {piece.words > 0
-          ? `Its ${counted(piece.words, "word")} will be gone, with `
-          : "It goes with "}
+        {words > 0
+          ? `Its ${its} will be gone, with `
+          : `It goes with ${its === "" ? "" : `its ${its} and `}`}
         all its earlier versions. This cannot be undone.
+        {photos > 0 &&
+          ` The ${photos === 1 ? "photo itself stays" : "photos themselves stay"} in your photos.`}
       </p>
       <div className="actions">
         <Button

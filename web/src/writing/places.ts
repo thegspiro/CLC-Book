@@ -424,8 +424,11 @@ export function possible(outline: OutlineData, row: Row, role: Me["role"]): Poss
   const piece = pieceOf(outline, piece_id);
   const headings = piece === null ? [] : flat(piece);
   const first = headings[0]?.id === heading_id;
-  // With no words before its first section, nothing would be left of the chapter but its title.
-  const wordsBefore = piece !== null && piece.words > headings.reduce((n, h) => n + h.words, 0);
+  // With nothing before its first section, nothing would be left of the chapter but its title.
+  const hasBefore =
+    piece !== null &&
+    (piece.words > headings.reduce((n, h) => n + h.words, 0) ||
+      piece.photos > headings.reduce((n, h) => n + h.photos, 0));
   const inBody = row.shelf === "body";
   const chapters = everyPiece(outline).filter((found) => found.shelf === row.shelf);
   return {
@@ -443,7 +446,7 @@ export function possible(outline: OutlineData, row: Row, role: Me["role"]): Poss
     section: works && row.type === "topic",
     sectionSomewhere: arranges && row.type === "piece" && everyPiece(outline).length > 1,
     chapter: arranges && (isHeading || (row.type === "piece" && !inBody)),
-    split: arranges && isHeading && (!first || wordsBefore),
+    split: arranges && isHeading && (!first || hasBefore),
     combine:
       row.type === "topic"
         ? works && !first

@@ -14,9 +14,11 @@ import { ApiError } from "../api";
 import { codeOf, isEnded, useMe, useSession } from "../session";
 import { uploadsFor } from "../uploads/queue";
 import { useOnce } from "../useOnce";
+import { browser } from "../writing/browser";
 import { photoDrafts } from "./drafts";
 import { PhotosSending } from "./incoming";
 import type { Filter } from "./search";
+import { PhotosSaving } from "./saving";
 import { photosServer, type PhotosServer } from "./server";
 import type { Content, Fill, OtherFile, Photo, Revised, Short } from "./types";
 import { shortOf } from "./words";
@@ -59,6 +61,8 @@ interface Shared {
   useFile: (id: number, file: OtherFile, agreed: boolean) => Promise<Photo>;
   server: PhotosServer;
   sending: PhotosSending;
+  /** Captions that are saved while the next one is written. */
+  saving: PhotosSaving;
   /** What the wall was narrowed to, for whoever comes back to it. */
   narrowed: Narrowed;
   narrow: (to: Narrowed) => void;
@@ -150,18 +154,67 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
       changes.current += 1;
     }
   };
-  const change = (work: Promise<Photo>): Promise<Photo> =>
-    during(
-      work.then((answer) => {
-        put(answer);
-        return answer;
-      }),
-    );
+  /** The same for one photo: reading another is not too old by it. */
+  const touched = useRef(new Map<number, number>());
+  const touch = (id: number) => touched.current.set(id, (touched.current.get(id) ?? 0) + 1);
+  const change = async (id: number, work: Promise<Photo>): Promise<Photo> => {
+    touch(id);
+    try {
+      return await during(
+        work.then((answer) => {
+          put(answer);
+          return answer;
+        }),
+      );
+    } finally {
+      touch(id);
+    }
+  };
+  const open = async (id: number): Promise<Photo> => {
+    let asked: number | undefined;
+    let photo: Photo;
+    do {
+      asked = touched.current.get(id);
+      photo = await server.read(id);
+    } while (asked !== touched.current.get(id));
+    put(photo);
+    return photo;
+  };
+  const save = (id: number, revision: number, content: Content) =>
+    change(id, server.save(id, revision, content));
 
-  const latest = useRef({ put, ended });
+  const latest = useRef({ put, ended, open, save });
   useEffect(() => {
-    latest.current = { put, ended };
+    latest.current = { put, ended, open, save };
   });
+  const [saving] = useState(
+    () =>
+      new PhotosSaving({
+        user: user_key,
+        locks: () => browser.locks(),
+        open: (id) => latest.current.open(id),
+        save: (...of) => latest.current.save(...of),
+        onEnded: (code) => {
+          latest.current.ended(code);
+        },
+      }),
+  );
+  useEffect(() => hold(saving.isBusy, { asksItself: true }), [hold, saving]);
+  useEffect(() => {
+    saving.start();
+    const ask = (event: BeforeUnloadEvent) => {
+      if (saving.isBusy() || saving.isOnlyHere()) event.preventDefault();
+    };
+    const stop = photoDrafts.onDropped(saving.look);
+    window.addEventListener("storage", saving.look);
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      stop();
+      window.removeEventListener("storage", saving.look);
+      window.removeEventListener("beforeunload", ask);
+      saving.end();
+    };
+  }, [saving]);
   const [sending] = useState(
     () =>
       new PhotosSending(uploadsFor(user_key), {
@@ -197,8 +250,10 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
   }, [sending]);
   const isIn = session.status === "in" && session.expired === undefined;
   useEffect(() => {
-    if (isIn) sending.goOn();
-  }, [isIn, sending]);
+    if (!isIn) return;
+    sending.goOn();
+    saving.goOn();
+  }, [isIn, sending, saving]);
 
   const shared: Shared = {
     ...{
@@ -215,42 +270,34 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
       news,
       tell,
     },
-    open: async (id) => {
-      let asked: number;
-      let photo: Photo;
-      do {
-        asked = changes.current;
-        photo = await server.read(id);
-      } while (asked !== changes.current);
-      put(photo);
-      return photo;
-    },
-    save: (id, revision, content) => change(server.save(id, revision, content)),
+    ...{ open, save, saving },
     remove: async (id) => {
       try {
-        return await change(server.remove(id));
+        return await change(id, server.remove(id));
       } catch (cause) {
         if (cause instanceof ApiError && cause.status === 404) await reload();
         throw cause;
       }
     },
-    putBack: (id) => change(server.putBack(id)),
+    putBack: (id) => change(id, server.putBack(id)),
     useFile: async (id, file, agreed) => {
-      const photo = await change(server.useFile(id, file, agreed));
+      const photo = await change(id, server.useFile(id, file, agreed));
       await reload(); // another photo may be hidden by it, or back again
       return photo;
     },
-    tryAgain: (id) => change(server.tryAgain(id)),
+    tryAgain: (id) => change(id, server.tryAgain(id)),
     // The list is read again after each, also when it was refused: then it is not what they are.
     fill: async (fill) => {
       try {
         return (await during(server.fill(fill))).photos;
       } finally {
+        for (const { id } of fill.photos) touch(id);
         await reload();
       }
     },
     unfill: async (photos) => {
       const answer = await during(server.unfill(photos));
+      for (const { id } of photos) touch(id);
       await reload();
       return { back: answer.photos.length, left: answer.left };
     },
@@ -275,7 +322,17 @@ export function useSendingNow() {
   return useSyncExternalStore(sending.subscribe, sending.now);
 }
 
+/** The captions that the server does not have yet. */
+export function useSavingNow() {
+  const { saving } = usePhotos(false);
+  return useSyncExternalStore(saving.subscribe, saving.now);
+}
+
 const never = () => false;
+
+/** Whether words for a photo that could not be read yet are nowhere but in this window. */
+export const useUnreadCaptions = (): (() => boolean) =>
+  useContext(Context)?.saving.isOnlyHere ?? never;
 
 /** Whether photos are on their way that signing out would throw away. */
 export const useSendingPhotos = (): (() => boolean) =>

@@ -91,6 +91,7 @@ export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
     ]);
     return put(id, { ...change, revision: revision + 1 });
   };
+  const changes = new Map<string, object>();
   const routes: Record<string, object | ((body: unknown) => object | Promise<object>)> = {
     "GET /photos": () => ({ photos: now.photos.map(shortOf) }),
     "GET /photos/used": () => now.used,
@@ -105,7 +106,9 @@ export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
       return { run: now.run };
     },
     "POST /photos/change": (body) => {
-      const { photos, set, add_people = [], remove_people = [] } = body as Fill;
+      const { key, photos, set, add_people = [], remove_people = [] } = body as Fill;
+      const done = changes.get(key);
+      if (done !== undefined) return done;
       const those = photos.map(({ id }) => find(id));
       if (those.some(({ removed }) => removed)) return refusal(409, "photo_removed");
       if (photos.some(({ id, revision }) => find(id).revision !== revision))
@@ -118,7 +121,9 @@ export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
         };
         return same(contentOf(one), next) ? [] : [save(one.id, next)];
       });
-      return { photos: changed.map(({ id, revision }) => ({ id, revision })) };
+      const answer = { photos: changed.map(({ id, revision }) => ({ id, revision })) };
+      changes.set(key, answer);
+      return answer;
     },
     "POST /photos/change/undo": (body) => {
       const { photos } = body as Pick<Fill, "photos">;

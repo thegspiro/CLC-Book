@@ -94,7 +94,8 @@ test("several of the library are chosen, and one Undo takes them off again", asy
   fireEvent.click(dialog().getByRole("button", { name: "Add 2 photos" }));
   await part().findByText("2 photos were added.");
   expect(screen.queryByRole("dialog")).toBeNull();
-  const { set, add_people } = server.bodies["POST /photos/change"] as Fill;
+  const { key, set, add_people } = server.bodies["POST /photos/change"] as Fill;
+  expect(key).toMatch(/^[a-z0-9]{12}$/); // so that it is not made twice
   expect([set, add_people]).toEqual([{}, [thomas.id]]);
   expect(shown()).toEqual(["/photos/9", "/photos/7", "/photos/5", "/photos/4"]);
   fireEvent.click(part().getByRole("button", { name: "Undo" }));

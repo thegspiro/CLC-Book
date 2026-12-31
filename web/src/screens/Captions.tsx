@@ -1,23 +1,27 @@
 /** Writing captions, one photo after another, from the keyboard or with one thumb. */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Choose } from "../forms/EditorFrame";
 import type { Keys } from "../forms/useDraft";
-import { untilEnterIsUp } from "../held";
+import { isInWord, untilEnterIsUp } from "../held";
+import { keysOf } from "../keyNames";
 import { photoMessage } from "../messages";
 import type { Draft } from "../photos/drafts";
+import { problemsOf, tidyCaption } from "../photos/form";
 import { fileOf } from "../photos/server";
 import { Large } from "../photos/Large";
 import { changedElsewhere, usePhotoDraft, usePhotoEditor } from "../photos/PhotoEditor";
 import { DetailFields } from "../photos/PhotoForm";
-import { usePhotos, usePreparing } from "../photos/PhotosProvider";
+import { usePhotos, usePreparing, useSavingNow } from "../photos/PhotosProvider";
 import { PeoplePick } from "../photos/Picks";
 import { beforeIt, firstFrom, nextAfter, peopleBefore, withoutCaption } from "../photos/run";
 import { indexed, namesOf, searchPhotos } from "../photos/search";
 import { StayingField, useBound, useStaying, type Staying } from "../photos/staying";
-import type { Photo, Short } from "../photos/types";
+import type { Caption, Photo, Short } from "../photos/types";
 import { usePhoto } from "../photos/usePhoto";
+import { useTakenBack } from "../photos/useTakenBack";
+import { captionWords } from "../photos/words";
 import { useMe, useSession } from "../session";
 import { recall, remember } from "../stored";
 import { useSubjects } from "../subjects/SubjectsProvider";
@@ -46,7 +50,21 @@ const none: Short[] = [];
 /** /photos/captions */
 export function Captions() {
   const { user_key } = useMe();
-  const { photos, error, reload } = usePhotos();
+  const { photos: all, error, reload } = usePhotos();
+  const saving = useSavingNow();
+  // With what is on its way, as if it had arrived.
+  const photos = useMemo(() => {
+    const its = new Map(saving.map((one) => [one.photo, one]));
+    return (
+      all?.map((photo): Short => {
+        const one = its.get(photo.id);
+        if (one === undefined || one.is === "wrong") return photo;
+        if (one.form === null) return { ...photo, words: photo.words || "…" };
+        const { caption, people } = one.form;
+        return { ...photo, words: captionWords(tidyCaption(caption)), people };
+      }) ?? null
+    );
+  }, [all, saving]);
   const { subjects } = useSubjects();
   usePreparing();
   const [search, setSearch] = useSearchParams();
@@ -119,6 +137,7 @@ export function Captions() {
         onAgain={() => {
           go(left[0]?.id ?? null);
         }}
+        onGo={go}
       />
     );
   else
@@ -161,8 +180,14 @@ const Left = ({ left, words }: { left: number; words: string }) => (
 );
 
 /** When there is no next one. */
-function Through(props: { left: Short[]; words: string; waiting: number; onAgain: () => void }) {
-  const { left, words, waiting, onAgain } = props;
+function Through(props: {
+  left: Short[];
+  words: string;
+  waiting: number;
+  onAgain: () => void;
+  onGo: (to: number | null) => void;
+}) {
+  const { left, words, waiting, onAgain, onGo } = props;
   const isDone = left.length === 0;
   const which = words === "" ? "" : ` with “${words}”`;
   return (
@@ -175,6 +200,7 @@ function Through(props: { left: Short[]; words: string; waiting: number; onAgain
         {waiting > 0 &&
           ` ${counted(waiting, "photo")} ${waiting === 1 ? "is" : "are"} still being prepared.`}
       </p>
+      <OnTheirWay onGo={onGo} />
       <div className="actions">
         {!isDone && (
           <Button kind="main" onClick={onAgain}>
@@ -200,13 +226,64 @@ interface WayProps {
   onGo: (to: number | null) => void;
 }
 
+/** What another try alone does not help. */
+const settled: Record<string, string | undefined> = {
+  photo_changed: "The photo was changed in another place meanwhile. Go to it, and save it again.",
+  photo_removed: "The photo was removed meanwhile. Put it back on its own page first.",
+};
+
+/** What the server does not have yet, once that is worth a word. */
+function OnTheirWay({ onGo }: { onGo: (to: number) => void }) {
+  const { saving } = usePhotos(false);
+  const all = useSavingNow();
+  const wrong = all.filter(({ is }) => is === "wrong");
+  const [first] = wrong;
+  const isHeld = all.some(({ is }) => is === "held");
+  const waiting = all.length - wrong.length;
+  return (
+    <>
+      {first !== undefined && (
+        <div className="captions-unsaved" role="alert">
+          <p>
+            <Icon name="attention" />
+            <span>
+              <strong>
+                {counted(wrong.length, "caption")} {wrong.length === 1 ? "is" : "are"} not saved
+              </strong>
+              . {settled[first.error ?? ""] ?? photoMessage(first.error ?? "")}
+            </span>
+          </p>
+          <div className="photo-ways">
+            <Button
+              onClick={() => {
+                onGo(first.photo);
+              }}
+            >
+              Go to {wrong.length === 1 ? "it" : "the first"}
+            </Button>
+            {wrong.some(({ error }) => settled[error ?? ""] === undefined) && (
+              <Button onClick={saving.tryAgain}>Try again</Button>
+            )}
+          </div>
+        </div>
+      )}
+      <p role="status" className="quiet captions-held">
+        {isHeld &&
+          `${counted(waiting, "caption")} ${waiting === 1 ? "is" : "are"} not saved yet. You can go on: ${waiting === 1 ? "it is" : "they are"} saved as soon as the server can be reached.`}
+      </p>
+    </>
+  );
+}
+
 function Way(props: WayProps) {
   const { id, left, words, next, onGo } = props;
   const { photo, error, reload } = usePhoto(id);
-  const { open, photos } = usePhotos(false);
+  const { open, saving, photos } = usePhotos(false);
   const following = photos?.find((one) => one.id === next);
-  const field = useStaying();
-  const box = useRef<HTMLDivElement>(null);
+  const { hold } = useSession();
+  const field = useStaying(id);
+  const returned = useTakenBack(id);
+  const onItsWay = useSavingNow().find((one) => one.photo === id);
   // The next one is here before it is asked for.
   const ahead = useRef(open);
   useEffect(() => {
@@ -215,12 +292,62 @@ function Way(props: WayProps) {
   useEffect(() => {
     if (next !== null) ahead.current(next).catch(() => undefined); // then it is read when it is its turn
   }, [next]);
-  // Ready to type in from the first. After that the field simply stays.
+  const unread = returned?.taken?.typed === null ? returned.taken.ahead : null;
+  useLayoutEffect(() => {
+    if (unread !== null) field.putBack(unread);
+  }, [field, unread]);
+  // Words for a photo that is not here yet stay with it, wherever the person goes.
   useEffect(() => {
-    box.current?.querySelector<HTMLElement>("[contenteditable]")?.focus({ preventScroll: true });
+    const hasWords = () => field.now().ahead.length > 0;
+    const letGo = hold(hasWords, { asksItself: true });
+    const ask = (event: BeforeUnloadEvent) => {
+      if (hasWords()) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      letGo();
+      window.removeEventListener("beforeunload", ask);
+      if (hasWords()) saving.addAhead(field.photo, field.takeAhead(), true);
+    };
+  }, [field, hold, saving]);
+
+  const goTo = (to: number | null) => {
+    field.go(to, (caption, to) => {
+      if (caption.length > 0) saving.addAhead(id, caption, false);
+      onGo(to);
+    });
+  };
+  const goOn = () => {
+    untilEnterIsUp(); // held a moment too long, it would go on through all of them
+    goTo(next);
+  };
+  const latest = useRef(goOn);
+  useLayoutEffect(() => {
+    latest.current = goOn;
+  });
+  // From wherever the focus is. In a field of one line Enter alone does it too.
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      const isIt =
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        (event.key === "Enter" || event.key.toLowerCase() === "s");
+      if (!isIt || isInWord(event)) return;
+      event.preventDefault(); // or the browser would save the page as a file
+      if (event.repeat || (event.target instanceof Element && event.target.closest("dialog")))
+        return;
+      latest.current();
+    };
+    document.addEventListener("keydown", press);
+    return () => {
+      document.removeEventListener("keydown", press);
+    };
   }, []);
+  let fixed: Caption | null = null;
+  if (onItsWay?.isAway) fixed = onItsWay.form?.caption ?? [];
+  else if (photo === null && error !== null) fixed = [];
   return (
-    <div className="captions" ref={box}>
+    <div className="captions">
       <div className="captions-head">
         {back}
         <Title>Write captions</Title>
@@ -241,7 +368,7 @@ function Way(props: WayProps) {
               <Button onClick={() => void reload()}>Try again</Button>
               <Button
                 onClick={() => {
-                  onGo(next);
+                  goTo(next);
                 }}
               >
                 Go on without it
@@ -250,8 +377,20 @@ function Way(props: WayProps) {
           </Notice>
         )}
       </div>
-      <StayingField field={field} help="Enter saves it and goes on to the next photo." />
-      {photo !== null && <Details key={id} {...{ ...props, photo, reload, field }} />}
+      <StayingField
+        {...{ field, fixed }}
+        help={`Enter saves it and goes on to the next photo. From elsewhere on this page, ${keysOf("Ctrl+Enter")} does.`}
+        onEnter={() => {
+          // After the field is done with the key, and before the next one comes.
+          queueMicrotask(goOn);
+        }}
+      />
+      {photo !== null && returned !== null && (
+        <Details key={id} {...{ ...props, photo, reload, field, goTo, goOn }} />
+      )}
+      <div className="captions-news">
+        <OnTheirWay onGo={goTo} />
+      </div>
       {following && <img src={`/api${fileOf(following, "large")}`} alt="" hidden />}
     </div>
   );
@@ -261,6 +400,9 @@ interface DetailsProps extends WayProps {
   photo: Photo;
   reload: () => Promise<Photo | null>;
   field: Staying;
+  /** Each with all that is in the field. */
+  goTo: (to: number | null) => void;
+  goOn: () => void;
 }
 
 function Details(props: DetailsProps) {
@@ -278,43 +420,35 @@ function Details(props: DetailsProps) {
 
 /** What is typed is kept as on the page of the photo, and can be gone on with there. */
 function Editing(props: DetailsProps & { begun: Draft | null; keys: Keys; isElsewhere: boolean }) {
-  const { photo, field, next, previous, people, onGo, isElsewhere } = props;
+  const { photo, field, previous, people, onGo, goTo, goOn, isElsewhere } = props;
   const { user_key } = useMe();
-  const { state } = useSession();
+  const { saving } = usePhotos(false);
   const { editor, alarm, problems } = usePhotoEditor(props);
   const { form, change, submit, busy, isChanged, isKept } = editor;
   const [more, setMore] = useState(() => recall(MORE, user_key) === true);
-  /** Where to go once this one is saved. */
-  const goes = useRef<{ to: number | null } | null>(null);
-  const goTo = (to: number | null) => {
-    if (busy) return;
+  /** At once. It is saved while the next one is written. */
+  const leave = (to: number | null) => {
+    if (busy) return; // after a choice between two
+    const typed = editor.now();
     // What was typed for one that is removed is kept, and listed above all photos.
-    if (!isChanged || photo.removed) {
+    if (typed === null || photo.removed) {
       onGo(to);
       return;
     }
-    goes.current = { to };
-    submit();
+    if (problemsOf(typed.form).size > 0 || typed.revision !== photo.revision) {
+      submit(); // which says what is wrong, or asks which is right
+      return;
+    }
+    const { key, form, revision, at } = typed;
+    saving.add(photo.id, { draft: { key, form, revision, at }, before: photo });
+    onGo(to);
   };
-  const goOn = () => {
-    untilEnterIsUp(); // held a moment too long, it would go on through all of them
-    goTo(next);
-  };
-  const isHere = state.status === "in" && state.expired === undefined;
-  useEffect(() => {
-    if (goes.current === null || busy) return;
-    const { to } = goes.current;
-    if (!isChanged) {
-      goes.current = null;
-      onGo(to);
-    } else if (isHere) goes.current = null; // it says why, or more was typed meanwhile
-  });
   useBound(field, {
-    ...{ photo: photo.id, value: form.caption, error: problems.get("caption") ?? null },
+    ...{ value: form.caption, error: problems.get("caption") ?? null },
     onChange: (caption) => {
-      change({ ...form, caption });
+      change({ ...(editor.now()?.form ?? form), caption });
     },
-    onEnter: goOn,
+    onGo: leave,
   });
   // A press leaves the cursor, and the keys of a phone, where they are.
   const stays = {
@@ -327,7 +461,8 @@ function Editing(props: DetailsProps & { begun: Draft | null; keys: Keys; isElse
       <div
         className="captions-details"
         onKeyDown={(event) => {
-          if (event.key !== "Enter" || !(event.target instanceof HTMLInputElement)) return;
+          if (event.key !== "Enter" || event.ctrlKey || event.metaKey) return;
+          if (isInWord(event.nativeEvent) || !(event.target instanceof HTMLInputElement)) return;
           if (event.target.closest("dialog") !== null) return;
           event.preventDefault();
           goOn();
@@ -365,7 +500,20 @@ function Editing(props: DetailsProps & { begun: Draft | null; keys: Keys; isElse
             <span>{alarm}</span>
           </p>
         )}
-        {photo.removed && <p>This photo was removed. Go on to the next one.</p>}
+        {alarm === null && editor.said !== null && editor.bringBack !== null && (
+          <p role="status">
+            {editor.said}{" "}
+            <button type="button" className="link-button" onClick={editor.bringBack}>
+              Bring mine back
+            </button>
+          </p>
+        )}
+        {photo.removed && (
+          <p>
+            This photo was removed.
+            {isChanged && " What you typed is kept, and is listed above all photos."}
+          </p>
+        )}
         {isElsewhere && (
           <p className="quiet">Another window has changes to this one that are not saved yet.</p>
         )}
@@ -385,7 +533,11 @@ function Editing(props: DetailsProps & { begun: Draft | null; keys: Keys; isElse
             </Button>
           )}
           <Button kind="main" busy={busy} {...stays} onClick={goOn}>
-            {isChanged ? "Save and next" : photo.caption.length === 0 ? "Skip this one" : "Next"}
+            {isChanged && !photo.removed
+              ? "Save and next"
+              : photo.caption.length === 0 && !photo.removed
+                ? "Skip this one"
+                : "Next"}
             <kbd aria-hidden="true">Enter</kbd>
           </Button>
         </div>

@@ -1,6 +1,6 @@
 /** The same for many photos at once. A field that is left empty changes nothing. */
 
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useAction } from "../action";
 import { photoMessage } from "../messages";
 import { DateField } from "../sources/DateField";
@@ -9,6 +9,8 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Field } from "../ui/Field";
 import { Notice } from "../ui/Notice";
+import { NotSaved } from "../ui/NotSaved";
+import { newId } from "../writing/ids";
 import { counted } from "../writing/words";
 import { contentOf, emptyForm, labels, problemsOf, type Form } from "./form";
 import { PeoplePick, PlacePick, useNames } from "./Picks";
@@ -73,12 +75,17 @@ export function ManyForm(props: { photos: Short[]; onClose: () => void; onDone: 
     const [have, they] = many === 1 ? ["has", "It"] : ["have", "They"];
     return `${many} of them ${have} ${one} already.${field in set ? ` ${they} will be replaced.` : ""}`;
   };
+  // The same again is the same change, as when the answer to the first try was lost.
+  const last = useRef<{ what: string; key: string } | null>(null);
   const send = () => {
     setTried(true);
     if (why !== null || photos.length === 0) return;
+    const what = JSON.stringify([photos.map(({ id }) => id), set, people, goes]);
+    if (last.current?.what !== what) last.current = { what, key: newId() };
+    const { key } = last.current;
     void run(async () => {
       const changed = await fill({
-        photos: photos.map(({ id, revision }) => ({ id, revision })),
+        ...{ key, photos: photos.map(({ id, revision }) => ({ id, revision })) },
         ...{ set, add_people: people, remove_people: goes },
       });
       onDone();
@@ -92,10 +99,16 @@ export function ManyForm(props: { photos: Short[]; onClose: () => void; onDone: 
       );
     });
   };
+  const [asks, setAsks] = useState(false);
+  const leave = () => {
+    if (busy) return; // it is on its way, and what came of it is said then
+    if (isEmpty) onClose();
+    else setAsks(true);
+  };
   const alarm = error !== null ? (meanwhile[error] ?? photoMessage(error)) : tried ? why : null;
   const permissionHelp = about("permission", "a permission");
   return (
-    <Dialog title={`Fill in ${counted(photos.length, "photo")}`} onClose={onClose}>
+    <Dialog title={`Fill in ${counted(photos.length, "photo")}`} onClose={leave}>
       <div className="photo-many">
         <p>
           Only what you fill in is changed, in all of them. What you leave empty stays as it is.
@@ -194,8 +207,19 @@ export function ManyForm(props: { photos: Short[]; onClose: () => void; onDone: 
         <Button kind="main" busy={busy} onClick={send}>
           Save for {counted(photos.length, "photo")}
         </Button>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={leave}>Cancel</Button>
       </div>
+      {asks && (
+        <NotSaved
+          title="What you filled in is not saved"
+          words="If you close this now, it is gone."
+          go="Throw it away"
+          onGo={onClose}
+          onClose={() => {
+            setAsks(false);
+          }}
+        />
+      )}
     </Dialog>
   );
 }

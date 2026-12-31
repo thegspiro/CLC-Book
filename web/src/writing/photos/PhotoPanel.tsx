@@ -1,6 +1,6 @@
 /** The details of the photo that is selected: its size, its caption, and where it stands. */
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button, ButtonLink } from "../../ui/Button";
 import { NoteWords, type Words } from "../notes/NoteWords";
 import type { Stored } from "../sent";
@@ -48,6 +48,8 @@ export function PhotoPanel(props: Props) {
   const id = useId();
   const [moved, setMoved] = useState("");
   const [isLong, setLong] = useState(false);
+  /** The one for this place that gave way to that of the library, for as long as this is open. */
+  const own = useRef<Caption | null>(null);
   const isThere = known !== null && known !== "none";
   const say = sayOf(known);
   const advice = isThere && say === null ? adviceOn(size, known) : null;
@@ -105,9 +107,13 @@ export function PhotoPanel(props: Props) {
             onChange={() => {
               if (!editable) return;
               setLong(false);
+              if (caption !== null) {
+                own.current = caption;
+                onChange(place, { caption: null });
+                return;
+              }
               // To be changed for this place, and not to be written anew.
-              const own: Caption = isThere ? known.caption : [];
-              onChange(place, { caption: caption === null ? own : null });
+              onChange(place, { caption: own.current ?? (isThere ? known.caption : []) });
             }}
           />
           Use the caption of the library

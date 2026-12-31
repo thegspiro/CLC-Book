@@ -1,13 +1,21 @@
 /** Adding photos, and those that are on their way: one line that opens to a list. */
 
-import { useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link } from "react-router";
 import { useAction } from "../action";
 import { photoMessage, uploadMessage } from "../messages";
 import { isEnded } from "../session";
-import { ChooseFile } from "../transfer/Send";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { NotSaved } from "../ui/NotSaved";
 import { count, counted } from "../writing/words";
 import { filesIn, hasFiles } from "./dropped";
 import { usePhotos, useSendingNow } from "./PhotosProvider";
@@ -18,12 +26,40 @@ export const ACCEPT = "image/*,image/heic,image/heif,.heic,.heif,.tif,.tiff,.avi
 /** So many of those that only wait are listed. */
 const MOST = 20;
 
-export function AddPhotos({ kind = "plain" }: { kind?: "main" | "plain" }) {
+const Chooser = createContext<() => void>(() => undefined);
+
+/**
+ * The one field for files on a page. It stays whatever else changes there: files that are chosen
+ * in a field that is gone by then arrive nowhere, and nobody is told.
+ */
+export function WithChooser({ children }: { children: ReactNode }) {
   const { sending } = usePhotos(false);
+  const input = useRef<HTMLInputElement>(null);
+  const open = useCallback(() => {
+    input.current?.click();
+  }, []);
   return (
-    <ChooseFile {...{ kind, accept: ACCEPT }} onFiles={sending.add}>
+    <Chooser value={open}>
+      <input
+        ref={input}
+        {...{ type: "file", accept: ACCEPT, multiple: true, hidden: true }}
+        aria-label="Add photos"
+        onChange={({ target }) => {
+          const files = Array.from(target.files ?? []);
+          target.value = ""; // so that the same ones can be chosen again
+          if (files.length > 0) sending.add(files);
+        }}
+      />
+      {children}
+    </Chooser>
+  );
+}
+
+export function AddPhotos({ kind = "plain" }: { kind?: "main" | "plain" }) {
+  return (
+    <Button kind={kind} onClick={useContext(Chooser)}>
       Add photos
-    </ChooseFile>
+    </Button>
   );
 }
 
@@ -73,9 +109,10 @@ const waitsFor = (code: string | null) =>
 
 export function Sending() {
   const { sending } = usePhotos(false);
-  const { files, total, added } = useSendingNow();
+  const { files, total, added, stopped } = useSendingNow();
   const [open, setOpen] = useState(false);
-  if (total === 0) return null;
+  const [asks, setAsks] = useState(false);
+  if (total === 0 && stopped === 0) return null;
   const its = (...states: SentPhoto["is"][]) => files.filter(({ is }) => states.includes(is));
   const there = its("there", "removed");
   const wrong = its("wrong");
@@ -87,6 +124,8 @@ export function Sending() {
     there.length > 0 &&
       `${count(there.length)} ${there.length === 1 ? "was" : "were"} here already.`,
     wrong.length > 0 && `${count(wrong.length)} could not be added.`,
+    stopped > 0 &&
+      `${counted(stopped, "photo")} ${stopped === 1 ? "was" : "were"} left out, as you stopped.`,
   ].filter(Boolean);
   const canTryAgain = wrong.some(({ error }) => !isFinal(error));
   return (
@@ -122,11 +161,28 @@ export function Sending() {
         )}
         {canTryAgain && <Button onClick={sending.tryAgain}>Try again</Button>}
         {left > 0 ? (
-          <Button onClick={sending.stopAll}>Stop</Button>
+          <Button
+            onClick={() => {
+              setAsks(true);
+            }}
+          >
+            Stop
+          </Button>
         ) : (
           <Button onClick={sending.close}>Close</Button>
         )}
       </div>
+      {asks && left > 0 && (
+        <NotSaved
+          title="Stop adding photos?"
+          words={`${count(total - left)} of ${count(total)} are here, and stay. The other ${count(left)} would be left out, and you would have to choose them again.`}
+          go="Stop"
+          onGo={sending.stopRest}
+          onClose={() => {
+            setAsks(false);
+          }}
+        />
+      )}
       {open && files.length > 0 && (
         <ul>
           {[...wrong, ...there, ...moving, ...waiting.slice(0, MOST)].map((one) => (

@@ -271,6 +271,8 @@ test("the session ends: the sign-in opens over the page, and then the save goes 
 }) => {
   test.skip(!passkeys, without.passkeys);
   await openPiece(page);
+  // The page still asks for the sources, and the dialog would open before anything is typed.
+  await page.waitForLoadState("networkidle");
   await sql(`USE ${stack.database}; DELETE FROM login_sessions;`);
   await type(page, " One.");
   const dialog = page.getByRole("dialog", { name: "Sign in to go on" });

@@ -7,6 +7,7 @@ import type { Editor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { onlyOneClick, untilEnterIsUp } from "../../held";
 import type { Short } from "../../photos/types";
 import type { Place } from "../reading";
 import { canMove, changePhoto, insertPhoto, movePhoto, removePhoto } from "./commands";
@@ -131,6 +132,8 @@ export function useTextPhotos(about: About) {
   );
 
   const close = () => {
+    onlyOneClick();
+    untilEnterIsUp();
     flushSync(() => {
       setBegun(null);
     });

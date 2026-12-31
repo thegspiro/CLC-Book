@@ -271,3 +271,31 @@ test("in a dialog a press chooses one, and the page keeps what it was narrowed t
   expect(chosen[0]).toMatchObject({ width: 1200, words: "The choir in front of the old hall" });
   cleanup();
 });
+
+test("the field for files outlives the first photo, so that what is chosen in it arrives", async () => {
+  await open([]);
+  await screen.findByText(/Add all of them at once/);
+  const input = document.querySelector("input[type=file]");
+  choose(file("one.jpg"));
+  await waitFor(async () => {
+    expect(await names()).toHaveLength(1);
+  });
+  expect(document.querySelectorAll("input[type=file]")).toHaveLength(1);
+  expect(document.querySelector("input[type=file]")).toBe(input);
+  fireEvent.change(input as Element, { target: { files: [file("two.jpg")] } });
+  await waitFor(async () => {
+    expect(await names()).toHaveLength(2);
+  });
+});
+
+test("Stop asks first, and then says what has arrived", async () => {
+  const { server } = await open([]);
+  server.routes["POST /photos"] = () => new Promise<object>(() => undefined);
+  await screen.findByText(/Add all of them at once/);
+  choose(file("one.jpg"), file("two.jpg"), file("three.jpg"));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/of 3 are here, and stay/)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Stop" }));
+  expect(await screen.findByText(/left out, as you stopped/)).toBeTruthy();
+});

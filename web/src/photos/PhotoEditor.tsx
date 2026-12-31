@@ -1,12 +1,11 @@
 /** The form of a photo beside it, and all that saving it needs. */
 
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { EditorFrame } from "../forms/EditorFrame";
 import { useDraft, type Keys } from "../forms/useDraft";
 import { useEditor, type Way } from "../forms/useEditor";
 import { messageFor } from "../messages";
 import { useMe } from "../session";
-import { useSubjects } from "../subjects/SubjectsProvider";
 import { photoDrafts, type Draft } from "./drafts";
 import {
   contentOf,
@@ -21,7 +20,8 @@ import {
 } from "./form";
 import { PhotoForm } from "./PhotoForm";
 import { useNames } from "./Picks";
-import { usePhotos } from "./PhotosProvider";
+import { usePhotos, useSavingNow } from "./PhotosProvider";
+import { useTakenBack } from "./useTakenBack";
 import type { Content, Photo } from "./types";
 
 export const way: Way<Photo, Content, Form, Draft> = {
@@ -100,15 +100,36 @@ export function usePhotoEditor(
 }
 
 export function PhotoEditor(props: Props) {
+  const { photo } = props;
+  const { saving } = usePhotos(false);
+  // A caption that is on its way from where they are written.
+  const its = useSavingNow().find((one) => one.photo === photo.id);
+  const isUnread = its !== undefined && its.form === null && its.is !== "wrong";
+  const isWaiting = its !== undefined && its.form === null;
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    if (!isWaiting || asked) return;
+    setAsked(true);
+    saving.asDraft(photo.id);
+  }, [isWaiting, asked, saving, photo.id]);
+  if (isUnread || (isWaiting && !asked)) return opening;
+  return <Here {...props} />;
+}
+
+const opening = (
+  <p className="loading" role="status">
+    Opening it
+  </p>
+);
+
+function Here(props: Props) {
+  return useTakenBack(props.photo.id) === null ? opening : <WithDraft {...props} />;
+}
+
+function WithDraft(props: Props) {
   const { photo, draft } = props;
   const found = usePhotoDraft(photo.id, draft);
-  useSubjects(); // for the names
-  if (found === null)
-    return (
-      <p className="loading" role="status">
-        Opening it
-      </p>
-    );
+  if (found === null) return opening;
   const { elsewhere, keys } = found;
   return <Editor {...props} begun={found.draft} isElsewhere={elsewhere.length > 0} keys={keys} />;
 }

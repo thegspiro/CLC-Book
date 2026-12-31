@@ -9,6 +9,7 @@ import { kindOf } from "../subjects/words";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Notice } from "../ui/Notice";
+import { newId } from "../writing/ids";
 import { count, counted } from "../writing/words";
 import { MOST } from "./Picking";
 import { usePhotos, usePreparing, useSendingNow } from "./PhotosProvider";
@@ -173,6 +174,8 @@ function Choose(props: {
   const { busy, error, run } = useAction();
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [asked, setAsked] = useState(false);
+  /** The key of what was tried last, for when its answer was lost. */
+  const last = useRef<{ what: string; key: string } | null>(null);
   const [known, setKnown] = useState(photos);
   if (photos !== known) {
     setKnown(photos);
@@ -194,8 +197,12 @@ function Choose(props: {
   const add = () => {
     setAsked(why !== null);
     if (why !== null) return;
+    const what = JSON.stringify(its.map(({ id }) => id));
+    if (last.current?.what !== what) last.current = { what, key: newId() };
+    const { key } = last.current;
     void run(async () => {
       const changed = await fill({
+        key,
         photos: its.map(({ id, revision }) => ({ id, revision })),
         set: isPlace ? { place_id: subject.id } : {},
         ...(!isPlace && { add_people: [subject.id] }),
