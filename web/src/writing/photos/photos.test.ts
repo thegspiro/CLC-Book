@@ -508,7 +508,7 @@ function factsOf(known: Record<number, ReturnType<PhotoFacts["of"]>>) {
 }
 const hall = {
   ...{ caption: [run("The hall")], credit: "Photo: Ann Lee", width: 1200, height: 800 },
-  ...{ state: "ready" as const, removed: false },
+  ...{ state: "ready" as const, removed: false, file: "a1a1a1a1a1a1" },
 };
 const figures = () => [...editor.view.dom.querySelectorAll("figure")];
 function show(facts: PhotoFacts, ...content: object[]) {
@@ -529,7 +529,7 @@ test("a photo has its room before the picture is there, its caption, and its cre
   expect((room?.width ?? 0) / (room?.height ?? 1)).toBeCloseTo(1.5, 2);
   expect(room?.width).toBeGreaterThan(2_000);
   const image = one?.querySelector("img");
-  expect(image?.getAttribute("src")).toBe("/api/photos/1/file/large");
+  expect(image?.getAttribute("src")).toBe("/api/photos/1/file/large?file=a1a1a1a1a1a1");
   expect(image?.getAttribute("loading")).toBe("lazy");
   expect(one?.querySelector("figcaption")?.textContent).toBe("The hall Photo: Ann Lee");
   expect(one?.getAttribute("aria-label")).toBe("Photo: The hall");
@@ -538,6 +538,17 @@ test("a photo has its room before the picture is there, its caption, and its cre
   expect(three?.textContent).toBe("On a page of its own");
   expect(three?.querySelector("figcaption")?.hidden).toBe(true);
   for (const one of figures()) expect(one.querySelectorAll("[style]")).toHaveLength(0);
+});
+
+test("a photo that was given a better file is loaded anew, though it has the same shape", () => {
+  const { facts, now } = factsOf({ 1: hall });
+  show(facts, photo(1, "one"));
+  const image = () => figures()[0]?.querySelector("img");
+  const first = image();
+  now(1, { ...hall, credit: "Somebody" });
+  expect(image()).toBe(first);
+  now(1, { ...hall, file: "b2b2b2b2b2b2" });
+  expect(image()?.getAttribute("src")).toBe("/api/photos/1/file/large?file=b2b2b2b2b2b2");
 });
 
 test("one that is prepared says so, asks again, and comes by itself", () => {

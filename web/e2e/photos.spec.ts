@@ -253,7 +253,7 @@ test("two thousand photos are there within a second on a slow phone", async ({
   let asked = 0;
   const picture = await page.request.get(`/api/photos/${id}/file/small`);
   const body = await picture.body();
-  await page.route("**/api/photos/*/file/small", async (route) => {
+  await page.route("**/api/photos/*/file/small?*", async (route) => {
     asked += 1;
     await route.fulfill({ body, contentType: "image/jpeg" });
   });
@@ -276,6 +276,127 @@ test("two thousand photos are there within a second on a slow phone", async ({
   // Only those near the screen are asked for.
   expect(asked).toBeLessThan(80);
 });
+
+for (const [width, height] of sizes)
+  test(`a photo gets a better file, and its first one again, at ${width}`, async ({
+    page,
+    setupUrl,
+  }) => {
+    test.setTimeout(120_000);
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    const isFine = looking(page, width, "file-");
+    const [id = 0] = await addPhotos(page, some.slice(0, 2));
+    await page.goto(`/photos/${id}`);
+    const part = page.getByRole("region", { name: "The file" });
+    const picture = page.locator(".photo-large img");
+    await expect(picture).toBeVisible();
+    const first = await picture.getAttribute("src");
+    await part.getByRole("button", { name: "Use another file for this photo" }).click();
+    const dialog = page.getByRole("dialog");
+    await isFine("send");
+    const better = { name: "better.png", mimeType: "image/png", buffer: drawn(9, 1500, 1000) };
+    await dialog.locator("input[type=file]").setInputFiles([better]);
+    const pair = dialog.locator(".photo-pair img");
+    const areThere = () =>
+      expect
+        .poll(() =>
+          pair.evaluateAll(
+            (all) => all.filter((one) => (one as HTMLImageElement).naturalWidth > 0).length,
+          ),
+        )
+        .toBe(2);
+    await expect(dialog.getByText("1,500 by 1,000 pixels")).toBeVisible({ timeout: 20_000 });
+    await areThere();
+    await isFine("compare");
+    await dialog.getByRole("button", { name: "Use this file" }).click();
+    await expect(part.getByText("1,500 by 1,000 pixels")).toBeVisible({ timeout: 20_000 });
+    await expect(picture).not.toHaveAttribute("src", first ?? "");
+    await expect
+      .poll(() => picture.evaluate((one: HTMLImageElement) => one.naturalWidth))
+      .toBe(1500);
+    await part.getByRole("list").scrollIntoViewIfNeeded();
+    await isFine("before");
+    await part.getByRole("button", { name: /^Use again/ }).click();
+    await expect(dialog.getByText(/^The other file is smaller/)).toBeVisible({ timeout: 20_000 });
+    await dialog.getByRole("button", { name: "Use this file" }).click();
+    await expect(picture).toHaveAttribute("src", first ?? "");
+    await expect
+      .poll(() => picture.evaluate((one: HTMLImageElement) => one.naturalWidth))
+      .toBe(480);
+    // One that is cut off changes nothing, and one that is worse says so.
+    await part.getByRole("button", { name: "Use another file for this photo" }).click();
+    const torn = { ...better, name: "torn.png", buffer: drawn(9, 1500, 1000).subarray(0, 300) };
+    await dialog.locator("input[type=file]").setInputFiles([torn]);
+    await expect(dialog.getByText(/^Its file is damaged/)).toBeVisible({ timeout: 20_000 });
+    await isFine("torn");
+    await dialog.getByRole("button", { name: "Choose another file" }).click();
+    const tiny = { ...better, name: "tiny.png", buffer: drawn(9, 90, 140) };
+    await dialog.locator("input[type=file]").setInputFiles([tiny]);
+    await expect(dialog.getByText(/^The other file has another shape/)).toBeVisible({
+      timeout: 20_000,
+    });
+    await areThere();
+    await isFine("worse");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(picture).toHaveAttribute("src", first ?? "");
+    // The better one is a photo of its own.
+    await part.getByRole("button", { name: "Use another file for this photo" }).click();
+    await dialog.getByRole("button", { name: "Choose one of your photos" }).click();
+    await dialog.locator("[data-photo]").first().click();
+    await expect(dialog.getByText(/another of your photos/)).toBeVisible({ timeout: 20_000 });
+    await areThere();
+    await isFine("another");
+    await dialog.getByRole("button", { name: "Use this file" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(part.getByText("the photo that has the other file is put back")).toBeVisible();
+    await page.goto("/photos");
+    await expect(page.locator("[data-photo]")).toHaveCount(1);
+  });
+
+for (const [width, height] of sizes)
+  test(`the photos of a person are on their page, at ${width}`, async ({ page, setupUrl }) => {
+    test.setTimeout(120_000);
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    const isFine = looking(page, width, "person-");
+    const [thomas = 0, , zoe = 0, hill = 0] = await addPeople(page);
+    const with3 = some.map((one, at) => ({ ...one, people: at < 3 ? [zoe] : [] }));
+    await addPhotos(page, with3);
+    await page.goto(`/people/${thomas}`);
+    const part = page.getByRole("region", { name: "Photos", exact: true });
+    await expect(part.getByText("There is no photo of them yet.")).toBeVisible();
+    await part.getByRole("button", { name: "Add photos of this person" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("checkbox").first().click();
+    await dialog.getByRole("checkbox").nth(4).click();
+    // One that is sent from here is chosen as it arrives.
+    const sent = { name: "new.png", mimeType: "image/png", buffer: drawn(77) };
+    await dialog.locator("input[type=file]").setInputFiles([sent]);
+    await expect(dialog.getByText("3 photos chosen")).toBeVisible();
+    await expect(dialog.locator(".photo-wall img").first()).toBeVisible();
+    await isFine("choose");
+    await dialog.getByRole("button", { name: "Add 3 photos" }).click();
+    await expect(part.getByText("3 photos were added.")).toBeVisible();
+    await expect(part.getByRole("link")).toHaveCount(3);
+    await part.getByRole("link").last().scrollIntoViewIfNeeded();
+    await page.waitForLoadState("networkidle");
+    await isFine("photos");
+    await part.getByRole("link").first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "new.png" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Next" })).toBeVisible();
+    await page.goBack();
+    // What comes in above the button moves it, and a press is lost when that is in its middle.
+    await expect(part.getByRole("link")).toHaveCount(3);
+    await expect(page.getByText(/^Looking (for|in) /)).toHaveCount(0);
+    await part.getByRole("button", { name: "Add photos of this person" }).click();
+    await dialog.getByRole("checkbox").first().click();
+    await dialog.getByRole("button", { name: "Add 1 photo" }).click();
+    await part.getByRole("button", { name: "Undo" }).click();
+    await expect(part.getByRole("link")).toHaveCount(3);
+    await page.goto(`/people/${hill}`);
+    await expect(part.getByText("There is no photo of it yet.")).toBeVisible();
+  });
 
 for (const [width, height] of sizes)
   test(`photos from a folder on the server, at ${width}`, async ({

@@ -225,6 +225,57 @@ def test_the_same_bytes_are_one_photo(
     assert names(db) == ["sent.jpg", "x.jpg"] and admin.read(photo["id"])["note"] == "mine"
 
 
+def test_one_that_has_a_better_file_since_does_not_come_in_again(
+    admin: Photographer,
+    db: Session,
+    settings: Settings,
+    incoming: Path,
+    begin: Any,
+    monkeypatch: Any,
+) -> None:
+    small, sharp = saved(drawn(60)), saved(drawn(900))
+    lay(incoming / "small.jpg", small)
+    begin()
+    assert counts(take_in(admin)) == ("ended", 1, 0, 0)
+    (photo,) = admin.every()
+    given = {"upload_id": admin.send(sharp, "sharp.jpg")}
+    now = admin.give(photo, **given)
+    opened = reading(monkeypatch)
+    assert seen(admin)["new"] == 0
+    assert counts(take_in(admin)) == ("ended", 0, 1, 0) and opened == []
+    # Also under another name, and if nothing can be told without a look.
+    lay(incoming / "again" / "small.jpg", small)
+    os.utime(incoming / "small.jpg", (1, 1))
+    assert counts(take_in(admin)) == ("ended", 0, 2, 0) and len(opened) == 2
+    assert [one["id"] for one in admin.every()] == [photo["id"]]
+    assert admin.read(photo["id"])["file"] == now["file"]
+    # Its own file is what counts, and not the one that the photo has now.
+    kept = settings.data_dir / "kept"
+    (kept / f"{hashlib.sha256(sharp).hexdigest()}.jpg").unlink()
+    assert seen(admin)["new"] == 0
+    lost = kept / f"{hashlib.sha256(small).hexdigest()}.jpg"
+    lost.unlink()
+    assert seen(admin)["new"] == 2
+    assert counts(take_in(admin)) == ("ended", 0, 2, 0) and lost.read_bytes() == small
+    assert len(names(db)) == 1
+
+
+def test_a_better_file_from_the_folder_is_there_while_another_photo_has_it(
+    admin: Photographer, db: Session, incoming: Path, begin: Any
+) -> None:
+    small = admin.add(saved(drawn(60)), "small.jpg")["photo"]
+    lay(incoming / "sharp.jpg", saved(drawn(900)))
+    begin()
+    assert counts(take_in(admin)) == ("ended", 1, 0, 0)
+    better = next(one for one in admin.every() if one["id"] != small["id"])
+    body = {"photo_id": better["id"], "agreed": True}
+    now = admin.give(small, **body)
+    lay(incoming / "sharp again.jpg", saved(drawn(900)))
+    assert counts(take_in(admin)) == ("ended", 0, 2, 0)
+    assert admin.read(small["id"])["file"] == now["file"] and admin.read(better["id"])["removed"]
+    assert len(names(db)) == 2
+
+
 def test_one_that_is_still_being_copied_is_left_for_the_next_time(
     admin: Photographer, db: Session, incoming: Path, begin: Any, monkeypatch: Any
 ) -> None:
@@ -362,6 +413,35 @@ def test_a_file_mends_the_original_that_the_drive_has_damaged(
     assert seen(admin)["new"] == 1
     assert counts(take_in(admin)) == ("ended", 0, 1, 0)
     assert kept.read_bytes() == content and [one["problem"] for one in admin.every()] == [None]
+
+
+def test_what_is_the_matter_with_another_file_says_nothing_of_the_one_in_the_folder(
+    admin: Photographer, db: Session, incoming: Path, begin: Any
+) -> None:
+    lay(incoming / "a.jpg", saved(drawn()))
+    begin()
+    take_in(admin)
+    (photo,) = admin.every()
+    admin.give(photo, upload_id=admin.send(saved(drawn(900)), "sharp.jpg"))
+    db.execute(update(Photo).values(problem="photo_unreadable"))
+    db.commit()
+    assert seen(admin)["new"] == 0
+
+
+def test_a_damaged_one_that_was_given_another_file_is_not_offered_for_removal(
+    admin: Photographer, db: Session, incoming: Path, begin: Any
+) -> None:
+    whole = saved(drawn(600, 400))
+    lay(incoming / "a.jpg", whole[:-2])
+    begin()
+    take_in(admin)
+    (photo,) = admin.every()
+    better = saved(drawn(900, 600))
+    lay(incoming / "a.jpg", whole)
+    assert [one["photo_id"] for one in take_in(admin)["replaced"]] == [photo["id"]]
+    admin.give(photo, upload_id=admin.send(better, "sharp.jpg"))
+    assert run_of(admin)["replaced"] == []
+    assert take_in(admin)["replaced"] == []
 
 
 def test_one_without_an_ending_that_cannot_be_read_once_is_no_other_file(

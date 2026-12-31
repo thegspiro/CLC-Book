@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from clcbook.exports import jobs
 from clcbook.exports.worker import JobFailed, Running
+from clcbook.models import Photo, PhotoLook
 from clcbook.photos import PHOTOS, files, store
 from clcbook.uploads.store import LEFT_FREE
 
@@ -37,6 +38,7 @@ _log = logging.getLogger("clcbook")
 @dataclass(frozen=True)
 class _Photo:
     id: int
+    sha256: bytes
     original: Path
     small: Path
     large: Path
@@ -50,16 +52,17 @@ def make(running: Running) -> None:
         if photo is None:
             break
         said: dict[str, Any] = {"problem": "no_room"}
-        if _has_room(running.data_dir):
+        if has_room(running.data_dir):
             said = _made(running, photo)
         now = datetime.now(UTC)
         with running.writing() as db:
             if said.get("later") or said.get("problem") == "no_room":
-                store.put_off(db, photo.id, said["problem"], now)
+                store.put_off(db, photo.id, photo.sha256, said["problem"], now)
             elif "problem" in said:
-                store.cannot_be_shown(db, photo.id, said["problem"])
+                store.cannot_be_shown(db, photo.id, photo.sha256, said["problem"])
             else:
-                store.copies_made(db, photo.id, said["width"], said["height"], said, now)
+                size = (said["width"], said["height"])
+                store.copies_made(db, photo.id, photo.sha256, *size, said, now)
         if said.get("problem") == "no_room":
             raise JobFailed("no_room")
 
@@ -72,31 +75,38 @@ def make(running: Running) -> None:
     running.finish(go_on)
 
 
-def _has_room(data_dir: Path) -> bool:
+def has_room(data_dir: Path) -> bool:
     """The database may be on the same drive, and has to be able to go on."""
     return shutil.disk_usage(data_dir).free >= LEFT_FREE + store.COPIES
 
 
 def _next(db: Session, data_dir: Path) -> _Photo | None:
     photo = store.next_waiting(db, datetime.now(UTC))
-    if photo is None:
-        return None
+    return None if photo is None else file_of(data_dir, photo)
+
+
+def file_of(data_dir: Path, photo: Photo | PhotoLook) -> _Photo:
     small, large = (files.copy(data_dir, photo, size) for size in ("small", "large"))
-    return _Photo(photo.id, files.original(data_dir, photo), small, large)
+    return _Photo(photo.id, photo.sha256, files.original(data_dir, photo), small, large)
 
 
 def _made(running: Running, photo: _Photo) -> dict[str, Any]:
     """What the process says, or why the photo cannot be shown. With `later` that is no fault of
     the photo, but of the drive or the machine, and may pass."""
+    said = said_of(running, photo)
+    if "problem" in said and said["problem"] != "no_room":
+        # Never more than this: the file's name and what it says are the book's.
+        log = "Photo %d cannot be shown: %s, %s"
+        _log.warning(log, photo.id, said["problem"], said.get("why"))
+    return said
+
+
+def said_of(running: Running, photo: _Photo) -> dict[str, Any]:
     said = _try(running, photo)
     if said.get("again"):
         said = _try(running, photo)
     if said.get("again") and not files.is_as_sent(photo.original):
         said = {"problem": "photo_unreadable", "why": "not what was sent", "later": True}
-    if "problem" in said and said["problem"] != "no_room":
-        # Never more than this: the file's name and what it says are the book's.
-        log = "Photo %d cannot be shown: %s, %s"
-        _log.warning(log, photo.id, said["problem"], said.get("why"))
     return said
 
 

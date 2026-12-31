@@ -17,6 +17,7 @@ import os
 import shutil
 import unicodedata
 import zipfile
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
@@ -36,6 +37,7 @@ from clcbook.exports.typesetting import Book
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Export, Import, Photo, PieceKind, Place, Source, SourceFile
 from clcbook.photos import packing as photos
+from clcbook.photos import store as photo_store
 from clcbook.photos.packing import Packed
 from clcbook.sources import store, zotero
 from clcbook.subjects import in_words, links
@@ -237,7 +239,14 @@ def _read_sources(db: Session) -> bytes:
 
 
 def _read_people(db: Session) -> bytes | None:
-    return in_words.written(subjects.every(db), store.every(db), links.every(db))
+    showing = Counter(
+        one
+        for photo in photo_store.every(db)
+        if not photo.removed
+        for one in {*photo.people, photo.place_id}
+        if one is not None
+    )
+    return in_words.written(subjects.every(db), store.every(db), links.every(db), showing)
 
 
 def _read_brought(db: Session) -> list[Brought]:
@@ -536,7 +545,11 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
         "status; the private marks and the tags in the text, and the notes of the marks; suggested "
         "changes that are not accepted or rejected yet; comments; earlier versions of texts, "
         "sources, people, "
-        + ("places, and photos" if contents.photos else "and places")
+        + (
+            "places, and photos, and the files that photos had before better ones"
+            if contents.photos
+            else "and places"
+        )
         + "; and what is in the trash. All of "
         "these are only on the site and in its backups."
     )

@@ -294,6 +294,7 @@ def test_an_empty_outline(admin: Writer) -> None:
         "totals": {"words": 0, "chapters": 0, "come_back": 0},
         "put_back_in": None,
         "tags_left": None,
+        "photos_left": None,
         "made": None,
     }
 

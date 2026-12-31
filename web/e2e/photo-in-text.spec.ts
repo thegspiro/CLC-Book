@@ -557,7 +557,7 @@ test("opening a chapter with 60 photos moves nothing, and a key stays under 50 m
   ]).flat();
   await write(stack.database, block("doc", ...long), 90);
   // Every picture comes late, as over a slow line.
-  await page.route("**/api/photos/*/file/large", async (route) => {
+  await page.route("**/api/photos/*/file/large?*", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await route.continue().catch(() => undefined);
   });

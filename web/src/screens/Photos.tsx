@@ -10,6 +10,7 @@ import { Wall } from "../photos/Wall";
 import type { Revised } from "../photos/types";
 import { captionWords } from "../photos/words";
 import { useMe } from "../session";
+import { useInTheBook } from "../transfer/useInTheBook";
 import { Button } from "../ui/Button";
 import { Float } from "../ui/Float";
 import { Layout } from "../ui/Layout";
@@ -30,6 +31,7 @@ export function Photos() {
   const { user_key } = useMe();
   const { news, tell, putBack, unfill, narrow } = usePhotos(false);
   const undoing = useAction();
+  const hasFile = useInTheBook();
   const onTheirWay = useSavingNow().filter(({ is }) => is !== "wrong");
   const drafts = useDrafts(photoDrafts, user_key, true).filter(
     (draft) => !onTheirWay.some(({ photo }) => photo === draft.photo),
@@ -61,6 +63,11 @@ export function Photos() {
     <Layout menu account>
       <div className="sources photos">
         <Wall head={<Title>Photos</Title>}>
+          {hasFile && (
+            <Link className="link link-tall" to="/photos/from-word">
+              Pictures from Word
+            </Link>
+          )}
           {drafts.length > 0 && (
             <Unsaved drafts={drafts} isLost={photoDrafts.isOnlyHere(user_key)} />
           )}

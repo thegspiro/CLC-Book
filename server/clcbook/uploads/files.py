@@ -12,6 +12,7 @@ import hashlib
 import os
 import re
 import secrets
+import tempfile
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -164,6 +165,22 @@ def keep_copy(data_dir: Path, path: Path, sha256: bytes, size: int, extension: s
     path.replace(kept)
     _sync(kept.parent)
     _sync(data_dir)
+
+
+def keep_content(data_dir: Path, content: bytes, sha256: bytes, extension: str) -> None:
+    """The same of what was read already. Several can do this at once, and beside the worker."""
+    folder = _partial(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(prefix="content-", dir=folder)
+    copy = Path(name)
+    try:
+        with open(handle, "wb") as file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        keep_copy(data_dir, copy, sha256, len(content), extension)
+    finally:
+        copy.unlink(missing_ok=True)
 
 
 def drop(data_dir: Path, upload_id: int) -> None:

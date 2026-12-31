@@ -20,7 +20,17 @@ from clcbook.errors import ApiError
 from clcbook.exports import jobs
 from clcbook.models import Import, Piece, Role
 from clcbook.subjects.routes import NewSubject
-from clcbook.transfer import WORD_IMPORT, answers, bring_in, files, index_marks, saved, store, view
+from clcbook.transfer import (
+    WORD_IMPORT,
+    answers,
+    bring_in,
+    files,
+    index_marks,
+    photos,
+    saved,
+    store,
+    view,
+)
 from clcbook.writing.document import DocumentError
 from clcbook.writing.outline import Outline
 from clcbook.writing.pieces import Person
@@ -35,6 +45,8 @@ MOST_AT_ONCE = 1_000_000
 MOST_ANSWERS = 100
 MOST_NAMES = 5000  # of an index, for all of which at once something can be chosen
 MOST_PLACES = 100_000  # of one name
+MOST_FILES = 20  # pictures that are copied for one request
+MOST_PICTURES = 10_000
 
 
 class NewImport(BaseModel):
@@ -252,7 +264,8 @@ class BroughtInOut(BaseModel):
 
 @router.post("/{import_id}/bring-in")
 def bring_it_in(import_id: PathId, request: Request, db: DbSession, user: Admin) -> BroughtInOut:
-    pieces = bring_in.bring_in(db, user, import_id, datetime.now(UTC), client_ip(request))
+    now, ip = datetime.now(UTC), client_ip(request)
+    pieces = bring_in.bring_in(db, user, import_id, _data_dir(request), now, ip)
     return BroughtInOut(pieces=[BroughtIn(**piece) for piece in pieces])
 
 
@@ -266,6 +279,82 @@ class TakenOutOut(BaseModel):
 def take_it_out(import_id: PathId, request: Request, db: DbSession, user: Admin) -> TakenOutOut:
     stayed = bring_in.take_out(db, user, import_id, datetime.now(UTC), client_ip(request))
     return TakenOutOut(stayed=[Stayed(**piece) for piece in stayed])
+
+
+# --- its pictures as photos
+
+PictureNumber = Annotated[int, Field(ge=0, lt=2**31)]
+
+
+class SomePictures(BaseModel):
+    """By their numbers, counted from 0 through all the pieces."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    numbers: Annotated[list[PictureNumber], Field(min_length=1, max_length=MOST_FILES)]
+
+
+class ChosenPictures(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    numbers: Annotated[list[PictureNumber], Field(min_length=1, max_length=MOST_PICTURES)]
+
+
+class InLibraryOut(BaseModel):
+    photos: dict[int, int]  # the photo of each picture
+    without: list[int]
+
+
+class PutOut(BaseModel):
+    """`open` are those whose piece is open for writing, and `without` those with no place. What
+    was in the text already is in none of the three."""
+
+    put: list[int]
+    open: list[int]
+    without: list[int]
+    outline: OutlineOut
+
+
+@router.get("/{import_id}/photos")
+def get_photos(
+    import_id: PathId, request: Request, db: DbSession, user: Admin
+) -> view.WordPhotosOut:
+    """Every picture of the file, with where it is or would be in the texts of today."""
+    found = db.get(Import, import_id)
+    if found is None:
+        raise ApiError(404, "not_found")
+    pieces = {piece.id: piece for piece in db.scalars(select(Piece))}
+    titles = [piece.title for piece in store.read(db, found).book.pieces]
+    person = Person(user.id, user.role == Role.ADMIN)
+    every = photos.read(db, found, pieces, _data_dir(request))
+    return view.photos_view(
+        found, every, pieces, titles, _data_dir(request), person, datetime.now(UTC)
+    )
+
+
+@router.post("/{import_id}/photos/library")
+def take_into_library(
+    import_id: PathId, body: SomePictures, request: Request, db: DbSession, user: Admin
+) -> InLibraryOut:
+    """Also for a file that is not in the book yet, whose texts then come in with their photos."""
+    now, data_dir = datetime.now(UTC), _data_dir(request)
+    with _room():
+        made, without = photos.add_to_library(db, data_dir, import_id, body.numbers, user.id, now)
+    return InLibraryOut(photos=made, without=without)
+
+
+@router.post("/{import_id}/photos/text")
+def put_into_texts(
+    import_id: PathId, body: ChosenPictures, request: Request, db: DbSession, user: Admin
+) -> PutOut:
+    now = datetime.now(UTC)
+    outline = Outline(db, user, now, client_ip(request))
+    try:
+        done = photos.put_into_texts(db, outline, import_id, body.numbers, _data_dir(request), now)
+    except DocumentError:
+        raise ApiError(409, "not_possible") from None
+    shown = outline_view(db, outline.pieces.values(), outline.user_id, outline.is_admin, None)
+    return PutOut(**vars(done), outline=shown)
 
 
 # --- the marks for the index

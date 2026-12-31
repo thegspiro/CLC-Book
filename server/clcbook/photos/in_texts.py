@@ -30,6 +30,7 @@ class ShownOut(BaseModel):
     height: int | None
     state: str
     removed: bool
+    file: str  # which file it has now: files.mark()
 
 
 @router.get("/photos/used")
@@ -53,6 +54,7 @@ def list_shown(piece_id: PathId, db: DbSession, user: TextReader) -> list[ShownO
             height=photo.height,
             state=photo.state,
             removed=photo.removed_at is not None,
+            file=files.mark(photo.sha256),
         )
         for photo in (found[one] for one in ids if one in found)
     ]

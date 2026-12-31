@@ -13,9 +13,11 @@ from pydantic import BaseModel
 
 from clcbook.models import Import
 from clcbook.models import Piece as InBook
-from clcbook.transfer import files
+from clcbook.photos.files import mark as file_mark
+from clcbook.transfer import files, photos
 from clcbook.transfer.answers import Answers
 from clcbook.transfer.index_marks import NamesNow, PlaceNow, Why
+from clcbook.transfer.photos import PictureNow
 from clcbook.transfer.saved import Saved
 from clcbook.word.model import Picture, Piece
 from clcbook.word.pieces import words_in
@@ -334,6 +336,99 @@ def _own_doubts(pieces: list[Piece]) -> Iterator[DoubtOut]:
                 yield DoubtOut(kind="long_note", words=words[:EXCERPT_LENGTH], piece=index)
             if (suggested := _suggested(note)) is not None:
                 yield DoubtOut(kind="change_in_note", words=suggested, piece=index)
+
+
+# --- its pictures as photos
+
+
+class BookPieceOut(BaseModel):
+    """`chapter` is its number, if it is a chapter."""
+
+    id: int
+    title: str
+    chapter: int | None
+
+
+class WordPhotoOut(BaseModel):
+    """`before` and `after` are words of the lines beside it in Word. `size` is the one that it
+    gets in the text. `width` and `height` are the pixels of the file that it has now: of its
+    photo, if there is one, which may be a better one. `why` it cannot be put in: photos.py."""
+
+    n: int
+    was_in: str
+    before: str
+    after: str
+    caption: str
+    credit: str
+    can_be_shown: bool  # by a browser, from the file of the import
+    is_cropped: bool  # Word showed only a part of it, and the photo is the whole
+    size: Literal["half", "text"]
+    width: int | None
+    height: int | None
+    photo_id: int | None
+    file: str | None  # which file its photo has: photos/files.py
+    piece: BookPieceOut | None
+    why: photos.Why | None
+    is_there: bool
+    was_taken_out: bool
+
+
+class WordPhotosOut(BaseModel):
+    """`open` are those of the pieces that wait for some and are open for writing, and
+    `open_with_photos` those that have some in their text, which undoing would take out."""
+
+    id: int
+    file_name: str
+    pictures: list[WordPhotoOut]
+    open: list[OpenPieceOut]
+    open_with_photos: list[OpenPieceOut]
+
+
+def photos_view(
+    held: Import,
+    every: list[PictureNow],
+    pieces: Mapping[int, InBook],
+    titles: list[str],
+    data_dir: Path,
+    person: Person,
+    now: datetime,
+) -> WordPhotosOut:
+    numbers = {piece.id: n for n, piece in enumerate(chapters(pieces.values()), start=1)}
+
+    def shown(one: PictureNow) -> WordPhotoOut:
+        photo, piece = one.photo, None if one.piece_id is None else pieces[one.piece_id]
+        width, height = files.pixels(data_dir, one.name) or (None, None)
+        if photo is not None and (photo.width or photo.sha256.hex() not in one.name):
+            width, height = photo.width, photo.height
+        return WordPhotoOut(
+            **{name: getattr(one, name) for name in ("n", "before", "after", "size", "is_there")},
+            was_taken_out=one.was_taken_out,
+            was_in=titles[one.index],
+            caption=words_in(photos.caption_of(one.picture)).strip(),
+            credit=one.picture.credit,
+            can_be_shown=files.shown_type(one.name) is not None,
+            is_cropped=any(part > 0 for part in one.picture.crop),
+            width=width,
+            height=height,
+            photo_id=photo and photo.id,
+            file=photo and file_mark(photo.sha256),
+            piece=piece
+            and BookPieceOut(id=piece.id, title=piece.title, chapter=numbers.get(piece.id)),
+            why=one.why or (photos.cannot_be_one(data_dir, one.name) if photo is None else None),
+        )
+
+    def opened(ids: set[int | None]) -> list[OpenPieceOut]:
+        those = [piece for piece in pieces.values() if piece.id in ids]
+        return open_view(those, numbers, person, now)
+
+    waiting = {one.piece_id for one in every if one.why is None and not one.is_there}
+    return WordPhotosOut(
+        id=held.id,
+        file_name=held.file_name,
+        pictures=[shown(one) for one in every],
+        open=opened(waiting),
+        open_with_photos=opened({one.piece_id for one in every if one.is_there}),
+    )
 
 
 # --- the marks for the index

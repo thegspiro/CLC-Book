@@ -11,6 +11,7 @@ import { useAction } from "../action";
 import { useDraftInAddress } from "../forms/useDrafts";
 import { useForThisVisit } from "../forms/useForThisVisit";
 import { messageFor } from "../messages";
+import { OfSubject } from "../photos/OfSubject";
 import { useMe } from "../session";
 import { draftsOf } from "../subjects/drafts";
 import { Facts } from "../subjects/Facts";
@@ -246,6 +247,7 @@ function One(props: {
   const below = (
     <>
       {!isMerged && <Family {...{ subject, all }} />}
+      {!isMerged && <OfSubject {...{ subject, all }} />}
       {!isMerged && <Places {...{ subject, all }} />}
       {taken}
     </>

@@ -298,30 +298,69 @@ export interface Step {
   code: StepCode;
 }
 
-/** What is said if somebody has made more of some tags, so that these stay. Null if none do. */
-export function tagsLeft({ tags_left: left }: OutlineData): string | null {
-  if (left === undefined || left === null || left === 0) return null;
-  const stay =
-    left === 1 ? "1 tag stays, because it was" : `${count(left)} tags stay, because they were`;
-  return `${stay} changed since. Any others are off again.`;
+/** The photos of a Word file that came into the texts, by their numbers. */
+export interface PutIn {
+  put: number[];
+  /** Those whose chapter is open for writing. */
+  open: number[];
+  without: number[];
 }
 
-/** Tags come off wherever they are now, so nothing that was written since is in the way. */
-const undoTags = (step: Step): Change => ({
+/** Puts these pictures of a Word file where they stood, in all the texts at once. */
+export function putPhotos(file: number, numbers: number[], onDone: (done: PutIn) => void): Change {
+  return {
+    key: `photos ${file} ${JSON.stringify(numbers)}`,
+    send: async (api) => {
+      const { outline, ...done } = await api.post<PutIn & { outline: OutlineData }>(
+        `/imports/${file}/photos/text`,
+        { numbers },
+      );
+      onDone(done);
+      return outline;
+    },
+    failed: (was) => `The photos ${was} put into the text. They are in the library.`,
+    made: (before, now) => isNewStep(before, now, "photos"),
+  };
+}
+
+/** The newest step, as the outline tells it. */
+export interface Step {
+  id: number;
+  code: StepCode;
+}
+
+function stay(left: number | null | undefined, what: string, gone: string): string | null {
+  if (left === undefined || left === null || left === 0) return null;
+  const they =
+    left === 1
+      ? `1 ${what} stays, because it was`
+      : `${count(left)} ${what}s stay, because they were`;
+  return `${they} changed since. Any others are ${gone} again.`;
+}
+
+/** What is said if somebody has made more of some tags or photos, so that these stay. */
+export const leftBehind = ({ tags_left, photos_left }: OutlineData): string | null =>
+  stay(tags_left, "tag", "off") ?? stay(photos_left, "photo", "out of the text");
+
+/** They go wherever they are now, so nothing that was written since is in the way. */
+const undoWherever = (step: Step, what: string, gone: string): Change => ({
   ...request("post", "/undo", { step_id: step.id }),
-  failed: (was) => `The tags ${was} taken off.`,
+  failed: (was) => `The ${what} ${was} ${gone}.`,
   made: (_, now) => (now.can_undo?.id ?? 0) < step.id,
   why: (code, now, piece) => {
-    if (code === "still_writing") return whileWriting("The tags were not taken off", now, piece);
+    if (code === "still_writing") return whileWriting(`The ${what} were not ${gone}`, now, piece);
     return code === "changed_since"
-      ? "The tags were not taken off, because something else was changed or undone in the meantime. The outline shows what can be undone now."
+      ? `The ${what} were not ${gone}, because something else was changed or undone in the meantime. The outline shows what can be undone now.`
       : undefined;
   },
 });
 
 /** Only this step, so that the server never undoes another one in its place. */
-export const undo = (step: Step): Change =>
-  step.code === "tag" ? undoTags(step) : undoOther(step);
+export function undo(step: Step): Change {
+  if (step.code === "tag") return undoWherever(step, "tags", "taken off");
+  if (step.code === "photos") return undoWherever(step, "photos", "taken out of the text");
+  return undoOther(step);
+}
 
 const undoOther = (step: Step): Change => ({
   ...request("post", "/undo", { step_id: step.id }),
@@ -351,4 +390,5 @@ export const undoNames: Record<StepCode, string> = {
   take_out: "Undo taking out the Word file",
   replace: "Undo replace",
   tag: "Undo tags",
+  photos: "Undo putting in photos",
 };

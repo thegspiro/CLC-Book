@@ -68,6 +68,9 @@ const Captions = lazy(() =>
 const PhotoPage = lazy(() =>
   import("./screens/Photo").then(({ PhotoPage }) => ({ default: PhotoPage }), outdated),
 );
+const ToPhotos = lazy(() =>
+  import("./transfer/ToPhotos").then(({ ToPhotos }) => ({ default: ToPhotos }), outdated),
+);
 const Zotero = lazy(() =>
   import("./screens/Zotero").then(({ Zotero }) => ({ default: Zotero }), outdated),
 );
@@ -273,6 +276,16 @@ function Pages() {
                               </Suspense>
                             }
                           />
+                          {state.me.role === "admin" && (
+                            <Route
+                              path="from-word"
+                              element={
+                                <Suspense fallback={<Loading />}>
+                                  <ToPhotos />
+                                </Suspense>
+                              }
+                            />
+                          )}
                           <Route
                             path=":photoId"
                             element={

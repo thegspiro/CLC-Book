@@ -460,7 +460,7 @@ test("a mark for a ## is kept or left out", async () => {
 test("the pictures, and which of them are not sharp", async () => {
   serve();
   await open("/import/pictures", "Pictures");
-  screen.getByText(/Chapters cannot show pictures yet/);
+  screen.getByText(/When you bring the book in, these go into your photos/);
   expect(screen.getByRole("img", { name: "The barn" }).getAttribute("src")).toBe(
     "/api/imports/7/pictures/0",
   );
@@ -545,6 +545,34 @@ test("it says what is not confirmed, brings it in, and takes it out again", asyn
   screen.getByText("The first winter");
   screen.getByText(/in the trash already/);
   screen.getByText("Untitled");
+});
+
+test("its pictures go into the photos first, so that the chapters come in with them", async () => {
+  const server = serve(sent(), undefined, {
+    "POST /imports/7/photos/library": { photos: { 0: 1 }, without: [1] },
+  });
+  await open();
+  press("Bring it in");
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Bring it in" }));
+  await title("Your book is in the outline");
+  const [photos, bring] = ["POST /imports/7/photos/library", "POST /imports/7/bring-in"];
+  expect(server.bodies[photos]).toEqual({ numbers: [0, 1] });
+  expect(server.calls.indexOf(photos)).toBeLessThan(server.calls.indexOf(bring));
+  await screen.findByText(/^The file has 2 pictures\./);
+  expect(screen.getByRole("link", { name: "Look at the pictures" }).getAttribute("href")).toBe(
+    "/photos/from-word",
+  );
+});
+
+test("the book comes in also if its pictures cannot go into the photos now", async () => {
+  const server = serve(sent(), undefined, {
+    "POST /imports/7/photos/library": { status: 507, error: "no_room" },
+  });
+  await open();
+  press("Bring it in");
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Bring it in" }));
+  await title("Your book is in the outline");
+  expect(server.count("POST /imports/7/bring-in")).toBe(1);
 });
 
 test("if only the answer was lost, the book is in, and is not brought in twice", async () => {

@@ -46,7 +46,7 @@ _MADE_LATER = (
     "uploads",
     "source_files",
     *("shares", "guest_passwords"),
-    *("photos", "photo_versions"),
+    *("photos", "photo_versions", "photo_files"),
     *("comments", "comment_replies"),
 )
 

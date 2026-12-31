@@ -207,6 +207,7 @@ def _changed(
         outline.put_back_in,
     )
     view.tags_left = outline.tags_left
+    view.photos_left = outline.photos_left
     if outline.made is not None:
         piece_id, heading_id = outline.made
         view.made = MadeOut(piece_id=piece_id, heading_id=heading_id)

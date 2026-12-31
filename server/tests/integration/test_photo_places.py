@@ -52,8 +52,9 @@ def test_the_photos_of_a_text_once_each_and_without_what_is_private(
     piece = admin.chapter(
         "One", photo(two, K), p("x"), photo(one, L), photo(two, M), photo(unused + 9, "n" * 12)
     )
-    empty = {"width": None, "height": None, "state": "waits", "removed": False}
-    assert shown(admin, piece) == [
+    empty = {"width": None, "height": None, "state": "waits", "removed": False, "file": ""}
+    assert [len(entry.pop("file")) for entry in shown(admin, piece)] == [12, 12]
+    assert [entry | {"file": ""} for entry in shown(admin, piece)] == [
         {"photo_id": two, "caption": [], "credit": "", **empty},
         {"photo_id": one, "caption": [said("The hall", "italic")], "credit": "Avery", **empty},
     ]
@@ -93,7 +94,7 @@ def test_a_photo_is_given_only_through_a_text_that_shows_it(
         answer = admin.http.get(f"/api{path}/{size}")
         assert (answer.status_code, answer.headers["content-type"]) == (200, "image/jpeg")
         assert Image.open(io.BytesIO(answer.content)).width == wide
-        assert "immutable" in answer.headers["cache-control"]
+        assert answer.headers["cache-control"].startswith("private, ")
     # The original is for those who work on the library.
     admin.refuse("invalid_request", "GET", f"{path}/original")
     for where in (

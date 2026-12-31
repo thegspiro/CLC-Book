@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vitest";
 import { App } from "../App";
+import { photosModel } from "../photos/sample";
 import { cafe, rivers, sourcesModel } from "../sources/sample";
 import { titleOf } from "../sources/words";
 import { draftsOf, forgetHere } from "../subjects/drafts";
@@ -44,6 +45,7 @@ async function open(
     "GET /me": who,
     "POST /auth/sign-out": null,
     ...sourcesModel().routes,
+    ...photosModel([]).routes,
     ...model.routes,
   });
   const show = () => render(<App origin={site.public_origin} site={site} />);

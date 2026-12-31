@@ -20,7 +20,7 @@ import { PhotosSending } from "./incoming";
 import type { Filter } from "./search";
 import { PhotosSaving } from "./saving";
 import { photosServer, type PhotosServer } from "./server";
-import type { Content, Fill, Photo, Revised, Short } from "./types";
+import type { Content, Fill, OtherFile, Photo, Revised, Short } from "./types";
 import { shortOf } from "./words";
 
 export interface Narrowed {
@@ -59,6 +59,8 @@ interface Shared {
   fill: (fill: Fill) => Promise<Revised[]>;
   /** Answers with how many are as before, and how many someone has changed since. */
   unfill: (photos: Revised[]) => Promise<{ back: number; left: number }>;
+  /** Gives it another file, and what is written about it stays. */
+  useFile: (id: number, file: OtherFile, agreed: boolean) => Promise<Photo>;
   server: PhotosServer;
   sending: PhotosSending;
   /** Captions that are saved while the next one is written. */
@@ -304,6 +306,11 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
       }
     },
     putBack: (id) => change(id, server.putBack(id)),
+    useFile: async (id, file, agreed) => {
+      const photo = await change(id, server.useFile(id, file, agreed));
+      await reload(); // another photo may be hidden by it, or back again
+      return photo;
+    },
     tryAgain: (id) => change(id, server.tryAgain(id)),
     // The list is read again after each, also when it was refused: then it is not what they are.
     fill: async (fill) => {

@@ -12,10 +12,13 @@ What was made stands in imports.pieces, also after it was taken out:
              the second time on, until all of it is in `pieces` when these are taken out too
     sources  {key: revision}: the sources as this import and those before it left them. One that
              has another revision now was edited by a person, and is used as it is
+    photos   [n]: the pictures that were ever put into the texts of `pieces`: see photos.py
 """
 
 from collections.abc import Mapping
 from datetime import datetime
+from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from sqlalchemy import select
@@ -25,16 +28,18 @@ from clcbook.audit import record
 from clcbook.errors import ApiError
 from clcbook.models import Import, Piece, PieceKind, Place, Source, User
 from clcbook.sources import store as sources
-from clcbook.transfer import store
+from clcbook.transfer import photos, store
 from clcbook.transfer.answers import Answers, as_source, chain, stored
 from clcbook.transfer.saved import Json, Saved
-from clcbook.writing.document import DocumentError, Node
+from clcbook.writing.document import Doc, DocumentError, Node
 from clcbook.writing.headings import DEFAULT_TITLE
 from clcbook.writing.hidden import holder_of, is_hidden
 from clcbook.writing.outline import Incoming, Outline
 
 
-def bring_in(db: Session, user: User, import_id: int, now: datetime, ip: str | None) -> list[Json]:
+def bring_in(
+    db: Session, user: User, import_id: int, data_dir: Path, now: datetime, ip: str | None
+) -> list[Json]:
     """The pieces, each as {id, title}. If the book is there already, nothing more is made."""
     outline = Outline(db, user, now, ip)
     held = store.hold(db, import_id)
@@ -47,7 +52,8 @@ def bring_in(db: Session, user: User, import_id: int, now: datetime, ip: str | N
     answers = stored(db, import_id, newest=True)
     adding = _Adding(db, outline.user_id, now, ip, _left_by_imports(db))
     source_ids = adding.add(found, answers)
-    pieces = incoming(found, answers, source_ids)
+    with_photos, numbers = photos.of_new(db, held, found, data_dir)
+    pieces = incoming(found, answers, source_ids, with_photos)
     try:
         ids = outline.bring_in(pieces)
     except DocumentError:
@@ -65,6 +71,7 @@ def bring_in(db: Session, user: User, import_id: int, now: datetime, ip: str | N
         ],
         "earlier": [each for each in before if each["id"] in outline.pieces],
         "sources": adding.made,
+        "photos": numbers,
     }
     detail = {"import_id": str(import_id), "pieces": str(len(ids))}
     record(db, "import_brought_in", outline.user_id, ip, detail)
@@ -166,7 +173,12 @@ class _Adding:
 # --- the texts
 
 
-def incoming(found: Saved, answers: Answers, source_ids: Mapping[str, int]) -> list[Incoming]:
+def incoming(
+    found: Saved,
+    answers: Answers,
+    source_ids: Mapping[str, int],
+    with_photos: Mapping[int, Doc] = MappingProxyType({}),
+) -> list[Incoming]:
     """Every piece as it goes into the outline."""
     gone = {item for (kind, item), value in answers.items() if kind == "sign" and not value["keep"]}
     notes = {item: value for (kind, item), value in answers.items() if kind == "note"}
@@ -210,7 +222,7 @@ def incoming(found: Saved, answers: Answers, source_ids: Mapping[str, int]) -> l
                 PieceKind.CHAPTER if piece.place == "body" else PieceKind.PAGE,
                 Place(piece.place),
                 title or piece.title or DEFAULT_TITLE,
-                {"type": "doc", "content": settled(piece.text["content"])},
+                {"type": "doc", "content": settled(with_photos.get(number, piece.text)["content"])},
             )
         )
     return pieces

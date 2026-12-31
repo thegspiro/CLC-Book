@@ -22,7 +22,7 @@ import copy
 import re
 import secrets
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -631,6 +631,15 @@ def notes(blocks: list[Block]) -> Iterator[Node]:
 def photo_blocks(blocks: list[Block]) -> Iterator[Block]:
     """The photos themselves, not copies. They stand at the top and nowhere else."""
     return (block for block in blocks if block["type"] == "photo")
+
+
+def with_blocks(doc: Doc, new: Iterable[tuple[int, Block]]) -> Doc:
+    """The text with each of these before the block at the top that has this number now, or after
+    the last. Those with the same number stay in their order."""
+    content = list(doc["content"])
+    for at, block in reversed(sorted(new, key=lambda one: one[0])):
+        content.insert(at, block)
+    return {"type": "doc", "content": content}
 
 
 def photos(doc: Doc) -> list[Placed]:

@@ -17,14 +17,14 @@ export function Pictures({ desk }: { desk: Desk }) {
       {pictures.length > 0 && (
         <Notice tone="info">
           <p>
-            Chapters cannot show pictures yet. All of them are kept with their places, and will be
-            put in when they can.
+            When you bring the book in, these go into your photos, and stand in the chapters where
+            they stood in Word. One in a footnote goes into your photos only.
           </p>
         </Notice>
       )}
       {blurred > 0 && (
         <p>
-          {`${counted(blurred, "picture is", "pictures are")} not sharp enough to print at the size ${blurred === 1 ? "it has" : "they have"} in Word. Keep your original photos, which may be sharper.`}
+          {`${counted(blurred, "picture is", "pictures are")} not sharp enough to print at the size ${blurred === 1 ? "it has" : "they have"} in Word. Once the book is in, you can give each a sharper file.`}
         </p>
       )}
       <Paged

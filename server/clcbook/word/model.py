@@ -98,6 +98,9 @@ class Picture:
     crop: tuple[float, float, float, float] = (0, 0, 0, 0)
     caption: list[Node] = field(default_factory=list)
     credit: str = ""
+    # If it is alone, how many blocks of the text are above it, with the breaks, which the spot
+    # does not count. None in an import from before this was kept.
+    above: int | None = None
 
 
 @dataclass(frozen=True)

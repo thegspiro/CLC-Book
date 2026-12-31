@@ -27,6 +27,7 @@ from tests.photo_files import (
     exif,
     iptc,
     laid_down,
+    png_with,
     saved,
     xmp,
 )
@@ -249,6 +250,33 @@ def test_one_that_is_cut_in_the_middle_is_damaged(
     whole = saved(drawn(900, 600), progressive=is_progressive, exif=exif({ARTIST: "Ann"}))
     with pytest.raises(PhotoError, match="photo_damaged"):
         made(whole[: int(len(whole) * part)])
+
+
+@pytest.mark.parametrize("mode", ["L", "RGB", "P", "RGBA"])
+def test_a_png_that_has_too_few_rows_is_damaged(mode: str, made: Any, tmp_path: Path) -> None:
+    for interlaced in (False, True):
+        assert made(png_with(100, mode=mode, interlaced=interlaced, cuts=5)).size == (45, 60)
+    assert made(png_with(99, mode=mode)).size == (45, 60)  # nobody would see that
+    for rows in (0, 1, 50, 96):
+        source = tmp_path / "short"
+        source.write_bytes(png_with(rows, mode=mode, cuts=2))
+        with pytest.raises(PhotoError, match="photo_damaged"):
+            making.make(source, tmp_path / "no.jpg", 60)
+        assert not (tmp_path / "no.jpg").exists()
+
+
+@pytest.mark.parametrize("kind", ["PNG", "GIF", "TIFF", "WEBP", "HEIF", "AVIF", "BMP"])
+@pytest.mark.parametrize("bytes_there", [300, 0.5, 0.9])
+def test_any_other_kind_that_is_cut_off_is_damaged(
+    kind: str, bytes_there: float, tmp_path: Path
+) -> None:
+    noise = Image.effect_noise((300, 200), 90).convert("RGB")
+    content = saved(noise, kind)
+    end = int(bytes_there if bytes_there > 1 else len(content) * bytes_there)
+    source = tmp_path / "short"
+    source.write_bytes(content[:end])
+    with pytest.raises(PhotoError, match="photo_damaged"):
+        making.make(source, tmp_path / "no.jpg", 60)
 
 
 def test_a_copy_that_is_there_already_is_replaced_whole(

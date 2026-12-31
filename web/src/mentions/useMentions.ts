@@ -165,7 +165,7 @@ export function useMentions(
         if (no.length > 0) await own.post("/mentions/unrefuse", placesOf(no));
         const outcome = step === null ? null : await change(changes.undo(step));
         if (step === null || outcome !== null) {
-          const left = outcome === null ? null : changes.tagsLeft(outcome.after);
+          const left = outcome === null ? null : changes.leftBehind(outcome.after);
           const more = no.length > 0 ? " You are asked again where you said no." : "";
           setNews({ words: left === null ? "That is taken back." : left + more, undo: null });
         }

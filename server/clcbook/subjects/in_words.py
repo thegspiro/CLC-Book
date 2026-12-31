@@ -1,7 +1,8 @@
 """The records of people, places, and things as a plain text, for whoever has no site to look at."""
 
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from types import MappingProxyType
 
 from clcbook.models import Source, Subject
 from clcbook.sources.fields import NAMES, Json
@@ -39,9 +40,13 @@ _LASTING = ("role", "address", "in_use", "used_for")
 
 
 def written(
-    subjects: Iterable[Subject], sources: Iterable[Source], links: Iterable[Link] = ()
+    subjects: Iterable[Subject],
+    sources: Iterable[Source],
+    links: Iterable[Link] = (),
+    photos: Mapping[int, int] = MappingProxyType({}),
 ) -> bytes | None:
-    """All that are in the list, or None if there are none."""
+    """All that are in the list, or None if there are none. `photos` says how many there are of
+    each."""
     subjects = list(subjects)
     listed = [one for one in subjects if one.removed_at is None and one.merged_into is None]
     if not listed:
@@ -65,7 +70,10 @@ def written(
     for kind, (title, story) in _KINDS.items():
         some = sorted((one for one in listed if one.kind == kind), key=_order)
         if some:
-            said = (_record(one, story, library, family.get(one.id, [])) for one in some)
+            said = (
+                _record(one, story, library, family.get(one.id, []), photos.get(one.id, 0))
+                for one in some
+            )
             parts.append(f"{title}\n\n" + _LINE.join(said))
     return "\n\n".join(parts).encode()
 
@@ -79,7 +87,9 @@ def _order(subject: Subject) -> tuple[str, int]:
     return "".join(c for c in plain if not unicodedata.combining(c)).casefold(), subject.id
 
 
-def _record(subject: Subject, story: str, library: dict[int, str], family: list[str]) -> str:
+def _record(
+    subject: Subject, story: str, library: dict[int, str], family: list[str], photos: int
+) -> str:
     lines = [subject.name]
     if subject.thing is not None:
         lines.append(_THINGS[subject.thing])
@@ -95,6 +105,8 @@ def _record(subject: Subject, story: str, library: dict[int, str], family: list[
         lines.append("Other names: " + "; ".join(names))
     lines += [_fact(row, library) for row in subject.facts.get("rows", [])]
     lines += family
+    if photos:
+        lines.append(f"Photos: {photos}, listed in Photos.csv")
     for title, text in ((story, subject.facts.get("story", "")), ("Private notes", subject.note)):
         if text.strip():
             lines.append(f"\n{title}:\n{text.strip()}")

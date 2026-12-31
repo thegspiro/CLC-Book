@@ -1,6 +1,7 @@
 import { api, apiFor } from "../api";
 import { forPiece } from "../uploads/server";
 import type { IndexMarks, WordFile } from "./indexMarks";
+import type { WordPhotos } from "./wordPhotos";
 import type { Answer, BroughtIn, Found, Import, Stayed } from "./types";
 
 /** A few answers take no longer, unless the connection hangs. */
@@ -46,6 +47,9 @@ export const importServer = (user: string) => {
       );
       return new Set(pieces.filter(({ suggestions = 0 }) => suggestions > 0).map(({ id }) => id));
     },
+    photos: (id: number) => own.get<WordPhotos>(`/imports/${id}/photos`),
+    intoLibrary: (id: number, numbers: readonly number[]) =>
+      own.post<{ without: number[] }>(`/imports/${id}/photos/library`, { numbers }),
     indexMarks: (id: number) => own.get<IndexMarks>(`/imports/${id}/index-marks`),
   };
 };

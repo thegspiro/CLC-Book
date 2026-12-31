@@ -50,12 +50,14 @@ export function BringIn(props: {
   here: readonly Stayed[];
   /** What was not taken out just now, also if it is in the trash. */
   stayed: readonly Stayed[];
-  onBringIn: () => Promise<void>;
+  /** `onStep` gets what is being done, if that takes long. */
+  onBringIn: (onStep: (words: string) => void) => Promise<void>;
   onTakeOut: () => Promise<void>;
   onClose: () => void;
 }) {
   const { book, typed, here, stayed, onBringIn, onTakeOut, onClose } = props;
   const [isOut, setOut] = useState(false);
+  const [step, setStep] = useState("");
   const { busy, error, run } = useAction();
   const open = openIn(book);
   const isTooLong = book.found.doubts.some(({ kind }) => kind === "long_note");
@@ -111,6 +113,9 @@ export function BringIn(props: {
           </p>
         </Notice>
       )}
+      <p role="status" className="quiet">
+        {busy && step}
+      </p>
       <div className="actions">
         <Button onClick={close}>Not yet</Button>
         {error === "put_back" && (
@@ -130,7 +135,7 @@ export function BringIn(props: {
           data-focus=""
           busy={busy}
           onClick={() => {
-            void run(onBringIn);
+            void run(() => onBringIn(setStep));
           }}
         >
           Bring it in
@@ -147,10 +152,11 @@ export function IsIn(props: {
   open: number;
   /** How many marks for the index there are. */
   marks: number;
+  pictures: number;
   onTakeOut: () => Promise<void>;
   onAnother: () => void;
 }) {
-  const { now, what, open, marks, onTakeOut, onAnother } = props;
+  const { now, what, open, marks, pictures, onTakeOut, onAnother } = props;
   const [asks, setAsks] = useState(false);
   const { busy, error, run, clear } = useAction();
   return (
@@ -167,14 +173,24 @@ export function IsIn(props: {
         </p>
       )}
       <p>
-        Pictures and links to pages are kept with their places, and will be put in when chapters can
-        hold them.
+        Links to pages are kept with their places, and will be put in when chapters can hold them.
       </p>
       <div className="actions">
         <ButtonLink kind="main" to="/outline">
           Open the outline
         </ButtonLink>
       </div>
+      {pictures > 0 && (
+        <section className="import-part">
+          <h2>Pictures</h2>
+          <p>
+            {`The file has ${counted(pictures, "picture")}. See where each stands, which are sharp enough to print, and whether any still wait to be put in.`}
+          </p>
+          <div className="actions">
+            <ButtonLink to="/photos/from-word">Look at the pictures</ButtonLink>
+          </div>
+        </section>
+      )}
       {marks > 0 && (
         <section className="import-part">
           <h2>Marks for the index</h2>

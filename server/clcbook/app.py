@@ -178,7 +178,7 @@ async def _http_error(request: Request, exc: HTTPException) -> JSONResponse:
 
 
 async def _api_error(request: Request, exc: ApiError) -> JSONResponse:
-    more = {"piece_id": exc.piece_id, "received": exc.received}
+    more = {"piece_id": exc.piece_id, "received": exc.received, "photo_id": exc.photo_id}
     said = {name: value for name, value in more.items() if value is not None}
     return JSONResponse({"error": exc.code, **said}, status_code=exc.status)
 

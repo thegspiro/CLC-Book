@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -18,7 +19,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from PIL import Image
-from sqlalchemy import Engine, func, select, text, update
+from sqlalchemy import Engine, delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
@@ -36,7 +37,7 @@ from clcbook.models import (
     Subject,
     User,
 )
-from clcbook.photos import job, store
+from clcbook.photos import PHOTO_LOOK, job, look, store
 from clcbook.uploads.store import LEFT_FREE
 from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_sources import Person, at_once
@@ -76,6 +77,7 @@ class Photographer(Person):
 
     def __init__(self, app: FastAPI, db: Session, role: Role) -> None:
         super().__init__(app, db, role)
+        self._app = app
         self._keys = 0
 
     def ask(self, method: str, path: str = "", body: Any = None, status: int = 200) -> Any:
@@ -118,12 +120,56 @@ class Photographer(Person):
         saved: Json = self.ask("PUT", f"/{photo['id']}", change(photo, **content))
         return saved
 
+    def look(self, photo: Json, status: int = 200, **which: Any) -> Json:
+        """What is said of a file before the photo gets it, once the worker has looked at it."""
+        path = f"/{photo['id']}/files/look"
+        found: Json = self.ask("POST", path, which, status)
+        if found.get("state") == "waits":
+            look.make(Here(self._app))  # type: ignore[arg-type]
+            found = self.ask("POST", path, which)
+        return found
+
+    def give(self, photo: Json, status: int = 200, agreed: bool = False, **which: Any) -> Json:
+        """Another file, as the page does it: first it is looked at."""
+        seen = self.http.post(f"/api/photos/{photo['id']}/files/look", json=which)
+        if seen.status_code == 200:
+            self.look(photo, **which)
+        found: Json = self.ask("POST", f"/{photo['id']}/files", {**which, "agreed": agreed}, status)
+        return found
+
     def every(self) -> list[Json]:
         found: list[Json] = self.ask("GET")["photos"]
         return found
 
     def file(self, photo_id: int, size: str = "small", **headers: str) -> Any:
         return self.http.get(f"/api/photos/{photo_id}/file/{size}", headers=headers)
+
+
+class Here:
+    """Does a job of the worker at once, without one."""
+
+    def __init__(self, app: FastAPI) -> None:
+        self._engine = app.state.engine
+        self.data_dir = app.state.settings.data_dir
+
+    @contextmanager
+    def reading(self) -> Iterator[Session]:
+        with Session(self._engine) as db:
+            yield db
+
+    @contextmanager
+    def writing(self) -> Iterator[Session]:
+        with self.reading() as db:
+            yield db
+            db.commit()
+
+    def wait(self, process: subprocess.Popen[bytes], seconds: float) -> int:
+        return process.wait(seconds)
+
+    def finish(self, store: Any) -> None:
+        with self.writing() as db:
+            db.execute(delete(Job).where(Job.kind == PHOTO_LOOK))
+            store(db)
 
 
 def change(photo: Json, **content: Any) -> Json:
@@ -227,7 +273,7 @@ def test_a_photo_from_its_file_to_the_wall(
     assert photo == EMPTY | {
         **{"id": photo["id"], "revision": 1, "file_name": "Boat 1.JPG", "state": "waits"},
         **{"width": None, "height": None, "removed": False, "problem": None},
-        "updated_at": photo["updated_at"],
+        **{"updated_at": photo["updated_at"], "file": hashlib.sha256(content).hexdigest()[:12]},
     }
     assert admin.every()[0]["words"] == ""
     refused = admin.file(photo["id"])
@@ -247,9 +293,11 @@ def test_a_photo_from_its_file_to_the_wall(
             **{"dated": True, "permitted": False},
             **{"place_id": None, "people": [], "state": "ready", "removed": False},
             **{"width": 3000, "height": 2000, "file_name": "Boat 1.JPG", "problem": None},
+            "file": photo["file"],
         }
     ]
     for size, wide in (("small", (400, 267)), ("large", (1600, 1067))):
+        size = f"{size}?file={photo['file']}"
         answer = admin.file(photo["id"], size)
         assert (answer.status_code, answer.headers["content-type"]) == (200, "image/jpeg")
         assert Image.open(io.BytesIO(answer.content)).size == wide
@@ -364,6 +412,7 @@ def test_a_version_for_each_change(
         **{"dated": True, "permitted": True},
         **{"year": 1987, "place_id": pier, "people": [ann], "state": "waits", "removed": False},
         **{"width": None, "height": None, "file_name": "made-up.jpg", "problem": None},
+        "file": photo["file"],
     }
     assert admin.write(two, **EMPTY) | {"updated_at": ""} == photo | {
         "revision": 4,
@@ -653,10 +702,11 @@ def test_one_that_the_drive_has_changed_is_not_called_damaged(
 
 
 def test_the_pauses_grow_and_the_drive_is_never_given_up(db: Session, admin: Photographer) -> None:
-    photo_id = admin.add(saved(drawn()))["photo"]["id"]
+    content = saved(drawn())
+    photo_id = admin.add(content)["photo"]["id"]
     now, pauses = datetime(2026, 1, 1, tzinfo=UTC), []
     for _ in range(9):
-        store.put_off(db, photo_id, "photo_unreadable", now)
+        store.put_off(db, photo_id, hashlib.sha256(content).digest(), "photo_unreadable", now)
         photo = store.find(db, photo_id)
         assert photo.state == "waits" and photo.try_at is not None
         assert store.next_waiting(db, photo.try_at - timedelta(seconds=1)) is None
@@ -668,12 +718,13 @@ def test_the_pauses_grow_and_the_drive_is_never_given_up(db: Session, admin: Pho
 
 def test_each_kind_of_trouble_has_its_own_tries(db: Session, admin: Photographer) -> None:
     """Or one that waited long for the drive would be given up the first time it takes too long."""
-    photo_id = admin.add(saved(drawn()))["photo"]["id"]
+    content = saved(drawn())
+    photo_id, its = admin.add(content)["photo"]["id"], hashlib.sha256(content).digest()
     now = datetime(2026, 1, 1, tzinfo=UTC)
     for _ in range(store.MOST_TRIES + 1):
-        store.put_off(db, photo_id, "photo_unreadable", now)
+        store.put_off(db, photo_id, its, "photo_unreadable", now)
     for tries in range(1, store.MOST_TRIES + 1):
-        store.put_off(db, photo_id, "photo_too_large", now)
+        store.put_off(db, photo_id, its, "photo_too_large", now)
         photo = store.find(db, photo_id)
         assert (photo.tries, photo.state) == (
             tries,
@@ -686,7 +737,8 @@ def test_one_that_waits_for_the_drive_is_behind_those_that_are_new(
 ) -> None:
     first, second = (admin.add(saved(drawn(n)))["photo"]["id"] for n in (100, 101))
     now = datetime(2026, 1, 1, tzinfo=UTC)
-    store.put_off(db, first, "photo_unreadable", now)
+    its = hashlib.sha256(saved(drawn(100))).digest()
+    store.put_off(db, first, its, "photo_unreadable", now)
     found = store.next_waiting(db, now + timedelta(days=9))
     assert found is not None and found.id == second
 
@@ -1042,12 +1094,13 @@ def test_what_the_file_says_is_also_read_after_a_restore(
 
 def test_a_late_verdict_changes_nothing(admin: Photographer, db: Session, begin: Any) -> None:
     """Another worker, which was away for long, may have made its copies meanwhile."""
-    photo_id = admin.add(saved(drawn()))["photo"]["id"]
+    content = saved(drawn())
+    photo_id, its = admin.add(content)["photo"]["id"], hashlib.sha256(content).digest()
     begin()
     wait_for(db, "ready")
     now = datetime.now(UTC)
-    store.cannot_be_shown(db, photo_id, "photo_damaged")
-    store.put_off(db, photo_id, "photo_too_large", now)
+    store.cannot_be_shown(db, photo_id, its, "photo_damaged")
+    store.put_off(db, photo_id, its, "photo_too_large", now)
     db.commit()
     photo = admin.read(photo_id)
     assert (photo["state"], photo["problem"]) == ("ready", None)

@@ -22,7 +22,7 @@ import { usePhotos, useSendingNow } from "./PhotosProvider";
 import { isFinal, type SentPhoto } from "./incoming";
 
 /** Named one by one, or an iPhone would make a JPEG of what it has as HEIC. */
-const ACCEPT = "image/*,image/heic,image/heif,.heic,.heif,.tif,.tiff,.avif,.webp";
+export const ACCEPT = "image/*,image/heic,image/heif,.heic,.heif,.tif,.tiff,.avif,.webp";
 /** So many of those that only wait are listed. */
 const MOST = 20;
 

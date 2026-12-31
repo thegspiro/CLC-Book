@@ -7,6 +7,9 @@ import type {
   Fill,
   Folder,
   FolderRun,
+  FormerFile,
+  Look,
+  OtherFile,
   Photo,
   Revised,
   Short,
@@ -16,8 +19,14 @@ import type {
 
 export type Size = "small" | "large" | "original";
 
-/** Where the picture itself is, under /api. */
-export const fileOf = (id: number, size: Size) => `/photos/${id}/file/${size}`;
+/** Where the picture itself is, under /api. The address names the file, as a photo can be given
+ * another one, and browsers keep a picture for a year. */
+export const fileOf = ({ id, file }: Pick<Short, "id" | "file">, size: Size) =>
+  `/photos/${id}/file/${size}?file=${file}`;
+
+/** The same of a file that was only looked at. */
+export const lookOf = ({ id, file }: Pick<Look, "id" | "file">, size: Size) =>
+  `/photos/looks/${id}/${size}?file=${file}`;
 
 export function photosServer(userKey: string) {
   const api = apiFor(userKey);
@@ -32,6 +41,13 @@ export function photosServer(userKey: string) {
     versions: (id: number) => api.get<Version[]>(`/photos/${id}/versions`),
     remove: (id: number) => api.post<Photo>(`/photos/${id}/remove`),
     putBack: (id: number) => api.post<Photo>(`/photos/${id}/put-back`),
+    /** The files that it had before, the last one first. */
+    files: (id: number) => api.get<FormerFile[]>(`/photos/${id}/files`),
+    /** What is in a file, before the photo gets it. Asked again as long as it waits. */
+    look: (id: number, file: OtherFile) => api.post<Look>(`/photos/${id}/files/look`, file),
+    /** `agreed`: also if the file is a photo of its own, which is then hidden. */
+    useFile: (id: number, file: OtherFile, agreed: boolean) =>
+      api.post<Photo>(`/photos/${id}/files`, { ...file, agreed }),
     /** Where its copies could not be made. */
     tryAgain: (id: number) => api.post<Photo>(`/photos/${id}/try-again`),
     /** Only for admins, as all of these. The server looks at every file in it. */

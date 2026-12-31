@@ -145,6 +145,8 @@ class OutlineOut(BaseModel):
     put_back_in: Literal[Place.LOOSE] | None = None
     # Only after undoing a step of tags: how many stay, because somebody has changed them since.
     tags_left: int | None = None
+    # The same after a step that put the pictures of a Word file into the texts.
+    photos_left: int | None = None
     # Only after a change that added something, or gave it a new id: the id it has now.
     made: MadeOut | None = None
 

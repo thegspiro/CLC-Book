@@ -278,7 +278,8 @@ function OnTheirWay({ onGo }: { onGo: (to: number) => void }) {
 function Way(props: WayProps) {
   const { id, left, words, next, onGo } = props;
   const { photo, error, reload } = usePhoto(id);
-  const { open, saving } = usePhotos(false);
+  const { open, saving, photos } = usePhotos(false);
+  const following = photos?.find((one) => one.id === next);
   const { hold } = useSession();
   const field = useStaying(id);
   const returned = useTakenBack(id);
@@ -390,7 +391,7 @@ function Way(props: WayProps) {
       <div className="captions-news">
         <OnTheirWay onGo={goTo} />
       </div>
-      {next !== null && <img src={`/api${fileOf(next, "large")}`} alt="" hidden />}
+      {following && <img src={`/api${fileOf(following, "large")}`} alt="" hidden />}
     </div>
   );
 }

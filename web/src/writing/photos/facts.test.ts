@@ -4,7 +4,7 @@ import { photoFacts, type KnownPhoto } from "./facts";
 
 const hall: KnownPhoto = {
   ...{ caption: [{ type: "text", text: "The hall" }], credit: "Photo: Ann Lee" },
-  ...{ width: 1200, height: 800, state: "ready", removed: false },
+  ...{ width: 1200, height: 800, state: "ready", removed: false, file: "a1a1a1a1a1a1" },
 };
 const shown = (photo_id: number, more: Partial<KnownPhoto> = {}) => ({
   photo_id,

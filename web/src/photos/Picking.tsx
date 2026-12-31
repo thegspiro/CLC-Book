@@ -7,7 +7,7 @@ import { ManyForm } from "./ManyForm";
 import type { Short } from "./types";
 
 /** As many as the server takes at once: MOST in server/clcbook/photos/many.py. */
-const MOST = 500;
+export const MOST = 500;
 
 interface Props {
   picked: ReadonlySet<number>;

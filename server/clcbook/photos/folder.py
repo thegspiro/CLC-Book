@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, null, select, update
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session, aliased
 
@@ -39,6 +39,7 @@ from clcbook.models import (
     Job,
     JobState,
     Photo,
+    PhotoFile,
     PhotoState,
     User,
 )
@@ -93,7 +94,7 @@ class _Known:
     changed_ns: int
     result: FolderResult
     run_id: int
-    is_kept: bool  # its photo has its original
+    is_kept: bool  # its photo has it, or had it until it got a better one
 
     def is_same(self, found: Found) -> bool:
         return (self.bytes, self.changed_ns) == (found.bytes, found.changed_ns)
@@ -217,26 +218,38 @@ def _open(data_dir: Path, found: Found) -> io.BufferedReader:
 
 
 def _known(db: Session, data_dir: Path) -> dict[bytes, _Known]:
+    # A photo can have been given another file since. The size tells which is that of the folder.
+    files: dict[int, list[tuple[builtins.bytes, str, int, str | None]]] = {}
+    now = select(Photo.id, Photo.sha256, Photo.extension, Photo.bytes, Photo.problem)
+    its = (PhotoFile.photo_id, PhotoFile.sha256, PhotoFile.extension, PhotoFile.bytes)
+    # What is the matter with the file that a photo has now says nothing of its former ones.
+    for row in [*db.execute(now), *db.execute(select(*its, null()))]:
+        photo_id, sha256, extension, size, problem = row
+        files.setdefault(photo_id, []).append((sha256, extension, size, problem))
     rows = db.execute(
         select(
             *(FolderFile.path_sha256, FolderFile.bytes, FolderFile.changed_ns, FolderFile.result),
-            *(FolderFile.run_id, Photo.sha256, Photo.extension, Photo.bytes.label("whole")),
-            Photo.problem,
-        ).outerjoin(Photo, Photo.id == FolderFile.photo_id)
+            *(FolderFile.run_id, FolderFile.photo_id),
+        )
     )
 
-    def is_kept(row: object) -> bool:
-        sha256, extension, whole = (getattr(row, n) for n in ("sha256", "extension", "whole"))
+    def is_there(sha256: builtins.bytes, extension: str, size: int, problem: str | None) -> bool:
         # What the drive has changed has the same size, and the file in the folder can mend it.
-        if sha256 is None or row.problem == "photo_unreadable":  # type: ignore[attr-defined]
+        if problem == "photo_unreadable":
             return False
         try:
-            return uploads.path_of(data_dir, sha256, extension).stat().st_size == int(whole)
+            return uploads.path_of(data_dir, sha256, extension).stat().st_size == size
         except OSError:
             return False
 
+    def is_kept(photo_id: int | None, size: int) -> bool:
+        its = [] if photo_id is None else [one for one in files[photo_id] if one[2] == size]
+        return bool(its) and all(is_there(*one) for one in its)
+
     return {
-        row.path_sha256: _Known(row.bytes, row.changed_ns, row.result, row.run_id, is_kept(row))
+        row.path_sha256: _Known(
+            row.bytes, row.changed_ns, row.result, row.run_id, is_kept(row.photo_id, row.bytes)
+        )
         for row in rows
     }
 
@@ -363,6 +376,8 @@ def progress(db: Session) -> Progress | None:
         .join(Photo, Photo.id == FolderFile.photo_id)
         .where(its, FolderFile.problem.is_(None), damaged.removed_at.is_(None))
         .where(Photo.state != PhotoState.FAULTY, Photo.removed_at.is_(None))
+        # One that was given another file since is not that damaged one any more.
+        .where(~exists().where(PhotoFile.photo_id == damaged.id))
         .order_by(FolderFile.name)
         .limit(MOST_TROUBLES)
     )

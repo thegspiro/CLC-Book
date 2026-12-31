@@ -13,13 +13,14 @@ from sqlalchemy import CursorResult, and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from clcbook.models import Job, JobState, Layout
+from clcbook.photos import PHOTO_LOOK
 from clcbook.transfer import WORD_IMPORT
 
 # A job can bring the worker down each time it is tried, and must not do so for ever.
 MAX_TRIES = 3
 # A running job that was not seen for this long is free again: its worker is gone.
 UNSEEN = timedelta(minutes=2)
-_FIRST = (*(layout.value for layout in Layout), WORD_IMPORT)
+_FIRST = (*(layout.value for layout in Layout), WORD_IMPORT, PHOTO_LOOK)
 
 
 def add(db: Session, kind: str, user_id: int | None, now: datetime) -> Job:
@@ -44,8 +45,8 @@ def add_unless_waiting(db: Session, kind: str, user_id: int | None, now: datetim
 
 
 def exports_wait(db: Session) -> bool:
-    """Whether somebody waits for a file, or for what is in one that they sent. Work that takes
-    hours lets these go first. All other kinds take turns, or none of them would ever end."""
+    """Whether somebody waits for a file, or for what is in one that they sent or chose. Work
+    that takes hours lets these go first. All other kinds take turns, or none would ever end."""
     waiting = select(Job.id).where(Job.kind.in_(_FIRST), Job.state == JobState.WAITING)
     return db.scalar(waiting.limit(1)) is not None
 

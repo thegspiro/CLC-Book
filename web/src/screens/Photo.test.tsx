@@ -35,14 +35,14 @@ test("a photo is shown large, with all that is written about it", async () => {
   await open(15);
   expect((await caption()).textContent).toBe("The choir in front of the old hall");
   const picture = screen.getByRole("img", { name: "The choir in front of the old hall" });
-  expect(picture.getAttribute("src")).toBe("/api/photos/15/file/large");
+  expect(picture.getAttribute("src")).toBe("/api/photos/15/file/large?file=a1a1a1a1a1a1");
   expect(button("Take out Thomas Avery")).toBeTruthy();
   expect(button("Take out Hill Street Hall")).toBeTruthy();
   expect(screen.getByLabelText("Date")).toHaveProperty("value", "June 1951");
   expect(screen.getByLabelText("Credit")).toHaveProperty("value", "Émile Example");
   expect(screen.getByText("1,200 by 800 pixels")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Download the original" }).getAttribute("href")).toBe(
-    "/api/photos/15/file/original",
+    "/api/photos/15/file/original?file=a1a1a1a1a1a1",
   );
   const place = await within(screen.getByRole("region", { name: "In the book" })).findByRole(
     "link",

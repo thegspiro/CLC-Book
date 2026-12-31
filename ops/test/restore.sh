@@ -201,7 +201,7 @@ no_page_goes_on() {
             fail "the numbers of the $table: $saves_with, and not $number"
     done
     for table in pieces piece_versions outline_steps sources source_versions subjects \
-        subject_versions subject_links uploads source_files photos photo_versions \
+        subject_versions subject_links uploads source_files photos photo_versions photo_files \
         shares guest_passwords comments comment_replies users; do
         [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
     done
@@ -217,7 +217,7 @@ texts() {
     for column in pieces.text piece_versions.text outline_steps.undo \
         sources.fields source_versions.fields subjects.others subject_versions.others \
         subject_links.words source_files.sought uploads.file_name photos.caption \
-        photos.note photo_versions.caption shares.title \
+        photos.note photo_versions.caption photo_files.file_name shares.title \
         guest_passwords.label comments.part_title comments.name comments.words comments.before \
         comments.after comments.said comment_replies.said; do
         echo "$column"
@@ -391,7 +391,9 @@ sql "SET NAMES utf8mb4;
         CONCAT('a note 😀', CHAR(13, 10), 'λόγος'), NOW(6), NOW(6), 1);
     INSERT INTO photo_people VALUES (1, 2, 0);
     INSERT INTO photo_versions (photo_id, revision, caption, credit, permission, note, people,
-        created_at) SELECT id, 1, caption, '', '', '', JSON_ARRAY(2), created_at FROM photos"
+        created_at) SELECT id, 1, caption, '', '', '', JSON_ARRAY(2), created_at FROM photos;
+    INSERT INTO photo_files (photo_id, sha256, extension, bytes, file_name, replaced_at)
+        VALUES (1, UNHEX(REPEAT('ab', 32)), 'png', 9, 'before it, façade 😀.png', NOW(6))"
 # A published part, and a guest password that a device stays in with.
 sql "SET NAMES utf8mb4;
     INSERT INTO shares (id, slug, piece_id, audience, title, body, fine, text_digest,
@@ -746,7 +748,8 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
-    DROP TABLE comment_replies, comments, photo_folder_files, photo_folder_runs,
+    DROP TABLE photo_looks, photo_files, comment_replies, comments,
+        photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
         guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
         mention_refusals, subject_links, subject_versions,
@@ -764,7 +767,7 @@ dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after"
 [ "$(sql 'SELECT COUNT(*) FROM sources')" = 0 ] || fail "the tables made since"
 ids_go_on sources source_versions jobs exports imports subjects subject_versions \
-    subject_links uploads source_files photos photo_versions \
+    subject_links uploads source_files photos photo_versions photo_files \
     shares guest_passwords comments comment_replies
 [ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
     "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
@@ -776,7 +779,8 @@ up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From before there were any texts. A page of those that were written since is still open.
-sql "DROP TABLE comment_replies, comments, photo_folder_files, photo_folder_runs,
+sql "DROP TABLE photo_looks, photo_files, comment_replies, comments,
+        photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
         guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
         mention_refusals, subject_links, subject_versions,
@@ -791,7 +795,7 @@ up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0001"
 ids_go_on pieces piece_versions outline_steps sources source_versions jobs exports imports \
     subjects subject_versions subject_links uploads source_files photos photo_versions \
-    shares guest_passwords comments comment_replies
+    photo_files shares guest_passwords comments comment_replies
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
@@ -799,7 +803,8 @@ as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
 sql "UPDATE source_files SET recording_id = NULL; DELETE FROM source_files;
     DELETE FROM source_versions; DELETE FROM sources;
-    DROP TABLE comment_replies, comments, photo_folder_files, photo_folder_runs,
+    DROP TABLE photo_looks, photo_files, comment_replies, comments,
+        photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
         guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
         mention_refusals, subject_links, subject_versions,
@@ -812,7 +817,7 @@ must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0003"
 ids_go_on sources source_versions jobs exports imports subjects subject_versions \
-    subject_links uploads source_files photos photo_versions \
+    subject_links uploads source_files photos photo_versions photo_files \
     shares guest_passwords comments comment_replies
 dc stop api >/dev/null 2>&1
 must_restore "$good"
@@ -1271,7 +1276,8 @@ go_on_writing
 sql "DROP TABLE source_parts, source_files, source_versions, sources"
 restored_anew
 go_on_writing
-sql "DROP TABLE photo_folder_files, photo_folder_runs, photo_versions, photo_people, photos,
+sql "DROP TABLE photo_looks, photo_files, photo_folder_files, photo_folder_runs,
+        photo_versions, photo_people, photos,
     mention_refusals, subject_links,
     subject_versions, subjects"
 restored_anew
@@ -1366,7 +1372,8 @@ refused "$good" "highest-number is a folder"
 as_root 'rmdir /t/backup/highest-number'
 # A backup from before there were any texts, on a new server whose clock is at its beginning.
 # Nothing there tells of a high number, but the update has to see that this was a restore.
-sql "DROP TABLE comment_replies, comments, photo_folder_files, photo_folder_runs,
+sql "DROP TABLE photo_looks, photo_files, comment_replies, comments,
+        photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
         guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
         mention_refusals, subject_links, subject_versions,
@@ -1388,7 +1395,7 @@ number=$(next_id users)
 dc run --rm -T migrate >"$tmp/migrate.out" 2>&1 || fail "migrate: $(cat "$tmp/migrate.out")"
 for table in pieces piece_versions outline_steps sources source_versions jobs exports imports \
     subjects subject_versions subject_links uploads source_files photos photo_versions \
-    shares guest_passwords comments comment_replies; do
+    photo_files shares guest_passwords comments comment_replies; do
     [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
 done
 rm "$tmp/say/mysql-now"
