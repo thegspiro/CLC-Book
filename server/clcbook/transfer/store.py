@@ -18,12 +18,12 @@ NAME_LENGTH = 255
 UNNAMED = "Word file"
 
 
-def clean_name(name: str) -> str:
+def clean_name(name: str, unnamed: str = UNNAMED) -> str:
     """The name of a file as it is shown, without its folders. No file here is ever named so."""
     last = re.split(r"[/\\]", name)[-1]
     # Marks of direction could show it in another order, and half a character cannot be stored.
     shown = "".join(char for char in last if unicodedata.category(char) not in ("Cc", "Cf", "Cs"))
-    return shown.strip()[:NAME_LENGTH].strip() or UNNAMED
+    return shown.strip()[:NAME_LENGTH].strip() or unnamed
 
 
 def current(db: Session) -> Import | None:

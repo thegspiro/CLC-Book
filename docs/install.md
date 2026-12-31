@@ -474,7 +474,7 @@ You should see: `Total reclaimed space`, or `Total`, and a number.
 docker compose logs migrate
 ```
 
-You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports`, `Imports`, `Full downloads`, `People and places`, `Find mentions`, `Family` and `Published names`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs, the Word files and the file of everything, and reads the Word files that you bring in. At the end of the whole book is the bibliography. It lists the sources that your footnotes cite, and those that you marked to be listed always. After it comes the index, as soon as something in the text is tagged. In a Word file, [Word makes it](#the-index-in-word). Then read [what to know when you write](#what-to-know-when-you-write).
+You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports`, `Imports`, `Full downloads`, `People and places`, `Find mentions`, `Family`, `Published names` and `Large files`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs, the Word files and the file of everything, and reads the Word files that you bring in. At the end of the whole book is the bibliography. It lists the sources that your footnotes cite, and those that you marked to be listed always. After it comes the index, as soon as something in the text is tagged. In a Word file, [Word makes it](#the-index-in-word). Then read [what to know when you write](#what-to-know-when-you-write).
 
 If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
 
@@ -640,6 +640,7 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 - **The PDFs, Word files and files of everything that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too, but for the files of everything, which end in `.zip`: what is in those is in the backup already. After a restore, a file of everything can be in your list although it is gone. If you then press **Download**, it says that the file is no longer on the server. Delete that one and make a new one. A small text file, `about-this-folder.txt`, comes with the first of them. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
 - **A Word file that you bring in is kept as you sent it,** in the folder `imports` beside `exports`. The pictures out of it are in the folder `pictures`, in the size they have in the Word file. The nightly backup saves both. The book deletes neither, also when you send another file or take the chapters out again.
+- **Large files,** such as photos, scans and recordings, have folders of their own: see [where the large files are](#where-the-large-files-are).
 - **The file of everything is no backup.** On the **Export** page, **Make one file of everything** gives you one zip file. In it are the book as a Word file, a second Word file with the loose pieces and those set aside, if there are any, your sources for Zotero, your people, places, and things with what you know of them in the text `People and places.txt`, and every Word file that you brought in, with its pictures. The text `Read me.txt` in it says what each one is, and what is missing or damaged if something is. It is there so that you can always take your work to other programs. But the book cannot be put back from it: your notes in the outline, the status of each piece, marks, tags, comments, the places where you said no under Find mentions, earlier versions and the trash are not in it. For that you need [the nightly backups](#8-check-the-first-backup-and-keep-a-copy-elsewhere). Your private notes about the sources and about people are in it, so look before you give it to someone else. It can be very large, so download it on a computer.
 - <a id="the-index-in-word"></a>**In a Word file, Word makes the index.** The file from the book has the names and the places, and Word finds the pages. When you open the file, Word may ask whether to update the fields in it. Choose **Yes**. Until then, the contents and the index have no page numbers. If you change something in Word later, or if the numbers are still missing, press **Ctrl+A** and then **F9** (on a Mac, **Cmd+A** and then **Fn+F9**), and Word makes both again. Some things are not as in the PDF. For a name in a footnote, Word gives the page, but not the number of the footnote. It puts the names in order by its own rules, so a few can stand in another place. Two people with exactly the same name become one entry. Other programs that open Word files, such as LibreOffice, do not make all of the index: its ranges of pages and its pointers with "see" can be missing. For an index that is ready to print, make the PDF.
 - <a id="published-names"></a>**A person can have another name in print.** Write with the real name. On the person's page under **People and places**, fill in **Published name**, and a **Stand-in** for each other name that you use. From then on, **Export** asks which names a file is to have: **Published names**, which is chosen at first, or **Real names**. Published names stand wherever the person is tagged: in the text, in quotations, in footnotes and in the index. Your own text never changes. A name without a tag prints as it is, and so does one in a title or in the title of a source. **Before you print** lists every such place that it finds, but it knows only the names on the person's page, so read the file yourself before you give it to anyone. It cannot see what else could tell who somebody is, such as a job or an address. A page at the front says that some names were changed. An admin can write that note anew, or take it out, under **Change the look**. The file of everything always has the real names, and so have the PDFs and Word files that you made before.
@@ -649,6 +650,28 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.
 - **Attempts to sign in that were refused are kept for 90 days,** with the address they came from. Then they are deleted.
 - You stay signed in for 30 days after you last used the book.
+
+### Where the large files are
+
+The book gets its places for photos, scans and recordings one after another, with later versions. All of them keep their files in the same way, inside the folder for uploaded files, `DATA_PATH` in your settings:
+
+- **`kept` has every file as it was sent.** Each name there is a long row of letters and numbers, made from what is in the file. So the same photo sent twice takes up its room once. The book never changes or deletes one of these files, and you should not either. The nightly backup saves them all.
+- **A file that is still being sent is in `kept` too,** in the hidden folder `.clcbook-partial`. It is not in the backup. If the connection breaks, sending goes on from there. What nobody has gone on with for seven days is deleted by itself.
+- **`made` has what the book can make again** from the files in `kept`, such as smaller copies of photos. It is not in the backup, and a restore does not bring it back.
+
+**If a page says that there is no room left on the server's drive,** nothing is lost: what is in the book stays, and no half file is left among the kept ones. A new file is not even begun if less than 100 MB would then be left on the drive. See how full it is:
+
+```sh
+df -h "$(sh ops/setting.sh DATA_PATH)" "$(sh ops/setting.sh BACKUP_PATH)"
+```
+
+You should see: a line for each drive. The number under `Avail` is the room that is left. The backup needs as much room again for each new file, so look at both. Then make room, in this order:
+
+1. In the book, on the **Export** page, delete the files of everything and the PDFs that you no longer need. A file of everything can be as large as all the others together.
+2. Clear away what old versions of the program left behind, with the command in part 4 of [Updating](#updating), if Docker is on the same drive.
+3. Move something that does not belong to the book to another place, or put in a larger drive.
+
+Do not delete anything in `kept`, `imports` or `pictures` to make room. After that, send the file again, or press the button to try again if the page still shows it.
 
 ### How much memory it takes
 
