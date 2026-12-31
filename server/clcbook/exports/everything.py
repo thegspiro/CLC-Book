@@ -545,7 +545,11 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
         "status; the private marks and the tags in the text, and the notes of the marks; suggested "
         "changes that are not accepted or rejected yet; comments; earlier versions of texts, "
         "sources, people, "
-        + ("places, and photos" if contents.photos else "and places")
+        + (
+            "places, and photos, and the files that photos had before better ones"
+            if contents.photos
+            else "and places"
+        )
         + "; and what is in the trash. All of "
         "these are only on the site and in its backups."
     )

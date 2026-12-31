@@ -34,6 +34,7 @@ _log = logging.getLogger("clcbook")
 @dataclass(frozen=True)
 class _Photo:
     id: int
+    sha256: bytes
     original: Path
     small: Path
     large: Path
@@ -49,9 +50,10 @@ def make(running: Running) -> None:
         now = datetime.now(UTC)
         with running.writing() as db:
             if "problem" in said:
-                store.cannot_be_shown(db, photo.id, said["problem"])
+                store.cannot_be_shown(db, photo.id, photo.sha256, said["problem"])
             else:
-                store.copies_made(db, photo.id, said["width"], said["height"], said, now)
+                size = (said["width"], said["height"])
+                store.copies_made(db, photo.id, photo.sha256, *size, said, now)
 
     def go_on(db: Session) -> None:
         jobs.forget_ended(db, PHOTOS)
@@ -66,7 +68,7 @@ def _next(db: Session, data_dir: Path) -> _Photo | None:
     if photo is None:
         return None
     small, large = (files.copy(data_dir, photo, size) for size in ("small", "large"))
-    return _Photo(photo.id, files.original(data_dir, photo), small, large)
+    return _Photo(photo.id, photo.sha256, files.original(data_dir, photo), small, large)
 
 
 def _made(running: Running, photo: _Photo) -> dict[str, Any]:

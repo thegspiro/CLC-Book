@@ -24,6 +24,7 @@ from tests.integration.test_uploads_migration import upload
 
 THIS, BEFORE = "0015", "0014"
 EARLIER_TABLES = EXPECTED_TABLES - set(PHOTO_TABLES)
+MADE = {"photos", "photo_people", "photo_versions"}
 CONTENT: dict[str, Any] = {
     "revision": 1,
     "caption": [{"type": "text", "text": "The boat 😀"}],
@@ -59,7 +60,7 @@ def everything(db: Session) -> Any:
 
 def made(engine: Engine) -> int:
     """How many of the tables there are."""
-    return len(tables(engine) & set(PHOTO_TABLES))
+    return len(tables(engine) & MADE)
 
 
 def photo(key: str = "a" * 12, sha256: bytes = b"a" * 32, **overrides: Any) -> Photo:

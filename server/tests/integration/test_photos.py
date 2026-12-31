@@ -202,7 +202,7 @@ def test_a_photo_from_its_file_to_the_wall(
     assert photo == EMPTY | {
         **{"id": photo["id"], "revision": 1, "file_name": "Boat 1.JPG", "state": "waits"},
         **{"width": None, "height": None, "removed": False, "problem": None},
-        "updated_at": photo["updated_at"],
+        **{"updated_at": photo["updated_at"], "file": hashlib.sha256(content).hexdigest()[:12]},
     }
     assert admin.every()[0]["words"] == ""
     refused = admin.file(photo["id"])
@@ -222,9 +222,11 @@ def test_a_photo_from_its_file_to_the_wall(
             **{"dated": True, "permitted": False},
             **{"place_id": None, "people": [], "state": "ready", "removed": False},
             **{"width": 3000, "height": 2000, "file_name": "Boat 1.JPG", "problem": None},
+            "file": photo["file"],
         }
     ]
     for size, wide in (("small", (400, 267)), ("large", (1600, 1067))):
+        size = f"{size}?file={photo['file']}"
         answer = admin.file(photo["id"], size)
         assert (answer.status_code, answer.headers["content-type"]) == (200, "image/jpeg")
         assert Image.open(io.BytesIO(answer.content)).size == wide
@@ -339,6 +341,7 @@ def test_a_version_for_each_change(
         **{"dated": True, "permitted": True},
         **{"year": 1987, "place_id": pier, "people": [ann], "state": "waits", "removed": False},
         **{"width": None, "height": None, "file_name": "made-up.jpg", "problem": None},
+        "file": photo["file"],
     }
     assert admin.write(two, **EMPTY) | {"updated_at": ""} == photo | {
         "revision": 4,

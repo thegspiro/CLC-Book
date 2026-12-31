@@ -2,18 +2,18 @@
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from clcbook import uploads
 from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.models import Photo
-from clcbook.photos import files, store
+from clcbook.photos import files, other_file, store
 from clcbook.photos.kinds import MEDIA_TYPES, extension_of
 from clcbook.uploads.store import take
 from clcbook.writing.routes import PathId, Writer
@@ -53,6 +53,21 @@ class PhotoChange(Body):
             raise ApiError(422, "bad_photo") from None
 
 
+class OtherFile(Body):
+    """One of the three: a file that was sent, that of another photo, or one that it had before."""
+
+    upload_id: SubjectId | None = None
+    photo_id: SubjectId | None = None
+    file_id: SubjectId | None = None
+    agreed: bool = False  # that the photo that has this file is hidden
+
+    @model_validator(mode="after")
+    def _one(self) -> Self:
+        if [self.upload_id, self.photo_id, self.file_id].count(None) != 2:
+            raise ValueError("one of the three")
+        return self
+
+
 class _ContentOut(BaseModel):
     caption: list[dict[str, Any]]
     credit: str
@@ -72,7 +87,19 @@ class PhotoOut(_ContentOut):
     state: str
     problem: str | None  # why it cannot be shown, if it is faulty
     removed: bool
+    file: str  # which file it has now: files.mark()
     updated_at: datetime
+
+
+class FormerFileOut(BaseModel):
+    id: int
+    file_name: str
+    width: int | None
+    height: int | None
+    bytes: int
+    replaced_at: datetime
+    by: str | None
+    hidden_photo_id: int | None  # the photo that is put back if this one is used again
 
 
 class AddedOut(BaseModel):
@@ -101,6 +128,7 @@ def _view(db: DbSession, photo: Photo) -> PhotoOut:
         state=photo.state,
         problem=photo.problem,
         removed=photo.removed_at is not None,
+        file=files.mark(photo.sha256),
         updated_at=photo.updated_at,
     )
 
@@ -159,6 +187,35 @@ def put_photo_back(photo_id: PathId, request: Request, db: DbSession, user: Writ
     return _view(db, store.set_removed(db, photo_id, False, user.id, ip, now))
 
 
+@router.get("/{photo_id:int}/files")
+def list_former_files(photo_id: PathId, db: DbSession, user: Writer) -> list[FormerFileOut]:
+    return [
+        FormerFileOut.model_validate({**vars(former), "by": by})
+        for former, by in other_file.formers(db, photo_id)
+    ]
+
+
+@router.post("/{photo_id:int}/files")
+def use_other_file(
+    photo_id: PathId, body: OtherFile, request: Request, db: DbSession, user: Writer
+) -> PhotoOut:
+    if body.file_id is not None:
+        wanted = other_file.one_of(body.file_id)
+    else:
+        if body.upload_id is not None:
+            kept = take(db, body.upload_id, user, PURPOSE.name)
+            file = other_file.File(kept.sha256, kept.extension, kept.bytes, kept.file_name)
+        else:
+            file = other_file.that_of(db, body.photo_id or 0)
+
+        def wanted(_: object) -> other_file.File:
+            return file
+
+    now, ip = datetime.now(UTC), client_ip(request)
+    photo = other_file.use(db, photo_id, wanted, user.id, ip, now, agreed=body.agreed)
+    return _view(db, photo)
+
+
 @router.get("/{photo_id:int}/file/{size}", response_class=FileResponse)
 def get_file(
     photo_id: PathId,
@@ -188,7 +245,11 @@ def copy_of(
     if path is None:
         # Not an ApiError, which would undo that it was asked for.
         return JSONResponse({"error": "not_ready"}, status_code=202)
-    headers = {"Cache-Control": "private, max-age=31536000, immutable", "ETag": _tag(photo)}
+    # The photo can be given another file, and then has another address. Only the one that names the
+    # file is kept without asking again.
+    is_named = request.query_params.get("file") == files.mark(photo.sha256)
+    kept = "max-age=31536000, immutable" if is_named else "no-cache"
+    headers = {"Cache-Control": f"private, {kept}", "ETag": _tag(photo)}
     if _tag(photo) in request.headers.get("if-none-match", ""):
         return Response(status_code=304, headers=headers)
     return FileResponse(path, headers=headers, media_type="image/jpeg")

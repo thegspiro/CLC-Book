@@ -34,7 +34,7 @@ OPS = Path(__file__).parents[3] / "ops" / "backup"
 AFTER = [OPS / f"after-restore{of}.sql" for of in ("", "-sources", "-subjects", "-photos")]
 SOURCE_TABLES = ("sources", "source_versions")
 SUBJECT_TABLES = ("subjects", "subject_versions", "subject_links")
-PHOTO_TABLES = ("photos", "photo_versions")
+PHOTO_TABLES = ("photos", "photo_versions", "photo_files")
 WRITING_TABLES = ("pieces", "piece_versions", "outline_steps")
 TABLES = (*WRITING_TABLES, *SOURCE_TABLES, *SUBJECT_TABLES, *PHOTO_TABLES)
 # Those whose ids a page that is still open may name.

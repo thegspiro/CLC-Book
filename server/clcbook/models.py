@@ -701,3 +701,25 @@ class PhotoVersion(Base):
     note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
     created_at: Mapped[datetime]
     created_by: Mapped[int | None] = _user_or_null()
+
+
+class PhotoFile(Base):
+    """A file that a photo had until it was given another. The file itself is kept."""
+
+    __tablename__ = "photo_files"
+    __table_args__ = (UniqueConstraint("photo_id", "sha256"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    photo_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("photos.id", ondelete="CASCADE"))
+    sha256: Mapped[builtins.bytes] = mapped_column(mysql.BINARY(32), index=True)
+    extension: Mapped[str] = mapped_column(String(10))
+    bytes: Mapped[int] = mapped_column(BigInteger)
+    file_name: Mapped[str] = mapped_column(String(255))
+    width: Mapped[int | None]
+    height: Mapped[int | None]
+    # The better file was a photo of its own, which was hidden and has this file meanwhile.
+    hidden_photo_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("photos.id", ondelete="SET NULL")
+    )
+    replaced_at: Mapped[datetime]
+    replaced_by: Mapped[int | None] = _user_or_null()

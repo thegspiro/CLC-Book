@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, defer
 from clcbook.audit import record
 from clcbook.errors import ApiError
 from clcbook.exports import jobs
-from clcbook.models import Photo, PhotoPerson, PhotoState, PhotoVersion, Subject, User
+from clcbook.models import Photo, PhotoFile, PhotoPerson, PhotoState, PhotoVersion, Subject, User
 from clcbook.photos import PHOTOS, files
 from clcbook.sources.fields import check_note, clean_field
 from clcbook.subjects import store as subjects
@@ -73,6 +73,7 @@ class Short:
     width: int | None
     height: int | None
     file_name: str
+    file: str  # which file it has now: files.mark()
 
 
 def clean(content: Content) -> Content:
@@ -203,7 +204,7 @@ def every(db: Session) -> list[Short]:
         select(
             *(Photo.id, Photo.revision, Photo.caption, Photo.credit, Photo.taken, Photo.place_id),
             *(Photo.state, Photo.problem, Photo.removed_at, Photo.width, Photo.height),
-            *(Photo.file_name, (Photo.permission != "").label("permitted")),
+            *(Photo.file_name, Photo.sha256, (Photo.permission != "").label("permitted")),
         ).order_by(Photo.id.desc())
     )
     return [
@@ -223,6 +224,7 @@ def every(db: Session) -> list[Short]:
             width=row.width,
             height=row.height,
             file_name=row.file_name,
+            file=files.mark(row.sha256),
         )
         for row in rows
     ]
@@ -269,6 +271,7 @@ def with_key(db: Session, key: str) -> Photo | None:
 def add(db: Session, key: str, file: Kept, user_id: int, now: datetime) -> tuple[Photo, bool]:
     """The photo of this file, and whether it was there before. Nothing that is written about one
     that was there is changed."""
+    was_there = db.scalar(select(Photo.id).where(Photo.sha256 == file.sha256)) is not None
     # Another request may be adding it at this moment, also with another key. This waits for that
     # one, and then leaves its row as it is.
     db.execute(
@@ -295,12 +298,24 @@ def add(db: Session, key: str, file: Kept, user_id: int, now: datetime) -> tuple
     # A plain read would show the rows as they were when this request began.
     held = select(Photo).where(Photo.sha256 == file.sha256).with_for_update()
     photo = db.scalars(held.execution_options(populate_existing=True)).one()
+    is_new = photo.made_key == key and not was_there
+    if (is_new or photo.removed_at is not None) and (one := _had_file(db, file.sha256)):
+        if is_new:
+            db.delete(photo)
+        return one, True
     if photo.state == PhotoState.FAULTY:
         # The drive may have damaged the file, and what was sent now took its place.
         photo.state, photo.problem = PhotoState.WAITS, None
     if photo.state == PhotoState.WAITS:
         ask_for_copies(db, user_id, now)
     return photo, photo.made_key != key
+
+
+def _had_file(db: Session, sha256: bytes) -> Photo | None:
+    """The photo that had this file until it was given a better one: photos/other_file.py."""
+    rows = select(PhotoFile.photo_id).where(PhotoFile.sha256 == sha256)
+    photo_id = db.scalar(rows.order_by(PhotoFile.id.desc()).limit(1).with_for_update(read=True))
+    return None if photo_id is None else _hold(db, photo_id)
 
 
 def save(
@@ -431,11 +446,19 @@ def next_waiting(db: Session) -> Photo | None:
 
 
 def copies_made(
-    db: Session, photo_id: int, width: int, height: int, said: Json, now: datetime
+    db: Session,
+    photo_id: int,
+    sha256: bytes,
+    width: int,
+    height: int,
+    said: Json,
+    now: datetime,
 ) -> None:
     """The worker made them. What the file says of itself (`caption`, `credit`, and `taken` as in
     photos/reading.py) is written only where nothing is, and only while nobody wrote anything."""
     photo = _hold(db, photo_id)
+    if photo.sha256 != sha256:  # it was given another file meanwhile
+        return
     photo.state, photo.problem = PhotoState.READY, None
     photo.width, photo.height = width, height
     if photo.revision != 1:
@@ -455,6 +478,8 @@ def copies_made(
         change(db, photo, chosen, replace(content, people=chosen), photo.created_by, now)
 
 
-def cannot_be_shown(db: Session, photo_id: int, problem: str) -> None:
+def cannot_be_shown(db: Session, photo_id: int, sha256: bytes, problem: str) -> None:
     photo = _hold(db, photo_id)
+    if photo.sha256 != sha256:
+        return
     photo.state, photo.problem = PhotoState.FAULTY, problem
