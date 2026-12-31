@@ -897,7 +897,7 @@ def test_a_photo_in_a_text_is_a_block_of_the_book() -> None:
     # The text is 4.5 inches wide there, at 220 dots per inch.
     assert word["originals"] == {"/photos/1.jpg": {"file": "/data/one", "longest": 990}}
     alone = with_photos(library, *blocks, kind="reading", only="photos")
-    assert alone["photos_only"] and "originals" not in alone
+    assert alone["photos_only"] and alone["originals"] == made["originals"]
 
 
 @pytest.mark.parametrize(

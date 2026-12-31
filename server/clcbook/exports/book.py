@@ -407,7 +407,7 @@ def to_book(
     book["bibliography_only"] = only == "bibliography"
     book["index"], book["index_only"] = index.to_print(its_index), only == "index"
     book["photo_list"], book["photos_only"] = whole and photo_list, only == "photos"
-    if paper is not None and only is None:
+    if paper is not None:  # also for a part alone, whose page numbers are those of the book
         book["originals"] = photos.originals(printed, paper)
     return book
 
