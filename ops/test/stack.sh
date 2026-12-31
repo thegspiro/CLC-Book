@@ -427,12 +427,18 @@ size=$(wc -c <"$tmp/photo")
     fail "a photo does not arrive: $(cat "$tmp/piece.body")"
 [ "$(send photo POST /photos -d '{"key":"a1b2c3d4e5f6","upload_id":1}')" = 200 ] ||
     fail "a photo is not added: $(cat "$tmp/photo.body")"
-photo_is_made() { [ "$(send large GET /photos/1/file/large)" != 202 ]; }
+sum=$(sha256sum <"$tmp/photo" | cut -d ' ' -f 1)
+# The address names the file, as a photo can be given another one.
+large=/photos/1/file/large?file=$(printf %.12s "$sum")
+photo_is_made() { [ "$(send large GET "$large")" != 202 ]; }
 wait_for 60 photo_is_made || fail "the photo is not prepared within a minute"
 [ "$(header large content-type)" = image/jpeg ] || fail "it cannot be shown: $(cat "$tmp/large.body")"
 [ "$(header large cache-control)" = "private, max-age=31536000, immutable" ] ||
     fail "how long a browser keeps it: $(header large cache-control)"
-[ "$(header large etag)" = "\"$(sha256sum <"$tmp/photo" | cut -d ' ' -f 1)\"" ] || fail "its tag"
+[ "$(header large etag)" = "\"$sum\"" ] || fail "its tag"
+[ "$(send unnamed GET /photos/1/file/large)" = 200 ] || fail "a copy without the name of its file"
+[ "$(header unnamed cache-control)" = "private, no-cache" ] ||
+    fail "a browser keeps what can change: $(header unnamed cache-control)"
 [ "$(send original GET /photos/1/file/original)" = 200 ] || fail "the original does not come down"
 check_headers original
 cmp "$tmp/photo" "$tmp/original.body" || fail "the original is not as it was sent"
