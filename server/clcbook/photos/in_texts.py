@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
 from clcbook.photos import files, store
-from clcbook.photos.routes import copy_of
+from clcbook.photos.routes import copy_of, in_turn
 from clcbook.writing import texts
 from clcbook.writing.document import photos
 from clcbook.writing.routes import PathId, TextReader, Writer
@@ -58,7 +58,11 @@ def list_shown(piece_id: PathId, db: DbSession, user: TextReader) -> list[ShownO
     ]
 
 
-@router.get("/pieces/{piece_id}/photos/{photo_id}/{size}", response_class=FileResponse)
+@router.get(
+    "/pieces/{piece_id}/photos/{photo_id}/{size}",
+    response_class=FileResponse,
+    dependencies=[in_turn],
+)
 def get_shown(
     piece_id: PathId,
     photo_id: PathId,

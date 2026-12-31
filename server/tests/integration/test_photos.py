@@ -1,5 +1,6 @@
 """The library of photos, through HTTP and the worker, with pictures that the tests draw."""
 
+import asyncio
 import hashlib
 import io
 import shutil
@@ -13,6 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from PIL import Image
@@ -511,6 +513,31 @@ def test_a_reviewer_and_a_stranger_get_nothing(app: FastAPI, db: Session, photo:
     reviewer.http.cookies.clear()
     for method, where, body in asked:
         reviewer.refused("not_signed_in", method, where, body)
+
+
+def test_a_wall_of_photos_leaves_room_for_a_save(
+    app: FastAPI, admin: Photographer, photo: Json, begin: Any, db: Session
+) -> None:
+    """More at once than there are threads and connections together. Each picture would hold a
+    connection and wait for a thread, and each thread wait for a connection."""
+    begin()
+    wait_for(db, "ready")
+    small = f"/api/photos/{photo['id']}/file/small"
+    save = change(admin.read(photo["id"]), credit="Someone")
+
+    async def ask() -> list[httpx.Response]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app),
+            base_url=str(admin.http.base_url),
+            headers=admin.http.headers,
+            cookies=admin.http.cookies,
+        ) as visitor:
+            wall = [visitor.get(small) for _ in range(120)]
+            return await asyncio.gather(*wall, visitor.put(f"/api/photos/{photo['id']}", json=save))
+
+    began = time.monotonic()
+    assert [answer.status_code for answer in asyncio.run(ask())] == [200] * 121
+    assert time.monotonic() - began < 15  # a connection is waited for twice as long
 
 
 def test_a_photo_that_is_not_there(admin: Photographer, photo: Json) -> None:
