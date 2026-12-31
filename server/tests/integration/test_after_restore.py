@@ -60,7 +60,7 @@ TABLES = (
 # A device has no number of its own.
 COUNTED = (
     *(name for name in TABLES if name != "guest_devices"),
-    *("jobs", "exports", "imports", "uploads", "source_files"),
+    *("jobs", "exports", "imports", "uploads", "source_files", "source_passages"),
 )
 LEAP = 1_000_000  # as in restore.sh
 
@@ -462,6 +462,7 @@ def test_a_backup_from_before_the_sources(
         later = (
             *SOURCE_TABLES,
             *SUBJECT_TABLES,
+            *("source_files", "source_passages"),
             "shares",
             "guest_passwords",
             *COMMENT_TABLES,

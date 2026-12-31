@@ -201,8 +201,8 @@ no_page_goes_on() {
             fail "the numbers of the $table: $saves_with, and not $number"
     done
     for table in pieces piece_versions outline_steps sources source_versions subjects \
-        subject_versions subject_links uploads source_files photos photo_versions photo_files \
-        shares guest_passwords comments comment_replies users; do
+        subject_versions subject_links uploads source_files source_passages photos photo_versions \
+        photo_files shares guest_passwords comments comment_replies users; do
         [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
     done
 }
@@ -216,8 +216,8 @@ ids_go_on() { # TABLE...
 texts() {
     for column in pieces.text piece_versions.text outline_steps.undo \
         sources.fields source_versions.fields subjects.others subject_versions.others \
-        subject_links.words source_files.sought uploads.file_name photos.caption \
-        photos.note photo_versions.caption photo_files.file_name shares.title \
+        subject_links.words source_passages.words source_passages.note source_files.sought \
+        uploads.file_name photos.caption photos.note photo_versions.caption photo_files.file_name shares.title \
         guest_passwords.label comments.part_title comments.name comments.words comments.before \
         comments.after comments.said comment_replies.said; do
         echo "$column"
@@ -366,7 +366,8 @@ sql "SET NAMES utf8mb4;
         WHERE id = 2;
     INSERT INTO subject_links (from_id, to_id, kind, words) VALUES (2, 1, 'other', 'νονά 😀');
     INSERT INTO mention_refusals VALUES (1, REPEAT('a', 64), NOW(6), 1)"
-# A transcript, before the recording it belongs to, with a line that was corrected.
+# A transcript, before the recording it belongs to, with a line that was corrected, and a passage of
+# them with notes.
 sql "SET NAMES utf8mb4;
     INSERT INTO source_files (id, made_key, source_id, kind, file_name, extension, sha256, bytes,
         first_page, has_pages, created_at, created_by) SELECT 2, 'cccccccccccc', MIN(id),
@@ -376,7 +377,10 @@ sql "SET NAMES utf8mb4;
         SELECT 1, 'dddddddddddd', MIN(id), 2, 'transcript', 'Ἀθηνᾶ.srt', 'srt', REPEAT('c', 32), 9,
         1, 0, NOW(6), 'λογος 😀', NOW(6), 1 FROM sources;
     INSERT INTO source_parts (file_id, n, begins, starts_ms, ends_ms, words, was, updated_at,
-        updated_by) VALUES (1, 0, 0, 1000, 2000, 'λόγος 😀', 'שָׁלוֹם 😀', NOW(6), 1)"
+        updated_by) VALUES (1, 0, 0, 1000, 2000, 'λόγος 😀', 'שָׁלוֹם 😀', NOW(6), 1);
+    INSERT INTO source_passages (made_key, file_id, starts, ends, words, words_at, note, created_at,
+        created_by, updated_at, updated_by) VALUES ('eeeeeeeeeeee', 2, 1, 2, 'λόγος 😀', NOW(6),
+        CONCAT('a note 😀', CHAR(13, 10), 'λόγος'), NOW(6), 1, NOW(6), 1)"
 # A large file that something uses.
 sql "SET NAMES utf8mb4;
     INSERT INTO uploads (\`key\`, purpose, file_name, bytes, sha256, extension, created_at,
@@ -751,7 +755,7 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
     DROP TABLE photo_looks, photo_files, comment_replies, comments,
         photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
-        guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
+        guest_devices, guest_passwords, shares, source_passages, source_parts, source_files, uploads,
         mention_refusals, subject_links, subject_versions,
         subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions, sources;
@@ -767,7 +771,7 @@ dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after"
 [ "$(sql 'SELECT COUNT(*) FROM sources')" = 0 ] || fail "the tables made since"
 ids_go_on sources source_versions jobs exports imports subjects subject_versions \
-    subject_links uploads source_files photos photo_versions photo_files \
+    subject_links uploads source_files source_passages photos photo_versions photo_files \
     shares guest_passwords comments comment_replies
 [ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
     "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
@@ -782,7 +786,7 @@ as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 sql "DROP TABLE photo_looks, photo_files, comment_replies, comments,
         photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
-        guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
+        guest_devices, guest_passwords, shares, source_passages, source_parts, source_files, uploads,
         mention_refusals, subject_links, subject_versions,
         subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions, sources, outline_steps, piece_versions,
@@ -794,19 +798,20 @@ must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0001"
 ids_go_on pieces piece_versions outline_steps sources source_versions jobs exports imports \
-    subjects subject_versions subject_links uploads source_files photos photo_versions \
+    subjects subject_versions subject_links uploads source_files source_passages photos photo_versions \
     photo_files shares guest_passwords comments comment_replies
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
-sql "UPDATE source_files SET recording_id = NULL; DELETE FROM source_files;
+sql "DELETE FROM source_passages; UPDATE source_files SET recording_id = NULL;
+    DELETE FROM source_files;
     DELETE FROM source_versions; DELETE FROM sources;
     DROP TABLE photo_looks, photo_files, comment_replies, comments,
         photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
-        guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
+        guest_devices, guest_passwords, shares, source_passages, source_parts, source_files, uploads,
         mention_refusals, subject_links, subject_versions,
         subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions;
@@ -817,7 +822,7 @@ must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0003"
 ids_go_on sources source_versions jobs exports imports subjects subject_versions \
-    subject_links uploads source_files photos photo_versions photo_files \
+    subject_links uploads source_files source_passages photos photo_versions photo_files \
     shares guest_passwords comments comment_replies
 dc stop api >/dev/null 2>&1
 must_restore "$good"
@@ -1273,7 +1278,7 @@ go_on_writing
 sql "DROP TABLE comment_replies, comments, shares, outline_steps, piece_versions, pieces"
 restored_anew
 go_on_writing
-sql "DROP TABLE source_parts, source_files, source_versions, sources"
+sql "DROP TABLE source_passages, source_parts, source_files, source_versions, sources"
 restored_anew
 go_on_writing
 sql "DROP TABLE photo_looks, photo_files, photo_folder_files, photo_folder_runs,
@@ -1375,7 +1380,7 @@ as_root 'rmdir /t/backup/highest-number'
 sql "DROP TABLE photo_looks, photo_files, comment_replies, comments,
         photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
-        guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
+        guest_devices, guest_passwords, shares, source_passages, source_parts, source_files, uploads,
         mention_refusals, subject_links, subject_versions,
         subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions, sources, outline_steps, piece_versions,
@@ -1394,7 +1399,7 @@ number=$(next_id users)
 [ "$number" -ge 1000000 ] || fail "the next user: $number"
 dc run --rm -T migrate >"$tmp/migrate.out" 2>&1 || fail "migrate: $(cat "$tmp/migrate.out")"
 for table in pieces piece_versions outline_steps sources source_versions jobs exports imports \
-    subjects subject_versions subject_links uploads source_files photos photo_versions \
+    subjects subject_versions subject_links uploads source_files source_passages photos photo_versions \
     photo_files shares guest_passwords comments comment_replies; do
     [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
 done

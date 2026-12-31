@@ -1,34 +1,46 @@
-/** In a footnote: hears the time that it cites, or leads to the page in its text. */
+/**
+ * In a footnote: hears the time that it cites, with what was kept of it, or leads to the page in
+ * its text.
+ */
 
 import { useEffect, useRef, useState } from "react";
 import type { Locator } from "../../../../citations/src/types.ts";
 import { filesOf, useAttached } from "../../attached/AttachedProvider";
 import { pathOf } from "../../attached/server";
 import type { SourceFile } from "../../attached/types";
-import { msOf, partAt, timeWords } from "../../attached/words";
+import { partAt, rangeWords, timesIn, timeWords } from "../../attached/words";
 import { Button, ButtonLink } from "../../ui/Button";
+import { Kept } from "./Kept";
 
 /** So long before the time, as nobody notes it to the second. */
-const BEFORE_MS = 3_000;
+const BEFORE = 3; // seconds
 
 export function Hear({ source, locator }: { source: number; locator: Locator | null }) {
-  const files = filesOf(useAttached()?.files, source);
-  if (locator === null || files.length === 0) return null;
+  const shared = useAttached();
+  const files = filesOf(shared?.files, source);
+  // Also without files: what was kept of a recording stays when that is removed.
+  if (locator === null || shared === null || shared.files === null) return null;
   const { type, value } = locator;
-  const ms = type === "time" ? msOf(value) : null;
-  if (ms !== null) {
+  const times = type === "time" ? timesIn(value) : null;
+  if (times !== null) {
+    const { starts, ends } = times;
     const recordings = files.filter(({ kind }) => kind === "recording");
-    if (recordings.length === 0) return null;
     return (
-      <div className="note-hear">
-        {recordings.map((file) => (
-          <Play
-            key={`${file.id} ${ms}`}
-            {...{ file, ms }}
-            name={recordings.length > 1 ? file.file_name : null}
-          />
-        ))}
-      </div>
+      <>
+        {recordings.length > 0 && (
+          <div className="note-hear">
+            {recordings.map((file) => (
+              <Play
+                key={`${file.id} ${starts} ${ends}`}
+                {...{ file, starts }}
+                ends={ends !== null && ends > starts ? ends : null}
+                name={recordings.length > 1 ? file.file_name : null}
+              />
+            ))}
+          </div>
+        )}
+        <Kept key={source} {...{ source, files, starts, ends }} />
+      </>
     );
   }
   if (type !== "page") return null;
@@ -48,7 +60,14 @@ export function Hear({ source, locator }: { source: number; locator: Locator | n
   );
 }
 
-function Play({ file, ms, name }: { file: SourceFile; ms: number; name: string | null }) {
+function Play(props: {
+  file: SourceFile;
+  starts: number;
+  /** It stops there. Null if nobody has said where. */
+  ends: number | null;
+  name: string | null;
+}) {
+  const { file, starts, ends, name } = props;
   const player = useRef<HTMLAudioElement>(null);
   const [is, setIs] = useState<"quiet" | "coming" | "heard" | "failed">("quiet");
   useEffect(() => {
@@ -68,7 +87,7 @@ function Play({ file, ms, name }: { file: SourceFile; ms: number; name: string |
     }
     if (is === "failed") element.load();
     setIs("coming");
-    element.currentTime = Math.max(0, ms - BEFORE_MS) / 1000;
+    element.currentTime = Math.max(0, starts - BEFORE);
     element.play().then(
       () => {
         setIs("heard");
@@ -79,7 +98,8 @@ function Play({ file, ms, name }: { file: SourceFile; ms: number; name: string |
       },
     );
   };
-  const what = `${timeWords(ms)}${name === null ? "" : ` of ${name}`}`;
+  const what = ends === null ? `from ${timeWords(starts * 1000)}` : rangeWords({ starts, ends });
+  const of = name === null ? "" : ` of ${name}`;
   return (
     <div>
       {/* Nothing of it is asked for before the button is pressed. */}
@@ -87,12 +107,15 @@ function Play({ file, ms, name }: { file: SourceFile; ms: number; name: string |
         ref={player}
         preload="none"
         src={`/api${pathOf(file.id)}`}
+        onTimeUpdate={(event) => {
+          if (ends !== null && event.currentTarget.currentTime >= ends) event.currentTarget.pause();
+        }}
         onPause={() => {
           setIs((now) => (now === "failed" ? now : "quiet"));
         }}
       />
       <Button onClick={press}>
-        {is === "quiet" || is === "failed" ? `Play from ${what}` : "Stop"}
+        {is === "quiet" || is === "failed" ? `Play ${what}${of}` : "Stop"}
       </Button>
       {is === "failed" && (
         <p role="alert">

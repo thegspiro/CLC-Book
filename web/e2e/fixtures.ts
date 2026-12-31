@@ -202,7 +202,7 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
                 ...["comment_replies", "comments"],
                 ...["guest_devices", "guest_passwords", "shares"],
                 ...["photo_folder_files", "photo_folder_runs"],
-                ...["source_parts", "source_files", "uploads"],
+                ...["source_passages", "source_parts", "source_files", "uploads"],
                 ...["import_answers", "imports", "exports", "jobs", "book_layout"],
                 // What went into another piece or part goes with it.
                 ...["outline_steps", "piece_versions", "pieces"],

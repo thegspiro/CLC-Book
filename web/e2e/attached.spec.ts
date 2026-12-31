@@ -26,6 +26,27 @@ const isFine = async (page: Page) => {
     expect(await axeViolations(page), scheme).toEqual([]);
   }
 };
+/**
+ * The player stands still there, as a slow press would otherwise mean a later second. WebKit for
+ * Linux now and then forgets where it was sent while it was stopping, so it is sent again.
+ */
+async function standAt(page: Page, second: number) {
+  const player = page.locator("audio");
+  await player.evaluate((audio: HTMLAudioElement) => {
+    audio.pause();
+  });
+  await expect(async () => {
+    await player.evaluate((audio: HTMLAudioElement, to) => {
+      audio.currentTime = to;
+    }, second);
+    await page.waitForTimeout(200);
+    const { at, isMoving } = await player.evaluate((audio: HTMLAudioElement) => ({
+      ...{ at: audio.currentTime, isMoving: audio.seeking },
+    }));
+    expect(isMoving).toBe(false);
+    expect(at).toBeCloseTo(second, 1);
+  }).toPass({ timeout: 10_000 });
+}
 async function add(page: Page, what: string, name: string, buffer: Buffer) {
   const choosing = page.waitForEvent("filechooser");
   await button(page, what).click();
@@ -186,9 +207,29 @@ for (const width of [390, 1280])
     await expect(found.locator("mark")).toHaveText("the piano");
     // Words that are selected are cited, and not heard.
     await page.locator("[data-line='29'] .attached-line").dblclick();
-    await expect(button(page, "Cite 1:56")).toBeVisible();
-    await button(page, "Cite 1:56").click();
-    await expect(page.getByText(/^Ready to cite: 1:56/)).toBeVisible();
+    await expect(button(page, "Cite 1:56–2:00")).toBeVisible();
+    await button(page, "Cite 1:56–2:00").click();
+    await expect(page.getByText(/^Ready to cite: 1:56–2:00/)).toBeVisible();
+    // What is said there is kept, with notes about it.
+    const notes = page.getByRole("textbox", { name: "Your notes" });
+    await notes.fill("Ask who carried it.");
+    await button(page, "Save the notes").click();
+    await expect(button(page, "Save the notes")).toBeHidden();
+    await isFine(page);
+    await shot(page, "passage");
+    // Another is marked.
+    await standAt(page, 40.6);
+    await button(page, "Start here").click();
+    await standAt(page, 47.2);
+    await button(page, "End here").click();
+    await expect(button(page, "Cite 0:40–0:48")).toBeVisible();
+    await isFine(page);
+    await page.evaluate(() => {
+      scrollTo(0, 0);
+    });
+    await shot(page, "marked");
+    await button(page, "Save the passage").click();
+    await expect(page.getByText("2 passages with your notes")).toBeVisible();
 
     await button(page, "Correct the words").click();
     await found.getByRole("button", { name: /We carried/ }).click();
@@ -199,12 +240,16 @@ for (const width of [390, 1280])
 
     await toChapter(page);
     await button(page, "Cite").click();
-    await page.getByRole("menuitem", { name: /^Cite 1:56/ }).click();
+    await page.getByRole("menuitem", { name: /^Cite 1:56–2:00/ }).click();
     const details = await openNote(page);
-    await expect(details.getByRole("textbox", { name: "Time" })).toHaveValue("1:56");
+    await expect(details.getByRole("textbox", { name: "Time" })).toHaveValue("1:56–2:00");
     // It comes last and lifts the sheet. A press in the middle of that is lost.
     await expect(details.getByText("How it will print")).toBeVisible();
-    await details.getByRole("button", { name: "Play from 1:56" }).click();
+    await expect(details.getByText("This is line 30 of what was said.")).toBeVisible();
+    await expect(details.getByRole("textbox", { name: "Your notes" })).toHaveValue(
+      "Ask who carried it.",
+    );
+    await details.getByRole("button", { name: "Play 1:56–2:00" }).click();
     await expect(details.getByRole("button", { name: "Stop" })).toBeVisible();
     await expect.poll(heard).toBeGreaterThan(113);
     expect(await heard()).toBeLessThan(118);

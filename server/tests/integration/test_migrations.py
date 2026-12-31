@@ -49,6 +49,7 @@ PHOTO_TABLES = (
     *("photos", "photo_people", "photo_versions", "photo_files", "photo_looks"),
     *("photo_folder_runs", "photo_folder_files"),
 )
+PASSAGE_TABLES = ("source_passages",)
 EXPECTED_TABLES = (
     ACCOUNT_TABLES
     | set(WRITING_TABLES)
@@ -61,6 +62,7 @@ EXPECTED_TABLES = (
     | set(UPLOAD_TABLES)
     | set(ATTACHED_TABLES)
     | set(PHOTO_TABLES)
+    | set(PASSAGE_TABLES)
     | set(SHARING_TABLES)
     | set(COMMENT_TABLES)
 )
@@ -151,7 +153,7 @@ def test_every_time_keeps_microseconds(alembic: Alembic, engine: Engine) -> None
                 "WHERE table_schema = DATABASE() AND data_type = 'datetime'"
             )
         ).all()
-    assert precisions == [6] * 66
+    assert precisions == [6] * 70
 
 
 def test_downgrade_refuses_to_discard_accounts(

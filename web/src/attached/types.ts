@@ -46,6 +46,8 @@ export interface Match {
   start: number;
   end: number;
   starts_ms: number | null;
+  /** Of the line that it ends in. */
+  ends_ms: number | null;
   before: string;
   words: string;
   after: string;
@@ -60,4 +62,24 @@ export interface InFile {
 export interface Found {
   total: number;
   files: InFile[];
+}
+
+/** From one time in a recording to another, in whole seconds, as a footnote says them. */
+export interface Range {
+  starts: number;
+  ends: number;
+}
+
+/** What was kept of a passage: a copy of the words, and private notes. */
+export interface Passage extends Range {
+  id: number;
+  /** The recording, or the transcript if that was all there was. */
+  file_id: number;
+  words: string;
+  words_at: string;
+  /** What the transcript says there today, or null if that is the same. */
+  now: string | null;
+  note: string;
+  removed: boolean;
+  can_remove: boolean;
 }

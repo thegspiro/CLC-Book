@@ -51,6 +51,8 @@ const codes = [
   "reading_failed",
   "scan_failed",
   "words_changed",
+  "note_changed",
+  "passage_removed",
   "has_transcript",
   "file_removed",
   "recording_removed",

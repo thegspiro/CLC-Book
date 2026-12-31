@@ -99,7 +99,7 @@ export function Reader({ file, title }: { file: SourceFile; title: string }) {
   const { n, find, go, setFind } = usePlace(file.parts);
   const { part, error, put, again } = usePart(file, n);
   const finding = useFoundIn(find, { file: file.id });
-  const { taken, cite } = useCite({ id: file.source_id, title });
+  const { taken, unkept, cite } = useCite({ id: file.source_id, title });
   const [corrects, setCorrects] = useState(() => begunIn(user_key, file.id).includes(n));
   const here = useMemo(
     () => (finding.found?.files[0]?.matches ?? []).filter((match) => match.n === n),
@@ -125,7 +125,7 @@ export function Reader({ file, title }: { file: SourceFile; title: string }) {
           <CiteButton locator={locatorAt(file, { n, ms: null })} onCite={cite} />
         </div>
       </div>
-      <Taken taken={taken} />
+      <Taken {...{ taken, unkept }} />
       {file.has_pages && <PageNumbers key={n} {...{ file, n }} />}
       <div className="attached-both">
         {isPdf && <Picture key={n} {...{ file, n, name }} />}

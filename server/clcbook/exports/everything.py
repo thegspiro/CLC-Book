@@ -52,6 +52,7 @@ PEOPLE = "People and places.txt"
 READ_ME = "Read me.txt"
 BROUGHT_IN = "Brought in"
 ATTACHED = "Texts and recordings"
+PASSAGES = "Passages of recordings.txt"
 PHOTOS = "Photos"
 PHOTO_TABLE = "Photos.csv"
 _UNNAMED = "Word file"
@@ -90,6 +91,7 @@ class Contents:
     brought: list[Brought]
     people: bytes | None = None  # None if there are no records
     attached: list[Attached] = field(default_factory=list)
+    passages: bytes | None = None  # None if there are none
     photos: list[Packed] = field(default_factory=list)
     without_photos: bool = False  # only their originals
 
@@ -122,6 +124,7 @@ def make(running: Running) -> None:
             book, loose = read_book(db, data_dir, running.job_id, "word"), _read_loose(db, data_dir)
             sources, brought, people = _read_sources(db), _read_brought(db), _read_people(db)
             attached = packing.every(db, data_dir, running.reading)
+            passages = packing.passages(db)
             library = photos.every(db, data_dir)
             scope = db.scalars(select(Export.scope).where(Export.job_id == running.job_id)).one()
         with work_folder(running, book, *([loose] if loose else [])) as work:
@@ -142,6 +145,7 @@ def make(running: Running) -> None:
                 brought,
                 people,
                 attached,
+                passages,
                 library,
                 scope.get("without_photos", False),
             )
@@ -344,6 +348,8 @@ def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> Fau
             into.copy_sent(f"{name}.{one.extension}", one.path, one.sha256, faults)
             if one.words is not None:
                 into.write(f"{name}{one.words_ending}", one.words())
+        if contents.passages is not None:
+            into.write(PASSAGES, contents.passages)
         if contents.photos:
             _add_photos(into, contents, faults)
         names = _Names()
@@ -498,6 +504,11 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
             )
             + " Any program that plays recordings can open those. Files that were removed are not "
             "in it."
+        )
+    if contents.passages is not None:
+        parts.append(
+            f"{PASSAGES}\nThe passages of recordings that you kept, each with its times, what was "
+            "said, and your private notes about it. Any program that shows text can open it."
         )
     if contents.originals:
         parts.append(

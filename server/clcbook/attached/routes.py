@@ -106,6 +106,7 @@ class MatchOut(BaseModel):
     start: int
     end: int
     starts_ms: int | None
+    ends_ms: int | None
     before: str
     words: str
     after: str

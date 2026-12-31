@@ -17,7 +17,17 @@ const pages: SourceFile = {
 };
 const word: SourceFile = { ...pages, id: 6, file_name: "Notes.docx", has_pages: false };
 const match = (n: number): Match => ({
-  ...{ n, last: n, start: 0, end: 5, starts_ms: null, before: "on ", words: "Maple", after: "" },
+  ...{
+    n,
+    last: n,
+    start: 0,
+    end: 5,
+    starts_ms: null,
+    ends_ms: null,
+    before: "on ",
+    words: "Maple",
+    after: "",
+  },
 });
 
 function SignedIn({ children }: { children: ReactNode }) {

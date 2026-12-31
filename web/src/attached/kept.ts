@@ -41,6 +41,41 @@ export function keep(
   remember(NAME, userKey, now.length === 0 ? null : now);
 }
 
+const NOTES = "attached.notes";
+
+interface KeptNote {
+  passage: number;
+  before: string;
+  note: string;
+}
+
+function notes(userKey: string): KeptNote[] {
+  const kept = recall(NOTES, userKey);
+  if (!Array.isArray(kept)) return [];
+  return kept.filter(
+    (one): one is KeptNote =>
+      typeof one === "object" &&
+      one !== null &&
+      typeof (one as Record<string, unknown>).passage === "number" &&
+      typeof (one as Record<string, unknown>).before === "string" &&
+      typeof (one as Record<string, unknown>).note === "string",
+  );
+}
+
+/** Notes about a passage that were typed and not saved. */
+export const keptNote = (userKey: string, passage: number): KeptNote | null =>
+  notes(userKey).find((one) => one.passage === passage) ?? null;
+
+export function keepNote(
+  userKey: string,
+  passage: number,
+  what: { before: string; note: string } | null,
+): void {
+  const others = notes(userKey).filter((one) => one.passage !== passage);
+  const now = what === null ? others : [...others, { passage, ...what }];
+  remember(NOTES, userKey, now.length === 0 ? null : now);
+}
+
 /** Which parts of this file somebody has begun to correct. */
 export const begunIn = (userKey: string, file: number): number[] =>
   all(userKey)

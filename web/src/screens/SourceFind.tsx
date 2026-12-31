@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import { Link, useSearchParams } from "react-router";
-import { useAttached } from "../attached/AttachedProvider";
+import { heardIn, useAttached } from "../attached/AttachedProvider";
 import { CiteButton, Taken, useCite } from "../attached/Cite";
 import { Around } from "../attached/FindHere";
 import type { InFile, Match, SourceFile } from "../attached/types";
@@ -127,7 +127,8 @@ function Places(props: {
   isAlone: boolean;
 }) {
   const { one, file, title, words, isAlone } = props;
-  const { taken, cite } = useCite({ id: file.source_id, title });
+  const { taken, unkept, cite } = useCite({ id: file.source_id, title });
+  const heard = heardIn(useAttached()?.files ?? [], file);
   const id = `found-${file.id}`;
   const to = (match?: Match) =>
     `/sources/${file.source_id}/files/${file.id}?${new URLSearchParams({
@@ -146,7 +147,7 @@ function Places(props: {
           )}
         </span>
       </div>
-      <Taken taken={taken} />
+      <Taken {...{ taken, unkept }} />
       <ul>
         {one.matches.map((match) => (
           <li key={`${match.n}-${match.start}`} className="find-place attached-place">
@@ -157,8 +158,12 @@ function Places(props: {
               </span>
             </Link>
             <CiteButton
-              locator={locatorAt(file, { n: match.n, last: match.last, ms: match.starts_ms })}
-              onCite={cite}
+              locator={locatorAt(file, {
+                ...{ n: match.n, last: match.last, ms: match.starts_ms, ends: match.ends_ms },
+              })}
+              onCite={(place) => {
+                cite(place, heard);
+              }}
             />
           </li>
         ))}

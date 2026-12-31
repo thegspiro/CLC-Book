@@ -16,6 +16,7 @@ from tests.integration.test_migrations import (
     ATTACHED_TABLES,
     COMMENT_TABLES,
     EXPECTED_TABLES,
+    PASSAGE_TABLES,
     PHOTO_TABLES,
     SHARING_TABLES,
     UPLOAD_TABLES,
@@ -32,6 +33,7 @@ EARLIER_TABLES = EXPECTED_TABLES - {
     *SHARING_TABLES,
     *COMMENT_TABLES,
     *PHOTO_TABLES,
+    *PASSAGE_TABLES,
 }
 
 

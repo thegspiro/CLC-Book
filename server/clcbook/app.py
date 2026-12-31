@@ -16,6 +16,7 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from clcbook import backups
+from clcbook.attached import passage_routes as passages
 from clcbook.attached import routes as attached
 from clcbook.auth import routes
 from clcbook.auth.guard import check_guards, public
@@ -244,6 +245,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(writing.texts_router)
     app.include_router(sources.router)
     app.include_router(attached.router)
+    app.include_router(passages.router)
     app.include_router(subjects.router)
     app.include_router(exports.router)
     app.include_router(transfer.router)
