@@ -22,7 +22,6 @@ from sqlalchemy.orm import Session
 from clcbook.exports import jobs
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.photos import PHOTOS, files, store
-from clcbook.photos.making import part_of
 
 # After so many the job ends and the next one goes on, behind all that wait. An export waits for
 # one of them only: see make().
@@ -101,7 +100,7 @@ def _try(running: Running, photo: _Photo) -> dict[str, Any]:
         finally:
             for copy in (photo.small, photo.large):  # if it was ended in the middle of one
                 with suppress(OSError):
-                    part_of(copy, process.pid).unlink(missing_ok=True)
+                    files.part_of(copy, process.pid).unlink(missing_ok=True)
         try:
             said: dict[str, Any] = json.loads(out.read_text(encoding="utf-8"))
         except FileNotFoundError, ValueError:  # it is not there, or was cut off

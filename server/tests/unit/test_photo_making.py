@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from PIL import Image, ImageCms
 
-from clcbook.photos import making
+from clcbook.photos import files, making
 from clcbook.photos.reading import PhotoError
 from tests.photo_files import (
     ARTIST,
@@ -280,7 +280,7 @@ def test_two_that_make_the_same_copy_do_not_write_into_one_file(
     other.write_bytes(b"what another process is writing")
     making.make(source, target, 60)
     assert other.read_bytes() == b"what another process is writing"
-    assert making.part_of(target, os.getpid()) != making.part_of(target, 1) == other
+    assert files.part_of(target, os.getpid()) != files.part_of(target, 1) == other
 
 
 def test_one_for_print_is_as_sharp_as_it_is_and_no_sharper(tmp_path: Path) -> None:

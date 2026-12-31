@@ -720,7 +720,6 @@ class FolderRun(Base):
     )
     # Of the photos that stood there. Not known until the worker has looked.
     files: Mapped[int | None]
-    bytes: Mapped[int | None] = mapped_column(BigInteger)
     started_at: Mapped[datetime]
     started_by: Mapped[int | None] = _user_or_null()
     ended_at: Mapped[datetime | None]

@@ -1,5 +1,6 @@
 """The library of photos over HTTP. Where a text shows one is for the routes of the texts."""
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -9,20 +10,22 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from clcbook import uploads
+from clcbook.auth.guard import require
 from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
-from clcbook.models import Photo
-from clcbook.photos import files, store
-from clcbook.photos.kinds import MEDIA_TYPES, extension_of
+from clcbook.models import Photo, Role, User
+from clcbook.photos import files, folder, store
+from clcbook.photos.kinds import LARGEST, MEDIA_TYPES, extension_of
 from clcbook.uploads.store import take
 from clcbook.writing.routes import PathId, Writer
 
-PURPOSE = uploads.Purpose("photo", 500_000_000, extension_of)
+PURPOSE = uploads.Purpose("photo", LARGEST, extension_of)
 uploads.register(PURPOSE)
 
 router = APIRouter(prefix="/api/photos")
 
+Admin = Annotated[User, require(Role.ADMIN)]
 SubjectId = Annotated[int, Field(ge=1, lt=2**63)]
 
 
@@ -90,6 +93,22 @@ class PhotoVersionOut(_ContentOut):
     by: str | None
 
 
+class RunOut(BaseModel):
+    """The last time that the photos in the folder on the server were taken in, if ever."""
+
+    run: folder.Progress | None
+
+
+class FolderOut(RunOut):
+    folder: str  # as it is called on the server itself
+    photos: int
+    new: int
+    bytes: int  # of those that are new
+    needed: int
+    free: int
+    fits: bool
+
+
 def _view(db: DbSession, photo: Photo) -> PhotoOut:
     return PhotoOut(
         **vars(store.whole(db, photo).content),
@@ -120,6 +139,32 @@ def add_photo(body: NewPhoto, db: DbSession, user: Writer) -> AddedOut:
     file = take(db, body.upload_id, user, PURPOSE.name)
     photo, was_there = store.add(db, body.key, file, user.id, datetime.now(UTC))
     return AddedOut(photo=_view(db, photo), was_there=was_there)
+
+
+@router.get("/folder")
+def look_into_folder(request: Request, db: DbSession, user: Admin) -> FolderOut:
+    """Looks at every file there, so it is not for asking again and again."""
+    data_dir = _data_dir(request)
+    # On the server it has another name than in the container. Compose passes that one.
+    place = str(Path(os.environ.get("DATA_PATH") or data_dir) / "incoming")
+    return FolderOut(run=folder.progress(db), **vars(folder.standing(db, data_dir, place)))
+
+
+@router.get("/folder/run")
+def look_at_run(db: DbSession, user: Admin) -> RunOut:
+    return RunOut(run=folder.progress(db))
+
+
+@router.post("/folder/take-in")
+def take_folder_in(db: DbSession, user: Admin) -> RunOut:
+    folder.start(db, user.id, datetime.now(UTC))
+    return RunOut(run=folder.progress(db))
+
+
+@router.post("/folder/stop")
+def stop_folder(db: DbSession, user: Admin) -> RunOut:
+    folder.stop(db, datetime.now(UTC))
+    return RunOut(run=folder.progress(db))
 
 
 # With :int, so that a word such as /used is free for another route.
@@ -177,8 +222,9 @@ def get_file(
         raise ApiError(404, "file_gone")
     # nginx would keep much of it for a slow visitor in its /tmp, which is in memory.
     headers = {"X-Accel-Buffering": "no", "ETag": _tag(photo)}
+    name = photo.file_name.rsplit("/", 1)[-1]  # without the folders it was in
     media_type = MEDIA_TYPES[photo.extension]
-    return FileResponse(path, headers=headers, media_type=media_type, filename=photo.file_name)
+    return FileResponse(path, headers=headers, media_type=media_type, filename=name)
 
 
 def copy_of(

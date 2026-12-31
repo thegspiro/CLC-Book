@@ -114,7 +114,6 @@ def _columns(table: str) -> list[sa.schema.SchemaItem]:
                 _id(),
                 _reference("job_id"),
                 sa.Column("files", sa.Integer, nullable=True),
-                sa.Column("bytes", sa.BigInteger, nullable=True),
                 _time("started_at"),
                 _reference("started_by"),
                 _time("ended_at", null=True),

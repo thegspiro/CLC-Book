@@ -24,6 +24,7 @@ from pathlib import Path
 from PIL import Image, ImageCms, ImageFile
 
 from clcbook.photos import cut_short, reading
+from clcbook.photos.files import part_of
 from clcbook.photos.reading import PhotoError
 
 SMALL, LARGE = 400, 1600
@@ -59,12 +60,6 @@ def printable(source: Path, target: Path, longest: int) -> Path:
     target = target.with_name(target.name.removesuffix(".jpg") + ".jpg")
     _write(_copy(source, longest), target, quality=92, subsampling=0)
     return target
-
-
-def part_of(target: Path, process: int) -> Path:
-    """Where this process writes it. Two may be at the same copy, if a worker was away so long that
-    another took its job."""
-    return target.with_name(f"{target.name}.{process}.part")
 
 
 def _copy(source: Path, longest: int) -> Image.Image:
