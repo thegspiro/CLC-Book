@@ -129,7 +129,7 @@ export function SourcePicker(props: Props) {
     remember(
       USED,
       user_key,
-      [chosen.id, ...used.filter((one) => one !== chosen.id)].slice(0, LAST),
+      [chosen.id, ...usedLast(user_key).filter((one) => one !== chosen.id)].slice(0, LAST),
     );
   };
   const end = (chosen: Source, locator: Locator | null) => {

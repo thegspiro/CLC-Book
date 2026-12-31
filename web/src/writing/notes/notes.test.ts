@@ -541,15 +541,22 @@ test("the cursor is at a footnote on either side of it, and before its full stop
   expect(id()).toBeNull();
   select(end + 4);
   expect(id()).toBeNull();
+  // Between a source that is needed and a footnote.
+  start(line(words("It ended."), needed("bbbbbbbbbbbb"), footnote("aaaaaaaaaaaa", cited(7, "1"))));
+  select(at("It ended.", true) + 1);
+  expect(id()).toBe("aaaaaaaaaaaa");
 });
 
 test("a source is added after the others, and only where a footnote has room for it", () => {
   start(line(words("It ended."), footnote("aaaaaaaaaaaa", cited(7, "1")), needed("bbbbbbbbbbbb")));
+  select(at("It"));
+  editor.view.dispatch(editor.state.tr.insertText("Then "));
   expect(addParts(editor, "aaaaaaaaaaaa", page("2"))).toBe(true);
   const parts = () => (notes()[0] as FootnoteAttrs).parts;
   expect(parts()).toMatchObject([{ locator: { value: "1" } }, { locator: { value: "2" } }]);
   editor.commands.undo();
   expect(parts()).toHaveLength(1);
+  expect(reads()).toContain("Then It ended."); // what was typed before it is a step of its own
   expect(addParts(editor, "bbbbbbbbbbbb", page("2"))).toBe(false);
   expect(addParts(editor, "cccccccccccc", page("2"))).toBe(false);
   const many = Array.from({ length: 19 }, (_, index) => page(`${index}`)).flat();

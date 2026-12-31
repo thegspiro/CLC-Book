@@ -16,7 +16,7 @@ import { SourcePicker, type Picked } from "./SourcePicker";
 
 /** The place cannot be known any more, so nothing is put anywhere. */
 const ELSEWHERE =
-  "This text was opened in another place, or again here, so the footnote was not put in. Press Cancel, and Continue here if that is shown. Then put the cursor where it goes, and cite again. The source comes first in the list.";
+  "This text was opened in another place, or again here, so the footnote was not put in. Press Cancel, and Continue here if that is shown. Then put the cursor where it goes, and cite again. What you chose comes first in the list.";
 const NOT_THERE =
   "This footnote is not in the text any more, so nothing was added. Press Cancel, and cite again.";
 
@@ -81,7 +81,7 @@ export function CiteDialog({ editor, editable, to, onClose }: Props) {
                     // The button goes, and the keys would be nowhere.
                     event.currentTarget
                       .closest("dialog")
-                      ?.querySelector<HTMLElement>(".source-picker input")
+                      ?.querySelector<HTMLElement>(".source-picker input, .source-making input")
                       ?.focus();
                     setProblem(null);
                     setChosen(chosen.toSpliced(at, 1));

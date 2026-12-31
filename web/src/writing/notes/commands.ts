@@ -126,7 +126,7 @@ const find = (editor: Editor, id: string) =>
  */
 export function footnoteAt(state: EditorState): FootnoteAttrs | null {
   const at = noteAt(state);
-  if (at !== null) return at.kind === "footnote" ? at.attrs : null;
+  if (at?.kind === "footnote") return at.attrs;
   const { $head, empty } = state.selection;
   if (!empty || !$head.parent.isTextblock) return null;
   const node =

@@ -8,6 +8,7 @@ import { App } from "../App";
 import "../screens/Write"; // or it would be loaded while the clock of the tests stands still
 import { rivers, sourcesModel } from "../sources/sample";
 import { fakeServer, me, setWidth } from "../testing";
+import { changeNote, removeNote } from "../writing/notes/commands";
 import { allNotes } from "../writing/notes/numbers";
 import type { FootnoteAttrs } from "../writing/notes/shape";
 import { sample } from "../writing/sample";
@@ -254,6 +255,90 @@ test("those that were chosen can go in without one more, and Cancel puts none in
   fireEvent.click(dialog().getByRole("button", { name: "Put the footnote in" }));
   expect(reads(editor)).toBe(CITED);
   expect(sources(editor)).toEqual(["3"]);
+});
+
+test("each that was chosen is among those used last, and is kept if the text goes", async () => {
+  const { editor, model } = await open();
+  await goAfter(editor, "last");
+  const title = model.now.sources
+    .filter(({ id, removed }) => id !== rivers.id && !removed)
+    .map(({ fields }) => (fields as { title?: string }).title ?? "")
+    .find((title) => title !== "");
+  if (title === undefined) throw new Error("no other source with a title");
+  choose("Cite a source");
+  await settle();
+  await find("rivers", "3");
+  fireEvent.click(dialog().getByRole("button", { name: "Also cite another source" }));
+  await settle();
+  // Also while a new source is made the keys stay in the dialog.
+  fireEvent.click(dialog().getByRole("button", { name: "Add a new source" }));
+  await settle();
+  fireEvent.click(dialog().getByRole("button", { name: /^Take out / }));
+  expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).not.toBe(screen.getByRole("dialog"));
+  fireEvent.click(dialog().getByRole("button", { name: "Back to your sources" }));
+  await settle();
+  await find("rivers", "3");
+  fireEvent.click(dialog().getByRole("button", { name: "Also cite another source" }));
+  await settle();
+  await find(title);
+  fireEvent.click(dialog().getByRole("button", { name: "Also cite another source" }));
+  await settle();
+  act(() => {
+    editor.setEditable(false);
+  });
+  fireEvent.click(dialog().getByRole("button", { name: "Put the footnote in" }));
+  expect(dialog().getByRole("alert").textContent).toContain("so the footnote was not put in");
+  expect(dialog().getAllByRole("listitem")).toHaveLength(2);
+  act(() => {
+    editor.setEditable(true);
+  });
+  escape();
+  choose("Cite a source");
+  await settle();
+  const all = dialog().getAllByRole("option");
+  expect(all[0]?.textContent).toContain(title);
+  expect(all[1]?.textContent).toContain("Rivers");
+});
+
+test("a footnote takes 20 sources, and no more are offered", async () => {
+  const { editor } = await open();
+  const id = last(editor)?.id as string;
+  const part = (last(editor) as FootnoteAttrs).parts[0];
+  if (part === undefined) throw new Error("no part");
+  const have = (count: number) => {
+    act(() => {
+      changeNote(editor, id, { parts: Array.from({ length: count }, () => part) });
+    });
+  };
+  const more = "Also cite another source";
+  have(18);
+  await goAfter(editor, "Sunday.");
+  choose("Add a source to footnote 1");
+  await settle();
+  await find("rivers", "45");
+  fireEvent.click(dialog().getByRole("button", { name: more }));
+  await settle();
+  await find("rivers", "46");
+  expect(dialog().queryByRole("button", { name: more })).toBeNull();
+  fireEvent.click(dialog().getByRole("button", { name: "Put it in the footnote" }));
+  await settle(200);
+  expect(sources(editor)).toHaveLength(20);
+  fireEvent.click(button("Cite"));
+  expect(screen.queryByRole("menuitem", { name: /^1?Add a source to/ })).toBeNull();
+});
+
+test("a footnote that has gone meanwhile gets nothing, and it is said", async () => {
+  const { editor } = await open();
+  await goAfter(editor, "Sunday.");
+  choose("Add a source to footnote 1");
+  await settle();
+  await find("rivers", "45");
+  act(() => {
+    removeNote(editor, last(editor)?.id as string);
+  });
+  fireEvent.click(dialog().getByRole("button", { name: "Put it in the footnote" }));
+  expect(dialog().getByRole("alert").textContent).toContain("nothing was added");
 });
 
 test("beside a footnote Cite offers to add to it, and elsewhere it does not", async () => {
