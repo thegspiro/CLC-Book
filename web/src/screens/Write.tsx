@@ -945,7 +945,11 @@ function WritePiece({ id }: { id: number }) {
               onTag={tags.begin}
               onPhoto={beginPhoto}
             />
-            {hasFinger && <UndoButtons editor={editor} editable={editable} />}
+            {hasFinger && (
+              <div className="tool-pair">
+                <UndoButtons editor={editor} editable={editable} />
+              </div>
+            )}
             {fits.details && hasSize && <TextSize />}
             <ViewSwitch view={view} onView={setView} />
             {bringBack("details")}

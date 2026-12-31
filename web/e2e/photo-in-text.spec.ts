@@ -506,21 +506,30 @@ test("versions show their photos, and a comparison shows them small", async ({
 test("the tools stay in one row with Photo among them", async ({ page, browser }) => {
   test.skip(page.viewportSize()?.width !== 1280, "the widths are chosen here");
   await page.goto("/outline");
-  for (const [hasTouch, widths] of [
-    [false, [820, 1280, 1440]],
-    [true, [820, 1280, 1366]],
+  for (const [hasTouch, scheme, sizes] of [
+    [false, "light", [820, 1090, 1280, 1440]],
+    [true, "light", [820, 1090, 1280, 1366]],
+    [true, "contrast", [820, 1090, 1280, 1366]],
   ] as const) {
     const context = await browser.newContext({
       ...{ hasTouch, storageState: await page.context().storageState() },
     });
     const own = await context.newPage();
     await own.goto(new URL("/write/3", page.url()).href);
-    for (const width of widths)
+    await expect(own.locator(".tools")).toBeVisible();
+    // Its lines are thicker.
+    await own.evaluate((to) => (document.documentElement.dataset.scheme = to), scheme);
+    for (const width of sizes)
       for (const view of ["Editing", "Writing"]) {
         await own.setViewportSize({ width, height: 900 });
         await own.getByRole("button", { name: view, exact: true }).click();
         const button = own.getByRole("button", { name: "Photo", exact: true });
         await expect(button).toBeVisible({ visible: width >= 1088 });
+        // The widest of the styles, as in a list with numbers.
+        if (view === "Writing")
+          await own.locator(".tools .tool-style").evaluate((dom) => {
+            (dom.firstChild as Text).data = "Numbers";
+          });
 
         const middles = await own.locator(".tools button:visible").evaluateAll((all) =>
           all.map((one) => {
@@ -529,14 +538,34 @@ test("the tools stay in one row with Photo among them", async ({ page, browser }
           }),
         );
         const apart = Math.max(...middles) - Math.min(...middles);
-        expect.soft(apart, `${view} at ${width}, touch: ${hasTouch}`).toBeLessThan(12);
+        expect.soft(apart, `${view} at ${width}, touch: ${hasTouch}, ${scheme}`).toBeLessThan(12);
         expect(await overflow(own)).toBe(0);
         if (folder !== "")
           await own.screenshot({
-            path: `${folder}/tools-${width}-${view}${hasTouch ? "-touch" : ""}.png`,
+            path: `${folder}/tools-${width}-${view}${hasTouch ? "-touch" : ""}-${scheme}.png`,
             clip: { x: 0, y: 0, width, height: 130 },
           });
       }
+    // Below the page on a phone there would be less of the text above the keys otherwise.
+    await own.setViewportSize({ width: scheme === "contrast" ? 412 : 390, height: 844 });
+    for (const view of ["Editing", "Writing"]) {
+      await own.getByRole("button", { name: view, exact: true }).click();
+      expect((await own.locator(".tools-below").boundingBox())?.height, view).toBeLessThan(60);
+      expect(await overflow(own)).toBe(0);
+    }
+    // Each name of a style is as wide as the others, or the row would break at some of them.
+    const style = own.locator(".tools-below .tool-style");
+    const widths = await style.evaluate((dom) => {
+      const name = dom.firstChild as Text;
+      const before = name.data;
+      const all = ["Body", "Section", "Topic", "Quote", "Bullets", "Numbers"].map((one) => {
+        name.data = one;
+        return dom.getBoundingClientRect().width;
+      });
+      name.data = before;
+      return all;
+    });
+    expect(Math.max(...widths) - Math.min(...widths), widths.join(" ")).toBeLessThan(0.5);
     await context.close();
   }
 });

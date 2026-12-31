@@ -5,6 +5,7 @@ import { carried, carry } from "../../attached/carried";
 import { locatorWords } from "../../attached/words";
 import { untilEnterIsUp } from "../../held";
 import { useMe } from "../../session";
+import { Icon } from "../../ui/Icon";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { CITE_KEYS, PHOTO_KEYS } from "../views";
 import { insertFootnote } from "./commands";
@@ -78,7 +79,8 @@ export function CiteMenu({ editor, editable, tabIndex, onCite, onPhoto }: Props)
   };
   return (
     <Menu className="tool tool-cite" tabIndex={tabIndex} off={!editable} items={items}>
-      Cite
+      <Icon name="cite" />
+      <span>Cite</span>
     </Menu>
   );
 }
