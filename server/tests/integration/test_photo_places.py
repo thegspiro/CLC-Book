@@ -65,6 +65,16 @@ def test_the_photos_of_a_text_once_each_and_without_what_is_private(
     admin.save(piece, admin.open(piece), 1, p("Before"), *blocks)
 
 
+def test_the_outline_counts_the_photos_of_each_piece_and_section(admin: Author) -> None:
+    text = [photo(1, K), h(1, A, "One"), photo(2, L), h(2, B, "Topic"), photo(2, M), p("x")]
+    one = admin.chapter("One", *text)
+    entry = admin.outline()["body"][0]
+    (section,) = entry["sections"]
+    assert (entry["photos"], section["photos"], section["topics"][0]["photos"]) == (3, 2, 1)
+    admin.ask("POST", "/trash", {"item": {"piece_id": one}})
+    assert admin.outline()["trash"][0]["photos"] == 3
+
+
 def test_a_photo_is_given_only_through_a_text_that_shows_it(
     admin: Author,
     library: Photographer,

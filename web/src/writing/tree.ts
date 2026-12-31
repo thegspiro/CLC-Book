@@ -42,6 +42,7 @@ export const addressOf = (item: Item) =>
 const total = <T>(all: T[], of: (one: T) => number) => all.reduce((sum, one) => sum + of(one), 0);
 const words = (one: { words: number }) => one.words;
 const comeBack = (one: { come_back: number }) => one.come_back;
+const photos = (one: { photos: number }) => one.photos;
 
 export const isPart = (entry: Entry): entry is Part => entry.kind === "part";
 
@@ -53,6 +54,7 @@ export function flat(piece: Piece): Heading[] {
       topics: [],
       words: section.words - total(section.topics, words),
       come_back: section.come_back - total(section.topics, comeBack),
+      photos: section.photos - total(section.topics, photos),
     },
     ...section.topics,
   ]);
@@ -67,6 +69,7 @@ export function nested(headings: Heading[]): Heading[] {
       section.topics.push(heading);
       section.words += heading.words;
       section.come_back += heading.come_back;
+      section.photos += heading.photos;
       continue;
     }
     const own = { ...heading, topics: [] };
@@ -82,6 +85,7 @@ function withHeadings(piece: Piece, headings: Heading[]): Piece {
     sections: nested(headings),
     words: piece.words - total(piece.sections, words) + total(headings, words),
     come_back: piece.come_back - total(piece.sections, comeBack) + total(headings, comeBack),
+    photos: piece.photos - total(piece.sections, photos) + total(headings, photos),
   };
 }
 
@@ -231,7 +235,7 @@ export function trashed(outline: OutlineData, item: Item, now: Date): OutlineDat
   removed.setUTCDate(removed.getUTCDate() + 30);
   const row = {
     ...(isPart(entry)
-      ? { ...entry, revision: 0, updated_at: now.toISOString(), sections: [], words: 0 }
+      ? { ...entry, revision: 0, updated_at: now.toISOString(), sections: [], words: 0, photos: 0 }
       : entry),
     number: null,
     trashed_at: now.toISOString(),

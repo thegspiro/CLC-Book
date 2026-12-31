@@ -65,6 +65,7 @@ import { useOutline } from "../writing/outline";
 import { PageTitle } from "../writing/PageTitle";
 import { usePanels, type Side } from "../writing/panels";
 import { may } from "../writing/places";
+import { PHOTO } from "../writing/photos/shape";
 import { NOT_PASTED, useTextPhotos } from "../writing/photos/useTextPhotos";
 import { useShownPhotos } from "../writing/photos/useShownPhotos";
 import { countWords, headingsOf, positionOf, type Place } from "../writing/reading";
@@ -136,10 +137,11 @@ function withLive(
   live: Heading[],
   words: number,
   come_back: number,
+  photos: number,
 ): OutlineData {
   const put = <T extends OutlineData["body"][number]>(entry: T): T => {
     if (isPart(entry)) return { ...entry, chapters: entry.chapters.map(put) };
-    return entry.id === id ? { ...entry, sections: live, words, come_back } : entry;
+    return entry.id === id ? { ...entry, sections: live, words, come_back, photos } : entry;
   };
   return {
     ...outline,
@@ -499,8 +501,9 @@ function WritePiece({ id }: { id: number }) {
             live,
             words,
             (marks ?? []).filter(({ kind }) => kind === "comeBack").length,
+            text?.children.filter(({ type }) => type.name === PHOTO).length ?? 0,
           ),
-    [outline, live, words, marks, id],
+    [outline, live, words, marks, text, id],
   );
   const freshRows = useMemo(() => {
     if (now === null) return [];
