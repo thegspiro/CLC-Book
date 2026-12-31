@@ -27,7 +27,6 @@ import { PassageList } from "./PassageList";
 import { usePlace } from "./Reader";
 import { pathOf, type AttachedServer } from "./server";
 import type { Match, Part, Passage, Range, SourceFile } from "./types";
-import { isOver } from "./until";
 import { useFoundIn } from "./useFoundIn";
 import { usePassages } from "./usePassages";
 import { msOf, rangeOver, rangeWords, timeWords } from "./words";
@@ -133,7 +132,7 @@ export function Recording(props: {
   const finding = useFoundIn(find, { file: transcript?.id ?? 0 });
   const source = transcript?.source_id ?? recording?.source_id ?? 0;
   const passages = usePassages(source === 0 ? null : source);
-  const { put: putPassage } = passages;
+  const { put: putPassage, again: lookAgain } = passages;
   /** Which one was kept a moment ago, so that it can be seen. */
   const [fresh, setFresh] = useState<number | null>(null);
   const kept = useCallback(
@@ -143,12 +142,22 @@ export function Recording(props: {
     },
     [putPassage],
   );
+  /** The passages with this line are told that it is another one now. */
+  const corrected = useCallback(
+    (line: Part) => {
+      put(line);
+      lookAgain();
+    },
+    [put, lookAgain],
+  );
   const { taken, unkept, cite } = useCite({ id: source, title }, kept);
   const saving = useAction();
   /** What the person has marked while listening, as it stands in the fields. */
-  const [mark, setMark] = useState({ starts: "", ends: "" });
-  /** Where what is heard is to stop. */
-  const until = useRef<number | null>(null);
+  const [mark, setMark] = useState(noMark);
+  /** Of the recording, in seconds, once it is known. */
+  const [length, setLength] = useState(Infinity);
+  /** Where what is heard began and is to stop, unless somebody moves to another place. */
+  const until = useRef<Range | null>(null);
   const player = useRef<HTMLAudioElement>(null);
   const list = useRef<HTMLOListElement>(null);
   /** What is heard now, or was before it was stopped. Null until something is played. */
@@ -176,7 +185,7 @@ export function Recording(props: {
   const play = useCallback((ms: number, ends: number | null = null) => {
     const element = player.current;
     if (element === null) return;
-    until.current = ends;
+    until.current = ends === null ? null : { starts: ms / 1000, ends };
     element.currentTime = ms / 1000;
     setSecond(ms / 1000);
     // What goes wrong is told by the player itself.
@@ -216,7 +225,7 @@ export function Recording(props: {
 
   if (shared === null) return null;
   const own = (recording ?? transcript)?.id ?? 0;
-  const marked = markOf(mark);
+  const marked = markOf(mark, length);
   const isMarking = mark.starts !== "" || mark.ends !== "";
   const [from, to] = selected ?? [now, now];
   const words = lines === null ? [] : lines.slice(Math.max(from, 0), to + 1);
@@ -236,9 +245,11 @@ export function Recording(props: {
   const heardNow = () => player.current?.currentTime ?? second ?? 0;
   const save = () => {
     if (range === null) return;
+    // By the time of the answer, the next one can be marked. Words that are selected are not it.
+    const sent = selected === null ? mark : null;
     void saving.run(async () => {
       kept(await passages.add(own, range));
-      setMark({ starts: "", ends: "" });
+      setMark((now) => (now === sent ? noMark : now));
     });
   };
   return (
@@ -254,13 +265,20 @@ export function Recording(props: {
             onTimeUpdate={(event) => {
               const { currentTime } = event.currentTarget;
               setSecond(currentTime);
-              const over = until.current === null ? null : isOver(currentTime, until.current);
-              if (over === null) return;
+              if (until.current === null || currentTime < until.current.ends) return;
               until.current = null;
-              if (over === "over") event.currentTarget.pause();
+              event.currentTarget.pause();
+            }}
+            onSeeking={(event) => {
+              const from = until.current?.starts;
+              if (from !== undefined && Math.abs(event.currentTarget.currentTime - from) > 0.5)
+                until.current = null;
             }}
             onSeeked={(event) => {
               setSecond(event.currentTarget.currentTime);
+            }}
+            onDurationChange={(event) => {
+              setLength(event.currentTarget.duration || Infinity);
             }}
             onLoadedMetadata={(event) => {
               // One that was asked for before the length was known.
@@ -295,8 +313,8 @@ export function Recording(props: {
               <Button
                 onClick={() => {
                   // Whoever presses in the same second means that second.
-                  const least = (msOf(mark.starts) ?? 0) / 1000 + 1;
-                  const ends = Math.max(least, Math.ceil(heardNow()));
+                  const [first, at] = [(msOf(mark.starts) ?? 0) / 1000, heardNow()];
+                  const ends = Math.floor(at) === first ? first + 1 : Math.ceil(at);
                   setMark({ ...mark, ends: timeWords(ends * 1000) });
                 }}
               >
@@ -326,7 +344,7 @@ export function Recording(props: {
       </div>
       {isMarking && (
         <Marked
-          {...{ mark, setMark }}
+          {...{ mark, setMark, length }}
           isWrong={mark.starts !== "" && mark.ends !== "" && marked === null}
           onHear={
             marked === null
@@ -353,7 +371,7 @@ export function Recording(props: {
       <Taken {...{ taken, unkept }} />
       <PassageList
         {...{ passages, source, fresh }}
-        files={[recording?.id, transcript?.id]}
+        files={[recording?.id, transcript?.id, transcript?.recording_id]}
         play={recording === null ? null : play}
         onCite={(range) => {
           cite({ type: "time", value: rangeWords(range) }, own);
@@ -430,7 +448,8 @@ export function Recording(props: {
                   isNow={line.n === now}
                   isOpen={line.n === open}
                   matches={byLine.get(line.n) ?? none}
-                  {...{ setOpen, close, put }}
+                  {...{ setOpen, close }}
+                  put={corrected}
                 />
               ))}
             </ol>
@@ -446,23 +465,29 @@ interface Mark {
   ends: string;
 }
 
-/** Null until both are times, one after the other. */
-function markOf({ starts, ends }: Mark): Range | null {
-  const [first, last] = [msOf(starts), msOf(ends)];
-  return first === null || last === null || last <= first
+const noMark: Mark = { starts: "", ends: "" };
+
+/** Null until both are times, one after the other, in a recording of this length. */
+function markOf({ starts, ends }: Mark, length: number): Range | null {
+  const [first, last] = [onlyMs(starts), onlyMs(ends)];
+  return first === null || last === null || last <= first || last > Math.ceil(length) * 1000
     ? null
     : { starts: first / 1000, ends: last / 1000 };
 }
+
+/** Without anything after the time. */
+const onlyMs = (words: string) => (/^[\s\d:]+$/.test(words) ? msOf(words) : null);
 
 /** The passage that is being marked. A press comes late now and then, so its times can be typed. */
 function Marked(props: {
   mark: Mark;
   setMark: (mark: Mark) => void;
   isWrong: boolean;
+  length: number;
   /** Null until it has an end. */
   onHear: (() => void) | null;
 }) {
-  const { mark, setMark, isWrong, onHear } = props;
+  const { mark, setMark, isWrong, length, onHear } = props;
   const id = useId();
   const field = (name: keyof Mark, label: string) => (
     <div className="field">
@@ -489,7 +514,7 @@ function Marked(props: {
         {onHear !== null && <Button onClick={onHear}>Hear it</Button>}
         <Button
           onClick={() => {
-            setMark({ starts: "", ends: "" });
+            setMark(noMark);
           }}
         >
           Clear
@@ -498,6 +523,8 @@ function Marked(props: {
       {isWrong && (
         <p id={`${id}-wrong`} role="alert">
           Type two times, such as 12:34 and 13:10, with the end after the start.
+          {Number.isFinite(length) &&
+            ` The recording ends at ${timeWords(Math.ceil(length) * 1000)}.`}
         </p>
       )}
     </section>

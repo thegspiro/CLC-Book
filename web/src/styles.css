@@ -7855,13 +7855,19 @@ button.attached-time:focus-visible,
   font: inherit;
 }
 
-.passages > ul {
+.passages-removed > summary {
+  padding: 0.75rem 1.125rem;
+}
+
+.passages > ul,
+.passages-removed > ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.passages > ul > li {
+.passages > ul > li,
+.passages-removed > ul > li {
   display: grid;
   gap: 0.75rem;
   padding: 1rem 1.125rem;

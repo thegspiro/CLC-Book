@@ -5,7 +5,6 @@ import { cafe, some, sourcesModel } from "../sources/sample";
 import { fakeServer, me } from "../testing";
 import { carried } from "./carried";
 import type { Part, Passage, SourceFile } from "./types";
-import { isOver } from "./until";
 import { rangeOver, rangeWords, timesIn } from "./words";
 
 const site = { public_origin: "https://book.example.org" };
@@ -88,6 +87,7 @@ test.each([
   ["12:34", 754, null],
   ["12:34–13", 754, null],
   ["12:34–13:10, and later", 754, null],
+  ["at 12:34‑13:10.", 754, 790],
 ])("“%s” begins at %i and ends at %s", (words, starts, ends) => {
   expect(timesIn(words)).toEqual({ starts, ends });
 });
@@ -97,12 +97,6 @@ test("a passage has whole seconds with all of its words in them", () => {
   expect(rangeOver(5_000, 5_000)).toEqual({ starts: 5, ends: 6 });
   expect(rangeOver(5_000, null)).toBeNull();
   expect(rangeWords({ starts: 3_599, ends: 3_601 })).toBe("59:59–1:00:01");
-});
-
-test("what is heard is over at its end, and not where somebody has moved to", () => {
-  expect([9.9, 10, 11.2, 40].map((at) => isOver(at, 10))).toEqual([
-    ...[null, "over", "over", "elsewhere"],
-  ]);
 });
 
 test("the lines that are selected are cited from start to end, and kept", async () => {
@@ -220,10 +214,85 @@ test("one is played to its end, removed, and put back", async () => {
   fireEvent.click(its.getByRole("button", { name: "Play 0:01–0:08" }));
   expect(audio).toEqual({ time: 1, paused: false });
   // Somebody moves on, so it goes on from there.
-  plays(60);
+  audio.time = 60;
+  fireEvent.seeking(document.querySelector("audio") as Element);
   plays(61);
   expect(audio.paused).toBe(false);
   fireEvent.click(its.getByRole("button", { name: "Remove 0:01–0:08" }));
   fireEvent.click(await its.findByRole("button", { name: "Put it back" }));
   await its.findByRole("button", { name: "Remove 0:01–0:08" });
+});
+
+test("one that was removed earlier is below the others, and can be put back", async () => {
+  await open([recording, transcript], [passage, { ...passage, id: 4, starts: 2, removed: true }], {
+    "POST /source-passages/4/put-back": { ...passage, id: 4, starts: 2 },
+  });
+  fireEvent.click(await screen.findByText("1 passage with your notes"));
+  fireEvent.click(screen.getByText("1 removed passage"));
+  fireEvent.click(button("Put it back"));
+  await screen.findByText("2 passages with your notes");
+  expect(screen.queryByText("1 removed passage")).toBeNull();
+});
+
+test("a passage tells of a line that was corrected on the same page", async () => {
+  const server = await open([recording, transcript], [passage], {
+    "PUT /source-files/7/parts/1": { ...line(1, "in the old hall", 4_000, 7_300), was: "x" },
+  });
+  fireEvent.click(await screen.findByText("1 passage with your notes"));
+  fireEvent.click(button("Correct the words"));
+  fireEvent.click(button("in the hall"));
+  fireEvent.change(screen.getByLabelText("Words at 0:04"), {
+    target: { value: "in the old hall" },
+  });
+  server.routes[LIST] = { passages: [{ ...passage, now: "We met here\nin the old hall" }] };
+  fireEvent.click(button("Save"));
+  await screen.findByText(/was corrected after this was copied/);
+});
+
+test("an end before the start is said to be wrong, and one in the same second is not", async () => {
+  await open([recording], []);
+  plays(300.2);
+  fireEvent.click(button("Start here"));
+  plays(120);
+  fireEvent.click(button("End here"));
+  expect(screen.getByLabelText("End")).toHaveProperty("value", "2:00");
+  expect(screen.getByRole("alert").textContent).toMatch(/^Type two times/);
+  fireEvent.click(button("Start here"));
+  fireEvent.click(button("End here"));
+  expect(button("Cite 2:00–2:01")).toBeTruthy();
+});
+
+test("an end after that of the recording is said to be wrong", async () => {
+  await open([recording], []);
+  const player = document.querySelector("audio") as HTMLAudioElement;
+  Object.defineProperty(player, "duration", { value: 90.4 });
+  fireEvent.durationChange(player);
+  plays(80);
+  fireEvent.click(button("Start here"));
+  plays(90.4);
+  fireEvent.click(button("End here"));
+  expect(button("Cite 1:20–1:31")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("End"), { target: { value: "99:00" } });
+  expect(screen.getByRole("alert").textContent).toMatch(/The recording ends at 1:31\.$/);
+});
+
+test("what is marked while the one before is saved stays", async () => {
+  const server = await open([recording], []);
+  plays(10);
+  fireEvent.click(button("Start here"));
+  plays(20);
+  fireEvent.click(button("End here"));
+  let answer: () => void = () => undefined;
+  const answered = new Promise<Passage>((resolve) => {
+    answer = () => {
+      resolve({ ...passage, starts: 10, ends: 20 });
+    };
+  });
+  server.routes["POST /source-passages"] = () => answered;
+  fireEvent.click(button("Save the passage"));
+  plays(30);
+  fireEvent.click(button("Start here"));
+  answer();
+  await screen.findByText("1 passage with your notes");
+  expect(screen.getByLabelText("Start")).toHaveProperty("value", "0:30");
 });

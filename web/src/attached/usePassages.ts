@@ -1,6 +1,6 @@
 /** The passages that were kept of the recordings of a source, and what can be done with them. */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { codeOf, isEnded, useSession } from "../session";
 import { newId } from "../writing/ids";
 import { useAttached } from "./AttachedProvider";
@@ -8,13 +8,16 @@ import type { AttachedServer } from "./server";
 import type { Passage, Range } from "./types";
 
 export interface Passages {
-  /** With those that were removed a moment ago, which can be put back. Null until they are read. */
+  /** With those that were removed, for whoever can put them back. Null until they are read. */
   all: Passage[] | null;
   error: string | null;
   again: () => void;
   /** Puts one that the server has answered with in its place. */
   put: (passage: Passage) => void;
+  /** Only this of one: the answer to another change of it may come later than its own. */
+  change: (id: number, what: Partial<Passage>) => void;
   server: AttachedServer | null;
+  /** Keeps one, for the caller to put in its place. */
   add: (file: number, range: Range, noteOf?: number | null) => Promise<Passage>;
 }
 
@@ -25,16 +28,19 @@ export function usePassages(source: number | null): Passages {
   const [all, setAll] = useState<Passage[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [turn, setTurn] = useState(0);
+  /** Those that were changed while all of them are read. What is read of them may be older. */
+  const changed = useRef(new Set<number>());
   useEffect(() => {
     if (server === null || source === null) return;
     let isWanted = true;
+    changed.current.clear();
     server.passages(source).then(
       (found) => {
         if (!isWanted) return;
-        // One that was kept while they were read may not be among them.
+        const newer = new Set(changed.current);
         setAll((now) => [
-          ...found,
-          ...(now ?? []).filter(({ id }) => !found.some((one) => one.id === id)),
+          ...found.filter(({ id }) => !newer.has(id)),
+          ...(now ?? []).filter(({ id }) => newer.has(id)),
         ]);
         setError(null);
       },
@@ -50,22 +56,25 @@ export function usePassages(source: number | null): Passages {
     };
     // `ended` is another one at each render.
   }, [server, source, turn]);
+  const again = useCallback(() => {
+    setTurn((now) => now + 1);
+  }, []);
   const put = useCallback((passage: Passage) => {
+    changed.current.add(passage.id);
     setAll((now) => [...(now ?? []).filter(({ id }) => id !== passage.id), passage]);
   }, []);
+  const change = useCallback((id: number, what: Partial<Passage>) => {
+    changed.current.add(id);
+    setAll((now) => now && now.map((one) => (one.id === id ? { ...one, ...what } : one)));
+  }, []);
   return {
-    ...{ all, error, put, server },
-    again: () => {
-      setTurn((now) => now + 1);
-    },
+    ...{ all, error, put, change, again, server },
     add: async (file, range, noteOf = null) => {
       if (server === null) throw new Error("nobody is told of the recordings");
-      const made = await server.addPassage({
+      return server.addPassage({
         ...{ key: newId(), file_id: file, note_of: noteOf },
         ...{ starts: range.starts, ends: range.ends },
       });
-      put(made);
-      return made;
     },
   };
 }

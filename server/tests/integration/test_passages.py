@@ -90,7 +90,12 @@ def test_the_same_passage_is_kept_once(listener: Listener, talk: tuple[Any, Any]
     assert listener.add(talk[0], 61, 70, "q" * 12) == first
     listener.ask("POST", f"/{first['id']}/remove")
     again = listener.add(talk[0], 61, 70, "r" * 12)
-    assert again["id"] != first["id"] and [one["id"] for one in listener.all()] == [again["id"]]
+    assert again["id"] != first["id"]
+    # The one that was removed can still be put back.
+    assert [(one["id"], one["removed"]) for one in listener.all()] == [
+        (first["id"], True),
+        (again["id"], False),
+    ]
 
 
 def test_two_at_once_are_one(listener: Listener, talk: tuple[Any, Any]) -> None:
@@ -105,6 +110,7 @@ def test_the_copy_stays_when_the_transcript_is_corrected(
     talk: tuple[Any, Any],
 ) -> None:
     made = listener.add(talk[0], 61, 70)
+    listener.ask("PUT", f"/{made['id']}/note", {"before": "", "note": "Ask Zoë"})
     better = {"before": "It was cold.", "words": "It was very cold."}
     ann.ask("PUT", f"/{talk[1]['id']}/parts/2", better)
     now = "They met in a hall.\nIt was very cold."
@@ -112,7 +118,7 @@ def test_the_copy_stays_when_the_transcript_is_corrected(
     assert (seen["words"], seen["now"]) == (made["words"], now)
     path = f"/{made['id']}/copy-words"
     copied = listener.ask("POST", path)
-    assert (copied["words"], copied["now"]) == (now, None)
+    assert (copied["words"], copied["now"], copied["note"]) == (now, None, "Ask Zoë")
     assert copied["words_at"] > made["words_at"]
     assert listener.ask("POST", path) == copied
     # Without its transcript, it keeps what it has.
@@ -147,6 +153,18 @@ def test_a_note_never_takes_the_place_of_one_that_was_not_seen(
     listener.ask("PUT", path, {"before": "Mine", "note": "x" * 20_001}, 422)
 
 
+def test_of_two_notes_at_the_same_moment_one_is_refused(
+    listener: Listener, talk: tuple[Any, Any]
+) -> None:
+    path = f"/api/source-passages/{listener.add(talk[0], 61, 70)['id']}/note"
+    with ThreadPoolExecutor(6) as pool:
+        answers = pool.map(
+            lambda n: listener.who.http.put(path, json={"before": "", "note": f"Note {n}"}),
+            range(6),
+        )
+        assert sorted(one.status_code for one in answers) == [200, *([409] * 5)]
+
+
 def test_another_time_begins_with_the_same_note(listener: Listener, talk: tuple[Any, Any]) -> None:
     first = listener.add(talk[0], 61, 70)
     listener.ask("PUT", f"/{first['id']}/note", {"before": "", "note": "Ask Zoë"})
@@ -165,7 +183,12 @@ def test_who_may_remove_one(
     assert [one["can_remove"] for one in contributor.all()] == [False, True]
     assert contributor.ask("POST", f"/{anns['id']}/remove", status=403) == {"error": "not_allowed"}
     assert contributor.ask("POST", f"/{bos['id']}/remove")["removed"]
-    assert contributor.all() == [one for one in contributor.all() if one["id"] == anns["id"]]
+    # Only who can put it back is told of it.
+    assert [one["removed"] for one in contributor.all()] == [False, True]
+    assert [one["removed"] for one in listener.all()] == [False, True]
+    listener.ask("POST", f"/{anns['id']}/remove")
+    assert [one["id"] for one in contributor.all()] == [bos["id"]]
+    listener.ask("POST", f"/{anns['id']}/put-back")
     for path, method in (("note", "PUT"), ("copy-words", "POST")):
         body = {"before": "", "note": "x"} if method == "PUT" else None
         gone = listener.ask(method, f"/{bos['id']}/{path}", body, 409)
@@ -245,3 +268,19 @@ def test_the_file_of_everything_has_them(
         "River News\nTalk.wav, 1:00:00\u20131:02:05\n"
     )
     assert "Passages of recordings.txt" in archive.read("Read me.txt").decode()
+    # The notes are in that text only, and in none of the Word files.
+    books = [name for name in archive.namelist() if name.endswith(".docx")]
+    assert books
+    for name in books:
+        book = zipfile.ZipFile(io.BytesIO(archive.read(name)))
+        assert not any("Ask Zoë".encode() in book.read(part) for part in book.namelist())
+
+
+def test_a_recording_and_its_transcript_are_one(listener: Listener, ann: Attacher) -> None:
+    lone = ann.attach("transcript", LONG.encode(), "Talk.srt")
+    made = listener.add(lone, 61, 70)
+    sound = ann.attach("recording", recording(), "Talk.wav")
+    files = {one["id"]: one for one in ann.files()}
+    assert files[lone["id"]]["recording_id"] == sound["id"]
+    assert listener.add(sound, 61, 70, "q" * 12)["id"] == made["id"]
+    assert len(listener.all()) == 1

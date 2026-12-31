@@ -124,15 +124,22 @@ def seen(db: Session, passages: list[SourcePassage]) -> list[Seen]:
 # --- keeping them
 
 
-def of_source(db: Session, source_id: int) -> list[SourcePassage]:
-    """Also of a recording that was removed: its footnotes are still there."""
+def of_source(db: Session, source_id: int, user: User) -> list[SourcePassage]:
+    """Also of a recording that was removed: its footnotes are still there. Of the passages that
+    were removed, those that this person can put back."""
     rows = (
         select(SourcePassage)
         .join(SourceFile, SourceFile.id == SourcePassage.file_id)
-        .where(SourceFile.source_id == source_id, SourcePassage.removed_at.is_(None))
+        .where(SourceFile.source_id == source_id)
         .order_by(SourcePassage.file_id, SourcePassage.starts, SourcePassage.ends, SourcePassage.id)
     )
-    return list(db.scalars(rows))
+    return [one for one in db.scalars(rows) if one.removed_at is None or may_remove(one, user)]
+
+
+def _as_one(db: Session, file: SourceFile) -> set[int]:
+    """A recording and its transcript are one: a passage can be older than the other of them."""
+    ids = select(SourceFile.id).where(SourceFile.recording_id == file.id)
+    return {file.id, *db.scalars(ids), *([] if file.recording_id is None else [file.recording_id])}
 
 
 @dataclass(frozen=True)
@@ -158,7 +165,7 @@ def add(db: Session, new: New, user: User, now: datetime) -> SourcePassage:
     same = (
         select(SourcePassage)
         .where(
-            SourcePassage.file_id == file.id,
+            SourcePassage.file_id.in_(_as_one(db, file)),
             SourcePassage.starts == new.starts,
             SourcePassage.ends == new.ends,
             SourcePassage.removed_at.is_(None),

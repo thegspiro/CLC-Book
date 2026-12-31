@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -91,4 +91,40 @@ test("without the recording, what was kept of it is still there", async () => {
   hear("1:00–1:15", []);
   expect(await screen.findByText("We met here")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Play/ })).toBeNull();
+});
+
+test("notes that are not saved yet come along to other times", async () => {
+  const first = hear("1:00–1:15");
+  fireEvent.change(await screen.findByLabelText("Your notes"), {
+    target: { value: "Ask Zoë and" },
+  });
+  expect(first.bodies["PUT /source-passages/3/note"]).toBeUndefined();
+  cleanup();
+  const server = hear("1:02–1:20");
+  server.routes["POST /source-passages"] = { ...passage, id: 4, starts: 62, ends: 80 };
+  fireEvent.click(await screen.findByRole("button", { name: "Keep the words and add notes" }));
+  expect(await screen.findByLabelText("Your notes")).toHaveProperty("value", "Ask Zoë and");
+  expect(screen.getByRole("button", { name: "Save the notes" })).toBeTruthy();
+});
+
+test("of two recordings, the one without a passage can be kept as well", async () => {
+  const second = { ...recording, id: 8, file_name: "Part 2.mp3" };
+  const server = hear("1:00–1:15", [recording, second]);
+  server.routes["POST /source-passages"] = {
+    ...{ ...passage, id: 4, file_id: 8, words: "We went home", note: "" },
+  };
+  const keep = await screen.findByRole("button", {
+    name: "Keep the words of Part 2.mp3 and add notes",
+  });
+  expect(screen.queryByRole("button", { name: /words of Talk.mp3/ })).toBeNull();
+  fireEvent.click(keep);
+  expect(await screen.findByText("We went home")).toBeTruthy();
+  expect(server.bodies["POST /source-passages"]).toMatchObject({ file_id: 8, note_of: null });
+});
+
+test("one that was kept of the transcript is that of its recording as well", async () => {
+  const transcript: SourceFile = { ...recording, id: 7, kind: "transcript", recording_id: 6 };
+  hear("1:00–1:15", [recording, transcript], [{ ...passage, file_id: 7 }]);
+  expect(await screen.findByText("We met here")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Keep the words/ })).toBeNull();
 });

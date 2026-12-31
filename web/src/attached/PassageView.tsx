@@ -15,7 +15,7 @@ interface Props {
   passage: Passage;
   source: number;
   server: AttachedServer;
-  put: (passage: Passage) => void;
+  change: (id: number, what: Partial<Passage>) => void;
 }
 
 /** The server takes no more in one note. */
@@ -24,7 +24,7 @@ const MOST_LETTERS = 20_000;
 const SHORT = 300;
 
 export function PassageView(props: Props) {
-  const { passage, server, put } = props;
+  const { passage, server, change } = props;
   const { words, now } = passage;
   const { busy, error, run } = useAction();
   const update = (
@@ -32,7 +32,8 @@ export function PassageView(props: Props) {
       busy={busy}
       onClick={() => {
         void run(async () => {
-          put(await server.copyWords(passage.id));
+          const { words, words_at, now } = await server.copyWords(passage.id);
+          change(passage.id, { words, words_at, now });
         });
       }}
     >
@@ -73,7 +74,7 @@ export function PassageView(props: Props) {
   );
 }
 
-function Notes({ passage, source, server, put }: Props) {
+function Notes({ passage, source, server, change }: Props) {
   const { id, note } = passage;
   const { user_key } = useMe();
   const { busy, error, run } = useAction();
@@ -121,7 +122,7 @@ function Notes({ passage, source, server, put }: Props) {
         if (isAll) setTyped(saved.note);
         setKnown(saved.note);
         setOther(null);
-        put(saved);
+        change(id, { note: saved.note });
       } catch (cause) {
         if (!(cause instanceof ApiError && cause.code === "note_changed")) throw cause;
         const now = (await server.passages(source)).find((one) => one.id === id);
@@ -157,7 +158,7 @@ function Notes({ passage, source, server, put }: Props) {
           }}
         />
         <p id={`${field}-who`} className="quiet">
-          Only you and contributors see them. They are never printed.
+          Only admins and contributors see them. They are never printed.
         </p>
       </div>
       {other !== null && (

@@ -15,7 +15,7 @@ export function PassageList(props: {
   passages: Passages;
   source: number;
   /** The recording and its transcript: some were kept before the recording was there. */
-  files: readonly (number | undefined)[];
+  files: readonly (number | null | undefined)[];
   /** The one that was kept a moment ago. */
   fresh: number | null;
   /** Null without a recording. */
@@ -26,6 +26,8 @@ export function PassageList(props: {
   const { all, error, again } = passages;
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(fresh);
+  /** Those that were removed just now stay where they were, with a way back. */
+  const [here, setHere] = useState<readonly number[]>([]);
   if (seen !== fresh) {
     setSeen(fresh);
     setOpen(true);
@@ -42,6 +44,23 @@ export function PassageList(props: {
     .sort((one, two) => one.starts - two.starts || one.ends - two.ends || one.id - two.id);
   if (its.length === 0) return null;
   const number = its.filter(({ removed }) => !removed).length;
+  const old = its.filter(({ id, removed }) => removed && !here.includes(id));
+  const list = (some: readonly Passage[]) => (
+    <ul>
+      {some.map((passage) => (
+        <li key={passage.id}>
+          <div role="group" aria-label={`Passage ${rangeWords(passage)}`}>
+            <Item
+              {...{ passage, passages, source, play, onCite }}
+              onRemoved={() => {
+                setHere((ids) => [...ids, passage.id]);
+              }}
+            />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <details
       className="passages"
@@ -53,11 +72,13 @@ export function PassageList(props: {
       <summary>
         <h2>{number === 0 ? "Passages" : `${counted(number, "passage")} with your notes`}</h2>
       </summary>
-      <ul>
-        {its.map((passage) => (
-          <Item key={passage.id} {...{ passage, passages, source, play, onCite }} />
-        ))}
-      </ul>
+      {list(its.filter((one) => !old.includes(one)))}
+      {old.length > 0 && (
+        <details className="passages-removed">
+          <summary>{counted(old.length, "removed passage")}</summary>
+          {list(old)}
+        </details>
+      )}
     </details>
   );
 }
@@ -68,9 +89,10 @@ function Item(props: {
   source: number;
   play: ((ms: number, until: number) => void) | null;
   onCite: (range: Range) => void;
+  onRemoved: () => void;
 }) {
-  const { passage, passages, source, play, onCite } = props;
-  const { server, put } = passages;
+  const { passage, passages, source, play, onCite, onRemoved } = props;
+  const { server, put, change } = passages;
   const { busy, error, run } = useAction();
   if (server === null) return null;
   const times = rangeWords(passage);
@@ -79,7 +101,7 @@ function Item(props: {
       put(await work);
     });
   return (
-    <li>
+    <>
       <h3>{times}</h3>
       {passage.removed ? (
         <div className="actions">
@@ -113,16 +135,22 @@ function Item(props: {
               <Button
                 aria-label={`Remove ${times}`}
                 busy={busy}
-                onClick={() => void set(server.removePassage(passage.id))}
+                onClick={() =>
+                  void run(async () => {
+                    const removed = await server.removePassage(passage.id);
+                    onRemoved();
+                    put(removed);
+                  })
+                }
               >
                 Remove
               </Button>
             )}
           </div>
-          <PassageView {...{ passage, source, server, put }} />
+          <PassageView {...{ passage, source, server, change }} />
         </>
       )}
       {error !== null && <p role="alert">{attachedMessage(error)}</p>}
-    </li>
+    </>
   );
 }

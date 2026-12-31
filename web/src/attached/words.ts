@@ -23,7 +23,10 @@ export function msOf(words: string): number | null {
 }
 
 const TIME = String.raw`(?:\d{1,2}:)?\d{1,3}:\d{2}(?![\d:])`;
-const RANGE = new RegExp(String.raw`^\s*(${TIME})(?:\s*(?:[-–—]|to)\s*(${TIME})\s*$)?`, "i");
+const RANGE = new RegExp(
+  String.raw`^\s*(?:at\s+)?(${TIME})(?:\s*(?:[-‐‑–—−]|to)\s*(${TIME})[\s.,;]*$)?`,
+  "i",
+);
 
 /** From when to when, in seconds, as in 12:34–13:10. `ends` is null where only one time stands. */
 export function timesIn(words: string): { starts: number; ends: number | null } | null {

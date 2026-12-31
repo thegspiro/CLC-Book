@@ -84,7 +84,7 @@ def _view(db: DbSession, one: SourcePassage, user: User) -> PassageOut:
 def list_passages(
     db: DbSession, user: Writer, source_id: Annotated[int, Query(ge=1, lt=2**63)]
 ) -> PassagesOut:
-    return PassagesOut(passages=_views(db, passages.of_source(db, source_id), user))
+    return PassagesOut(passages=_views(db, passages.of_source(db, source_id, user), user))
 
 
 @router.post("")

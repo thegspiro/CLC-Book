@@ -11,8 +11,8 @@
 - **Notes are private.** Admins and contributors see them. No reviewer, guest, or reader is told of them, and no PDF or Word file has them. They are in the file of everything, in a text of their own.
 - **Notes are compared with what was seen**, as corrections are, so two windows cannot lose each other's words. What is typed and not saved is kept in the browser.
 - **Another time in a footnote** offers to keep that passage as well, with a copy of the notes of the one it overlaps most. Nothing is moved, as another footnote may cite the first.
-- **The same times are kept once.** Citing them again leads to the same passage.
-- **Removing:** an admin, or whoever made it. It can be put back.
+- **The same times are kept once.** Citing them again leads to the same passage. A recording and its transcript count as one.
+- **Removing:** an admin, or whoever made it. It can be put back, also later: whoever can remove it finds it below the others.
 
 ## Tasks
 

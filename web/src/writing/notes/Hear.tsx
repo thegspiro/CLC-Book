@@ -8,7 +8,6 @@ import type { Locator } from "../../../../citations/src/types.ts";
 import { filesOf, useAttached } from "../../attached/AttachedProvider";
 import { pathOf } from "../../attached/server";
 import type { SourceFile } from "../../attached/types";
-import { isOver } from "../../attached/until";
 import { partAt, rangeWords, timesIn, timeWords } from "../../attached/words";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Kept } from "./Kept";
@@ -109,8 +108,7 @@ function Play(props: {
         preload="none"
         src={`/api${pathOf(file.id)}`}
         onTimeUpdate={(event) => {
-          if (ends !== null && isOver(event.currentTarget.currentTime, ends) === "over")
-            event.currentTarget.pause();
+          if (ends !== null && event.currentTarget.currentTime >= ends) event.currentTarget.pause();
         }}
         onPause={() => {
           setIs((now) => (now === "failed" ? now : "quiet"));

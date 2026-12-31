@@ -1,6 +1,6 @@
 /** Takes a place in a text or a recording along to a chapter. */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Locator } from "../../../citations/src/types.ts";
 import { codeOf, isEnded, useMe, useSession } from "../session";
@@ -21,6 +21,8 @@ export function useCite(
   const server = useAttached()?.server;
   const [taken, setTaken] = useState<string | null>(null);
   const [unkept, setUnkept] = useState(false);
+  /** How often it was pressed: an answer can come after the next press. */
+  const turn = useRef(0);
   return {
     taken,
     /** Whether what is said there could not be kept. The citation is there all the same. */
@@ -31,6 +33,7 @@ export function useCite(
       const where = locatorWords(locator);
       setTaken(where === "" ? "this source" : where);
       setUnkept(false);
+      const its = ++turn.current;
       const times = locator?.type === "time" ? timesIn(locator.value) : null;
       if (server === undefined || file === null || times === null || times.ends === null) return;
       const range = { starts: times.starts, ends: times.ends };
@@ -39,7 +42,7 @@ export function useCite(
         .then(onKept, (cause: unknown) => {
           const code = codeOf(cause);
           if (isEnded(code)) ended(code);
-          setUnkept(true);
+          if (its === turn.current) setUnkept(true);
         });
     },
   };

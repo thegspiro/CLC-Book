@@ -44,7 +44,7 @@ _MADE_LATER = (
     "imports",
     *("subjects", "subject_versions", "subject_links"),
     "uploads",
-    "source_files",
+    *("source_files", "source_passages"),
     *("shares", "guest_passwords"),
     *("photos", "photo_versions", "photo_files"),
     *("comments", "comment_replies"),

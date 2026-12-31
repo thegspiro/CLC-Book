@@ -227,7 +227,7 @@ You agreed to attach the full text of a source to its entry, and asked to hear t
 - Search. One search covers every attached text and transcript.
 - Cite from a passage. Select the words and press Cite. The page number, or the start and end time in the recording, is filled in for you.
 - Hear a footnote. A footnote that cites a recording has a Play button on the writing screen. It starts a few seconds before the cited time and stops at its end.
-- Passages. You asked for this on 2026-12-31. What is said between the two times is kept with the citation, as a copy that stays when the transcript is corrected, beside your own notes about it. The notes are never printed. You can also mark a passage while you listen and save it for later.
+- Passages. You asked for this on 2026-12-31. What is said between the two times is kept with the citation, as a copy that stays when the transcript is corrected, beside your own notes about it. The notes are never printed. You can also mark a passage while you listen and save it for later. For a time that is typed into a footnote, one button keeps its words.
 - Fixing a transcript. You can correct its wording here, and the times stay attached. The file you uploaded is kept as it was.
 - These files are only for you and contributors, and are part of the nightly backup. Recordings can be large, so the backup folder needs room for them. They never appear on guest or public pages.
 
