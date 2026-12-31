@@ -7626,8 +7626,10 @@ dialog:has(> .photo-chooser) {
   /* The first photos are what one came for. The words are still read aloud. */
   :is(.photos, .photo-chooser) .source-narrow p {
     position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
-    white-space: nowrap;
   }
 
   :is(.photos, .photo-chooser) .source-narrow {
@@ -7855,7 +7857,7 @@ dialog:has(> .photo-closer) {
   position: absolute;
   right: 0.5rem;
   bottom: 0.5rem;
-  background: var(--bg);
+  background: var(--page);
   border: var(--hairline);
 }
 
@@ -8049,4 +8051,68 @@ dialog:has(> .photo-closer) {
   .captions-buttons kbd {
     display: none;
   }
+}
+
+/* Many photos at once */
+
+.photo-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.75rem;
+  margin-bottom: -0.75rem;
+}
+
+.photo-count .sources-count {
+  margin: 0;
+  padding: 0;
+}
+
+.photo-tick {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  background: var(--page);
+  border: 2px solid var(--ctl);
+  border-radius: 0.375rem;
+}
+
+[aria-checked="true"] .photo-tick {
+  background: var(--pri);
+  border-color: var(--pri);
+  color: var(--on);
+}
+
+.photo-tile[aria-checked="true"] .photo-frame {
+  box-shadow: 0 0 0 3px var(--pri);
+}
+
+.photo-picking > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+}
+
+.photo-picking-why {
+  font-weight: 600;
+}
+
+.photo-many {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.photo-out {
+  min-width: 0;
+  border: 0;
+}
+
+.photo-out legend {
+  padding: 0;
+  font-weight: 600;
 }

@@ -17,6 +17,7 @@ export function shortOf(photo: Photo): Short {
     ...{ id, revision, credit, place_id, people, state, problem, removed },
     ...{ width, height, file_name },
     words: Array.from(captionWords(caption)).slice(0, WORDS_LENGTH).join(""),
+    ...{ dated: taken !== null, permitted: photo.permission !== "" },
     year: year === undefined ? null : Number(year),
   };
 }

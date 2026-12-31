@@ -18,7 +18,7 @@ import { photoDrafts } from "./drafts";
 import { PhotosSending } from "./incoming";
 import type { Filter } from "./search";
 import { photosServer, type PhotosServer } from "./server";
-import type { Content, Photo, Short } from "./types";
+import type { Content, Fill, Photo, Revised, Short } from "./types";
 import { shortOf } from "./words";
 
 export interface Narrowed {
@@ -27,10 +27,11 @@ export interface Narrowed {
 }
 export const notNarrowed: Narrowed = { words: "", filter: "all" };
 
-/** What was done last, and the photo with which it can be undone. */
+/** What was done last, and what it can be undone with: the photo that was removed, or those that
+ * were filled in. */
 interface News {
   words: string;
-  undo?: number;
+  undo?: number | Revised[];
 }
 
 interface Shared {
@@ -49,6 +50,10 @@ interface Shared {
   save: (id: number, revision: number, content: Content) => Promise<Photo>;
   remove: (id: number) => Promise<Photo>;
   putBack: (id: number) => Promise<Photo>;
+  /** Writes the same about many. Answers with those that are another by it. */
+  fill: (fill: Fill) => Promise<Revised[]>;
+  /** Answers with how many are as before, and how many someone has changed since. */
+  unfill: (photos: Revised[]) => Promise<{ back: number; left: number }>;
   server: PhotosServer;
   sending: PhotosSending;
   /** What the wall was narrowed to, for whoever comes back to it. */
@@ -134,16 +139,21 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
     }
   };
   const reload = () => (reading.current ??= read());
-  const change = async (work: Promise<Photo>): Promise<Photo> => {
+  const during = async <T,>(work: Promise<T>): Promise<T> => {
     changes.current += 1;
     try {
-      const answer = await work;
-      put(answer);
-      return answer;
+      return await work;
     } finally {
       changes.current += 1;
     }
   };
+  const change = (work: Promise<Photo>): Promise<Photo> =>
+    during(
+      work.then((answer) => {
+        put(answer);
+        return answer;
+      }),
+    );
 
   const latest = useRef({ put, ended });
   useEffect(() => {
@@ -222,6 +232,19 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
       }
     },
     putBack: (id) => change(server.putBack(id)),
+    // The list is read again after each, also when it was refused: then it is not what they are.
+    fill: async (fill) => {
+      try {
+        return (await during(server.fill(fill))).photos;
+      } finally {
+        await reload();
+      }
+    },
+    unfill: async (photos) => {
+      const answer = await during(server.unfill(photos));
+      await reload();
+      return { back: answer.photos.length, left: answer.left };
+    },
   };
   return <Context value={shared}>{children}</Context>;
 }

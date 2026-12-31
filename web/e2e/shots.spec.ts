@@ -755,6 +755,6 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       });
       await areThere(2); // the first of the other two looks
       await shot("look-problem");
-      await page.getByRole("link", { name: "Settings" }).click();
+      await page.getByRole("link", { name: "Sources" }).click();
       await shot("look-leave", false);
     });

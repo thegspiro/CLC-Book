@@ -188,4 +188,86 @@ for (const [width, height] of sizes) {
     await page.getByRole("link", { name: "Write captions" }).click();
     await expect(picture).toHaveAttribute("src", here ?? "");
   });
+
+  test(`many photos filled in at once, at ${width}`, async ({ page, setupUrl }) => {
+    test.setTimeout(120_000);
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    const isFine = looking(page, width, "many-");
+    const people = await addPeople(page);
+    await addPhotos(
+      page,
+      some.map((one, n) => (n === 2 ? { people: people.slice(0, 2), credit: "Ann Example" } : one)),
+    );
+    await page.goto("/photos");
+    await page.getByRole("button", { name: "Select" }).click();
+    const boxes = page.getByRole("checkbox");
+    await expect(boxes).toHaveCount(some.length);
+    await boxes.nth(1).click();
+    await boxes.nth(4).click({ modifiers: ["Shift"] });
+    await expect(page.getByText("4 photos chosen")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await isFine("chosen");
+    await page.getByRole("button", { name: `Select all ${some.length}` }).click();
+    await page.getByRole("button", { name: "Fill in" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Credit").fill("The archive of the hall");
+    await isFine("form");
+    await dialog.getByRole("button", { name: `Save for ${some.length} photos` }).click();
+    await expect(page.getByText(`${some.length} photos were filled in.`)).toBeVisible();
+    await isFine("done");
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByText(`${some.length} photos are as they were before.`)).toBeVisible();
+    await page.getByLabel("Find a photo").fill("Ann Example");
+    await expect(page.getByText(`1 of ${some.length} photos`)).toBeVisible();
+  });
 }
+
+test("two thousand photos are there within a second on a slow phone", async ({
+  page,
+  setupUrl,
+}) => {
+  await setUp(page, setupUrl);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const [id] = await addPhotos(page, [{}]);
+  const { photos } = (await (await page.request.get("/api/photos")).json()) as {
+    photos: { id: number; file_name: string }[];
+  };
+  const [one] = photos;
+  await page.route("**/api/photos", (route) =>
+    route.fulfill({
+      json: {
+        photos: Array.from({ length: 2000 }, (_, n) => ({
+          ...one,
+          ...{ id: 5000 - n, file_name: `scan-${n}.png` },
+          words: n % 3 === 0 ? `Somebody at the pier, number ${n}` : "",
+        })),
+      },
+    }),
+  );
+  let asked = 0;
+  const picture = await page.request.get(`/api/photos/${id}/file/small`);
+  const body = await picture.body();
+  await page.route("**/api/photos/*/file/small", async (route) => {
+    asked += 1;
+    await route.fulfill({ body, contentType: "image/jpeg" });
+  });
+  const phone = await page.context().newCDPSession(page);
+  await phone.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  // From another page of the app, as the library is opened.
+  await page.goto("/people");
+  await expect(page.locator("h1")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const took = await page.evaluate(async () => {
+    const began = performance.now();
+    document.querySelector<HTMLElement>('a[href="/photos"]')?.click();
+    while (document.querySelector(".photo-wall img") === null)
+      await new Promise((done) => requestAnimationFrame(done));
+    return performance.now() - began;
+  });
+  expect(took).toBeLessThan(1000);
+  await expect(page.locator(".photo-wall > li")).toHaveCount(2000);
+  await page.waitForTimeout(500);
+  // Only those near the screen are asked for.
+  expect(asked).toBeLessThan(80);
+});

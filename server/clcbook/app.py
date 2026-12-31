@@ -24,7 +24,7 @@ from clcbook.db import make_engine
 from clcbook.errors import ApiError
 from clcbook.exports import routes as exports
 from clcbook.exports.pictures import Pictures
-from clcbook.photos import in_texts
+from clcbook.photos import in_texts, many
 from clcbook.photos import routes as photos
 from clcbook.sources import routes as sources
 from clcbook.subjects import routes as subjects
@@ -244,6 +244,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(transfer.router)
     app.include_router(uploads.router)
     app.include_router(photos.router)
+    app.include_router(many.router)
     app.include_router(in_texts.router)
     check_guards(app)
     return app

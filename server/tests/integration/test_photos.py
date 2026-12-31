@@ -219,6 +219,7 @@ def test_a_photo_from_its_file_to_the_wall(
     assert admin.every() == [
         {
             **{"id": photo["id"], "revision": 2, "words": "The boat", "credit": "", "year": 1987},
+            **{"dated": True, "permitted": False},
             **{"place_id": None, "people": [], "state": "ready", "removed": False},
             **{"width": 3000, "height": 2000, "file_name": "Boat 1.JPG", "problem": None},
         }
@@ -335,6 +336,7 @@ def test_a_version_for_each_change(
     assert {name: versions[1][name] for name in EMPTY} == EMPTY
     assert admin.every()[0] == {
         **{"id": photo["id"], "revision": 3, "words": "At the pier!", "credit": "Cleo Roe"},
+        **{"dated": True, "permitted": True},
         **{"year": 1987, "place_id": pier, "people": [ann], "state": "waits", "removed": False},
         **{"width": None, "height": None, "file_name": "made-up.jpg", "problem": None},
     }
@@ -472,6 +474,8 @@ def test_a_reviewer_and_a_stranger_get_nothing(app: FastAPI, db: Session, photo:
         ("GET", f"{path}/versions", None),
         ("POST", f"{path}/remove", None),
         ("POST", f"{path}/put-back", None),
+        ("POST", "/change", {"photos": [{"id": photo["id"], "revision": 1}], "set": {}}),
+        ("POST", "/change/undo", {"photos": [{"id": photo["id"], "revision": 1}]}),
         *(("GET", f"{path}/file/{size}", None) for size in ("small", "large", "original")),
     ]
     reviewer = Photographer(app, db, Role.REVIEWER)

@@ -7,17 +7,28 @@ import { photoMessage } from "../messages";
 import { photoDrafts, type Draft } from "../photos/drafts";
 import { notNarrowed, usePhotos } from "../photos/PhotosProvider";
 import { Wall } from "../photos/Wall";
+import type { Revised } from "../photos/types";
 import { captionWords } from "../photos/words";
 import { useMe } from "../session";
 import { Button } from "../ui/Button";
 import { Float } from "../ui/Float";
 import { Layout } from "../ui/Layout";
 import { Title } from "../ui/Title";
+import { count, counted } from "../writing/words";
+
+function undone(back: number, left: number): string {
+  const were = back === 1 ? "is as it was before" : "are as they were before";
+  const since =
+    left === 1
+      ? "1 was changed again since, and stays as it is."
+      : `${count(left)} were changed again since, and stay as they are.`;
+  return `${counted(back, "photo")} ${were}.${left === 0 ? "" : ` ${since}`}`;
+}
 
 /** /photos */
 export function Photos() {
   const { user_key } = useMe();
-  const { news, tell, putBack, narrow } = usePhotos(false);
+  const { news, tell, putBack, unfill, narrow } = usePhotos(false);
   const undoing = useAction();
   const drafts = useDrafts(photoDrafts, user_key);
   useForThisVisit(tell);
@@ -31,8 +42,13 @@ export function Photos() {
     tile.focus();
   });
   const undo = news?.undo;
-  const bringBack = (one: number) =>
+  const bringBack = (one: number | Revised[]) =>
     undoing.run(async () => {
+      if (typeof one !== "number") {
+        const { back, left } = await unfill(one);
+        tell({ words: undone(back, left) });
+        return;
+      }
       await putBack(one);
       narrow(notNarrowed); // or it might not be among those that are shown
       wanted.current = one;
