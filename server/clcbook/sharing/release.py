@@ -26,7 +26,9 @@ from clcbook.exports.book import Entry, Library, read_layout, to_blocks, to_book
 from clcbook.exports.printed import printed_strings
 from clcbook.exports.typesetting import TypesettingError, put_into_words
 from clcbook.models import Audience, BookLayout, Piece, Place, Share, Source, Subject
-from clcbook.sharing.names import Addresses, holders, in_names_of_sources, is_in, last_names, plain
+from clcbook.sharing.harmless import Harmless
+from clcbook.sharing.names import Addresses, Others, holders, in_names_of_sources, is_told_of
+from clcbook.sharing.plain import is_in, last_names, plain
 from clcbook.sharing.unseen import (
     as_record,
     seen,
@@ -60,7 +62,7 @@ from clcbook.writing.document import (
 )
 from clcbook.writing.find import lines
 from clcbook.writing.headings import find, levels, title_of
-from clcbook.writing.mentions import Names, TagHere, can_have_tags, refusals, tags_in
+from clcbook.writing.mentions import Mention, Names, TagHere, can_have_tags, refusals, tags_in
 
 type Block = dict[str, Any]
 
@@ -105,6 +107,7 @@ class Problem:
     subject_id: int | None
     source_id: int | None
     heading_id: str | None
+    is_beside: bool = False  # about no place in the text, and so the same for every part
 
 
 @dataclass(frozen=True)
@@ -420,6 +423,7 @@ def _with_published_names(
     more = [{"type": "text", "text": " ", "marks": going_on}] if going_on else []
     line = {"type": "paragraph", "content": more}
     longer = _copy(part, part.title, {"type": "doc", "content": [*text["content"], line]})
+    refused = refused | _harmless_in(longer, subjects)
     changed = stand_ins.change([Entry(longer, None)], subjects, refused)
     made = _text(changed.entries[0].piece)
     found = _copy(part, part.title, {"type": "doc", "content": made["content"][:-1]})
@@ -427,6 +431,31 @@ def _with_published_names(
     left = [one for one in changed.left if not one.is_in_index]
     left += [*_left_of_tagged_names(longer, subjects), *_in_addresses(found, subjects)]
     return found, left
+
+
+def _harmless_in(part: Piece, subjects: list[Subject]) -> set[tuple[int, str]]:
+    """Where a name is another word, as what somebody said no to in Find mentions. A tag on it
+    still goes before that."""
+    harmless = Harmless(subjects)
+    names = Names({one.id: names_said(one) for one in subjects if has_one(one)}, {})
+    return {
+        (one, Mention(0, start, end, ids, line).key)
+        for line in lines({"title": part.title}, _text(part))
+        for ids, spots in names.places(line.words)
+        for start, end in spots
+        for one in ids
+        if harmless.is_so(one, line.words, start, end)
+    }
+
+
+def _is_name_in(words: str, subject: Subject, harmless: Harmless) -> bool:
+    """Whether it is one anywhere in these words, and not another word each time."""
+    names = Names({subject.id: names_said(subject)}, {})
+    return any(
+        not harmless.is_so(subject.id, words, start, end)
+        for _, spots in names.places(words)
+        for start, end in spots
+    )
 
 
 def _in_addresses(part: Piece, subjects: list[Subject]) -> Iterator[stand_ins.Left]:
@@ -565,18 +594,20 @@ class _Problems:
         words: str,
         *,
         source: store.Json | None = None,
+        is_beside: bool = False,
         **where: Any,
     ) -> None:
         """`about` is the record or the section. For a source all that it says counts for the key,
         as which of several names in it is told can be another each time."""
         said = [
             self._audience,
+            "beside" if is_beside else "in it",
             kind,
             about,
             words if source is None else [source["kind"], source["fields"]],
         ]
         places = {"subject_id": None, "source_id": None, "heading_id": None} | where
-        self._found.append((said, Problem("", kind, name, words, **places)))
+        self._found.append((said, Problem("", kind, name, words, **places, is_beside=is_beside)))
 
     def found(self) -> list[Problem]:
         """Where several say the same, the key of each has which one it is and how many there are.
@@ -643,20 +674,33 @@ def _all_problems(
     # Readers see the title and the author of the book beside it.
     title_page = _title_page(layout)
     # Whoever has the same last name is told by holders(), related or not.
-    beside = stand_ins.beside([], subjects, [], map(as_record, used), title_page)
+    by_id = {one.id: one for one in subjects}
+    others, harmless = Others(subjects), Harmless(subjects)
+
+    def is_told(one: stand_ins.Left) -> bool:
+        subject = by_id[one.subject_id]
+        if one.source_id is not None:
+            return is_told_of(by_source[one.source_id], subject, others, harmless)
+        return one.kind != "name_out_of_reach" or any(
+            one.words in words and _is_name_in(words, subject, harmless) for words in title_page
+        )
+
+    every = stand_ins.beside([], subjects, [], map(as_record, used), title_page)
+    beside = [one for one in every if is_told(one)]
     beside += [one for words in title_page for one in _addresses_in(words, subjects)]
     told = {(one.source_id, one.subject_id) for one in beside if one.source_id is not None}
     beside += in_names_of_sources(subjects, used, set(told))
-    by_id = {one.id: one for one in subjects}
     in_it = tagged.keys() | {one.id for one in _named(part, subjects, used)}
     problems = _Problems(audience)
-    for one in [*_in_order(left, _every_line(part, [])), *_in_order(beside, title_page)]:
+    in_text = [(one, False) for one in _in_order(left, _every_line(part, []))]
+    for one, is_beside in [*in_text, *((one, True) for one in _in_order(beside, title_page))]:
         # That one is told of the whole book, also of people who are not in this part.
         if one.kind != "stand_in_taken" or one.subject_id in in_it:
             problems.add(
                 *(one.kind, one.subject_id, spoken(by_id[one.subject_id].name), one.words),
                 subject_id=one.subject_id,
                 source=by_source[one.source_id] if one.source_id is not None else None,
+                is_beside=is_beside,
                 source_id=one.source_id,
                 heading_id=one.section_id,
             )
@@ -665,7 +709,7 @@ def _all_problems(
         one_is = holder.subject
         kind = "relative_unchanged" if one_is.kind == "person" else "name_in_another"
         name = spoken(one_is.name) if one_is.kind == "person" else one_is.name
-        problems.add(kind, one_is.id, name, holder.words, subject_id=one_is.id)
+        problems.add(kind, one_is.id, name, holder.words, is_beside=True, subject_id=one_is.id)
     if audience == Audience.PUBLIC:
         for section_id, name in guests_sections(db, part, heading_id):
             problems.add("holds_guests_section", section_id, name, name, heading_id=section_id)

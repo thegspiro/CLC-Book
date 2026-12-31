@@ -440,6 +440,48 @@ def test_another_title_of_the_book(author: Author) -> None:
     assert changed() == (False, True)
 
 
+def test_what_is_about_no_place_is_asked_once(author: Author) -> None:
+    """The place, the relative, the source, and the title page were looked at with the first."""
+    tom = author.desk.person("Avery, Thomas", "Hale, Bertram")
+    author.desk.person("Hale, Bertram")
+    author.desk.person("Avery, Ruth")
+    author.desk.person("Avery Hall", kind="place")
+    author.desk.book(title="The Averys")
+    book = author.desk.source("Letters of Thomas Avery")
+    lines = p("Avery came to Avery Hall with Ruth Avery."), p("So", footnote(source(book)))
+    first, second = (author.chapter(name, *lines) for name in ("One", "Two"))
+
+    def asked(piece_id: int, audience: str = "guests") -> dict[str, bool]:
+        problems = author.look(piece_id, None, audience)["problems"]
+        assert len({one["kind"] for one in problems}) == len(problems)
+        return {one["kind"]: one["fine"] for one in problems}
+
+    once = {"name_in_another", "relative_unchanged", "source_names_person", "stand_in_taken"}
+    once |= {"name_out_of_reach"}
+    assert asked(first) == dict.fromkeys(once | {"name_untagged"}, False)
+    author.publish(first, audience="guests")
+    # Only what stands in this text is left to look at, though the words there are the same.
+    assert asked(second) == dict.fromkeys(once, True) | {"name_untagged": False}
+    assert not any(asked(second, "public").values())
+    author.publish(second, audience="guests")
+    assert all(asked(first).values()) and all(asked(second).values())
+    # The other one keeps what was ticked, also once this one is taken down or has other words.
+    author.write(first, p("Nobody came."))
+    author.publish(first, audience="guests")
+    assert all(asked(second).values())
+    author.put(Subject, tom, others=[{"name": "Tommy", "points": False}])
+    author.put(Source, book, fields={"title": "More Letters of Thomas Avery"})
+    assert [kind for kind, fine in asked(second).items() if not fine] == ["source_names_person"]
+
+
+def test_a_title_of_a_chapter_is_no_title_page(author: Author) -> None:
+    author.desk.person("Avery, Thomas", "Hale, Bertram")
+    author.publish(author.chapter("The Averys", p("Nobody came.")))
+    author.desk.book(title="The Averys")
+    problems = author.look(author.chapter("Two", p("Nobody came.")))["problems"]
+    assert [(one["kind"], one["fine"]) for one in problems] == [("name_out_of_reach", False)]
+
+
 def test_the_list_needs_no_formatter(author: Author, monkeypatch: pytest.MonkeyPatch) -> None:
     book = author.desk.source("Rivers")
     author.publish(author.chapter("One", p("So.", footnote(source(book)))))

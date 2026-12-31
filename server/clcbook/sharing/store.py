@@ -249,6 +249,16 @@ def find(db: Session, piece_id: int, heading_id: str) -> Share | None:
     return moved or next((share for share in found if share.piece_id is None), None)
 
 
+def ticked(db: Session, piece_id: int, heading_id: str, made: Release) -> set[str]:
+    """Which of its problems were ticked as fine before: those of its text when this part was
+    published, and what is about no place in a text with any part. Whom it was for is in the key,
+    so nothing that was fine for guests is taken as fine for anyone."""
+    own = find(db, piece_id, heading_id)
+    here = set(own.fine) if own else set()
+    anywhere = {key for fine in db.scalars(select(Share.fine)) for key in fine}
+    return {one.key for one in made.problems if one.key in (anywhere if one.is_beside else here)}
+
+
 def digest(made: Release, audience: Audience) -> str:
     """Of all that the author looked at before publishing. The words around a problem are not in
     it, as they can be others for the same source each time."""

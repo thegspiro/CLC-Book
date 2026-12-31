@@ -46,7 +46,8 @@ class PublishBody(PreviewBody):
 
 
 class ProblemOut(BaseModel):
-    """`fine`: it was ticked when this part was published before."""
+    """`fine`: it was ticked when this part was published before, or any other part for the same
+    readers if it is about no place in the text."""
 
     key: str
     kind: str
@@ -170,8 +171,7 @@ def preview(body: PreviewBody, db: DbSession, user: Admin) -> PreviewOut:
         made = release.make(db, body.piece_id, heading_id, audience)
     except NotThere:
         raise ApiError(404, "not_found") from None
-    before = store.find(db, body.piece_id, heading_id)
-    fine = set(before.fine) if before else set()
+    fine = store.ticked(db, body.piece_id, heading_id, made)
     return PreviewOut(
         title=made.title,
         blocks=made.blocks,

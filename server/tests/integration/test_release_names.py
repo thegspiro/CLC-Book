@@ -1,5 +1,6 @@
 """Which real names are told before a part is published, and which are not. Nobody is real."""
 
+from collections import Counter
 from typing import Any
 
 import pytest
@@ -290,3 +291,167 @@ def test_a_no_holds_beside_a_character_that_nobody_sees(desk: Desk, tom: int, ad
     desk.db.add(MentionRefusal(**no))
     desk.db.commit()
     assert desk.make(piece_id).problems == []
+
+
+# --- names that are other words too
+
+
+def people(desk: Desk) -> None:
+    for name, published in (
+        *(("Carter, John", "Hale, Bertram"), ("Stone, Paul", "Marsh, Edwin")),
+        *(("Young, Mark", "Dell, Oscar"), ("Church, Grace", "Lind, Cora")),
+    ):
+        desk.person(name, published)
+
+
+def names_told(desk: Desk, *lines: str, **more: Any) -> list[str]:
+    return [name for _, name in told(desk, *(p(line) for line in lines), **more)]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        *("We read John 3:16.", "It is in Mark 4.", "John 14 and Mark 4 were read.", "See 1 John."),
+        *("The Gospel of John is long.", "They read the Gospel according to Mark aloud."),
+        *("The Gospels of Mark and John differ.", "The Book of Mark was read."),
+        *("So the apostle Paul said.", "The Apostle Paul went on.", "He left St. John for later."),
+        *("The apostles Paul and John were there.", "The church of Saint Paul stood there."),
+        *("They read First John together.", "Then Second John.", "See 1 John 4:8 and 2 John."),
+        *("Then II John was read.", "He taught Mark\u2019s Gospel.", "It is in I John 4."),
+        # What follows, or "the", makes it another thing.
+        *("The Young People came.", "Young People sang.", "The Young People\u2019s hour."),
+        *("The Church came.", "In the Church\u2019s name.", "We lived on Church Street."),
+        *("It was the Stone Age.", "Young men came."),
+    ],
+)
+def test_what_is_no_name_of_somebody_in_the_list(desk: Desk, line: str) -> None:
+    people(desk)
+    assert names_told(desk, line) == names_told(desk, "So", title=line) == []
+    assert told(desk, p("So", footnote(line))) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "names"),
+    [
+        ("John came.", ["John Carter"]),
+        ("John 12 years later came.", ["John Carter"]),
+        ("John 1921 was his mark.", ["John Carter"]),
+        ("We saw John, 14, there.", ["John Carter"]),
+        ("First John came in.", ["John Carter"]),
+        ("The book of John was lost.", ["John Carter"]),
+        ("The letters of Paul were lost.", ["Paul Stone"]),
+        ("The apostle Paul Stone said.", ["Paul Stone"]),
+        ("St. John B. Carter said.", ["John Carter"] * 2),
+        ("The apostle Paul and John came.", ["John Carter"]),
+        ("Paul 4 was no book.", ["Paul Stone"]),
+        ("The Churches came.", ["Grace Church"]),
+        ("The Church family came.", ["Grace Church"]),
+        ("Church came.", ["Grace Church"]),
+        ("Sister Church came.", ["Grace Church"]),
+        ("G. Church Street", ["Grace Church"]),
+        ("Grace E. Church Street", ["Grace Church"] * 2),
+        ("Young came.", ["Mark Young"]),
+        ("The Youngs came.", ["Mark Young"]),
+        ("Mr. Young People", ["Mark Young"]),
+        ("The Carters came.", ["John Carter"]),
+        ("The Carter came.", ["John Carter"]),
+        ("Carter Street", ["John Carter"]),
+    ],
+)
+def test_what_is_told_when_in_doubt(desk: Desk, line: str, names: list[str]) -> None:
+    people(desk)
+    assert names_told(desk, line) == names
+
+
+def test_such_words_are_changed_where_a_tag_says_so(desk: Desk) -> None:
+    john = desk.person("Carter, John", "Hale, Bertram")
+    line = p("Then ", text("John", tag(ids("1"), john)), " 3 times, and John 3:16.")
+    release = desk.make(desk.chapter(line))
+    assert (said(release.blocks), release.problems) == (
+        "Then Bertram 3 times, and John 3:16.|",
+        [],
+    )
+
+
+def test_such_words_on_the_title_page_and_in_a_source(desk: Desk) -> None:
+    people(desk)
+    desk.book(title="The Gospel of John", subtitle="The Church on Church Street")
+    book = desk.source("The Young People of the Church", publisher="springfield church press")
+    assert told(desk, p("So", footnote(source(book)))) == []
+    kind = "source_names_person"
+    for more in (
+        {"title": "The Young People and Grace Church"},
+        {"title": "Rivers", "publisher": "grace church"},
+        {"title": "Rivers", "URL": "https://example.org/gracechurch"},
+        {"title": "Rivers", "author": [{"family": "Church", "given": "G."}]},
+    ):
+        found = told(desk, p("So", footnote(source(desk.source(**more)))))
+        assert found == [(kind, "Grace Church")], more
+    book = desk.source("Rivers", URL="https://example.org/springfieldchurch")
+    assert told(desk, p("So", footnote(source(book)))) == []
+
+
+def test_places_with_such_a_word_in_their_name(desk: Desk) -> None:
+    people(desk)
+    for name in ("Springfield Church", "The Church", "Church Street", "Young People\u2019s Hour"):
+        thing = desk.person(name, kind="thing", thing="other")
+        on = tag(ids("1"), thing)
+        assert told(desk, p("Then ", text(name, on), " and the ", text("Church", on), ".")) == []
+    for name in ("Grace Church Fund", "Stone Hall", "The Stones\u2019 Farm", "Carter Street"):
+        desk.person(name, kind="thing", thing="other")
+        assert told(desk, p(f"Then {name}.")) == [("name_in_another", name)], name
+
+
+def test_a_source_by_somebody_else_in_the_list(desk: Desk, tom: int) -> None:
+    ted = desk.person("Berg, Ted", "", {"name": "Avery, T. B.", "points": False})
+    author = {"given": "T. B.", "family": "Avery"}
+    line = p("So", footnote(source(desk.source("Rivers", author=[author]))))
+    # Only that somebody else has the same last name, once for the whole book.
+    assert told(desk, line) == [("relative_unchanged", "Ted Berg")]
+    his = {"given": "T.", "family": "Avery"}
+    by_him = p("So", footnote(source(desk.source("Rivers", author=[his]))))
+    assert ("source_names_person", HIM) in told(desk, by_him)
+    in_title = desk.source("Letters of Thomas Avery", author=[author])
+    assert ("source_names_person", HIM) in told(desk, p("So", footnote(source(in_title))))
+    desk.db.get_one(Subject, ted).removed_at = NOW
+    desk.db.commit()
+    assert told(desk, line) == IN_SOURCE
+
+
+# --- a chapter as he writes them
+
+CHAPTER = (
+    "In the spring of that year the Church met in a rented hall behind the feed store. John Carter "
+    "opened the first evening with a reading from John 3:16, and Paul Stone followed with a few "
+    "verses from Mark 4. Nobody had brought a hymnal, so Grace Church wrote the words on a long "
+    "sheet of brown paper and pinned it to the wall.",
+    "The Young People came later. They were nine at first, and by the summer they were thirty. "
+    "Mark Young taught them the Gospel of John, one chapter each week, and made them learn the "
+    "names of the twelve in order. He said that the apostle Paul had walked farther than any of "
+    "them would ever drive. When the Young People asked for a room of their own, the Church gave "
+    "them the loft.",
+    "By then the Carters had moved into the house on the corner. John kept a list of who was ill, "
+    "and Grace carried soup to each of them. On Sundays the reading was from First John or from "
+    "the letters of Paul, and in the evening from St. Mark or St. John. The Church had no bell, "
+    "and nobody missed one.",
+    "The hard winter came next. Carter wrote to the owner of the hall and asked for another month. "
+    "Stone sold his truck. Every night that week they read from John 14 and prayed, and on Friday "
+    "a letter came. The Church could stay. Young read it aloud twice, because the ones at the back "
+    "had not believed it the first time.",
+    "What the Church remembered of those years was not the cold. It was the sound of the Young "
+    "People on the stairs, the apostle John read aloud by lamplight, and the coffee, which was "
+    "always too weak. The Stones brought a better pot in the end. Paul said that Second Timothy "
+    "had nothing to say against it, and that he had looked.",
+)
+
+
+def test_a_chapter_with_names_that_are_also_in_the_bible(desk: Desk) -> None:
+    people(desk)
+    assert 280 <= sum(len(each.split()) for each in CHAPTER) <= 340
+    release = desk.make(desk.chapter(*(p(each) for each in CHAPTER), title="The Rented Hall"))
+    assert Counter(one.name for one in release.problems) == {
+        "John Carter": 4,  # John Carter, the Carters, John, Carter
+        "Paul Stone": 5,  # Paul Stone, the letters of Paul, Stone, the Stones, Paul
+        "Mark Young": 2,  # Mark Young, Young
+        "Grace Church": 2,  # Grace Church, Grace
+    }

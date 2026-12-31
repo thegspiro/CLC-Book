@@ -10,25 +10,12 @@ from dataclasses import dataclass
 from clcbook.exports import stand_ins
 from clcbook.exports.printed import printed_strings
 from clcbook.models import Subject
+from clcbook.sharing.harmless import Harmless, is_common
+from clcbook.sharing.plain import every_name, is_in, last_names, plain
 from clcbook.sources.fields import NAMES, Json
-from clcbook.subjects.names import parts
+from clcbook.subjects.names import parts, spoken
 from clcbook.subjects.published import forms, has_one, names_said
 from clcbook.writing.mentions import Names, evened
-
-
-def plain(words: str) -> str:
-    """Words as they are compared, with one space between them and no signs."""
-    return " ".join(re.findall(r"\w+", evened(words)[0].lower()))
-
-
-def every_name(subject: Subject) -> list[str]:
-    return [subject.name, *(other["name"] for other in subject.others)]
-
-
-def last_names(subject: Subject) -> set[str]:
-    """In plain words. One name of somebody can have another last name than the others."""
-    return {plain(parts(name)[1]) for name in every_name(subject)} - {""}
-
 
 # --- addresses
 
@@ -54,7 +41,7 @@ class _Joined:
         runs = re.findall(r"[^\W\d_]+", evened(words)[0].lower())
         letters = "".join(runs)
         return (
-            (len(self.last) >= _LONG and self.last in letters)
+            (len(self.last) >= _LONG and self.last in letters and not is_common(self.last))
             or (len(self.last) >= _SHORT and not self._alone.isdisjoint(runs))
             or any(one + self.last in letters or self.last + one in letters for one in self.firsts)
         )
@@ -116,19 +103,32 @@ def holders(
     readers see at the tags of each: these too can have such a name in them."""
     subjects = list(subjects)
     in_use = [one for one in subjects if one.merged_into is None and one.removed_at is None]
-    lasts: dict[str, list[tuple[str, str]]] = {}  # by the first word: all of it, and whose it is
+    harmless = Harmless(subjects)
+    # By the first word: all of it, and whose it is.
+    lasts: dict[str, list[tuple[str, Subject]]] = {}
     for one in subjects:
         for last in last_names(one) if has_one(one) else ():
             for way in (last, f"{last}s", f"{last}es"):
-                lasts.setdefault(way.split()[0], []).append((way, one.name))
+                lasts.setdefault(way.split()[0], []).append((way, one))
     could: dict[int, Holder] = {}
     for one in in_use:
         if has_one(one):
             continue
         found: set[str] = set()
-        for said in map(plain, [*every_name(one), *tagged.get(one.id, ())]):
-            for word in said.split():
-                found |= {name for last, name in lasts.get(word, ()) if is_in(last, said)}
+        every = [(plain(name), False) for name in every_name(one)]
+        every += [(plain(words), True) for words in tagged.get(one.id, ())]
+        for said, is_tagged in every:
+            is_somebody = one.kind == "person" and not is_tagged
+            found |= {
+                whose.name
+                for word in said.split()
+                for last, whose in lasts.get(word, ())
+                if is_in(last, said)
+                and (
+                    is_somebody
+                    or not harmless.is_thing_in(whose.id, last, said, is_tagged=is_tagged)
+                )
+            }
         if found:
             could[one.id] = Holder(one, tuple(sorted(found)))
     ways = {one.subject.id: _ways(one.subject) for one in could.values()}
@@ -144,20 +144,21 @@ def holders(
     return [could[subject_id] for subject_id in sorted(could.keys() & here)]
 
 
-def is_in(some: str, words: str) -> bool:
-    return bool(some) and f" {some} " in f" {words} "
-
-
 def _ways(subject: Subject) -> list[str]:
     """How a record can be named so that nobody else is meant. A last name alone could be anyone's,
     and so could a first name."""
     if subject.kind != "person":
         return names_said(subject)
-    # As if they had a published name, which is the same one.
-    same = Subject(name=subject.name, published=subject.name, others=subject.others)
+    # As if each name had a published one, which is the same.
+    others = [other | {"published": other["name"]} for other in subject.others]
+    same = Subject(name=subject.name, published=subject.name, others=others)
+    return [*names_said(subject), *_whole(same)]
+
+
+def _whole(subject: Subject) -> list[str]:
+    """The ways to say a name that have the last one in them, and another word."""
     lasts = {parts(name)[1] for name in every_name(subject)} - {""}
-    whole = [way for way in forms(same) if any(way.endswith(f" {last}") for last in lasts)]
-    return [*names_said(subject), *whole]
+    return [way for way in forms(subject) if any(way.endswith(f" {last}") for last in lasts)]
 
 
 # --- sources
@@ -178,8 +179,9 @@ def in_names_of_sources(
     and one of the first names begins with the same letter, as "T. J. Avery" for Thomas.
     stand_ins.beside() tells only of a name that is one of theirs. `told` has what it told."""
     subjects = list(subjects)
-    addresses = Addresses(subjects)
+    addresses, others = Addresses(subjects), Others(subjects)
     lasts = {one.id: last_names(one) for one in subjects if has_one(one)}
+    wholes = {one.id: _whole(one) for one in subjects if has_one(one)}
     known = {
         one.id: [parts(name) for name in (one.name, *(other["name"] for other in one.others))]
         for one in subjects
@@ -188,6 +190,8 @@ def in_names_of_sources(
     for source in sources:
         for said, given, last in _printed_names(source):
             for subject_id, theirs in known.items():
+                if others.is_named(said, subject_id):
+                    continue
                 if (source["id"], subject_id) not in told and any(
                     its_last and _could_be(its_first, its_last, given, last)
                     for its_first, its_last, _ in theirs
@@ -203,7 +207,10 @@ def in_names_of_sources(
             elif field not in _TITLES:  # there a small letter makes another word of it
                 words = plain(value)
                 named += [
-                    one for one, its in lasts.items() if any(is_in(last, words) for last in its)
+                    one
+                    for one, its in lasts.items()
+                    if any(is_in(last, words) and not is_common(last) for last in its)
+                    or any(is_in(plain(way), words) for way in wholes[one])
                 ]
             for subject_id in named:
                 if (source["id"], subject_id) not in told:
@@ -211,6 +218,51 @@ def in_names_of_sources(
                     yield stand_ins.Left(
                         "source_names_person", subject_id, value, source_id=source["id"]
                     )
+
+
+class Others:
+    """Whether a name is the whole one of another record, and no way to say that of this person."""
+
+    def __init__(self, subjects: Iterable[Subject]) -> None:
+        self._whose: dict[str, set[int]] = {}
+        self._ways: dict[int, set[str]] = {}
+        for one in subjects:
+            if one.merged_into is None and one.removed_at is None:
+                for name in every_name(one):
+                    self._whose.setdefault(plain(spoken(name)), set()).add(one.id)
+            if has_one(one):
+                self._ways[one.id] = {plain(way) for way in forms(one)}
+
+    def is_named(self, said: str, subject_id: int) -> bool:
+        words = plain(said)
+        whose = self._whose.get(words, set()) - {subject_id}
+        return bool(whose) and words not in self._ways[subject_id]
+
+
+def is_told_of(source: Json, subject: Subject, others: Others, harmless: Harmless) -> bool:
+    """Whether what stand_ins.beside() tells of a source is a name of this person there: neither
+    another word, nor somebody else in the list who made it."""
+    names = Names({subject.id: names_said(subject)}, {})
+
+    def spots(words: str) -> list[str]:
+        return [
+            plain(words[start:end])
+            for _, places in names.places(words)
+            for start, end in places
+            if not harmless.is_so(subject.id, words, start, end)
+        ]
+
+    for said, _, _ in _printed_names(source):
+        if spots(said) and not others.is_named(said, subject.id):
+            return True
+    # As there: a first name alone in a title is most likely another's.
+    is_personal = source["kind"] in ("letter", "interview")
+    lasts = last_names(subject)
+    return any(
+        is_personal or not lasts or any(is_in(last, said) for last in lasts)
+        for _, value in _printed_texts(source)
+        for said in spots(value)
+    )
 
 
 def _printed_texts(source: Json) -> Iterator[tuple[str, str]]:
