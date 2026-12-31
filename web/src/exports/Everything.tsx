@@ -74,9 +74,9 @@ export function Everything(props: {
         This makes one zip file. In it are the book as a Word file, a second Word file with the
         loose pieces and those set aside, if there are any, your sources for Zotero and your people
         and places, both with your private notes about them, your photos as they were sent, with a
-        table of what you wrote about them, the texts and recordings of your sources, and every Word
-        file that was brought in, with its pictures. It can be very large, so it is best downloaded
-        on a computer.
+        table of what you wrote about them, the texts and recordings of your sources, with your
+        notes about passages, and every Word file that was brought in, with its pictures. It can be
+        very large, so it is best downloaded on a computer.
       </p>
       <p>
         It is no backup: your notes in the outline, the status of each piece, marks, comments, tags,

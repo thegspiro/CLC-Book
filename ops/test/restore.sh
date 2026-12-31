@@ -201,8 +201,8 @@ no_page_goes_on() {
             fail "the numbers of the $table: $saves_with, and not $number"
     done
     for table in pieces piece_versions outline_steps sources source_versions subjects \
-        subject_versions subject_links uploads source_files source_passages photos photo_versions photo_files \
-        shares guest_passwords comments comment_replies users; do
+        subject_versions subject_links uploads source_files source_passages photos photo_versions \
+        photo_files shares guest_passwords comments comment_replies users; do
         [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
     done
 }
@@ -216,8 +216,8 @@ ids_go_on() { # TABLE...
 texts() {
     for column in pieces.text piece_versions.text outline_steps.undo \
         sources.fields source_versions.fields subjects.others subject_versions.others \
-        subject_links.words source_passages.words source_passages.note source_files.sought uploads.file_name photos.caption \
-        photos.note photo_versions.caption photo_files.file_name shares.title \
+        subject_links.words source_passages.words source_passages.note source_files.sought \
+        uploads.file_name photos.caption photos.note photo_versions.caption photo_files.file_name shares.title \
         guest_passwords.label comments.part_title comments.name comments.words comments.before \
         comments.after comments.said comment_replies.said; do
         echo "$column"
