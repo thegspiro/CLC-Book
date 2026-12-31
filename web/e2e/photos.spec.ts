@@ -271,3 +271,44 @@ test("two thousand photos are there within a second on a slow phone", async ({
   // Only those near the screen are asked for.
   expect(asked).toBeLessThan(80);
 });
+
+for (const [width, height] of sizes)
+  test(`the photos of a person are on their page, at ${width}`, async ({ page, setupUrl }) => {
+    test.setTimeout(120_000);
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    const isFine = looking(page, width, "person-");
+    const [thomas = 0, , zoe = 0, hill = 0] = await addPeople(page);
+    const with3 = some.map((one, at) => ({ ...one, people: at < 3 ? [zoe] : [] }));
+    await addPhotos(page, with3);
+    await page.goto(`/people/${thomas}`);
+    const part = page.getByRole("region", { name: "Photos", exact: true });
+    await expect(part.getByText("There is no photo of them yet.")).toBeVisible();
+    await part.getByRole("button", { name: "Add photos of this person" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("checkbox").first().click();
+    await dialog.getByRole("checkbox").nth(4).click();
+    // One that is sent from here is chosen as it arrives.
+    const sent = { name: "new.png", mimeType: "image/png", buffer: drawn(77) };
+    await dialog.locator("input[type=file]").setInputFiles([sent]);
+    await expect(dialog.getByText("3 photos chosen")).toBeVisible();
+    await expect(dialog.locator(".photo-wall img").first()).toBeVisible();
+    await isFine("choose");
+    await dialog.getByRole("button", { name: "Add 3 photos" }).click();
+    await expect(part.getByText("3 photos were added.")).toBeVisible();
+    await expect(part.getByRole("link")).toHaveCount(3);
+    await part.getByRole("link").last().scrollIntoViewIfNeeded();
+    await page.waitForLoadState("networkidle");
+    await isFine("photos");
+    await part.getByRole("link").first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "new.png" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Next" })).toBeVisible();
+    await page.goBack();
+    await part.getByRole("button", { name: "Add photos of this person" }).click();
+    await dialog.getByRole("checkbox").first().click();
+    await dialog.getByRole("button", { name: "Add 1 photo" }).click();
+    await part.getByRole("button", { name: "Undo" }).click();
+    await expect(part.getByRole("link")).toHaveCount(3);
+    await page.goto(`/people/${hill}`);
+    await expect(part.getByText("There is no photo of it yet.")).toBeVisible();
+  });

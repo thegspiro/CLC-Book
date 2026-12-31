@@ -40,12 +40,20 @@ import { hasCaption } from "./words";
 
 const none: Short[] = [];
 
+interface Many {
+  picked: ReadonlySet<number>;
+  onPick: (picked: ReadonlySet<number>) => void;
+  isOffered: (photo: Short) => boolean;
+}
+
 interface Props {
   /**
    * In a dialog: pressing a photo chooses it, and does not open it. Then what the page of the
    * library was narrowed to stays as it is, and those that cannot be shown are left out.
    */
   onChoose?: (photo: Short) => void;
+  /** In a dialog too: several can be chosen, of those that are offered. */
+  many?: Many;
   /** Before the button to add photos, in the same line. */
   head?: ReactNode;
   /** Before the search. */
@@ -54,7 +62,7 @@ interface Props {
 
 /** Goes straight into a dialog, which is then as wide as it needs. */
 export function Wall(props: Props) {
-  if (props.onChoose === undefined) return <Library {...props} />;
+  if (props.onChoose === undefined && props.many === undefined) return <Library {...props} />;
   return (
     <div className="photo-chooser">
       <Library {...props} />
@@ -62,8 +70,8 @@ export function Wall(props: Props) {
   );
 }
 
-function Library({ onChoose, head, children }: Props) {
-  const isChoosing = onChoose !== undefined;
+function Library({ onChoose, many, head, children }: Props) {
+  const isChoosing = onChoose !== undefined || many !== undefined;
   const shared = usePhotos();
   const { photos, error, reload, server } = shared;
   const { subjects } = useSubjects();
@@ -73,9 +81,13 @@ function Library({ onChoose, head, children }: Props) {
   const [narrowed, narrow] = isChoosing ? own : [shared.narrowed, shared.narrow];
   const id = useId();
 
+  const isOffered = many?.isOffered;
   const all = useMemo(
-    () => (isChoosing ? photos?.filter(({ state }) => state !== "faulty") : photos) ?? none,
-    [photos, isChoosing],
+    () =>
+      (isChoosing
+        ? photos?.filter((one) => one.state !== "faulty" && isOffered?.(one) !== false)
+        : photos) ?? none,
+    [photos, isChoosing, isOffered],
   );
   const index = useMemo(() => indexed(all, namesOf(subjects)), [all, subjects]);
   const words = useDeferredValue(narrowed.words);
@@ -254,6 +266,7 @@ function Library({ onChoose, head, children }: Props) {
             <Tiles
               photos={found}
               {...(onChoose && { onChoose })}
+              {...(many && { picked: many.picked, onPick: many.onPick, isApart: true })}
               {...(isPicking && filter !== "removed" && { picked, onPick: setPicked })}
             />
           )}
@@ -282,9 +295,11 @@ interface TilesProps {
   /** Those that are chosen, while many can be. */
   picked?: ReadonlySet<number>;
   onPick?: (picked: ReadonlySet<number>) => void;
+  /** Over a page that may show the same ones. */
+  isApart?: boolean;
 }
 
-function Tiles({ photos, onChoose, picked, onPick }: TilesProps) {
+export function Tiles({ photos, onChoose, picked, onPick, isApart }: TilesProps) {
   const navigate = useNavigate();
   const list = useRef<HTMLUListElement>(null);
   /** The one that Tab leads to. */
@@ -355,6 +370,7 @@ function Tiles({ photos, onChoose, picked, onPick }: TilesProps) {
           how={onChoose !== undefined ? "chooses" : picked === undefined ? "opens" : "picks"}
           isPicked={picked?.has(photo.id) ?? false}
           isStop={photo.id === stop}
+          isNamed={onChoose === undefined && isApart !== true}
         />
       ))}
     </ul>
@@ -367,12 +383,14 @@ const Tile = memo(function Tile(props: {
   how: "opens" | "chooses" | "picks";
   isPicked: boolean;
   isStop: boolean;
+  /** Whether it has a name that the page can find it by. */
+  isNamed: boolean;
 }) {
-  const { photo, how, isPicked, isStop } = props;
+  const { photo, how, isPicked, isStop, isNamed } = props;
   const { id, words, file_name } = photo;
   const rest = {
     "data-photo": id,
-    id: how === "chooses" ? undefined : `photo-${id}`,
+    id: isNamed ? `photo-${id}` : undefined,
     className: "photo-tile",
     tabIndex: isStop ? 0 : -1,
   };
