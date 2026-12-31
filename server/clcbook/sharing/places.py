@@ -18,6 +18,9 @@ type Block = dict[str, Any]
 _SPACES = re.compile("[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+")
 # What takes two units.
 _PAIR = re.compile("[\U00010000-\U0010ffff]")
+# In characters: words that have fewer are short, and what has to agree on a side for it to hold.
+_LONG = 20
+_HOLDS = 10
 
 
 # --- the text
@@ -99,8 +102,13 @@ def find(text: str, words: str, before: str, after: str, place: int) -> int | No
 
     Of all places that have them it is the one with the most characters around it that agree with
     `before` and `after`, and of those the nearest to `place`. The text can be another since, so
-    `place` may be beyond its end or in the middle of a character. If nothing matches as it is,
-    all runs of white space count as one space.
+    `place` may be beyond its end or in the middle of a character.
+
+    Short words are in many places, also inside other words. So they are only where one side holds:
+    where it agrees in ten characters, or in all it has if that is less. With nothing on either
+    side they have to be the whole text.
+
+    If they are nowhere as they are, all runs of white space count as one space, in all of this.
     """
     found = stand(text, words, before, after, place)
     return None if found is None else to_units(text, found[0])
@@ -129,6 +137,9 @@ def stand(text: str, words: str, before: str, after: str, place: int) -> tuple[i
 def _best(
     text: str, words: str, before: str, after: str, place: int, units: Callable[[int], int]
 ) -> int | None:
+    is_short = len(words) < _LONG
+    if is_short and not before and not after:
+        return 0 if text == words else None
     if words not in text:
         return None
     # Most often nothing around them has changed, and then no other place can be better.
@@ -136,14 +147,26 @@ def _best(
     if unchanged:
         return _nearest(unchanged, place, units)
     # The best place agrees in no fewer characters than the longest agreement on one side alone,
-    # so on one of its sides it has at least half of those. Few places do, and only they are
-    # looked at one by one.
-    longest = max(
-        _most(len(before), lambda count: _last(before, count) + words in text),
-        _most(len(after), lambda count: words + after[:count] in text),
+    # so on one of its sides it has at least half of those, and on each what the longest on the
+    # other side leaves open. Few places do, and only they are looked at one by one.
+    most_before = _most(len(before), lambda count: _last(before, count) + words in text)
+    most_after = _most(len(after), lambda count: words + after[:count] in text)
+    longest = max(most_before, most_after)
+    if not is_short and not longest:
+        return _nearest(_every(text, words), place, units)
+    half = (longest + 1) // 2
+    least_before, least_after = half, half
+    if is_short and half < _HOLDS:
+        least_before, least_after = min(len(before), _HOLDS), min(len(after), _HOLDS)
+    in_order = _agreeing(
+        text,
+        words,
+        before,
+        after,
+        max(least_before, longest - most_after),
+        max(least_after, longest - most_before),
     )
-    in_order = _agreeing(text, words, before, after, longest) if longest else _every(text, words)
-    return _nearest(in_order, place, units)
+    return _nearest(in_order, place, units) if in_order else None
 
 
 def _nearest(in_order: list[int], place: int, units: Callable[[int], int]) -> int:
@@ -151,22 +174,27 @@ def _nearest(in_order: list[int], place: int, units: Callable[[int], int]) -> in
     return min(in_order[max(next_one - 1, 0) : next_one + 1], key=lambda at: abs(units(at) - place))
 
 
-def _agreeing(text: str, words: str, before: str, after: str, longest: int) -> list[int]:
-    """The places with the most characters around them that agree."""
-    half = (longest + 1) // 2
+def _agreeing(
+    text: str, words: str, before: str, after: str, least_before: int, least_after: int
+) -> list[int]:
+    """Of the places where one side agrees in at least so many characters, those with the most
+    around them that agree."""
     places: set[int] = set()
-    if half <= len(before):
-        places.update(at + half for at in _every(text, _last(before, half) + words))
-    if half <= len(after):
-        places.update(_every(text, words + after[:half]))
+    if 0 < least_before <= len(before):
+        beside = _last(before, least_before)
+        places.update(at + least_before for at in _every(text, beside + words))
+    if 0 < least_after <= len(after):
+        places.update(_every(text, words + after[:least_after]))
+
+    backward = before[::-1]  # they are read away from the words
 
     def agreement(at: int) -> int:
         end = at + len(words)
         there = text[max(at - len(before), 0) : at]
-        return _alike(before[::-1], there[::-1]) + _alike(after, text[end : end + len(after)])
+        return _alike(backward, there[::-1]) + _alike(after, text[end : end + len(after)])
 
     agreements = {at: agreement(at) for at in places}
-    most = max(agreements.values())
+    most = max(agreements.values(), default=0)
     return sorted(at for at, count in agreements.items() if count == most)
 
 
@@ -194,9 +222,7 @@ def _every(text: str, words: str) -> list[int]:
 
 def _alike(one: str, other: str) -> int:
     """How many characters they have in common before the first that differs."""
-    count = 0
-    for mine, theirs in zip(one, other, strict=False):
+    for count, (mine, theirs) in enumerate(zip(one, other, strict=False)):
         if mine != theirs:
-            break
-        count += 1
-    return count
+            return count
+    return min(len(one), len(other))

@@ -108,8 +108,12 @@ class PasswordOut(BaseModel):
 
 
 class SharingOut(BaseModel):
+    """`comments_waiting` is how many are not dealt with in all, also on what is not in `parts`."""
+
     parts: list[PartOut]
     passwords: list[PasswordOut]
+    comments_waiting: int
+    has_comments: bool
 
 
 class NewPassword(_Request):
@@ -213,6 +217,8 @@ def _view(db: Session) -> SharingOut:
             )
             for one in passwords.every(db)
         ],
+        comments_waiting=sum(waiting.values()),
+        has_comments=comments.has_any(db),
     )
 
 

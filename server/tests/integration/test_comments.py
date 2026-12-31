@@ -354,6 +354,18 @@ def test_no_more_than_this_is_in_any_answer(
         assert own not in json.dumps(author.comments())
 
 
+def test_who_comes_next_on_a_shared_computer(
+    author: Commented, guest: Guest, mill: tuple[int, str]
+) -> None:
+    slug = mill[1]
+    guest.writes(slug, name="Ann")
+    assert guest.http.post("/api/read/leave").status_code == 204
+    assert (guest.token, guest.writer) == (None, None)
+    guest.enters()
+    assert guest.answered(slug).json() == {"name": "", "comments": [], "can_write": True}
+    assert author.comment()["name"] == "Ann"
+
+
 # --- what may be read, and by whom
 
 
@@ -459,7 +471,7 @@ def test_published_again_while_a_guest_writes(
 def test_what_stands_beside_the_words_is_from_the_copy(author: Commented, guest: Guest) -> None:
     """Also where the words were sent with other spaces."""
     slug = author.slug(author.chapter("One", p("a  b."), p("It  rained  hard.")), audience="guests")
-    guest.writes(slug, {"words": "It rained", "before": "?", "after": "?", "place": 90})
+    guest.writes(slug, {"words": "It rained", "before": "?", "after": " hard", "place": 90})
     found = author.comment()
     assert (found["before"], found["after"], found["place"]) == ("a  b.\n", "  hard.", 6)
     assert found["words"] == "It rained"
@@ -474,14 +486,35 @@ def test_the_same_key_again_is_the_same_comment(
     piece_id, slug = mill
     about, key = guest.about(slug, "rose"), str(uuid4())
     made = guest.writes(slug, about, key=key)
-    assert guest.writes(slug, about, key=key, said="Another.") == made
+    assert guest.writes(slug, about, key=key, name=" Ann ", said="Good.\n") == made
     # Also if the words are gone by then.
     author.write(piece_id, p("It fell."))
     author.publish(piece_id, audience="guests")
     assert guest.writes(slug, about, key=key) == made | {"place": None, "is_gone": True}
     assert author.count() == 1
     other = author.slug(author.chapter("Other", p("Two.")), audience="guests")
-    guest.refuses(422, "invalid_request", other, key=key)
+    guest.refuses(409, "key_used", other, key=key)
+
+
+def test_the_same_key_with_other_words(
+    app: FastAPI, author: Commented, guest: Guest, mill: tuple[int, str]
+) -> None:
+    """What was typed since must not be taken for kept."""
+    slug, key = mill[1], str(uuid4())
+    about = guest.about(slug, "rose")
+    guest.writes(slug, about, key=key)
+    before, own = author.comments(), guest.own(slug)
+    changed: list[Json] = [
+        about | {"said": "Better."},
+        about | {"name": "Lee"},
+        guest.about(slug, "fell"),
+        {},
+    ]
+    stranger = Guest(app)
+    for more in changed:
+        guest.refuses(409, "key_used", slug, more, key=key)
+        stranger.refuses(409, "key_used", slug, more, key=key)
+    assert (author.comments(), guest.own(slug), stranger.own(slug)) == (before, own, [])
 
 
 def test_a_lost_answer_to_the_first_comment(
@@ -628,8 +661,10 @@ def test_many_comments_whose_sides_are_made_up(author: Commented, guest: Guest) 
     whole = "\n".join(lines)
     at = whole.index("e", 60_000)
     made_up = {"words": "e", "before": "x" * 59 + "h", "after": "y" * 60, "place": at}
+    guest.refuses(409, "words_gone", slug, made_up)  # nothing beside them is as it is there
+    made_up["before"] = "x" * 50 + ", and then th"[-10:]
     place = guest.writes(slug, made_up)["place"]
-    assert whole[place - 1 : place + 1] == "he"
+    assert whole[:place].endswith("and then th")
     author.db.rollback()
     kept = author.db.scalars(select(Comment)).one()
     assert (kept.place, kept.before) == (place, whole[place - 60 : place])
@@ -758,7 +793,9 @@ def test_replies(app: FastAPI, author: Commented, guest: Guest, mill: tuple[int,
     number = author.number(made["id"])
     path = f"/comments/{number}/replies"
     changed = author.answer(number, " Thank\r\nyou. ", key)
-    assert author.answer(number, "Another.", key) == changed == author.comment()
+    assert author.answer(number, "Thank\nyou.", key) == changed == author.comment()
+    author.refuse("key_used", "POST", path, {"key": key, "said": "Another."})
+    assert author.comment() == changed
     (first,) = changed["replies"]
     assert (set(first), first["said"]) == ({"id", "said", "written_at"}, "Thank\nyou.")
     both = author.answer(number, "And more.")["replies"]
@@ -782,6 +819,29 @@ def test_replies(app: FastAPI, author: Commented, guest: Guest, mill: tuple[int,
     author.refuse("not_found", "POST", "/comments/999/replies", good)
     author.db.rollback()
     assert set(author.db.scalars(select(CommentReply.written_by))) == {author.id}
+
+
+def test_how_many_wait(author: Commented, guest: Guest, mill: tuple[int, str]) -> None:
+    def counts() -> tuple[int, bool]:
+        found = author.call("GET")
+        return found["comments_waiting"], found["has_comments"]
+
+    piece_id, slug = mill
+    assert counts() == (0, False)
+    keys = [guest.writes(slug)["id"] for _ in range(2)]
+    first, second = map(author.number, keys)
+    assert counts() == (2, True)
+    author.deal_with(first)
+    # Also when its part is gone for good.
+    author.ask("POST", "/trash", {"item": item(piece_id)})
+    author.ask("DELETE", f"/trash/{piece_id}")
+    author.take_down(slug)
+    assert counts() == (1, True)
+    author.deal_with(second)
+    assert counts() == (0, True)
+    for one in (first, second):
+        author.call("DELETE", f"/comments/{one}", status=204)
+    assert counts() == (0, False)
 
 
 def test_dealt_with(author: Commented, guest: Guest, mill: tuple[int, str]) -> None:

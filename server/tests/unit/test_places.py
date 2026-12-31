@@ -40,9 +40,9 @@ def test_a_place_that_is_found_is_that_of_the_words() -> None:
 
 def test_where_words_begin_and_end() -> None:
     text = f"{RAIN} It\n rained  hard."
-    assert stand(text, "It rained", "", "", 0) == (2, 12)
-    assert stand(text, "It rained ", "", "", 0) == (2, 14)
-    assert stand(text, "hard.", "", "", 0) == (14, 19)
+    assert stand(text, "It rained", " ", "", 0) == (2, 12)
+    assert stand(text, "It rained ", " ", "", 0) == (2, 14)
+    assert stand(text, "hard.", " ", "", 0) == (14, 19)
     assert stand(text, "It snowed", "", "", 0) is None
 
 
@@ -67,13 +67,15 @@ def seconds(text: str, asked: list[tuple[str, str, str, int]]) -> float:
 
 # Everything around the words has changed, or they were in other spaces, or are gone: each takes
 # another way through.
-@pytest.mark.parametrize("way", ["changed", "spaces", "gone", "short"])
+@pytest.mark.parametrize("way", ["changed", "spaces", "gone", "short", "held"])
 def test_many_comments_on_a_long_chapter(way: str) -> None:
     lines = [f"{RAIN} The river rose on day {n}, and the mill stood still." for n in range(1800)]
     text = "\n".join(lines)
     assert len(text.split()) > 20_000
-    words = {"changed": "the mill", "spaces": "the  mill", "gone": "the  bridge", "short": "e"}[way]
-    asked = [(words, "x" * 60, "y" * 60, n * 300) for n in range(300)]
+    words = {"changed": "the mill", "spaces": "the  mill", "gone": "the  bridge", "short": "e"}
+    # The last is short words in 180 places, where one side holds in each.
+    before = "x" * 50 + ("7, and the mi" if way == "held" else "")
+    asked = [(words.get(way, "l"), before, "y" * 60, n * 300) for n in range(300)]
     assert seconds(text, asked) < 1
 
 

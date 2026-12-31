@@ -137,12 +137,14 @@ def write(
     """The token for the device's cookie, and the comment. `about` is None for the whole part.
 
     The caller holds store.lock(), so that what is sent twice at once is kept once, and must
-    commit. `share` was read since.
+    commit. `share` was read since. A key that was used for anything else is refused: whoever sent
+    that would take these words for kept.
     """
     # A token that nobody gave out is not taken over.
     if not token or not _is_known(db, hash_token(token)):
         token = _token_of(key)
     writer_hash, text = hash_token(token), _text(share)
+    words = about.words if about else ""
     comment = _sent_before(db, key, writer_hash)
     if comment is None:
         _check_limits(db, writer_hash, password_id, now)
@@ -154,7 +156,7 @@ def write(
             writer_hash=writer_hash,
             key=key,
             name=name,
-            words=about.words if about else "",
+            words=words,
             before=before,
             after=after,
             place=place,
@@ -164,9 +166,16 @@ def write(
         db.add(comment)
         db.flush()
         return token, Placed(comment, place, False, [])
-    if comment.share_id != share.id:  # a key is for one comment
-        raise ApiError(422, "invalid_request")
+    kept = (comment.share_id, comment.name, comment.said, comment.words)
+    if kept != (share.id, name, said, words):
+        raise _key_used()
+    comment.writer_hash = writer_hash  # see _sent_before()
+    db.flush()
     return token, _with_places(db, [comment], text)[0]
+
+
+def _key_used() -> ApiError:
+    return ApiError(409, "key_used")
 
 
 def _token_of(key: str) -> str:
@@ -192,7 +201,7 @@ def _is_known(db: Session, writer_hash: bytes) -> bool:
 
 
 def _sent_before(db: Session, key: str, writer_hash: bytes) -> Comment | None:
-    """The comment with this key, which is this device's from now on.
+    """The comment with this key. If it is sent again as it was, it is this device's from then on.
 
     If the answer to its first comment was lost, so was the cookie that came with it. The device
     can get another with the next comment before it sends the first again. Only this browser has
@@ -200,11 +209,7 @@ def _sent_before(db: Session, key: str, writer_hash: bytes) -> Comment | None:
     """
     is_own = Comment.writer_hash == writer_hash
     asked = select(Comment).where(Comment.key == key).order_by(is_own.desc(), Comment.id)
-    found = db.scalars(asked.limit(1)).one_or_none()
-    if found is not None:
-        found.writer_hash = writer_hash
-        db.flush()
-    return found
+    return db.scalars(asked.limit(1)).one_or_none()
 
 
 def _check_limits(db: Session, writer_hash: bytes, password_id: int, now: datetime) -> None:
@@ -267,14 +272,19 @@ def _order_in_part(one: Placed) -> tuple[int, int]:
     return (2, 0) if one.place is None else (1, one.place)
 
 
-def waiting(db: Session) -> dict[int, int]:
-    """How many comments on each part are not dealt with. Parts without any are not in it."""
+def waiting(db: Session) -> dict[int | None, int]:
+    """How many comments on each part are not dealt with. Parts without any are not in it, and None
+    is for all whose part is gone."""
     asked = (
         select(Comment.share_id, func.count())
-        .where(Comment.dealt_with_at.is_(None), Comment.share_id.is_not(None))
+        .where(Comment.dealt_with_at.is_(None))
         .group_by(Comment.share_id)
     )
-    return {share_id: count for share_id, count in db.execute(asked) if share_id is not None}
+    return {share_id: count for share_id, count in db.execute(asked)}
+
+
+def has_any(db: Session) -> bool:
+    return db.scalar(select(Comment.id).limit(1)) is not None
 
 
 def one(db: Session, comment_id: int) -> Listed:
@@ -300,17 +310,20 @@ def _hold(db: Session, comment_id: int) -> None:
 
 def reply(db: Session, comment_id: int, key: str, said: str, user_id: int, now: datetime) -> None:
     """In the caller's transaction, which must commit, as for all below. The same key again adds
-    nothing."""
+    nothing, and with other words it is refused."""
     _hold(db, comment_id)
-    asked = select(CommentReply.id).where(
+    asked = select(CommentReply.said).where(
         CommentReply.comment_id == comment_id, CommentReply.key == key
     )
-    if db.scalar(asked) is None:
+    kept = db.scalar(asked)
+    if kept is None:
         made = CommentReply(
             comment_id=comment_id, key=key, said=said, written_by=user_id, written_at=now
         )
         db.add(made)
         db.flush()
+    elif kept != said:
+        raise _key_used()
 
 
 def delete_reply(db: Session, comment_id: int, reply_id: int) -> None:

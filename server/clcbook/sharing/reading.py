@@ -311,6 +311,9 @@ def enter(body: EnterBody, request: Request, response: Response, db: DbSession) 
 
 @router.post("/leave", status_code=204, dependencies=[public()])
 def leave(request: Request, response: Response, db: DbSession) -> None:
+    """The next person at this computer gets nothing of theirs, also not what they wrote. The
+    author keeps that."""
     if token := request.cookies.get(GUEST_COOKIE):
         passwords.leave(db, token)
-    response.delete_cookie(GUEST_COOKIE, **COOKIE_FLAGS)
+    for name in (GUEST_COOKIE, WRITER_COOKIE):
+        response.delete_cookie(name, **COOKIE_FLAGS)
