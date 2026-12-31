@@ -144,6 +144,12 @@ export const messages = {
     "This photo was changed in another place, so it was not saved. Press Save again to choose which is right.",
   photo_removed:
     "This photo was removed, so it was not saved. What you typed is still here. Put the photo back first.",
+  // Another file for a photo.
+  file_in_book:
+    "This file is another photo of the library, and that one is in the book itself. So it keeps its file, and nothing was done. To have it here, take this photo out of the text and put that one in.",
+  file_is_photo: "This file is another photo of the library, so nothing was done. Try again.",
+  file_elsewhere:
+    "Another photo was given this file, or the one that would be put back, meanwhile. So nothing was done.",
   // Why a photo is in the library and cannot be shown.
   photo_damaged:
     "This photo cannot be shown, because its file is damaged. If you have another copy of it, add that one.",

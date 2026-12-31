@@ -7,6 +7,7 @@ import { photoDrafts, type Draft } from "../photos/drafts";
 import { differences, emptyForm, contentOf } from "../photos/form";
 import { InTheBook } from "../photos/InTheBook";
 import { Large } from "../photos/Large";
+import { OtherFiles } from "../photos/OtherFile";
 import { PhotoEditor } from "../photos/PhotoEditor";
 import { usePhotos, usePreparing } from "../photos/PhotosProvider";
 import { useNames } from "../photos/Picks";
@@ -181,10 +182,11 @@ function One(props: {
                   )}
                 </p>
                 <div className="actions">
-                  <Download path={fileOf(id, "original")} message={photoMessage}>
+                  <Download path={fileOf(photo, "original")} message={photoMessage}>
                     Download the original
                   </Download>
                 </div>
+                {!removed && <OtherFiles photo={photo} />}
               </section>
               {!removed && <Versions {...{ photo, isChanged, reload }} />}
             </>

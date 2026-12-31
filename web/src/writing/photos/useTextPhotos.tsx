@@ -24,9 +24,10 @@ const ELSEWHERE =
   "This text was opened in another place, or again here, so no photo was put in. Press Cancel, and Continue here if that is shown. Then choose the photo again.";
 
 /** As much as the list has of it, for its room. Its caption is read whole in a moment. */
-const knownFrom = ({ words, credit, width, height, state, removed }: Short): KnownPhoto => ({
+const knownFrom = ({ words, file, ...one }: Short): KnownPhoto => ({
   caption: words === "" ? [] : [{ type: "text", text: words }],
-  ...{ credit, width, height, state, removed },
+  ...{ credit: one.credit, width: one.width, height: one.height },
+  ...{ state: one.state, removed: one.removed, file },
 });
 
 interface About {

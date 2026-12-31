@@ -248,7 +248,7 @@ test("two thousand photos are there within a second on a slow phone", async ({
   let asked = 0;
   const picture = await page.request.get(`/api/photos/${id}/file/small`);
   const body = await picture.body();
-  await page.route("**/api/photos/*/file/small", async (route) => {
+  await page.route("**/api/photos/*/file/small?*", async (route) => {
     asked += 1;
     await route.fulfill({ body, contentType: "image/jpeg" });
   });
@@ -271,6 +271,52 @@ test("two thousand photos are there within a second on a slow phone", async ({
   // Only those near the screen are asked for.
   expect(asked).toBeLessThan(80);
 });
+
+for (const [width, height] of sizes)
+  test(`a photo gets a better file, and its first one again, at ${width}`, async ({
+    page,
+    setupUrl,
+  }) => {
+    test.setTimeout(120_000);
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    const isFine = looking(page, width, "file-");
+    const [id = 0] = await addPhotos(page, some.slice(0, 2));
+    await page.goto(`/photos/${id}`);
+    const part = page.getByRole("region", { name: "The file" });
+    const picture = page.locator(".photo-large img");
+    await expect(picture).toBeVisible();
+    const first = await picture.getAttribute("src");
+    await part.getByRole("button", { name: "Use another file for this photo" }).click();
+    const dialog = page.getByRole("dialog");
+    await isFine("send");
+    const better = { name: "better.png", mimeType: "image/png", buffer: drawn(9, 1500, 1000) };
+    await dialog.locator("input[type=file]").setInputFiles([better]);
+    await expect(part.getByText("1,500 by 1,000 pixels")).toBeVisible({ timeout: 20_000 });
+    await expect(picture).not.toHaveAttribute("src", first ?? "");
+    await expect
+      .poll(() => picture.evaluate((one: HTMLImageElement) => one.naturalWidth))
+      .toBe(1500);
+    await part.getByRole("list").scrollIntoViewIfNeeded();
+    await isFine("before");
+    await part.getByRole("button", { name: /^Use again/ }).click();
+    await expect(picture).toHaveAttribute("src", first ?? "");
+    await expect
+      .poll(() => picture.evaluate((one: HTMLImageElement) => one.naturalWidth))
+      .toBe(480);
+    // The better one is a photo of its own.
+    await part.getByRole("button", { name: "Use another file for this photo" }).click();
+    await dialog.getByRole("button", { name: "Choose one of your photos" }).click();
+    await dialog.locator("[data-photo]").first().click();
+    await expect(dialog.getByRole("button", { name: "Use its file here" })).toBeVisible();
+    await expect(dialog.locator("img")).toBeVisible();
+    await isFine("another");
+    await dialog.getByRole("button", { name: "Use its file here" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(part.getByText("the photo that has the other file is put back")).toBeVisible();
+    await page.goto("/photos");
+    await expect(page.locator("[data-photo]")).toHaveCount(1);
+  });
 
 for (const [width, height] of sizes)
   test(`the photos of a person are on their page, at ${width}`, async ({ page, setupUrl }) => {

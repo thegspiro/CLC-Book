@@ -203,7 +203,8 @@ interface WayProps {
 function Way(props: WayProps) {
   const { id, left, words, next, onGo } = props;
   const { photo, error, reload } = usePhoto(id);
-  const { open } = usePhotos(false);
+  const { open, photos } = usePhotos(false);
+  const following = photos?.find((one) => one.id === next);
   const field = useStaying();
   const box = useRef<HTMLDivElement>(null);
   // The next one is here before it is asked for.
@@ -251,7 +252,7 @@ function Way(props: WayProps) {
       </div>
       <StayingField field={field} help="Enter saves it and goes on to the next photo." />
       {photo !== null && <Details key={id} {...{ ...props, photo, reload, field }} />}
-      {next !== null && <img src={`/api${fileOf(next, "large")}`} alt="" hidden />}
+      {following && <img src={`/api${fileOf(following, "large")}`} alt="" hidden />}
     </div>
   );
 }

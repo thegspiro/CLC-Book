@@ -5,14 +5,22 @@ export class ApiError extends Error {
   readonly code: string;
   /** The piece that it is about, if the server names one. */
   readonly piece: number | null;
+  /** The photo that it is about, if the server names one. */
+  readonly photo: number | null;
 
   /** Status 0 is no answer at all. */
-  constructor(status: number, code: string, piece: number | null = null) {
+  constructor(
+    status: number,
+    code: string,
+    piece: number | null = null,
+    photo: number | null = null,
+  ) {
     super(`${status} ${code}`);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.piece = piece;
+    this.photo = photo;
   }
 }
 
@@ -84,6 +92,7 @@ function refusal({ status }: Response, answer: unknown): ApiError {
     status,
     named && typeof answer.error === "string" ? answer.error : codeFor(status),
     named && "piece_id" in answer && typeof answer.piece_id === "number" ? answer.piece_id : null,
+    named && "photo_id" in answer && typeof answer.photo_id === "number" ? answer.photo_id : null,
   );
 }
 

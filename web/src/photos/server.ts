@@ -1,12 +1,25 @@
 /** What the screens ask of the server about photos, for one person. */
 
 import { apiFor } from "../api";
-import type { Added, Content, Fill, Photo, Revised, Short, Used, Version } from "./types";
+import type {
+  Added,
+  Content,
+  Fill,
+  FormerFile,
+  OtherFile,
+  Photo,
+  Revised,
+  Short,
+  Used,
+  Version,
+} from "./types";
 
 export type Size = "small" | "large" | "original";
 
-/** Where the picture itself is, under /api. */
-export const fileOf = (id: number, size: Size) => `/photos/${id}/file/${size}`;
+/** Where the picture itself is, under /api. The address names the file, as a photo can be given
+ * another one, and browsers keep a picture for a year. */
+export const fileOf = ({ id, file }: Pick<Short, "id" | "file">, size: Size) =>
+  `/photos/${id}/file/${size}?file=${file}`;
 
 export function photosServer(userKey: string) {
   const api = apiFor(userKey);
@@ -21,6 +34,11 @@ export function photosServer(userKey: string) {
     versions: (id: number) => api.get<Version[]>(`/photos/${id}/versions`),
     remove: (id: number) => api.post<Photo>(`/photos/${id}/remove`),
     putBack: (id: number) => api.post<Photo>(`/photos/${id}/put-back`),
+    /** The files that it had before, the last one first. */
+    files: (id: number) => api.get<FormerFile[]>(`/photos/${id}/files`),
+    /** `agreed`: also if the file is a photo of its own, which is then hidden. */
+    useFile: (id: number, file: OtherFile, agreed: boolean) =>
+      api.post<Photo>(`/photos/${id}/files`, { ...file, agreed }),
     /** All of them or none. Answers with those that are another by it, which is what undo needs. */
     fill: (fill: Fill) => api.post<{ photos: Revised[] }>("/photos/change", fill),
     /** Leaves alone what someone has changed since, and says how many those are. */

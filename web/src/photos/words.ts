@@ -11,11 +11,11 @@ const WORDS_LENGTH = 200;
 /** A photo as the list has it, so that it need not be read again after each change. */
 export function shortOf(photo: Photo): Short {
   const { id, revision, credit, place_id, people, state, problem, removed } = photo;
-  const { width, height, file_name, taken, caption } = photo;
+  const { width, height, file_name, file, taken, caption } = photo;
   const year = /\d{4}/.exec(yearWords(taken ?? undefined))?.[0];
   return {
     ...{ id, revision, credit, place_id, people, state, problem, removed },
-    ...{ width, height, file_name },
+    ...{ width, height, file_name, file },
     words: Array.from(captionWords(caption)).slice(0, WORDS_LENGTH).join(""),
     ...{ dated: taken !== null, permitted: photo.permission !== "" },
     year: year === undefined ? null : Number(year),

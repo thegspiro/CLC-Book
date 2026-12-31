@@ -15,6 +15,8 @@ export interface KnownPhoto {
   height: number | null;
   state: "waits" | "ready" | "faulty";
   removed: boolean;
+  /** Which file it has now, for the address of its picture. */
+  file: string;
 }
 
 export interface PhotoFacts {
@@ -30,7 +32,9 @@ export interface PhotoFacts {
   watch: (tell: () => void) => () => void;
 }
 
-export const largeOf = (id: number) => `/api/photos/${id}/file/large`;
+export const largeOf = (id: number, { file }: Pick<KnownPhoto, "file">) =>
+  `/api/photos/${id}/file/large?file=${file}`;
+/** For where it is not known which file it has. The browser then asks each time. */
 export const smallOf = (id: number) => `/api/photos/${id}/file/small`;
 
 const FIRST_MS = 2_000;
@@ -39,8 +43,8 @@ const LONGEST_MS = 60_000;
 const AT_ONCE = 4;
 
 const knownOf = (one: KnownPhoto): KnownPhoto => {
-  const { caption, credit, width, height, state, removed } = one;
-  return { caption, credit, width, height, state, removed };
+  const { caption, credit, width, height, state, removed, file } = one;
+  return { caption, credit, width, height, state, removed, file };
 };
 
 export function photoFacts(piece: number) {

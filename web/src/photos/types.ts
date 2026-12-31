@@ -29,7 +29,25 @@ interface About {
   /** The code of why it cannot be shown. */
   problem: string | null;
   removed: boolean;
+  /** Which file it has now, for the address of its picture. */
+  file: string;
 }
+
+/** A file that a photo had before it was given another one. */
+export interface FormerFile {
+  id: number;
+  file_name: string;
+  width: number | null;
+  height: number | null;
+  bytes: number;
+  replaced_at: string;
+  by: string | null;
+  /** The photo that is put back if this file is used again. */
+  hidden_photo_id: number | null;
+}
+
+/** One that was sent, that of another photo, or one that it had before. */
+export type OtherFile = { upload_id: number } | { photo_id: number } | { file_id: number };
 
 export interface Photo extends Content, About {
   updated_at: string;

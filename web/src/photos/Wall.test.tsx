@@ -73,7 +73,7 @@ test("the wall has the newest first, each with its caption or else the name of i
   const [first] = await tiles();
   expect(first?.getAttribute("href")).toBe("/photos/17");
   const picture = first?.querySelector("img");
-  expect(picture?.getAttribute("src")).toBe("/api/photos/17/file/small");
+  expect(picture?.getAttribute("src")).toBe("/api/photos/17/file/small?file=a1a1a1a1a1a1");
   expect(picture?.getAttribute("loading")).toBe("lazy");
   expect([picture?.width, picture?.height]).toEqual([1200, 800]);
 });

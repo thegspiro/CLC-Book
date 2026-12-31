@@ -43,7 +43,7 @@ const enter = () => {
 const at = async (id: number) => {
   await waitFor(() => {
     const shown = document.querySelector(".captions-photo img");
-    expect(shown?.getAttribute("src")).toBe(`/api/photos/${id}/file/large`);
+    expect(shown?.getAttribute("src")).toBe(`/api/photos/${id}/file/large?file=a1a1a1a1a1a1`);
     expect(document.querySelector(".captions-go")).toBeTruthy();
   });
 };

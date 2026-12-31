@@ -6,7 +6,7 @@ import type { Short } from "./types";
 import { whyNotShown } from "./words";
 
 interface Props {
-  photo: Pick<Short, "id" | "state" | "problem" | "width" | "height">;
+  photo: Pick<Short, "id" | "file" | "state" | "problem" | "width" | "height">;
   size: "small" | "large";
   /** Empty where words beside it say the same. */
   alt: string;
@@ -33,8 +33,8 @@ export function Picture(props: Props) {
         <span>Cannot be shown. {whyNotShown(photo.problem)}.</span>
       </span>
     );
-  // Another photo at the same place has nothing to do with what became of this one.
-  return <Loaded key={photo.id} {...props} />;
+  // Another picture at the same place has nothing to do with what became of this one.
+  return <Loaded key={`${photo.id} ${photo.file}`} {...props} />;
 }
 
 function Loaded({ photo, size, alt, lazy = false }: Props) {
@@ -67,7 +67,7 @@ function Loaded({ photo, size, alt, lazy = false }: Props) {
   return (
     <img
       key={tries}
-      src={`/api${fileOf(photo.id, size)}`}
+      src={`/api${fileOf(photo, size)}`}
       alt={isOut ? "" : alt}
       loading={lazy ? "lazy" : undefined}
       decoding="async"

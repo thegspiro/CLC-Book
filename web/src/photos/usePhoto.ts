@@ -41,8 +41,8 @@ export function usePhoto(id: number) {
   // Its picture and whether it is removed are as the list has them, which is asked now and then.
   const photo = useMemo((): Photo | null => {
     if (known === undefined || row === undefined) return known ?? null;
-    const { state, problem, removed, width, height } = row;
-    return { ...known, state, problem, removed, width, height };
+    const { state, problem, removed, width, height, file, file_name } = row;
+    return { ...known, state, problem, removed, width, height, file, file_name };
   }, [known, row]);
   return {
     photo,

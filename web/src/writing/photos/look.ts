@@ -143,7 +143,8 @@ export class PhotoView implements NodeView {
       typeof before === "object" &&
       typeof known === "object" &&
       before?.width === known?.width &&
-      before?.height === known?.height;
+      before?.height === known?.height &&
+      before?.file === known?.file;
     if (isSame && image !== null && room !== null) return;
     const picture = element("img", "text-photo-picture");
     picture.alt = ""; // the figure has its name
@@ -155,7 +156,7 @@ export class PhotoView implements NodeView {
       this.say("This photo is not here yet. It comes by itself.", known);
       facts?.again(photo_id);
     });
-    picture.src = largeOf(photo_id);
+    if (known !== null && known !== "none") picture.src = largeOf(photo_id, known);
     frame.className = "text-photo-frame";
     frame.replaceChildren(roomFor(known), picture);
   }

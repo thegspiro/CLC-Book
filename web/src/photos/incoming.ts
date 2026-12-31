@@ -48,6 +48,11 @@ const nothing: Progress = { files: [], total: 0, added: 0 };
 const PURPOSE = "photo";
 /** As in server/clcbook/photos/routes.py. */
 const MOST_BYTES = 500_000_000;
+
+/** What is known to be wrong with a file before any of it is sent, as a code. */
+export const faultOf = ({ size }: File) =>
+  size > MOST_BYTES ? "too_big" : size === 0 ? "empty_file" : null;
+
 /** So many are in the queue at once, as it tells of all that it has at every step. */
 const AT_ONCE = 2;
 
@@ -101,7 +106,7 @@ export class PhotosSending extends Telling<Progress> {
     if (!this.isSending()) [this.#all, this.#total, this.#added] = [[], 0, 0];
     this.#all.push(
       ...files.map((file): One => {
-        const error = file.size > MOST_BYTES ? "too_big" : file.size === 0 ? "empty_file" : null;
+        const error = faultOf(file);
         return {
           ...{ key: newId(), name: file.name, is: error === null ? "waits" : "wrong" },
           ...{ percent: 0, error, photo: null },

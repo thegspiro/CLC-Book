@@ -1,7 +1,16 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { App } from "../App";
-import { hill, lantern, some, subject, subjectsModel, thomas, tommy, zoe } from "../subjects/sample";
+import {
+  hill,
+  lantern,
+  some,
+  subject,
+  subjectsModel,
+  thomas,
+  tommy,
+  zoe,
+} from "../subjects/sample";
 import type { Subject } from "../subjects/types";
 import { fakeServer, me } from "../testing";
 import { photo, photosModel, said } from "./sample";

@@ -52,6 +52,8 @@ interface Props {
    * library was narrowed to stays as it is, and those that cannot be shown are left out.
    */
   onChoose?: (photo: Short) => void;
+  /** Of these only, one can be chosen. */
+  isOffered?: (photo: Short) => boolean;
   /** In a dialog too: several can be chosen, of those that are offered. */
   many?: Many;
   /** Before the button to add photos, in the same line. */
@@ -70,7 +72,7 @@ export function Wall(props: Props) {
   );
 }
 
-function Library({ onChoose, many, head, children }: Props) {
+function Library({ onChoose, many, head, children, ...props }: Props) {
   const isChoosing = onChoose !== undefined || many !== undefined;
   const shared = usePhotos();
   const { photos, error, reload, server } = shared;
@@ -81,7 +83,7 @@ function Library({ onChoose, many, head, children }: Props) {
   const [narrowed, narrow] = isChoosing ? own : [shared.narrowed, shared.narrow];
   const id = useId();
 
-  const isOffered = many?.isOffered;
+  const isOffered = many?.isOffered ?? props.isOffered;
   const all = useMemo(
     () =>
       (isChoosing
