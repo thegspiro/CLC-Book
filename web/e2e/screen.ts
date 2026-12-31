@@ -47,6 +47,15 @@ export async function pressSignOut(page: Page) {
   await page.getByRole("button", { name: "Account" }).click();
   await page.getByRole("menuitem", { name: /^Sign out/ }).click();
 }
+/** The narrowest windows have it in that list too. */
+export async function toSettings(page: Page) {
+  if ((page.viewportSize()?.width ?? 1280) >= 576) {
+    await page.getByRole("link", { name: "Settings" }).click();
+    return;
+  }
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+}
 /** From one version, which has a phone's whole page, first to the list of them. */
 export async function backFromVersion(page: Page) {
   if (isPhone(page)) await page.getByRole("link", { name: "All earlier versions" }).click();
