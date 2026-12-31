@@ -2001,7 +2001,8 @@ kbd {
  * Behind the last one all that is below it can be pressed.
  */
 .text > figure + figure,
-.text > figure + .ProseMirror-gapcursor + figure {
+.text > figure + .ProseMirror-gapcursor + figure,
+.text > figure + .text-photo-behind + figure {
   margin-top: 2.75rem;
 }
 
@@ -2012,6 +2013,15 @@ kbd {
 .text > figure:first-child,
 .text > .ProseMirror-gapcursor:first-child + figure {
   margin-top: 0;
+}
+
+/* Not `display: none`, or no word can begin there. */
+.text-photo-behind {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .text figure.ProseMirror-selectednode {
