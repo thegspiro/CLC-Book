@@ -30,5 +30,5 @@
   sizes: look.draft,
   pitch: draft-pitch,
   gap: gap,
-  photo: one => photo-box(one, look.draft, (width: 5.5in, height: 9in)),
+  photo: photo-box.with(look.draft, (width: 5.5in, height: 9in)),
 )

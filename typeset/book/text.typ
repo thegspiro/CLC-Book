@@ -352,17 +352,16 @@
 }
 
 // `gap` is the space around a quote or a list. A list within a list has none of its own. `photo` is
-// how a photo is set, which stands in none of these: see photos.typ.
-#let blocks(all, gap, photo: _ => none) = {
+// how a photo is set, which stands in none of these, and `lead` what has to stay with it: see
+// photos.typ.
+#let blocks(all, gap, photo: (_, lead: none) => lead) = {
   let apart(it) = if gap == none { it } else { block(width: 100%, above: gap, below: gap, it) }
-  for one in all {
+  let set-one(one) = {
     if one.t == "p" {
-      if has-words(one.runs) {
-        let is-marked = one.runs.any(run => "marks" in run)
-        par(if is-marked { context runs(one.runs, in-context: true) } else { runs(one.runs) })
-      }
+      let is-marked = one.runs.any(run => "marks" in run)
+      par(if is-marked { context runs(one.runs, in-context: true) } else { runs(one.runs) })
     } else if one.t == "h" {
-      if has-words(one.runs) { heading(level: one.level + 1, runs(one.runs, aside: it => context it)) }
+      heading(level: one.level + 1, runs(one.runs, aside: it => context it))
     } else if one.t == "quote" {
       apart(quote(block: true, blocks(one.blocks, none)))
     } else if one.t == "list" {
@@ -373,8 +372,26 @@
         set par.line(numbering: none)
         align(look.side, look.ornament)
       })
-    } else if one.t == "photo" {
-      photo(one)
+    }
+  }
+  let all = all.filter(one => one.t not in ("p", "h") or has-words(one.runs))
+  // At the end there may be only photos with a page each, and what leads to these. No words follow
+  // with which a heading there could stay, so it goes with the photo.
+  let last = all.len()
+  while last > 0 and all.at(last - 1).t in ("photo", "h", "break") {
+    let one = all.at(last - 1)
+    if one.t == "photo" and one.size != "page" { break }
+    last -= 1
+  }
+  let lead = none
+  for (number, one) in all.enumerate() {
+    if one.t == "photo" {
+      photo(one, lead: lead)
+      lead = none
+    } else if number >= last and all.slice(number).any(one => one.t == "photo") {
+      lead += set-one(one)
+    } else {
+      set-one(one)
     }
   }
 }
@@ -406,7 +423,7 @@
   if look.after-title != none { block(above: 1.3em, look.after-title) }
 }
 
-#let piece-page(piece, index, drop, gap, photo: _ => none) = {
+#let piece-page(piece, index, drop, gap, photo: (_, lead: none) => lead) = {
   let label-text = label-of(piece)
   let part = piece.kind == "part"
   show heading.where(level: 1): block(width: 100%, below: 3.36em, {
