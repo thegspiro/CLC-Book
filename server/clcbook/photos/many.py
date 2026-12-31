@@ -49,6 +49,8 @@ class Values(Body):
 
 
 class Change(Body):
+    # The same one again is the same change, as when the answer to the first try was lost.
+    key: Annotated[str, Field(pattern=r"^[a-z0-9]{12}$")]
     photos: Those
     set: Values
     add_people: Annotated[list[SubjectId], Field(max_length=store.MOST_PEOPLE)] = Field(default=[])
@@ -75,6 +77,8 @@ def change_photos(body: Change, db: DbSession, user: Writer) -> ChangedOut:
     given = body.set.model_dump(exclude_unset=True)
     now = datetime.now(UTC)
     held, ends = _hold(db, body.photos), subjects.ends(db)
+    if done := _done(db, body):
+        return ChangedOut(photos=done)
     add, remove = store.followed(body.add_people, ends), store.followed(body.remove_people, ends)
     if (place_id := given.get("place_id")) is not None:
         given["place_id"] = ends.get(place_id, place_id)
@@ -94,9 +98,6 @@ def change_photos(body: Change, db: DbSession, user: Writer) -> ChangedOut:
         people = [each for each in people if each not in remove]
         content = _clean(replace(before, **given, people=people))
         if content == before:
-            # Also when the answer to the first try was lost: then it can still be undone.
-            if photo.revision == one.revision + 1 and photo.updated_by == user.id:
-                changed.append(One(id=photo.id, revision=photo.revision))
             continue
         if photo.revision != one.revision:
             raise ApiError(409, "photo_changed")
@@ -108,9 +109,20 @@ def change_photos(body: Change, db: DbSession, user: Writer) -> ChangedOut:
     store.need(db, new_places, "place")
     for photo, chosen, content in writes:
         as_chosen = store.as_chosen(photo, chosen, content, ends)
-        store.change(db, photo, chosen, as_chosen, user.id, now)
+        store.change(db, photo, chosen, as_chosen, user.id, now, body.key)
         changed.append(One(id=photo.id, revision=photo.revision))
     return ChangedOut(photos=changed)
+
+
+def _done(db: Session, body: Change) -> list[One]:
+    """What this same change has done already. As it was all or none, nothing of it is left."""
+    # With the photos held, but of now, and not of when this request began.
+    rows = select(PhotoVersion.photo_id, PhotoVersion.revision).where(
+        PhotoVersion.photo_id.in_([one.id for one in body.photos]),
+        PhotoVersion.change_key == body.key,
+    )
+    after = {row.photo_id: row.revision + 1 for row in db.execute(rows.with_for_update(read=True))}
+    return [One(id=one.id, revision=after[one.id]) for one in body.photos if one.id in after]
 
 
 def _clean(content: store.Content) -> store.Content:

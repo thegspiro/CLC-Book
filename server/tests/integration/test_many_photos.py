@@ -45,7 +45,8 @@ def those(photos: list[Json]) -> list[Json]:
 
 
 def fill(by: Photographer, photos: list[Json], status: int = 200, **more: Any) -> Any:
-    return by.ask("POST", "/change", {"photos": those(photos), "set": {}, **more}, status)
+    body = {"key": by.key(), "photos": those(photos), "set": {}, **more}
+    return by.ask("POST", "/change", body, status)
 
 
 def undo(by: Photographer, changed: Any, status: int = 200) -> Any:
@@ -124,11 +125,40 @@ def test_one_that_nobody_ever_changed_has_nothing_to_undo(
 
 
 def test_an_answer_that_was_lost(admin: Photographer, three: list[Json]) -> None:
-    first = fill(admin, three, set={"taken": JUNE})
+    key = admin.key()
+    first = fill(admin, three, key=key, set={"taken": JUNE})
     # The same again changes nothing, and can still be undone.
-    assert fill(admin, three, set={"taken": JUNE}) == first
+    assert fill(admin, three, key=key, set={"taken": JUNE}) == first
+    # Also when the list was read again before.
+    now = [admin.read(one["id"]) for one in three]
+    assert fill(admin, now, key=key, set={"taken": JUNE}) == first
     assert undo(admin, first)["left"] == 0
     assert admin.read(three[0]["id"])["taken"] is None
+
+
+def test_another_change_of_the_same_person_is_not_taken_for_a_lost_answer(
+    admin: Photographer,
+    three: list[Json],
+) -> None:
+    # In another window, with the same credit and a caption.
+    admin.write(three[0], credit="X", caption=[said("Written elsewhere")])
+    changed = fill(admin, three, set={"credit": "X"})
+    assert [one["id"] for one in changed["photos"]] == [three[1]["id"], three[2]["id"]]
+    undo(admin, changed)
+    assert admin.read(three[0]["id"])["caption"] == [said("Written elsewhere")]
+
+
+def test_what_was_changed_after_a_lost_answer_stays(
+    admin: Photographer,
+    helper: Photographer,
+    three: list[Json],
+) -> None:
+    key = admin.key()
+    first = fill(admin, three, key=key, set={"credit": "X"})
+    helper.write(admin.read(three[0]["id"]), note="Since")
+    assert fill(admin, three, key=key, set={"credit": "X"}) == first
+    assert undo(admin, first)["left"] == 1
+    assert admin.read(three[0]["id"])["note"] == "Since"
 
 
 def test_who_was_merged_is_followed_and_can_be_taken_apart(
@@ -154,13 +184,16 @@ def test_who_was_merged_is_followed_and_can_be_taken_apart(
         {"set": {"taken": {"date-parts": "x"}}},
         {"set": {"place_id": 999_999}},
         {"add_people": [999_999]},
+        {"key": "short"},
         {"photos": []},
         {"photos": [{"id": n, "revision": 1} for n in range(1, 502)]},
         {"photos": [{"id": 1, "revision": 1}] * 2},
     ],
 )
 def test_what_cannot_be_written(admin: Photographer, three: list[Json], wrong: Json) -> None:
-    admin.ask("POST", "/change", {"photos": those(three), "set": {}, **wrong}, 422)
+    admin.ask(
+        "POST", "/change", {"key": admin.key(), "photos": those(three), "set": {}, **wrong}, 422
+    )
     assert admin.read(three[0]["id"])["revision"] == 1
 
 
@@ -183,7 +216,7 @@ def test_two_at_once_do_not_wait_for_each_other_for_ever(
     photos = [{"id": one, "revision": 1} for one in ids]
 
     def change(by: Photographer, order: list[Json], credit: str) -> int:
-        body = {"photos": order, "set": {"credit": credit}}
+        body = {"key": by.key(), "photos": order, "set": {"credit": credit}}
         return int(by.http.post("/api/photos/change", json=body).status_code)
 
     calls = [lambda: change(admin, photos, "A"), lambda: change(helper, photos[::-1], "B")]

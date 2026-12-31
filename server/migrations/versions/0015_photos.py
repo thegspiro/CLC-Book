@@ -101,6 +101,7 @@ def _columns(table: str) -> list[sa.schema.SchemaItem]:
                 _reference("photo_id", null=False),
                 *_content(),
                 sa.Column("people", sa.JSON, nullable=False),
+                sa.Column("change_key", sa.String(12), nullable=True),
                 _time("created_at"),
                 _reference("created_by"),
                 sa.PrimaryKeyConstraint("id", name="pk_photo_versions"),
