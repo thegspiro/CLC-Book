@@ -27,6 +27,15 @@ from clcbook.exports.printed import printed_strings
 from clcbook.exports.typesetting import TypesettingError, put_into_words
 from clcbook.models import Audience, BookLayout, Piece, Place, Share, Source, Subject
 from clcbook.sharing.names import Addresses, holders, in_names_of_sources, is_in, last_names, plain
+from clcbook.sharing.unseen import (
+    as_record,
+    seen,
+    seen_layout,
+    seen_source,
+    seen_subject,
+    seen_text,
+    still_refused,
+)
 from clcbook.sources import store
 from clcbook.subjects import store as subject_store
 from clcbook.subjects.names import spoken
@@ -176,6 +185,17 @@ def _known_only(part: Piece) -> tuple[Piece, int]:
     return _copy(part, part.title, {"type": "doc", "content": content}), left_out
 
 
+def _as_seen(part: Piece) -> tuple[Piece, int]:
+    """As _known_only(), and without the characters that nobody sees."""
+    known, left_out = _known_only(part)
+    return _copy(known, seen(known.title), seen_text(_text(known))), left_out
+
+
+def _cited_sources(part: Piece, library: Library) -> list[store.Json]:
+    ids = _cited_ids(part)
+    return [seen_source(one) for one in library[1] if one["id"] in ids]
+
+
 def _cited_ids(part: Piece) -> set[int]:
     return {one.source_id for one in cited(_text(part))}
 
@@ -203,11 +223,10 @@ def digests(
     same words. `piece` is what the part was taken from, `refused` is what somebody said no to,
     and `layout` has the title page.
     """
-    edition, sources = library
-    subjects = list(subjects)
-    part, _ = _known_only(part)
-    ids = _cited_ids(part)
-    used = [one for one in sources if one["id"] in ids]
+    subjects, layout = [seen_subject(one) for one in subjects], seen_layout(layout)
+    refused = still_refused(part.title, _text(part), subjects, refused)
+    part, _ = _as_seen(part)
+    edition, used = library[0], _cited_sources(part, library)
     blocks = _said(part)
     said = _digest(
         [
@@ -614,22 +633,22 @@ def _all_problems(
     left: list[stand_ins.Left],
     subjects: list[Subject],
     tagged: Mapping[int, list[str]],
+    used: list[store.Json],
     layout: BookLayout,
 ) -> list[Problem]:
     """What is left in the part, given as `left`, what is beside it, and the sections for guests
-    in it. `tagged` are the records that it has tags for, with what readers see there."""
-    cited_ids = _cited_ids(part)
-    used = [one for one in store.every(db) if one.id in cited_ids]
-    by_source = {one.id: {"id": one.id, "kind": one.kind, "fields": one.fields} for one in used}
+    in it. `tagged` are the records that it has tags for, with what readers see there, and
+    `used` are the sources that it cites."""
+    by_source = {one["id"]: one for one in used}
     # Readers see the title and the author of the book beside it.
     title_page = _title_page(layout)
     # Whoever has the same last name is told by holders(), related or not.
-    beside = stand_ins.beside([], subjects, [], used, title_page)
+    beside = stand_ins.beside([], subjects, [], map(as_record, used), title_page)
     beside += [one for words in title_page for one in _addresses_in(words, subjects)]
     told = {(one.source_id, one.subject_id) for one in beside if one.source_id is not None}
-    beside += in_names_of_sources(subjects, by_source.values(), set(told))
+    beside += in_names_of_sources(subjects, used, set(told))
     by_id = {one.id: one for one in subjects}
-    in_it = tagged.keys() | {one.id for one in _named(part, subjects, by_source.values())}
+    in_it = tagged.keys() | {one.id for one in _named(part, subjects, used)}
     problems = _Problems(audience)
     for one in [*_in_order(left, _every_line(part, [])), *_in_order(beside, title_page)]:
         # That one is told of the whole book, also of people who are not in this part.
@@ -642,7 +661,7 @@ def _all_problems(
                 heading_id=one.section_id,
             )
     lines = [*_every_line(part, []), *title_page]
-    for holder in holders(subjects, lines, by_source.values(), tagged):
+    for holder in holders(subjects, lines, used, tagged):
         one_is = holder.subject
         kind = "relative_unchanged" if one_is.kind == "person" else "name_in_another"
         name = spoken(one_is.name) if one_is.kind == "person" else one_is.name
@@ -670,25 +689,31 @@ def make(db: Session, piece_id: int, heading_id: str, audience: Audience) -> Rel
     piece = db.get(Piece, piece_id)
     if piece is None or piece.place == Place.TRASH:
         raise NotThere
-    part, left_out = _known_only(part_of(piece, heading_id))
-    subjects, library = subject_store.every(db), store.for_formatter(db)
-    ends = subject_store.ends(db)
-    refused = refusals(db, ends)
+    as_it_is = part_of(piece, heading_id)
+    records, library, layout = subject_store.every(db), store.for_formatter(db), read_layout(db)
+    refused = refusals(db, subject_store.ends(db))
+    made_of = digests(piece, as_it_is, records, library, refused, layout)
+
+    subjects, layout = [seen_subject(one) for one in records], seen_layout(layout)
+    refused = still_refused(as_it_is.title, _text(as_it_is), subjects, refused)
+    part, left_out = _as_seen(as_it_is)
+    used = _cited_sources(part, library)
     named, left = _with_published_names(piece, part, subjects, refused)
     title, text = title_of(named.title)[0], _text(named)
     if heading_id:
         title, text = _on_its_own(text)
-    blocks, more_left_out = _finished_blocks(db, _copy(part, title, text), library)
+    blocks, more_left_out = _finished_blocks(db, _copy(part, title, text), (library[0], used))
 
     by_id = {one.id: one for one in subjects}
-    tagged, layout = _tagged(piece, named, subjects), read_layout(db)
+    tagged = _tagged(piece, named, subjects)
     rows = select(Source.id).where(Source.removed_at.is_(None))
-    text_digest, names_digest = digests(piece, part, subjects, library, refused, layout)
     return Release(
         title=title,
         book=_book(layout),
         blocks=blocks,
-        problems=_all_problems(db, part, heading_id, audience, left, subjects, tagged, layout),
+        problems=_all_problems(
+            db, part, heading_id, audience, left, subjects, tagged, used, layout
+        ),
         warnings=_warnings(
             part,
             _cited_ids(part) - set(db.scalars(rows)),
@@ -702,6 +727,6 @@ def make(db: Session, piece_id: int, heading_id: str, audience: Audience) -> Rel
                 if by_id[one].kind == "person" and not has_one(by_id[one])
             }
         ),
-        text_digest=text_digest,
-        names_digest=names_digest,
+        text_digest=made_of[0],
+        names_digest=made_of[1],
     )
