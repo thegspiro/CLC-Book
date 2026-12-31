@@ -352,9 +352,10 @@
 }
 
 // `gap` is the space around a quote or a list. A list within a list has none of its own. `photo` is
-// how a photo is set, which stands in none of these, and `lead` what has to stay with it: see
-// photos.typ.
-#let blocks(all, gap, photo: (_, lead: none) => lead) = {
+// how a photo is set, which stands in none of these, and `lead` what has to stay with it, and the
+// notes in that: see photos.typ.
+#let only-lead(_, lead: none) = if lead != none { lead.body }
+#let blocks(all, gap, photo: only-lead) = {
   let apart(it) = if gap == none { it } else { block(width: 100%, above: gap, below: gap, it) }
   let set-one(one) = {
     if one.t == "p" {
@@ -389,7 +390,9 @@
       photo(one, lead: lead)
       lead = none
     } else if number >= last and all.slice(number).any(one => one.t == "photo") {
-      lead += set-one(one)
+      if lead == none { lead = (body: none, notes: ()) }
+      lead.body += set-one(one)
+      if one.t == "h" { lead.notes += one.runs.filter(run => run.t == "note") }
     } else {
       set-one(one)
     }
@@ -423,7 +426,7 @@
   if look.after-title != none { block(above: 1.3em, look.after-title) }
 }
 
-#let piece-page(piece, index, drop, gap, photo: (_, lead: none) => lead) = {
+#let piece-page(piece, index, drop, gap, photo: only-lead) = {
   let label-text = label-of(piece)
   let part = piece.kind == "part"
   show heading.where(level: 1): block(width: 100%, below: 3.36em, {

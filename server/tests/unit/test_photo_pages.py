@@ -502,6 +502,46 @@ def test_what_stands_before_the_last_photo_of_a_chapter_is_never_left_alone(
 
 
 @every_look
+def test_the_note_of_the_last_heading_is_on_the_page_of_its_photo(album: Album, look: str) -> None:
+    pieces: list[Any] = []
+    cases = [(times, count) for times in (1, 6, 25) for count in (0, 2)]
+    for number, (times, count) in enumerate(cases):
+        note: Run = {"t": "note", "runs": [text(f"NOTE{number} " + SENTENCE * times + "ENDS")]}
+        other: Run = {"t": "note", "runs": [text("OTHER")]}
+        blocks: list[Block] = [
+            *(p(SENTENCE * 5) for _ in range(count)),
+            {"t": "h", "level": 1, "runs": [text(f"SECTION{number}"), note]},
+            {"t": "h", "level": 2, "runs": [text("TOPIC"), other]},
+            album.photo("upright", "page", f"MILL{number}"),
+        ]
+        pieces.append(chapter(number + 1, f"T{number}", *blocks))
+    pdf = make(album, book(*pieces, look=look))
+    # A page where each chapter opens, and one with the heading, the photo, and both notes.
+    assert len(pdf.pages) == 2 * len(cases)
+    for number in range(len(cases)):
+        page = pdf.pages[2 * number + 1]
+        read = page.extract_text()
+        for word in ("SECTION", "MILL", "NOTE"):
+            assert f"{word}{number}" in read
+        assert "ENDS" in read and "OTHER" in read
+        assert is_inside(page) and len(shown(page)) == 1
+
+
+@every_look
+def test_a_note_of_the_last_heading_that_is_longer_than_a_page_goes_on(
+    album: Album, look: str
+) -> None:
+    note: Run = {"t": "note", "runs": [text("NOTE " + SENTENCE * 120 + "ENDS")]}
+    heading: Block = {"t": "h", "level": 1, "runs": [text("SECTION"), note]}
+    made = book(chapter(1, "T", heading, album.photo("wide", "page", "MILL")), look=look)
+    pdf = make(album, made)
+    page = pdf.pages[page_of(pdf, "MILL") - 1]
+    assert "SECTION" in page.extract_text() and "NOTE" in page.extract_text()
+    assert "ENDS" in pdf.pages[-1].extract_text()  # and make() saw that these pages are counted
+    assert all(is_inside(one) for one in pdf.pages)
+
+
+@every_look
 def test_a_heading_before_a_photo_with_a_page_of_its_own_stays_with_words_that_follow(
     album: Album, look: str
 ) -> None:
