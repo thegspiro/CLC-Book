@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { api } from "./api";
 import { AttachedProvider } from "./attached/AttachedProvider";
 import { BackupsProvider } from "./backups";
+import { CommentsProvider } from "./comments/CommentsProvider";
 import { BackupSettings } from "./screens/BackupStatus";
 import { LastPiece } from "./screens/LastPiece";
 import { Find } from "./screens/Find";
@@ -67,6 +68,9 @@ const Sharing = lazy(() =>
 );
 const SharingPart = lazy(() =>
   import("./screens/Sharing").then(({ SharingPart }) => ({ default: SharingPart }), outdated),
+);
+const Comments = lazy(() =>
+  import("./screens/Comments").then(({ Comments }) => ({ default: Comments }), outdated),
 );
 const Reading = lazy(() =>
   import("./reading/Reading").then(
@@ -291,6 +295,14 @@ function Pages() {
                             }
                           />
                           <Route
+                            path="comments"
+                            element={
+                              <Suspense fallback={<Loading />}>
+                                <Comments />
+                              </Suspense>
+                            }
+                          />
+                          <Route
                             path=":pieceId/:headingId?"
                             element={
                               <Suspense fallback={<Loading />}>
@@ -328,7 +340,13 @@ function Attachments({ role, children }: { role: Me["role"]; children: ReactNode
   if (!may(role, "work in a chapter")) return children;
   return (
     <AttachedProvider>
-      {role === "admin" ? <SharingProvider>{children}</SharingProvider> : children}
+      {role === "admin" ? (
+        <SharingProvider>
+          <CommentsProvider>{children}</CommentsProvider>
+        </SharingProvider>
+      ) : (
+        children
+      )}
     </AttachedProvider>
   );
 }

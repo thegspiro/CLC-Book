@@ -222,6 +222,7 @@ def test_publishing_and_taking_down(author: Author) -> None:
         "text_changed": False,
         "names_changed": False,
         "is_there": "yes",
+        "open_comments": 0,
     }
     assert len(made["slug"]) == 22
     assert author.share(made["id"]).body == {

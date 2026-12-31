@@ -9,7 +9,7 @@ export const shared = (
 ): Shared => ({
   ...{ id, slug: `slug-${id}`, piece_id, heading_id: null, audience: "public" },
   ...{ title: "A rented hall", published_at: "2026-12-20T12:00:00Z" },
-  ...{ text_changed: false, names_changed: false, is_there: "yes" },
+  ...{ text_changed: false, names_changed: false, is_there: "yes", open_comments: 0 },
   ...more,
 });
 

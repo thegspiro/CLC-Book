@@ -196,6 +196,7 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
               await startServer(); // if the test before ended without it
               startWorker();
               const tables = [
+                ...["comment_replies", "comments"],
                 ...["guest_devices", "guest_passwords", "shares"],
                 ...["source_parts", "source_files", "uploads"],
                 ...["import_answers", "imports", "exports", "jobs", "book_layout"],

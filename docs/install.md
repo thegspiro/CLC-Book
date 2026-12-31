@@ -641,13 +641,14 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 Until you share something, a visitor without an account finds the page **Sign in**, and a page for readers with nothing on it. Once you publish a chapter or a section on the page **Sharing**, or add a guest password there, this is what others can reach, and nothing else of the book:
 
 - **The pages for readers,** whose addresses begin with `https://clcbook.gabrieljspiro.com/read`. The first one lists what is public, and takes a guest password.
-- **What these pages ask the server for,** under `/api/read`. That is the title and the author of the book, and the copies you published. Your own text, your notes and the records of people are never sent there.
+- **What these pages ask the server for,** under `/api/read`. That is the title and the author of the book, and the copies you published. Your own text, your notes and the records of people are never sent there. Guests can also send comments there on what they read. Each guest gets only their own comments, and your replies to them.
 
 Know this before you publish:
 
 - **Anybody who has the link can read a public part,** and can pass the link on. What is for guests opens for anybody who has a password that you have not canceled.
 - **Search engines are asked not to list these pages.** The large ones keep to that, but nothing forces them to.
 - **You can take a part down at any time,** and it closes at once. But somebody may have saved it before.
+- **What is kept of a guest:** the name they type, their comments, the password they came in with, and when. To know a guest's device again, the book puts two small cookies on it, one for the password and one for their comments. **Leave** takes both away, so on a computer that others use too, guests should press it.
 - **Only published names are hidden.** Look at what [the page says about names](#published-names), and read the part yourself before you publish it.
 
 **The book knows visitors by the address that Cloudflare names,** in a line called `CF-Connecting-IP` that it adds to each request. You have nothing to set for that. By this address the book slows down whoever tries many guest passwords, as it does for signing in. So let nothing on the way take that line out: all visitors would then count as one, and one who guesses would make everybody wait. It is also one more reason to [never open port 1972](#6-connect-the-cloudflare-tunnel).
