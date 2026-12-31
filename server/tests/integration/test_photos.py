@@ -7,7 +7,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,7 @@ from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
+from clcbook.attached import READ_SCANS
 from clcbook.config import Settings
 from clcbook.exports import jobs, worker
 from clcbook.exports.worker import HANDLERS, JobFailed, Running
@@ -138,6 +139,7 @@ def helper(app: FastAPI, db: Session) -> Photographer:
 @pytest.fixture
 def begin(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     monkeypatch.setattr(worker, "LOOK_SECONDS", 0.1)
+    monkeypatch.setattr(worker, "LOOK_FOR_PHOTOS_SECONDS", 0.2)
     begun: list[Worker] = []
 
     def begin(**handlers: Any) -> Worker:
@@ -174,6 +176,25 @@ def wait_for(db: Session, *wanted: str) -> None:
 def jobs_of(db: Session) -> list[tuple[str, str]]:
     db.rollback()
     return [(row.kind, str(row.state)) for row in db.scalars(select(Job).order_by(Job.id))]
+
+
+def is_due(db: Session) -> None:
+    """As if the pause of those that are put off were over."""
+    db.rollback()
+    db.execute(update(Photo).where(Photo.try_at.is_not(None)).values(try_at=datetime.now(UTC)))
+    db.commit()
+
+
+def counting(monkeypatch: Any) -> list[str]:
+    """The names of the originals for which a process is begun."""
+    start, begun = job._start, []
+
+    def counted(source: Path, *places: Path) -> subprocess.Popen[bytes]:
+        begun.append(source.name)
+        return start(source, *places)
+
+    monkeypatch.setattr(job, "_start", counted)
+    return begun
 
 
 def made(settings: Settings) -> set[str]:
@@ -559,20 +580,67 @@ def test_each_that_cannot_be_shown_says_why_and_the_others_are_made(
     wait_until(lambda: jobs_of(db) == [])  # those that are over do not pile up
 
 
-def test_one_that_was_faulty_is_tried_again_when_it_is_sent_again(
-    admin: Photographer, db: Session, begin: Any, settings: Settings
+def test_one_whose_original_cannot_be_read_waits_until_it_can(
+    admin: Photographer, db: Session, begin: Any, settings: Settings, monkeypatch: Any
 ) -> None:
+    """As during a restore, which may bring the files after the database."""
+    begun = counting(monkeypatch)
     content = saved(drawn())
     photo_id = admin.add(content)["photo"]["id"]
     kept = next((settings.data_dir / "kept").glob("*.jpg"))
-    kept.unlink()
+    away = kept.rename(settings.data_dir / "away")
     begin()
-    wait_for(db, "faulty")
-    assert admin.read(photo_id)["problem"] == "photo_unreadable"
+    wait_until(lambda: admin.read(photo_id)["problem"] == "photo_unreadable")
+    assert states(db) == ["waits"]
     assert admin.file(photo_id, "original").json() == {"error": "file_gone"}
+    wait_until(lambda: jobs_of(db) == [])
+    # Looking at it does not set the worker to work each time.
+    assert admin.file(photo_id).status_code == 202 and jobs_of(db) == [] and len(begun) == 1
+    away.rename(kept)
+    is_due(db)
+    wait_for(db, "ready")  # by itself
+    photo = admin.read(photo_id)
+    assert photo["problem"] is None and admin.file(photo_id).status_code == 200
+
+
+def test_one_that_the_drive_has_changed_is_not_called_damaged(
+    admin: Photographer, db: Session, begin: Any, settings: Settings
+) -> None:
+    """Or one of which a restore has brought only half so far. When it is sent again it is good."""
+    content = saved(drawn())
+    photo_id = admin.add(content)["photo"]["id"]
+    kept = next((settings.data_dir / "kept").glob("*.jpg"))
+    kept.write_bytes(content[: len(content) // 2])
+    begin()
+    wait_until(lambda: admin.read(photo_id)["problem"] == "photo_unreadable")
+    assert states(db) == ["waits"]
     again = admin.add(content)
     assert (again["was_there"], again["photo"]["problem"]) == (True, None)
     wait_for(db, "ready")
+
+
+def test_the_pauses_grow_and_the_drive_is_never_given_up(db: Session, admin: Photographer) -> None:
+    photo_id = admin.add(saved(drawn()))["photo"]["id"]
+    now, pauses = datetime(2026, 1, 1, tzinfo=UTC), []
+    for _ in range(9):
+        store.put_off(db, photo_id, "photo_unreadable", now)
+        photo = store.find(db, photo_id)
+        assert photo.state == "waits" and photo.try_at is not None
+        assert store.next_waiting(db, photo.try_at - timedelta(seconds=1)) is None
+        assert store.next_waiting(db, photo.try_at) is photo
+        pauses.append(photo.try_at - now)
+    assert pauses[0] <= timedelta(minutes=2) and pauses == sorted(pauses)
+    assert timedelta(hours=1) <= pauses[-1] <= timedelta(days=1)
+
+
+def test_one_that_waits_for_the_drive_is_behind_those_that_are_new(
+    db: Session, admin: Photographer
+) -> None:
+    first, second = (admin.add(saved(drawn(n)))["photo"]["id"] for n in (100, 101))
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    store.put_off(db, first, "photo_unreadable", now)
+    found = store.next_waiting(db, now + timedelta(days=9))
+    assert found is not None and found.id == second
 
 
 def test_copies_that_were_lost_are_made_again(
@@ -616,28 +684,59 @@ def test_the_folder_goes_while_a_copy_is_made(
     assert len(begun) == 2 and admin.file(photo_id).status_code == 200
 
 
-@pytest.mark.parametrize("ends", ["it is killed", "it crashes", "it takes too long"])
-def test_a_photo_that_ends_its_process_is_given_up_and_the_worker_goes_on(
-    admin: Photographer, db: Session, begin: Any, monkeypatch: Any, ends: str
-) -> None:
-    bad, good = saved(drawn()), saved(drawn(90))
-    for content in (bad, good):
-        admin.add(content)
-    start = job._start
-    how = {"it is killed": "os.kill(os.getpid(), 9)", "it crashes": "os.abort()"}
-    code = f"import os, time; {how.get(ends, 'time.sleep(60)')}"
+def ending(monkeypatch: Any, bad: bytes, code: str) -> list[str]:
+    """The process of this photo does that instead. The names of all that were begun."""
+    start, begun = job._start, []
 
     def fails(source: Path, *places: Path) -> subprocess.Popen[bytes]:
+        begun.append(source.name)
         if hashlib.sha256(bad).hexdigest() not in source.name:
             return start(source, *places)
         return subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
 
     monkeypatch.setattr(job, "_start", fails)
-    monkeypatch.setattr(job, "MOST_SECONDS", 0.5 if "long" in ends else 60)
+    return begun
+
+
+def test_a_photo_that_crashes_is_given_up_and_the_worker_goes_on(
+    admin: Photographer, db: Session, begin: Any, monkeypatch: Any
+) -> None:
+    bad, good = saved(drawn()), saved(drawn(90))
+    for content in (bad, good):
+        admin.add(content)
+    ending(monkeypatch, bad, "import os; os.abort()")
     begin()
     wait_for(db, "faulty", "ready")
-    problem = "photo_damaged" if ends == "it crashes" else "photo_too_large"
-    assert [one["problem"] for one in admin.every()] == [None, problem]
+    assert [one["problem"] for one in admin.every()] == [None, "photo_damaged"]
+
+
+@pytest.mark.parametrize("ends", ["it is killed", "it takes too long"])
+def test_one_that_the_machine_ended_is_tried_again_later_and_then_when_told_to(
+    admin: Photographer, db: Session, begin: Any, monkeypatch: Any, ends: str
+) -> None:
+    bad, good = saved(drawn()), saved(drawn(90))
+    photo_id = admin.add(bad)["photo"]["id"]
+    admin.add(good)
+
+    def at_rest(begun: list[str], count: int) -> bool:
+        return len(begun) == count and jobs_of(db) == []
+
+    code = "import os, time; " + ("time.sleep(60)" if "long" in ends else "os.kill(os.getpid(), 9)")
+    with monkeypatch.context() as patch:
+        begun = ending(patch, bad, code)
+        patch.setattr(job, "MOST_SECONDS", 2 if "long" in ends else 60)
+        begin()
+        for tries in range(1, store.MOST_TRIES + 1):
+            wait_until(partial(at_rest, begun, tries + 1))
+            assert states(db) == ["waits" if tries < store.MOST_TRIES else "faulty", "ready"]
+            assert admin.read(photo_id)["problem"] == "photo_too_large"
+            is_due(db)
+        admin.refused("photo_too_large", "GET", f"/{photo_id}/file/small")
+    asked = admin.ask("POST", f"/{photo_id}/try-again")
+    assert (asked["state"], asked["problem"], asked["revision"]) == ("waits", None, 1)
+    wait_for(db, "ready", "ready")
+    # Pressed twice, or on a page that was open for long.
+    assert admin.ask("POST", f"/{photo_id}/try-again")["state"] == "ready"
 
 
 def test_a_job_that_is_cut_off_goes_on_where_it_was(
@@ -693,6 +792,57 @@ def test_many_are_made_in_batches_and_an_export_goes_first(
     wait_until(lambda: jobs_of(db) == [("draft", "done")])
 
 
+def test_photos_and_other_work_that_never_ends_take_turns(
+    admin: Photographer, db: Session, engine: Engine, begin: Any, monkeypatch: Any
+) -> None:
+    """The scans of a long text are read by one job after another, each adding the next."""
+    monkeypatch.setattr(job, "MOST_AT_ONCE", 2)
+    for width in range(100, 105):
+        admin.add(saved(drawn(width)))
+    with Session(engine) as asking:
+        jobs.add(asking, READ_SCANS, admin.id, datetime.now(UTC))
+        asking.commit()
+    begun, at_the_scans = counting(monkeypatch), []
+
+    def scans(running: Running) -> None:
+        at_the_scans.append(len(begun))
+
+        def go_on(db: Session) -> None:
+            if len(at_the_scans) < 30:
+                jobs.add(db, READ_SCANS, None, datetime.now(UTC))
+
+        running.finish(go_on)
+
+    begin(**{READ_SCANS: scans})
+    wait_for(db, *["ready"] * 5)
+    assert at_the_scans[:2] == [2, 4]
+
+
+def test_exports_that_follow_each_other_leave_one_photo_a_turn(
+    admin: Photographer, db: Session, engine: Engine, begin: Any, monkeypatch: Any
+) -> None:
+    for width in range(100, 103):
+        admin.add(saved(drawn(width)))
+    with Session(engine) as asking:
+        for _ in range(5):
+            jobs.add(asking, "draft", admin.id, datetime.now(UTC))
+        asking.commit()
+    begun, at_the_export = counting(monkeypatch), []
+
+    def draft(running: Running) -> None:
+        at_the_export.append(len(begun))
+
+        def go_on(db: Session) -> None:
+            if len(at_the_export) < 30:
+                jobs.add(db, "draft", None, datetime.now(UTC))
+
+        running.finish(go_on)
+
+    begin(draft=draft)
+    wait_for(db, *["ready"] * 3)
+    assert at_the_export[0] == 1 and set(at_the_export) >= {1, 2}
+
+
 def test_no_room_on_the_drive_is_not_the_photos_fault(
     admin: Photographer, db: Session, begin: Any, monkeypatch: Any
 ) -> None:
@@ -741,6 +891,69 @@ def test_a_job_that_is_waiting_is_not_begun_before_the_photo_is_there(
         adding.commit()
         assert jobs.take(taking, now) is not None
     assert len(jobs_of(db)) == 1
+
+
+# --- one key, and words that were not read yet
+
+
+def test_one_key_with_two_files_is_refused(
+    admin: Photographer, db: Session, engine: Engine, root_engine: Engine
+) -> None:
+    first, second = saved(drawn()), saved(drawn(90))
+    body = {"key": "samekey00000", "upload_id": admin.send(first)}
+    made = admin.ask("POST", "", body)
+    assert admin.ask("POST", "", body) == made
+    other = body | {"upload_id": admin.send(second)}
+    admin.refused("other_file", "POST", "", other)
+    # Also if the other file is in the library.
+    admin.add(second)
+    admin.refused("other_file", "POST", "", other)
+    assert len(states(db)) == 2
+
+
+def test_one_key_with_two_files_at_once_is_refused(
+    admin: Photographer, db: Session, engine: Engine, root_engine: Engine
+) -> None:
+    admin.add(saved(drawn(90)))  # to be held, so that both begin before either ends
+    uploads = [admin.send(saved(drawn(width))) for width in (100, 101)]
+
+    def add(upload_id: int) -> int:
+        body = {"key": "samekey00000", "upload_id": upload_id}
+        return int(admin.http.post("/api/photos", json=body).status_code)
+
+    calls: list[Callable[[], int]] = [partial(add, upload_id) for upload_id in uploads]
+    assert sorted(at_once(root_engine, engine, calls, hold="photos")) == [200, 409]
+    assert len(states(db)) == 2
+
+
+def test_what_the_file_says_is_also_read_after_a_restore(
+    admin: Photographer, db: Session, begin: Any
+) -> None:
+    """Which gives every photo a new revision: see ops/backup/restore.sh."""
+    told = exif({DESCRIPTION: "The boat"})
+    first = admin.add(saved(drawn(), exif=told))["photo"]
+    second = admin.add(saved(drawn(90), exif=told))["photo"]
+    admin.write(admin.write(second, caption=[said("Mine")]), caption=[])
+    db.rollback()
+    db.execute(update(Photo).values(revision=5_000_000))
+    db.commit()
+    begin()
+    wait_for(db, "ready", "ready")
+    assert admin.read(first["id"])["caption"] == [said("The boat")]
+    assert admin.read(second["id"])["caption"] == []
+
+
+def test_a_late_verdict_changes_nothing(admin: Photographer, db: Session, begin: Any) -> None:
+    """Another worker, which was away for long, may have made its copies meanwhile."""
+    photo_id = admin.add(saved(drawn()))["photo"]["id"]
+    begin()
+    wait_for(db, "ready")
+    now = datetime.now(UTC)
+    store.cannot_be_shown(db, photo_id, "photo_damaged")
+    store.put_off(db, photo_id, "photo_too_large", now)
+    db.commit()
+    photo = admin.read(photo_id)
+    assert (photo["state"], photo["problem"]) == ("ready", None)
 
 
 # --- many of them

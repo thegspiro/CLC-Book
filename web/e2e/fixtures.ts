@@ -24,6 +24,8 @@ interface Stack {
   origin: string;
   /** The database, for sql(). */
   database: string;
+  /** The folder for uploaded files. */
+  data: string;
   /** Empties the database and returns a setup link for a new Test Admin. */
   newAdmin(): Promise<string>;
   /** Another link for the same person, as after losing every device. */
@@ -185,6 +187,7 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
           await use({
             origin,
             database,
+            data,
             ...{ setupLink, startServer, stopServer, startWorker, stopWorker },
             async newSession() {
               const file = fileURLToPath(new URL("session.py", import.meta.url));
@@ -196,6 +199,7 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
               await startServer(); // if the test before ended without it
               startWorker();
               const tables = [
+                ...["photo_folder_files", "photo_folder_runs"],
                 ...["source_parts", "source_files", "uploads"],
                 ...["import_answers", "imports", "exports", "jobs", "book_layout"],
                 // What went into another piece or part goes with it.

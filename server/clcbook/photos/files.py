@@ -17,3 +17,9 @@ def original(data_dir: Path, photo: Photo) -> Path:
 def copy(data_dir: Path, photo: Photo, size: Size) -> Path:
     """It may not be there, and then has to be asked for: store.look_for()."""
     return data_dir / "made" / "photos" / f"{photo.sha256.hex()}-{size}.jpg"
+
+
+def part_of(copy: Path, process: int) -> Path:
+    """Where this process writes it. Two may be at the same copy, if a worker was away so long that
+    another took its job."""
+    return copy.with_name(f"{copy.name}.{process}.part")

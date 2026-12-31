@@ -1,4 +1,5 @@
-"""Photos: what is known of each, the people in it, and its earlier versions.
+"""Photos: what is known of each, the people in it, its earlier versions, and which of the files in
+the folder for photos on the server were taken in.
 
 As in 0002, every table is made only if it is missing, so a run that stopped partway can simply
 be run again. Nothing that was there before is changed.
@@ -17,7 +18,7 @@ branch_labels = None
 depends_on = None
 
 # Each comes after the tables it refers to.
-TABLES = ("photos", "photo_people", "photo_versions")
+TABLES = ("photos", "photo_people", "photo_versions", "photo_folder_runs", "photo_folder_files")
 
 
 def _reference(name: str, *, null: bool = True) -> sa.Column[int]:
@@ -70,6 +71,8 @@ def _columns(table: str) -> list[sa.schema.SchemaItem]:
                 sa.Column("height", sa.Integer, nullable=True),
                 sa.Column("state", sa.Enum("waits", "ready", "faulty"), nullable=False),
                 sa.Column("problem", sa.String(40), nullable=True),
+                sa.Column("tries", sa.Integer, nullable=False, server_default=sa.text("0")),
+                _time("try_at", null=True),
                 *_content(),
                 _time("created_at"),
                 _reference("created_by"),
@@ -105,6 +108,35 @@ def _columns(table: str) -> list[sa.schema.SchemaItem]:
                 _foreign_key(table, "photo_id", "photos", "CASCADE"),
                 _foreign_key(table, "place_id", "subjects", "RESTRICT"),
                 _user_key(table, "created_by"),
+            ]
+        case "photo_folder_runs":
+            return [
+                _id(),
+                _reference("job_id"),
+                sa.Column("files", sa.Integer, nullable=True),
+                _time("started_at"),
+                _reference("started_by"),
+                _time("ended_at", null=True),
+                sa.Column("stopped", sa.Boolean, nullable=False),
+                sa.PrimaryKeyConstraint("id", name="pk_photo_folder_runs"),
+                _foreign_key(table, "job_id", "jobs", "SET NULL"),
+                _user_key(table, "started_by"),
+            ]
+        case "photo_folder_files":
+            return [
+                _id(),
+                sa.Column("path_sha256", mysql.BINARY(32), nullable=False),
+                sa.Column("name", sa.String(1000), nullable=False),
+                sa.Column("bytes", sa.BigInteger, nullable=False),
+                sa.Column("changed_ns", sa.BigInteger, nullable=False),
+                sa.Column("result", sa.Enum("new", "there", "trouble", "other"), nullable=False),
+                sa.Column("problem", sa.String(40), nullable=True),
+                _reference("photo_id"),
+                _reference("run_id", null=False),
+                sa.PrimaryKeyConstraint("id", name="pk_photo_folder_files"),
+                sa.UniqueConstraint("path_sha256", name="uq_photo_folder_files_path_sha256"),
+                _foreign_key(table, "photo_id", "photos", "CASCADE"),
+                _foreign_key(table, "run_id", "photo_folder_runs", "CASCADE"),
             ]
     raise ValueError(table)
 

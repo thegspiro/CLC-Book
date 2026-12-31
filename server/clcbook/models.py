@@ -646,7 +646,11 @@ class Photo(Base):
     width: Mapped[int | None]
     height: Mapped[int | None]
     state: Mapped[PhotoState] = mapped_column(Enum(PhotoState, values_callable=_values))
+    # Why it cannot be shown. If it waits, why it could not be done yet: then `tries` says how
+    # often that was, and `try_at` when it is tried again.
     problem: Mapped[str | None] = mapped_column(String(40))
+    tries: Mapped[int] = mapped_column(default=0, server_default="0")
+    try_at: Mapped[datetime | None]
     revision: Mapped[int]
     caption: Mapped[list[dict[str, Any]]] = mapped_column(JSON)  # text nodes, as in a text
     credit: Mapped[str] = mapped_column(String(300))
@@ -700,3 +704,56 @@ class PhotoVersion(Base):
     note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
     created_at: Mapped[datetime]
     created_by: Mapped[int | None] = _user_or_null()
+
+
+class FolderRun(Base):
+    """One time that the photos in DATA_DIR/incoming/ were taken in: see photos/folder.py. How far
+    it is, is counted from the rows of FolderFile."""
+
+    __tablename__ = "photo_folder_runs"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # The one that does the next part of it.
+    job_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("jobs.id", ondelete="SET NULL")
+    )
+    # Of the photos that stood there. Not known until the worker has looked.
+    files: Mapped[int | None]
+    started_at: Mapped[datetime]
+    started_by: Mapped[int | None] = _user_or_null()
+    ended_at: Mapped[datetime | None]
+    stopped: Mapped[bool] = mapped_column(default=False)  # by someone, before its end
+
+
+class FolderResult(StrEnum):
+    """What became of a file in the folder. These values are stored."""
+
+    NEW = "new"
+    THERE = "there"
+    TROUBLE = "trouble"
+    OTHER = "other"  # no photo, which is passed over
+
+
+class FolderFile(Base):
+    """A file in DATA_DIR/incoming/ as it was when it was last looked into. As long as its size and
+    time are the same, it need not be read again."""
+
+    __tablename__ = "photo_folder_files"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # A name on the drive can be longer than an index takes, and need not be text.
+    path_sha256: Mapped[builtins.bytes] = mapped_column(mysql.BINARY(32), unique=True)
+    name: Mapped[str] = mapped_column(String(1000))  # only to be shown
+    bytes: Mapped[int] = mapped_column(BigInteger)
+    changed_ns: Mapped[int] = mapped_column(BigInteger)
+    result: Mapped[FolderResult] = mapped_column(Enum(FolderResult, values_callable=_values))
+    problem: Mapped[str | None] = mapped_column(String(40))
+    photo_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("photos.id", ondelete="CASCADE")
+    )
+    # The run that last came by it.
+    run_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("photo_folder_runs.id", ondelete="CASCADE")
+    )

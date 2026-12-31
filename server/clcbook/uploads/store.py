@@ -23,7 +23,7 @@ from clcbook.uploads import files
 # Of one that is not finished, since its last piece; of one that nothing took, since it was whole.
 WAITS_FOR = timedelta(days=7)
 # What has to stay free on the drive. The database may be on it too.
-_LEFT_FREE = 100_000_000
+LEFT_FREE = 100_000_000
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,7 @@ def _room() -> Iterator[None]:
 
 
 def _need_room(data_dir: Path, count: int) -> None:
-    if shutil.disk_usage(data_dir).free < count + _LEFT_FREE:
+    if shutil.disk_usage(data_dir).free < count + LEFT_FREE:
         raise ApiError(507, "no_room")
 
 

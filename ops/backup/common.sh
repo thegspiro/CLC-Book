@@ -316,9 +316,10 @@ publish() {
 # for the zip files with everything in them, which server/clcbook/exports/everything.py makes: all
 # that is in one is saved already, and each could be as large as all the rest. So they are neither
 # saved nor brought back, and nobody misses them. Nor for the folder made/, which holds what can be
-# made again from the other files, such as smaller copies of the photos.
+# made again from the other files, such as smaller copies of the photos. Nor for incoming/, where
+# photos stand until they are taken in: whoever put them there has them elsewhere, or deletes them.
 list_files() {
-    if ! find "$1" -mindepth 1 \( -name "$COPYING" -o -path "$1/made" \) -prune -o \
+    if ! find "$1" -mindepth 1 \( -name "$COPYING" -o -path "$1/made" -o -path "$1/incoming" \) -prune -o \
         -type f ! -path "*$newline*" ! -path "$1/exports/*.zip" -printf '%s\t%T@\t%P\n' >"$2" 2>"$work/find.err"; then
         # One that was deleted meanwhile is no loss.
         grep -qv 'No such file or directory' "$work/find.err" || [ ! -d "$1" ] ||

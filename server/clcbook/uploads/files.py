@@ -20,6 +20,7 @@ from clcbook.exports.files import PARTIAL
 
 # So much at most is read to tell what kind of file it is.
 BEGINNING = 4096
+_COPY = "copy-"  # and never a number, which would be an upload
 _EXTENSION = re.compile(r"[a-z0-9]{1,10}")
 
 
@@ -137,6 +138,30 @@ def keep(data_dir: Path, upload_id: int, extension: str) -> bytes:
     _sync(kept.parent)
     _sync(data_dir)  # for the very first, whose folder is new
     return sha256
+
+
+def scratch(data_dir: Path) -> Path:
+    """For a copy of a file that is on the server already, for keep_copy(). The worker makes one
+    at a time."""
+    folder = _partial(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{_COPY}{os.getpid()}"
+
+
+def clear_scratch(data_dir: Path) -> None:
+    """Removes what a worker that was ended left."""
+    for path in _partial(data_dir).glob(f"{_COPY}*"):
+        path.unlink(missing_ok=True)
+
+
+def keep_copy(data_dir: Path, path: Path, sha256: bytes, size: int, extension: str) -> None:
+    """The same as keep(), of a whole file of whose content this is the sum."""
+    kept = path_of(data_dir, sha256, extension)
+    if _is_whole(kept, size, sha256):
+        return
+    path.replace(kept)
+    _sync(kept.parent)
+    _sync(data_dir)
 
 
 def drop(data_dir: Path, upload_id: int) -> None:

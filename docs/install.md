@@ -661,6 +661,7 @@ The book gets its places for photos, scans and recordings one after another, wit
 - **`kept` has every file as it was sent.** Each name there is a long row of letters and numbers, made from what is in the file. So the same photo sent twice takes up its room once. The book never changes or deletes one of these files, and you should not either. The nightly backup saves them all.
 - **A file that is still being sent is in `kept` too,** in the hidden folder `.clcbook-partial`. It is not in the backup. If the connection breaks, sending goes on from there. What nobody has gone on with for seven days is deleted by itself.
 - **`made` has what the book can make again** from the files in `kept`, such as smaller copies of photos. It is not in the backup, and a restore does not bring it back.
+- **`incoming` is for you to put photos into,** if you have many: see [below](#photos-from-a-folder). It is not in the backup either. The photos are, once the book has taken them in.
 
 **If a page says that there is no room left on the server's drive,** nothing is lost: what is in the book stays, and no half file is left among the kept ones. A new file is not even begun if less than 100 MB would then be left on the drive. See how full it is:
 
@@ -675,6 +676,44 @@ You should see: a line for each drive. The number under `Avail` is the room that
 3. Move something that does not belong to the book to another place, or put in a larger drive.
 
 Do not delete anything in `kept`, `imports` or `pictures` to make room. After that, send the file again, or press the button to try again if the page still shows it.
+
+<a id="photos-from-a-folder"></a>
+
+### Many photos at once, from a folder on the server
+
+You can add photos on the page **Photos** in your browser, also a whole folder of them. If you have thousands, or if they are on the server already, this way is faster, and no window has to stay open.
+
+The folder is `incoming`, inside the folder for uploaded files. On Unraid that is `/mnt/cache/appdata/clc-book/uploads/incoming`, unless you chose another place. The book makes it when it starts.
+
+**1. Copy your photos into it.** Folders inside it are fine: the name of the folder is kept with the name of each photo, and you can find photos by it. Copy them, and do not move the only ones you have. In a terminal on the server, begin with [the two lines for each time](#each-time). Write the folder with your photos after `FROM=`, in place of `/mnt/user/pictures/family`:
+
+```sh
+FROM=/mnt/user/pictures/family
+D=$(sh ops/setting.sh DATA_PATH) && sudo cp -r --preserve=timestamps "$FROM/." "$D/incoming/" &&
+sudo chown -R --reference="$D" "$D/incoming" && echo copied
+```
+
+You should see: `copied`, after some minutes if there are many. The second part of the command gives the copies to the user that the book runs as, or it could not read them.
+
+If your photos are on another computer, copy them into any shared folder of the server first, and use the name of that folder after `FROM=`. On Unraid, a share with the name `pictures` is at `/mnt/user/pictures`. A program that shows the server's files, with buttons to copy them, works as well. If the book then says that it may not read some, run the command above from `D=` on, without the part with `cp`:
+
+```sh
+D=$(sh ops/setting.sh DATA_PATH) && sudo chown -R --reference="$D" "$D/incoming" && echo done
+```
+
+**2. Take them in.** In the book, as an admin, open **Photos** and choose **From the server**. It says how many photos stand in the folder, how much room they need, and whether that is there. Press **Take them in**. You can close the page. It goes on by itself, also after the server was started anew. PDFs and other files that somebody asks for come first.
+
+**3. Look at the end what it says.** It names each file that could not be taken in, and why. A file that was still being copied is taken in the next time. Press the button again whenever you have put more into the folder: only what is new is read.
+
+**4. Then you can empty the folder.** The book has its own copies in `kept`, and never changes what is in `incoming`. Until you empty it, the photos take up their room twice. Look at some of them in the book first.
+
+```sh
+D=$(sh ops/setting.sh DATA_PATH) && sudo find "$D/incoming" -mindepth 1 -delete && echo empty
+```
+
+What is passed over: files that are no photos, links to other places, and files and folders whose name begins with a dot. A photo that is in the library already is not added twice, even if its file has another name.
+
+**About the room.** The photos need their own size on the drive of `DATA_PATH`, and about a twentieth more for the smaller copies. The next backup needs the same size again on the other drive. So 2,000 photos of 10 MB take 20 GB on each. If the room runs out, the book stops there and says so. What was taken in by then is safe. Make room, and press the button again.
 
 ### How much memory it takes
 

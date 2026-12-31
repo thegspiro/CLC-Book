@@ -305,6 +305,9 @@ def sign_out(request: Request, response: Response, db: DbSession) -> None:
     if token:
         end_session(db, token, ip=client_ip(request))
     clear_session_cookie(response)
+    # The photos that the browser keeps for a year. Not its storage: words that could not be sent
+    # yet are in there.
+    response.headers["Clear-Site-Data"] = '"cache"'
 
 
 @router.get("/me")

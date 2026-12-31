@@ -23,6 +23,9 @@ Json = dict[str, Any]
 MOST_PIXELS = 200_000_000
 CAPTION_LENGTH = 2_000
 CREDIT_LENGTH = 300
+# Of what a file says in one place. A broken one can go on for as long as the file is.
+_MOST_READ = 50_000
+_MOST_XMP = 16_000_000
 # All that kinds.py knows. Pillow would try some fifty more.
 _FORMATS = ("JPEG", "PNG", "GIF", "TIFF", "WEBP", "HEIF", "AVIF", "BMP")
 _ORIENTATION, _DESCRIPTION, _ARTIST, _COPYRIGHT = 274, 270, 315, 33432
@@ -135,6 +138,7 @@ def _or_nothing(ask: Callable[[ImageFile.ImageFile], _Said], image: ImageFile.Im
 
 def _line(words: str, most: int) -> str:
     """In one line, without what cannot be stored, and cut between two words."""
+    words = words[:_MOST_READ]
     clean = "".join(
         " " if char.isspace() else char
         for char in words
@@ -174,7 +178,9 @@ def _xmp(image: ImageFile.ImageFile) -> _Said:
     packet = image.info.get("xmp") or image.info.get("XML:com.adobe.xmp") or b""
     if isinstance(packet, str):
         packet = packet.encode()
-    if b"<!" in packet:  # it could unfold to gigabytes, and no program writes any
+    if (
+        len(packet) > _MOST_XMP or b"<!" in packet
+    ):  # it could unfold to gigabytes, and no program writes any
         return _Said()
     root = ElementTree.fromstring(packet.strip(b"\0 \r\n\t"))
     said: dict[str, list[str]] = {}
@@ -223,9 +229,12 @@ def _iptc(image: ImageFile.ImageFile) -> _Said:
 
 def _decoded(words: bytes) -> str:
     """Older programs wrote the letters of their own system, and seldom said so."""
+    words = words[:_MOST_READ]
     try:
         return words.decode()
-    except UnicodeDecodeError:
+    except UnicodeDecodeError as error:
+        if error.end == len(words) == _MOST_READ:  # it was cut inside a letter
+            return words[: error.start].decode()
         return words.decode("cp1252", errors="ignore")
 
 
@@ -240,7 +249,7 @@ def _exif(image: ImageFile.ImageFile) -> _Said:
         if not isinstance(value, str):
             return ""
         # Pillow takes every byte for a letter, as the standard has it. Phones write UTF-8.
-        return _decoded(value.encode("latin-1", errors="ignore")).replace("\0", " ")
+        return _decoded(value[:_MOST_READ].encode("latin-1", errors="ignore")).replace("\0", " ")
 
     # Not the day in the first part: that is of the last change, or of the scan.
     taken = said.get_ifd(_EXIF).get(_TAKEN, "")

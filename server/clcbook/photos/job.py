@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,8 +23,8 @@ from clcbook.exports import jobs
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.photos import PHOTOS, files, store
 
-# After so many the job ends and the next one goes on, behind all that wait. An export does not
-# even wait for that: see make().
+# After so many the job ends and the next one goes on, behind all that wait. An export waits for
+# one of them only: see make().
 MOST_AT_ONCE = 20
 MOST_SECONDS = 120.0  # for one photo. The largest take a few.
 # Beside the package, so that the process finds it whatever the folder of this one is.
@@ -40,29 +41,33 @@ class _Photo:
 
 
 def make(running: Running) -> None:
-    for _ in range(MOST_AT_ONCE):
+    for n in range(MOST_AT_ONCE):
         with running.reading() as db:
-            photo = None if jobs.others_wait(db, PHOTOS) else _next(db, running.data_dir)
+            # At least one each time, however many exports follow each other.
+            photo = None if n and jobs.exports_wait(db) else _next(db, running.data_dir)
         if photo is None:
             break
         said = _made(running, photo)
         now = datetime.now(UTC)
         with running.writing() as db:
-            if "problem" in said:
+            if said.get("later"):
+                store.put_off(db, photo.id, said["problem"], now)
+            elif "problem" in said:
                 store.cannot_be_shown(db, photo.id, said["problem"])
             else:
                 store.copies_made(db, photo.id, said["width"], said["height"], said, now)
 
     def go_on(db: Session) -> None:
         jobs.forget_ended(db, PHOTOS)
-        if store.next_waiting(db) is not None:
-            store.ask_for_copies(db, None, datetime.now(UTC))
+        now = datetime.now(UTC)
+        if store.next_waiting(db, now) is not None:
+            store.ask_for_copies(db, None, now)
 
     running.finish(go_on)
 
 
 def _next(db: Session, data_dir: Path) -> _Photo | None:
-    photo = store.next_waiting(db)
+    photo = store.next_waiting(db, datetime.now(UTC))
     if photo is None:
         return None
     small, large = (files.copy(data_dir, photo, size) for size in ("small", "large"))
@@ -70,9 +75,8 @@ def _next(db: Session, data_dir: Path) -> _Photo | None:
 
 
 def _made(running: Running, photo: _Photo) -> dict[str, Any]:
-    """What the process says, or why the photo cannot be shown. If the process was ended, or the
-    drive was in the way, it is tried once more: the machine may have been short of memory just
-    then, or the folder have been emptied."""
+    """What the process says, or why the photo cannot be shown. With `later` that is no fault of
+    the photo, but of the drive or the machine, and may pass."""
     said = _try(running, photo)
     if said.get("again"):
         said = _try(running, photo)
@@ -92,14 +96,18 @@ def _try(running: Running, photo: _Photo) -> dict[str, Any]:
         try:
             code = running.wait(process, MOST_SECONDS)
         except JobFailed:
-            return {"problem": "photo_too_large", "why": "it took too long", "again": True}
+            return {"problem": "photo_too_large", "why": "it took too long", "later": True}
+        finally:
+            for copy in (photo.small, photo.large):  # if it was ended in the middle of one
+                with suppress(OSError):
+                    files.part_of(copy, process.pid).unlink(missing_ok=True)
         try:
             said: dict[str, Any] = json.loads(out.read_text(encoding="utf-8"))
         except FileNotFoundError, ValueError:  # it is not there, or was cut off
-            # Linux ends a process in this way if memory runs out.
-            problem = "photo_too_large" if code == -signal.SIGKILL else "photo_damaged"
-            return {"problem": problem, "why": f"ended with {code}", "again": True}
-        return said | {"again": said.get("problem") == "photo_unreadable"}
+            if code == -signal.SIGKILL:  # Linux ends a process in this way if memory runs out
+                return {"problem": "photo_too_large", "why": "it was killed", "later": True}
+            return {"problem": "photo_damaged", "why": f"ended with {code}", "again": True}
+        return said | {"later": said.get("problem") == "photo_unreadable"}
 
 
 def _start(*places: Path) -> subprocess.Popen[bytes]:
