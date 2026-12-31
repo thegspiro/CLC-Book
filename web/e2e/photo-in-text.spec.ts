@@ -192,6 +192,132 @@ test("a chapter of only photos can be written before the first and behind the la
   expect(await order(page)).toEqual(["Before", "P", "Between", "P", "Behind"]);
 });
 
+test("a word that is put together with a photo selected stands below it once", async ({
+  page,
+  browserName,
+  stack,
+}) => {
+  test.skip(browserName !== "chromium", "Only Chromium can be told to put a word together.");
+  test.setTimeout(120_000);
+  await page.goto("/outline");
+  const [one = 0, two = 0] = ids;
+  const [a, b] = [line(words("Above")), line(words("Beneath"))];
+  const cdp = await page.context().newCDPSession(page);
+  const wrong: string[] = [];
+  let piece = 100;
+  for (const [place, blocks, expected] of [
+    ["alone", [photo(one, "one")], ["P", "hello"]],
+    ["first", [photo(one, "one"), b], ["P", "hello", "Beneath"]],
+    ["between", [a, photo(one, "one"), b], ["Above", "P", "hello", "Beneath"]],
+    ["last", [a, photo(one, "one")], ["Above", "P", "hello"]],
+    ["before another", [photo(one, "one"), photo(two, "two")], ["P", "hello", "P"]],
+  ] as const)
+    for (const [key, code] of [
+      ["Process", 229],
+      ["Dead", 0],
+      ["h", 229],
+      ["Unidentified", 229],
+      [null, 0],
+    ] as const) {
+      await write(stack.database, block("doc", ...blocks), ++piece);
+      await open(page, piece);
+      await figures(page).first().locator(".text-photo-frame").click();
+      await expect(chosen(page)).toHaveCount(1);
+      if (key !== null)
+        await cdp.send("Input.dispatchKeyEvent", {
+          ...{ type: "rawKeyDown", key, code: "KeyH", windowsVirtualKeyCode: code },
+        });
+      for (const text of ["h", "he", "hello"]) {
+        const at = { selectionStart: text.length, selectionEnd: text.length };
+        await cdp.send("Input.imeSetComposition", { text, ...at });
+        await page.waitForTimeout(30);
+      }
+      await cdp.send("Input.insertText", { text: "hello" });
+      await page.waitForTimeout(150);
+      const found = await order(page);
+      const seen = await text(page).evaluate((dom) =>
+        [...dom.children].flatMap((one) =>
+          one.tagName === "FIGURE" ? "P" : one.tagName === "P" ? one.textContent : [],
+        ),
+      );
+      if ([found, seen].some((one) => one.join() !== expected.join()))
+        wrong.push(`${place}, ${key}: ${found.join("|")}, on the page ${seen.join("|")}`);
+      await saved(page);
+      await page.goto("/outline");
+    }
+  expect(wrong).toEqual([]);
+});
+
+test("from the page of a photo to its place in the text", async ({ page }) => {
+  await page.goto(`/photos/${ids[3]}`);
+  await page.getByRole("link", { name: /A rented hall/ }).click();
+  await expect(chosen(page)).toHaveCount(1);
+  await expect(chosen(page)).toContainText("The roof, later");
+  await expect(chosen(page)).toBeInViewport({ ratio: 0.5 });
+  await expect(page.getByText(/not in the text any more/)).toHaveCount(0);
+});
+
+test("a double click on a photo of the library chooses it, and leaves the keys in the text", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone has no double click");
+  await go(page, "Nobody knew");
+  await pressPhoto(page);
+  await chooser(page).locator(".photo-tile").first().dblclick();
+  await expect(chooser(page)).toHaveCount(0);
+  await expect(chosen(page)).toHaveCount(1);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.type("Below.");
+  expect(await order(page)).toEqual(["The", "Then", "P", "Nobody", "P", "Below.", "P", "They"]);
+});
+
+test("in Editing too a photo can be put in, at every width", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the widths are chosen here");
+  for (const width of [390, 820, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.getByRole("button", { name: "Editing", exact: true }).click();
+    await go(page, "Nobody knew");
+    if (width === 1280) await pressPhoto(page);
+    else {
+      await page.getByRole("button", { name: "Cite", exact: true }).click();
+      expect(await overflow(page)).toBe(0);
+      expect(await axeViolations(page)).toEqual([]);
+      if (folder !== "") await page.screenshot({ path: `${folder}/editing-cite-${width}.png` });
+      await page.getByRole("menuitem", { name: /^Photo/ }).click();
+    }
+    await expect(chooser(page)).toBeVisible();
+    await chooser(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(chooser(page)).toHaveCount(0);
+  }
+});
+
+test("Ctrl+Home goes before a photo that is first, and Ctrl+End behind one that is last", async ({
+  page,
+  isMobile,
+  stack,
+}) => {
+  test.skip(isMobile, "a phone has no such keys");
+  await page.goto("/outline");
+  const [one = 0, two = 0] = ids;
+  await write(
+    stack.database,
+    block("doc", photo(one, "one"), line(words("Middle")), photo(two, "two")),
+    90,
+  );
+  await open(page, 90);
+  await go(page, "Middle");
+  const [first, last] =
+    process.platform === "darwin"
+      ? ["Meta+ArrowUp", "Meta+ArrowDown"]
+      : ["Control+Home", "Control+End"];
+  await page.keyboard.press(first ?? "");
+  await page.keyboard.type("Before");
+  await page.keyboard.press(last ?? "");
+  await page.keyboard.type("Behind");
+  expect(await order(page)).toEqual(["Before", "P", "Middle", "P", "Behind"]);
+});
+
 test("a photo is dragged to another place, and stays the same one", async ({
   page,
   isMobile,

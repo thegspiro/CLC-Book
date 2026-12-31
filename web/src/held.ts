@@ -33,6 +33,30 @@ export function untilEnterIsUp(): void {
   };
 }
 
+/** Longer than this no system takes for a double click. */
+const DOUBLE = 1_000;
+/**
+ * The other presses of a double click do nothing. The first one closed what it was made on, and
+ * they would be made on whatever is behind that.
+ */
+export function onlyOneClick(): void {
+  const kinds = ["mousedown", "mouseup", "click", "dblclick"];
+  const end = () => {
+    clearTimeout(timer);
+    for (const kind of kinds) window.removeEventListener(kind, look, true);
+  };
+  const look = (event: Event) => {
+    if ((event as MouseEvent).detail < 2) {
+      end();
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  const timer = setTimeout(end, DOUBLE);
+  for (const kind of kinds) window.addEventListener(kind, look, true);
+}
+
 /** For a dialog that goes on with Enter from step to step. */
 export function useSingleEnter(step: string): void {
   useEffect(() => {

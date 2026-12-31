@@ -187,7 +187,12 @@ export function Toolbar(
     </button>
   );
   const cite = (index: number) => (
-    <CiteMenu {...{ editor, editable, onCite }} tabIndex={index === current ? 0 : -1} />
+    <CiteMenu
+      {...{ editor, editable, onCite }}
+      // Editing has no menu of styles, which has it in Writing.
+      {...(isEditing && !hasPhoto && { onPhoto })}
+      tabIndex={index === current ? 0 : -1}
+    />
   );
 
   return (
