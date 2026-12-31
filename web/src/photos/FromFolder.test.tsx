@@ -142,3 +142,52 @@ test("whoever is no admin is asked for nothing of it", async () => {
   expect(screen.queryByRole("button", { name: "From the server" })).toBeNull();
   expect(server.calls.filter((call) => call.includes("folder"))).toEqual([]);
 });
+
+test("one that ends too early is in the list, though it was taken in", async () => {
+  await open((now) => {
+    now.run = folderRun({
+      ...{ state: "failed", problem: "folder_gone", done: 5, new: 3, not_taken: 2, early: 1 },
+      troubles: [
+        { name: "a.jpg", problem: "ends_early" },
+        { name: "b.jpg", problem: "no_room_for_it" },
+      ],
+    });
+  });
+  expect((await line()).textContent).toMatch(/folder .* is not there/);
+  expect((await line()).textContent).toContain(
+    "3 photos were taken in. 1 file ends too early. 2 could not be taken in.",
+  );
+  press("Show the list");
+  const items = within(await line()).getAllByRole("listitem");
+  expect(items[0]?.textContent).toMatch(/^a\.jpg.*ends too early.*copy it.*again/);
+  expect(items[1]?.textContent).toMatch(/^b\.jpg.*larger than the room/);
+  expect(items[2]?.textContent).toBe("and 1 more");
+});
+
+test("the damaged photo can be removed once its file came whole, and put back", async () => {
+  const { now } = await open((now) => {
+    now.run = folderRun({
+      ...{ state: "failed", problem: "no_room", done: 2, new: 1, there: 1 },
+      replaced: [{ photo_id: 13, name: "1987/a.jpg" }],
+    });
+  });
+  expect((await line()).textContent).toContain("1 damaged photo can be removed.");
+  press("Show the list");
+  const item = await within(await line()).findByRole("listitem");
+  expect(item.textContent).toMatch(/^1987\/a\.jpg.*damaged.*whole/);
+  expect(within(item).getByRole("link", { name: "Look at the damaged one" })).toHaveProperty(
+    "pathname",
+    "/photos/13",
+  );
+  now.run = folderRun({ state: "failed", problem: "no_room" });
+  fireEvent.click(within(item).getByRole("button", { name: "Remove the damaged one" }));
+  await screen.findByText("The damaged photo was removed.");
+  expect(now.photos.find(({ id }) => id === 13)?.removed).toBe(true);
+  await waitFor(() => {
+    expect(screen.queryByText(/1987\/a\.jpg/)).toBeNull();
+  });
+  press("Undo");
+  await waitFor(() => {
+    expect(now.photos.find(({ id }) => id === 13)?.removed).toBe(false);
+  });
+});

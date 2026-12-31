@@ -692,6 +692,7 @@ You should see: the page for readers, not Cloudflare's. Then open `https://clcbo
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.
 - **Attempts to sign in that were refused are kept for 90 days,** with the address they came from. Then they are deleted.
 - You stay signed in for 30 days after you last used the book.
+- **On a computer that others use, sign out when you are done.** That also has the browser forget the photos that it kept for itself. An old browser may not do so, and neither does any browser if you were signed out in another way, as after those 30 days. On such a computer, open the book in a private window, which keeps nothing once it is closed.
 
 ### Where the large files are
 
@@ -742,7 +743,7 @@ D=$(sh ops/setting.sh DATA_PATH) && sudo chown -R --reference="$D" "$D/incoming"
 
 **2. Take them in.** In the book, as an admin, open **Photos** and choose **From the server**. It says how many photos stand in the folder, how much room they need, and whether that is there. Press **Take them in**. You can close the page. It goes on by itself, also after the server was started anew. PDFs and other files that somebody asks for come first.
 
-**3. Look at the end what it says.** It names each file that could not be taken in, and why. A file that was still being copied is taken in the next time. Press the button again whenever you have put more into the folder: only what is new is read.
+**3. Look at the end what it says.** It names each file that could not be taken in, and why. A file that was still being copied is taken in the next time. A file that was written less than a minute ago is waited for. If a file ends too early, as when a copy was broken off, it is taken in and named. Copy the whole file into the folder under the same name and press the button again, and the list has a button to remove the damaged photo. Press the button again whenever you have put more into the folder: only what is new is read.
 
 **4. Then you can empty the folder.** The book has its own copies in `kept`, and never changes what is in `incoming`. Until you empty it, the photos take up their room twice. Look at some of them in the book first.
 
@@ -752,7 +753,7 @@ D=$(sh ops/setting.sh DATA_PATH) && sudo find "$D/incoming" -mindepth 1 -delete 
 
 What is passed over: files that are no photos, links to other places, and files and folders whose name begins with a dot. A photo that is in the library already is not added twice, even if its file has another name.
 
-**About the room.** The photos need their own size on the drive of `DATA_PATH`, and about a twentieth more for the smaller copies. The next backup needs the same size again on the other drive. So 2,000 photos of 10 MB take 20 GB on each. If the room runs out, the book stops there and says so. What was taken in by then is safe. Make room, and press the button again.
+**About the room.** The photos need their own size on the drive of `DATA_PATH`, and about a twentieth more for the smaller copies. The next backup needs the same size again on the other drive. So 2,000 photos of 10 MB take 20 GB on each. The book leaves 100 MB free, and room for the smaller copies of all that it took in, because its database may be on the same drive. A photo that is too large for what is left is passed over and named. If next to nothing is left, the book stops there and says so. What was taken in by then is safe. Make room, and press the button again. Smaller copies that could not be made for want of room are made by themselves, some minutes after there is room.
 
 ### How much memory it takes
 

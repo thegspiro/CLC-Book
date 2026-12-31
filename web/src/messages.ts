@@ -321,7 +321,7 @@ export function photoMessage(code: string): string {
   if (code === "not_found")
     return "This photo is not in the library. Reload the page to see what is there now.";
   if (code === "no_room")
-    return "There is no room left on the server’s drive, so photos cannot be prepared. Make room there, or ask the person who runs the server. The originals are safe.";
+    return "There is no room left on the server’s drive, so photos cannot be prepared. Make room there, or ask the person who runs the server. Then it goes on by itself. The originals are safe.";
   return messageFor(code);
 }
 
@@ -330,6 +330,12 @@ export function folderMessage(code: string): string {
   switch (code) {
     case "no_room":
       return "There is no room left on the server’s drive, so it stopped. What was taken in is safe. Make room there, then try again.";
+    case "no_room_for_it":
+      return "It is larger than the room that is left on the server’s drive. The others go on without it. Make room there, then take it in.";
+    case "folder_gone":
+      return "The folder for photos is not there any more, or it is empty, so it stopped. What was taken in is safe. If it is on another drive, see whether that is there, then try again.";
+    case "ends_early":
+      return "It was taken in, but it ends too early, as when a copy was broken off. If you have the whole file, copy it into the folder again under the same name.";
     case "still_copied":
       return "It was still being copied, or it is gone. If it is there, it is taken in the next time.";
     case "not_allowed_to_read":
