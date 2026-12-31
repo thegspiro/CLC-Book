@@ -162,9 +162,55 @@ def test_the_worker_was_at_the_former_file(
     nothing: Json = {"caption": [said("Wrong")], "credit": "", "taken": None}
     store.copies_made(db, was.id, was.sha256, 120, 80, nothing, now)
     store.cannot_be_shown(db, was.id, was.sha256, "photo_damaged")
+    store.put_off(db, was.id, was.sha256, "photo_unreadable", now)
     db.commit()
+    assert store.next_waiting(db, now) is not None  # at once, and not after a pause
     after = library.read(small["id"])
     assert (after["state"], after["width"], after["caption"]) == ("waits", None, [])
+
+
+def test_another_file_begins_anew_and_so_does_try_again(
+    library: Photographer, small: Json, db: Session
+) -> None:
+    """What was the matter with one file, and how often it was tried, is not true of another."""
+
+    def tried(content: bytes) -> None:
+        its, now = hashlib.sha256(content).digest(), datetime.now(UTC)
+        for _ in range(store.MOST_TRIES):
+            store.put_off(db, small["id"], its, "photo_too_large", now)
+        db.commit()
+
+    def how() -> tuple[Any, ...]:
+        db.rollback()
+        photo = store.find(db, small["id"])
+        return photo.state, photo.problem, photo.tries, photo.try_at
+
+    fresh, given_up = ("waits", None, 0, None), ("faulty", "photo_too_large", 4, None)
+    tried(SMALL)
+    assert how() == given_up
+    send(library, small, SHARP)
+    assert how() == fresh
+    tried(SMALL)
+    assert how() == fresh
+    tried(SHARP)
+    assert how() == given_up
+    again = library.ask("POST", f"/{small['id']}/try-again")
+    assert again["file"] == mark(SHARP) and how() == fresh
+    tried(SHARP)
+    (former,) = formers(library, small)
+    give(library, small, file_id=former["id"])
+    assert how() == fresh
+
+
+def test_the_answer_was_lost_and_it_has_another_file_since(
+    library: Photographer, db: Session
+) -> None:
+    first = library.add(SMALL, key="thesamekey00")["photo"]
+    now = send(library, first, SHARP)
+    assert library.add(SMALL, key="thesamekey00") == {"photo": now, "was_there": False}
+    body = {"key": "thesamekey00", "upload_id": library.send(THIRD)}
+    assert library.ask("POST", "", body, 409) == {"error": "other_file"}
+    assert len(library.every()) == 1
 
 
 # --- a file that is a photo of its own

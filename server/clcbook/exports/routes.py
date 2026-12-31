@@ -469,7 +469,8 @@ def check_book(body: WhatToCheck, request: Request, db: DbSession, user: Writer)
     found: list[Check] = []
     records, names_note = subjects, ""
     if _names(body.names, subjects) == "published":
-        changed = stand_ins.change(entries, subjects, refusals(db, subject_store.ends(db)))
+        seen = printed_photos(entries, library)
+        changed = stand_ins.change(entries, subjects, refusals(db, subject_store.ends(db)), seen)
         records, names_note = changed.subjects, layout.names_note if changed.is_changed else ""
         found = name_checks(
             *(entries, layout, sources, subjects, links.every(db), changed),

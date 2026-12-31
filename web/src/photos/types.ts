@@ -26,7 +26,7 @@ interface About {
   height: number | null;
   /** Its smaller copies are still to be made, are there, or cannot be made. */
   state: "waits" | "ready" | "faulty";
-  /** The code of why it cannot be shown. */
+  /** The code of why it cannot be shown. If it waits, of why it could not be done yet. */
   problem: string | null;
   removed: boolean;
   /** Which file it has now, for the address of its picture. */
@@ -64,6 +64,36 @@ export interface Short extends About {
   permitted: boolean;
   place_id: number | null;
   people: number[];
+}
+
+/** What stands in the folder for photos on the server. Sizes are in bytes. */
+export interface Folder {
+  /** As it is called on the server. */
+  folder: string;
+  photos: number;
+  /** Those that were not taken in yet, and their size. */
+  new: number;
+  bytes: number;
+  /** With the smaller copies. */
+  needed: number;
+  free: number;
+  fits: boolean;
+}
+
+/** One time that they were taken in. */
+export interface FolderRun {
+  state: "running" | "ended" | "stopped" | "failed";
+  /** The code of why it failed. */
+  problem: string | null;
+  /** Null until they were counted. */
+  files: number | null;
+  done: number;
+  new: number;
+  there: number;
+  not_taken: number;
+  /** The first of those that were not taken in. */
+  troubles: { name: string; problem: string }[];
+  started_at: string;
 }
 
 export interface Revised {

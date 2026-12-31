@@ -293,13 +293,21 @@ def _tags_on(node: Node) -> dict[str, Node]:
 
 
 def change(
-    entries: Sequence[Entry], subjects: Iterable[Subject], refused: Collection[tuple[int, str]]
+    entries: Sequence[Entry],
+    subjects: Iterable[Subject],
+    refused: Collection[tuple[int, str]],
+    photos: Iterable[Placed] = (),
 ) -> Changed:
     """These pieces with published names, the records as the index is to have them, and where a
-    real name is left. `refused` is what somebody said no to in Find mentions."""
+    real name is left. `refused` is what somebody said no to in Find mentions. `photos` are those
+    that are printed: the index has the names of whoever is in them, also if no text does."""
     subjects = list(subjects)
     people = _People(subjects)
     result = Changed([], [_published(one) if has_one(one) else one for one in subjects])
+    in_photos = {people.ends.get(one, one) for one in _in_photos(photos)}
+    result.is_changed = any(
+        one.id in in_photos and one.removed_at is None for one in people.changed.values()
+    )
     subs: set[tuple[int, str]] = set()
     for number, entry in enumerate(entries):
         text = _Text(number, entry.piece, people, refused)
@@ -316,6 +324,12 @@ def change(
                         Left("name_out_of_reach", spot.subject_id, *its, is_in_index=True)
                     )
     return result
+
+
+def _in_photos(photos: Iterable[Placed]) -> Iterator[int]:
+    for photo in photos:
+        if photo.record is not None:
+            yield from photo.record.people
 
 
 def _copy(piece: Piece, text: Doc | None) -> Piece:
@@ -371,17 +385,18 @@ def beside(
     ]
     for photo in photos:
         its = photo.photo_id if photo.own_caption is None else None
-        named_in = {
-            spot.subject_id: (_around(words, spot.start, spot.end), photo_id)
-            for words, photo_id in ((photo.credit, photo.photo_id), (photo.words, its))
-            for spot in people.telling(words)
-        }
+        # Once for what is changed in the library, and once for what is changed in the text.
+        named_in: dict[tuple[int, int | None], str] = {}
+        for words, photo_id in ((photo.credit, photo.photo_id), (photo.words, its)):
+            for spot in people.telling(words):
+                said = _around(words, spot.start, spot.end)
+                named_in.setdefault((spot.subject_id, photo_id), said)
         left += [
             Left(
                 *("photo_names_person", subject_id, words, photo.piece, photo.section_id),
                 photo_id=photo_id,
             )
-            for subject_id, (words, photo_id) in named_in.items()
+            for (subject_id, photo_id), words in named_in.items()
         ]
     for source in sources:
         told: set[int] = set()

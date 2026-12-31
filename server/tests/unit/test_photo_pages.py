@@ -4,6 +4,7 @@ Every person, place, and photo here is invented, and the pictures are drawn by t
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -352,6 +353,27 @@ def test_the_process_makes_what_it_can_and_never_writes_to_the_original(tmp_path
     assert before == [(path.read_bytes(), path.stat().st_mtime_ns) for path in (good, torn)]
 
 
+def test_a_photo_on_which_the_process_hangs_is_unread_and_no_other(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "endless.jpg")  # nobody writes into it, so reading it never ends
+    (tmp_path / "good.jpg").write_bytes(photo_file(drawn(60, 40)))
+    (tmp_path / "late.jpg").write_bytes(photo_file(drawn(60, 40)))
+    wanted: dict[str, Json] = {
+        f"/{PHOTOS}/{name}": {"file": str(tmp_path / f"{name[:-4]}.jpg"), "longest": 30}
+        for name in ("good.pdf", "endless.pdf", "late.jpg")  # as for a PDF, and for Word
+    }
+    code = (
+        "import sys, pathlib; from clcbook.exports import photos;"
+        "photos.MOST_SECONDS_FOR_ONE = 1; sys.exit(photos.main(pathlib.Path(sys.argv[1])))"
+    )
+
+    def run(folder: Path) -> int:
+        return subprocess.run(
+            [sys.executable, "-c", code, folder], check=False, timeout=9
+        ).returncode
+
+    assert prepare(tmp_path, wanted, run) == {f"/{PHOTOS}/endless.pdf"}
+
+
 def test_the_server_and_the_worker_open_no_picture() -> None:
     """Only processes that can be ended do."""
     code = (
@@ -437,6 +459,61 @@ def test_photos_with_a_page_of_their_own_at_the_edges_of_a_chapter(album: Album,
     assert page_of(pdf, "Three") == 5
     assert "THIRD" in pdf.pages[-1].extract_text() and "lamp" not in pdf.pages[-1].extract_text()
     assert all(is_inside(page) for page in pdf.pages)
+
+
+@every_look
+def test_what_stands_before_the_last_photo_of_a_chapter_is_never_left_alone(
+    album: Album, look: str
+) -> None:
+    """A heading or a scene break, with nothing behind it but photos that have a page each."""
+    shapes = ("wide", "tall", "upright")
+    leads: list[list[Block]] = [
+        [h(1, "SECTION")],
+        [h(1, "SECTION"), p(""), h(2, "TOPIC")],
+        [h(1, "SECTION " * 40)],
+        [{"t": "break"}],
+    ]
+    pieces: list[Any] = []
+    wanted: list[tuple[str, int]] = []
+    for count in (0, 1, 2, 3, 11):
+        for number, lead in enumerate(leads):
+            name = f"P{len(pieces)}X"
+            first_photo = album.photo(shapes[number % 3], "page", f"{name}ONE")
+            two = album.photo("wide", "page", f"{name}TWO")
+            words = [p(SENTENCE * 5) for _ in range(count)]
+            more: list[Block] = [h(1, f"{name}NEXT"), two, p("")] if number == 1 else [two]
+            pieces.append(chapter(len(pieces) + 1, name, *words, *lead, first_photo, p(""), *more))
+            wanted.append((name, number))
+    pdf = make(album, book(*pieces, look=look))
+    texts = page_texts(pdf)
+    for page, read in zip(pdf.pages, texts, strict=True):
+        assert is_inside(page)
+        assert "CHAPTER" in squash(read).upper() or shown(page) or "lamp" in read
+    for name, number in wanted:
+        first = page_of(pdf, f"{name}ONE")
+        assert page_of(pdf, f"{name}TWO") == first + 1
+        assert len(shown(pdf.pages[first - 1])) == len(shown(pdf.pages[first])) == 1
+        [one] = shown(pdf.pages[first - 1])
+        # What stands before it is over it, on its page.
+        above = [c for c in chunks(pdf.pages[first - 1]) if one.top < c.y < HIGH]
+        assert above and ("SECTION" in texts[first - 1]) == (number != 3)
+        if number == 1:
+            assert "TOPIC" in texts[first - 1] and f"{name}NEXT" in texts[first]
+
+
+@every_look
+def test_a_heading_before_a_photo_with_a_page_of_its_own_stays_with_words_that_follow(
+    album: Album, look: str
+) -> None:
+    blocks = [h(1, "SECTION"), album.photo(size="page", caption="MILL"), p("the words")]
+    for lead, faulty in ((blocks, True), ([*blocks[:2]], False)):
+        photo = {**lead[1], "path": None if faulty else lead[1].get("path")}
+        made = book(chapter(1, "T", p("a"), lead[0], cast(Photo, photo), *lead[2:]), look=look)
+        texts = page_texts(make(album, made))
+        assert len(texts) == (1 if faulty else 2)
+        assert "SECTION" in texts[-1]
+    pdf = make(album, book(chapter(1, "T", p("a"), *blocks), look=look))
+    assert page_of(pdf, "SECTION") == page_of(pdf, "the words") == 1
 
 
 @every_look

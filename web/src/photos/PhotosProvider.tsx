@@ -50,6 +50,7 @@ interface Shared {
   save: (id: number, revision: number, content: Content) => Promise<Photo>;
   remove: (id: number) => Promise<Photo>;
   putBack: (id: number) => Promise<Photo>;
+  tryAgain: (id: number) => Promise<Photo>;
   /** Writes the same about many. Answers with those that are another by it. */
   fill: (fill: Fill) => Promise<Revised[]>;
   /** Answers with how many are as before, and how many someone has changed since. */
@@ -239,6 +240,7 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
       await reload(); // another photo may be hidden by it, or back again
       return photo;
     },
+    tryAgain: (id) => change(server.tryAgain(id)),
     // The list is read again after each, also when it was refused: then it is not what they are.
     fill: async (fill) => {
       try {

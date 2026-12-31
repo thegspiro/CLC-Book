@@ -1,4 +1,6 @@
 import type { Page } from "@playwright/test";
+import { mkdir, rm, utimes, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { addPeople } from "./people";
 import { addPhotos, drawn, type Details } from "./photos";
@@ -357,4 +359,53 @@ for (const [width, height] of sizes)
     await expect(part.getByRole("link")).toHaveCount(3);
     await page.goto(`/people/${hill}`);
     await expect(part.getByText("There is no photo of it yet.")).toBeVisible();
+  });
+
+for (const [width, height] of sizes)
+  test(`photos from a folder on the server, at ${width}`, async ({ page, setupUrl, stack }) => {
+    test.setTimeout(120_000);
+    const incoming = join(stack.data, "incoming");
+    await rm(incoming, { recursive: true, force: true });
+    const isFine = looking(page, width, "folder-");
+    await setUp(page, setupUrl);
+    await page.setViewportSize({ width, height });
+    await page.getByRole("link", { name: "Photos" }).click();
+    const open = page.getByRole("button", { name: "From the server" });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "Photos from the server" });
+    await expect(dialog.getByText("There are no photos in the folder yet.")).toBeVisible();
+    await isFine("none");
+
+    const lay = async (name: string, content: Buffer) => {
+      await writeFile(join(incoming, name), content);
+      await utimes(join(incoming, name), 1_000_000_000, 1_000_000_000);
+    };
+    await mkdir(join(incoming, "Summer 1951"));
+    for (let n = 0; n < 9; n += 1) await lay(`Summer 1951/scan ${n}.png`, drawn(n));
+    await lay("Summer 1951/letter.jpg", Buffer.from("Not a photo."));
+    await lay("list.txt", Buffer.from("Not a photo either."));
+    await dialog.getByRole("button", { name: "Look again" }).click();
+    await expect(dialog.getByText(/10 photos are in the folder/)).toBeVisible();
+    await isFine("some");
+    // While nobody does the work.
+    await stack.stopWorker();
+    await dialog.getByRole("button", { name: "Take them in" }).click();
+    const line = page.getByRole("region", { name: "Photos from the server" });
+    await expect(line.getByText(/Counting the photos/)).toBeVisible();
+    await isFine("begun");
+    stack.startWorker();
+    await expect(line.getByText("9 photos were taken in. 1 could not be taken in.")).toBeVisible({
+      timeout: 30_000,
+    });
+    await line.getByRole("button", { name: "Show the list" }).click();
+    await expect(line.getByText("Summer 1951/letter.jpg")).toBeVisible();
+    await expect(page.getByText("9 photos", { exact: true })).toBeVisible();
+    await expect(page.locator(".photo-wall img")).toHaveCount(9, { timeout: 40_000 });
+    await page.waitForLoadState("networkidle");
+    await isFine("ended");
+    await open.click();
+    await expect(dialog.getByText(/The last time, 9 photos were taken in/)).toBeVisible();
+    await isFine("afterwards");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(open).toBeFocused();
   });

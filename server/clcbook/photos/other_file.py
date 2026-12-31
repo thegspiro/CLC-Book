@@ -149,8 +149,9 @@ def _give(db: Session, photo: Photo, file: File) -> None:
     for name, value in zip((each.name for each in fields(File)), astuple(file), strict=True):
         setattr(photo, name, value)
     # If it was read before, its copies are there, or are made again when somebody misses them.
-    photo.state = PhotoState.WAITS if file.width is None else PhotoState.READY
-    photo.problem = None
+    store.begin_anew(photo)
+    if file.width is not None:
+        photo.state = PhotoState.READY
     db.flush()
 
 

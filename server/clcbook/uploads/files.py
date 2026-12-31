@@ -21,6 +21,7 @@ from clcbook.exports.files import PARTIAL
 
 # So much at most is read to tell what kind of file it is.
 BEGINNING = 4096
+_COPY = "copy-"  # and never a number, which would be an upload
 _EXTENSION = re.compile(r"[a-z0-9]{1,10}")
 
 
@@ -140,23 +141,42 @@ def keep(data_dir: Path, upload_id: int, extension: str) -> bytes:
     return sha256
 
 
-def keep_content(data_dir: Path, content: bytes, sha256: bytes, extension: str) -> None:
-    """The same as keep(), of what is on the server already. This is its sum."""
-    kept = path_of(data_dir, sha256, extension)
-    if _is_whole(kept, len(content), sha256):
-        return
+def scratch(data_dir: Path) -> Path:
+    """For a copy of a file that is on the server already, for keep_copy(). The worker makes one
+    at a time."""
     folder = _partial(data_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(prefix="content-", dir=folder)  # no number, as an upload has
+    return folder / f"{_COPY}{os.getpid()}"
+
+
+def clear_scratch(data_dir: Path) -> None:
+    """Removes what a worker that was ended left."""
+    for path in _partial(data_dir).glob(f"{_COPY}*"):
+        path.unlink(missing_ok=True)
+
+
+def keep_copy(data_dir: Path, path: Path, sha256: bytes, size: int, extension: str) -> None:
+    """The same as keep(), of a whole file of whose content this is the sum."""
+    kept = path_of(data_dir, sha256, extension)
+    if _is_whole(kept, size, sha256):
+        return
+    path.replace(kept)
+    _sync(kept.parent)
+    _sync(data_dir)
+
+
+def keep_content(data_dir: Path, content: bytes, sha256: bytes, extension: str) -> None:
+    """The same of what was read already. Several can do this at once, and beside the worker."""
+    folder = _partial(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(prefix="content-", dir=folder)
     copy = Path(name)
     try:
         with open(handle, "wb") as file:
             file.write(content)
             file.flush()
             os.fsync(file.fileno())
-        copy.replace(kept)
-        _sync(kept.parent)
-        _sync(data_dir)
+        keep_copy(data_dir, copy, sha256, len(content), extension)
     finally:
         copy.unlink(missing_ok=True)
 

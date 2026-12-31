@@ -54,7 +54,7 @@
   half: "half as wide as the text",
   page: "on a page of its own",
 )
-#let photo-box(one, sizes, room, is-faulty: false) = context {
+#let photo-box(sizes, room, one, lead: none, is-faulty: false) = lead + context {
   let label = if is-faulty { "This photo could not be read" } else { labels.at(one.size) }
   let box = block(width: 100%, height: 1.6in, stroke: 0.75pt, inset: 12pt, {
     set par(justify: false, first-line-indent: 0pt, leading: 0.55em)
@@ -68,10 +68,16 @@
   apart(together(one, sizes, box, room.width, room.width, is-long: height > room.height))
 }
 
-// As large as its place allows. `room` is what there is between the margins of a page.
-#let photo(one, sizes, room) = {
-  if one.path == none { return photo-box(one, sizes, room, is-faulty: true) }
+// As large as its place allows. `room` is what there is between the margins of a page. `lead` is what
+// stands before a photo with a page of its own and goes with it, as no words follow.
+#let photo(sizes, room, one, lead: none) = {
+  if one.path == none { return photo-box(sizes, room, one, lead: lead, is-faulty: true) }
   context {
+    // With the space below it, which counts only if something follows.
+    let of-lead = if lead == none { 0pt } else {
+      measure(width: room.width, lead + block(height: 0pt)).height
+    }
+    let room = (width: room.width, height: room.height - of-lead)
     let is-page = one.size == "page"
     let widest = if one.size == "half" { room.width / 2 } else { room.width }
     let tallest = if is-page { room.height } else { room.height * 2 / 3 }
@@ -102,7 +108,12 @@
       alt: if has-caption(one) { plain(one.caption).trim() } else { "Photo" },
     ) }
     let it = together(one, sizes, picture, width, words-width, is-long: is-long)
-    if not is-page or is-long { apart(it) } else {
+    if not is-page or is-long { lead + apart(it) } else if lead != none {
+      block(width: 100%, height: room.height + of-lead, breakable: false, {
+        lead
+        block(width: 100%, height: room.height, align(horizon, it))
+      })
+    } else {
       // The text before it runs on to the end of its page, and that after it goes on behind it.
       place(top, float: true, clearance: 0pt, block(width: 100%, height: room.height, align(horizon, it)))
     }

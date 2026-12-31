@@ -36,7 +36,19 @@ from clcbook.auth.guard import COOKIE
 from clcbook.config import Settings
 from clcbook.exports import draft, everything, files, leftovers, pictures, typesetting, worker
 from clcbook.exports.worker import HANDLERS, Running
-from clcbook.models import NAMES_NOTE, Export, Import, Job, JobState, Layout, Piece, Role, User
+from clcbook.models import (
+    NAMES_NOTE,
+    Export,
+    Import,
+    Job,
+    JobState,
+    Layout,
+    Photo,
+    PhotoState,
+    Piece,
+    Role,
+    User,
+)
 from clcbook.subjects import links
 from clcbook.subjects import store as subjects
 from clcbook.transfer import files as sent_files
@@ -453,9 +465,48 @@ def test_who_is_in_a_photo_has_the_published_name(
     [ann] = [one for one in subjects.every(admin.db) if one.name == "Berg, Ann"]
     publish(admin, ann.id, "Marsh, Ruth")
     copy = ask(admin, layout="reading", names="published")
+    word = ask(admin, layout="word", names="published")
     make_all()
     every = squash("".join(page_texts(admin.pdf(copy))))
-    assert "Marsh,Ruth,4" in every and "Berg" not in every
+    # With the page that tells of the changed names, though no text names anybody.
+    assert "Marsh,Ruth,5" in every and "Berg" not in every
+    assert squash(NAMES_NOTE) in every
+    said = all_in(admin.word(word))
+    assert "Marsh, Ruth" in said and NAMES_NOTE in said
+
+
+def test_the_parts_alone_have_the_page_numbers_of_the_reading_copy(
+    admin: Maker, make_all: Make, db: Session, settings: Settings
+) -> None:
+    """Also before the library knows the shape of a photo, or that it cannot be read."""
+    ann = add_subject(admin, "Berg, Ann")
+    source_id = add_source(admin, "The Mill Book", "Ames")
+    ids = []
+    for n in range(6):
+        content = photo_file(drawn(900 + n, 300))
+        content = content[:3000] if n == 2 else content
+        ids.append(add_photo(admin, content, f"The photo {n}", people=[ann]))
+    blocks = [in_text(letter, photo) for letter, photo in zip("abcdef", ids, strict=True)]
+    piece_id = admin.add("One")
+    admin.put_text(piece_id, doc(p("word", footnote(source(source_id))), *blocks))
+    # As if nothing had been made of them.
+    db.execute(update(Job).values(state=JobState.DONE))
+    db.execute(update(Photo).values(width=None, height=None, state=PhotoState.WAITS))
+    db.commit()
+    body = {"layout": "reading", "piece_ids": None, "photo_list": True}
+    whole = int(admin.call("POST", "", body, 201)["id"])
+    alone = [ask(admin, **body | {"only": only}) for only in ("photos", "index", "bibliography")]
+    make_all()
+    printed = page_texts(admin.pdf(whole))
+    assert [page_texts(admin.pdf(one)) for one in alone] == [
+        [next(each for each in printed if "Photo list" in each and "Contents" not in each)],
+        printed[-1:],
+        printed[-2:-1],
+    ]
+    listed = admin.listed()
+    assert listed[whole]["notices"] == ["photo_unread:1"]
+    # What has no photos in it says nothing of a box in their place.
+    assert [listed[one]["notices"] for one in alone] == [[], [], []]
 
 
 def test_the_pictures_of_a_copy_that_was_cut_off_go(
@@ -511,7 +562,9 @@ def test_a_piece_that_is_gone_says_so(admin: Maker, make_all: Make) -> None:
 def all_in(data: bytes) -> str:
     """Everything in the file, the names of its parts included."""
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        parts = [archive.read(name).decode() for name in archive.namelist()]
+        parts = [
+            archive.read(name).decode() for name in archive.namelist() if "/media/" not in name
+        ]
         return "".join([*archive.namelist(), *parts])
 
 

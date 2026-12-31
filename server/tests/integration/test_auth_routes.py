@@ -212,6 +212,8 @@ def test_signed_out_cookie_stops_working(signed_in: TestClient, app: FastAPI, db
     response = signed_in.post("/api/auth/sign-out")
     assert response.status_code == 204
     assert "Max-Age=0" in response.headers["set-cookie"]
+    # The photos that the browser kept. Not "storage", which has words that were not sent yet.
+    assert response.headers["clear-site-data"] == '"cache"'
     assert COOKIE not in signed_in.cookies
     assert_refused(with_token(app, old).get("/api/me"), 401, "not_signed_in")
     assert signed_in.post("/api/auth/sign-out").status_code == 204

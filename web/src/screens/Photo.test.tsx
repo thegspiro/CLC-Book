@@ -218,3 +218,34 @@ test("before signing out it asks about what is typed for a photo", async () => {
   fireEvent.click(button("Sign out"));
   expect(screen.getByRole("dialog").textContent).toContain("What you typed about a photo");
 });
+
+test("one that the machine could not do is tried again when that is pressed", async () => {
+  const large = photo(5, {
+    state: "faulty",
+    problem: "photo_too_large",
+    width: null,
+    height: null,
+  });
+  const { find } = await open(5, [large]);
+  await caption();
+  expect(screen.getByText(/Its original is kept/)).toBeTruthy();
+  fireEvent.click(button("Try again"));
+  await waitFor(() => {
+    expect(screen.queryByText(/Its original is kept/)).toBeNull();
+  });
+  expect(find(5).state).toBe("waits");
+});
+
+test("one whose file cannot be read just now says that it is tried again by itself", async () => {
+  await open(5, [photo(5, { state: "waits", problem: "photo_unreadable" })]);
+  await caption();
+  expect(screen.getByText(/It is tried again by itself/)).toBeTruthy();
+  expect(button("Try again")).toBeTruthy();
+});
+
+test("for a damaged one it is of no use to try again", async () => {
+  await open(13);
+  await caption();
+  expect(screen.getByText(/its file is damaged/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});

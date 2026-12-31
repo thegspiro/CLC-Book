@@ -77,28 +77,28 @@ def test_the_book_stays_as_it_was(book: Session, alembic: Alembic, engine: Engin
     for _ in range(2):
         assert made(engine) == 0
         alembic.upgrade(THIS)
-        assert made(engine) == 3 and everything(book) == before
+        assert made(engine) == 5 and everything(book) == before
         alembic.upgrade("head")
         assert schema_differences(engine) == []
         alembic.downgrade(BEFORE)  # nothing is in it, so nothing is lost
         assert everything(book) == before
 
 
-@pytest.mark.parametrize("done", [0, 1, 2, 3])
+@pytest.mark.parametrize("done", [0, 1, 2, 3, 4, 5])
 def test_one_that_stops_partway_can_be_run_again(
     book: Session, alembic: Alembic, engine: Engine, done: int
 ) -> None:
     before = everything(book)
-    where = (0, "UPDATE alembic_version") if done == 3 else (done, "CREATE TABLE")
+    where = (0, "UPDATE alembic_version") if done == 5 else (done, "CREATE TABLE")
     with stops_after(*where), pytest.raises(ConnectionError):
         alembic.upgrade(THIS)
     assert (made(engine), version_number(engine)) == (done, BEFORE)
     alembic.upgrade(THIS)
-    assert (made(engine), version_number(engine)) == (3, THIS)
-    where = (0, "UPDATE alembic_version") if done == 3 else (done, "DROP TABLE")
+    assert (made(engine), version_number(engine)) == (5, THIS)
+    where = (0, "UPDATE alembic_version") if done == 5 else (done, "DROP TABLE")
     with stops_after(*where), pytest.raises(ConnectionError):
         alembic.downgrade(BEFORE)
-    assert (made(engine), version_number(engine)) == (3 - done, THIS)
+    assert (made(engine), version_number(engine)) == (5 - done, THIS)
     alembic.downgrade(BEFORE)
     assert (made(engine), version_number(engine)) == (0, BEFORE)
     assert everything(book) == before

@@ -1,5 +1,6 @@
 """The kinds of files that a photo comes in, told from their first bytes and never by their name."""
 
+LARGEST = 500_000_000  # bytes, of one photo
 # What a browser is told of each when the original is downloaded.
 MEDIA_TYPES = {
     "jpg": "image/jpeg",

@@ -2,13 +2,15 @@
 
 The original is only read, by a process of its own: `python -m clcbook.exports.photos FOLDER` makes
 FOLDER/photos from FOLDER/originals.json, which has the original of each file and how many pixels
-its longer side may have. If a photo brings that process down, the next one goes on after it.
+its longer side may have. If a photo brings that process down, or takes too long, the next one goes
+on after it.
 """
 
 import errno
 import json
 import math
 import resource
+import signal
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -26,6 +28,7 @@ type Size = Literal["text", "half", "page"]
 
 LISTED_LENGTH = 140  # characters of a caption in the list of photos
 _COLORS = {"RGB": "DeviceRGB", "L": "DeviceGray"}
+MOST_SECONDS_FOR_ONE = 120  # to read it and make it smaller. The largest take a few.
 _NO_ROOM = 3  # the code with which the process ends if the drive is full
 
 
@@ -315,6 +318,8 @@ def main(folder: Path) -> int:
     resource.setrlimit(resource.RLIMIT_DATA, (making.MOST_MEMORY, making.MOST_MEMORY))
     for path, its in json.loads((folder / "originals.json").read_text(encoding="utf-8")).items():
         target = _in(folder, path)
+        # Ends this process, also inside a decoder that never returns. prepare() goes on after it.
+        signal.alarm(MOST_SECONDS_FOR_ONE)
         try:
             part = target.with_suffix(".part")
             if target.suffix == ".pdf":

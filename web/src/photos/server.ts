@@ -5,6 +5,8 @@ import type {
   Added,
   Content,
   Fill,
+  Folder,
+  FolderRun,
   FormerFile,
   OtherFile,
   Photo,
@@ -39,6 +41,13 @@ export function photosServer(userKey: string) {
     /** `agreed`: also if the file is a photo of its own, which is then hidden. */
     useFile: (id: number, file: OtherFile, agreed: boolean) =>
       api.post<Photo>(`/photos/${id}/files`, { ...file, agreed }),
+    /** Where its copies could not be made. */
+    tryAgain: (id: number) => api.post<Photo>(`/photos/${id}/try-again`),
+    /** Only for admins, as all of these. The server looks at every file in it. */
+    folder: () => api.get<Folder & { run: FolderRun | null }>("/photos/folder"),
+    folderRun: () => api.get<{ run: FolderRun | null }>("/photos/folder/run"),
+    takeFolderIn: () => api.post<{ run: FolderRun | null }>("/photos/folder/take-in"),
+    stopFolder: () => api.post<{ run: FolderRun | null }>("/photos/folder/stop"),
     /** All of them or none. Answers with those that are another by it, which is what undo needs. */
     fill: (fill: Fill) => api.post<{ photos: Revised[] }>("/photos/change", fill),
     /** Leaves alone what someone has changed since, and says how many those are. */

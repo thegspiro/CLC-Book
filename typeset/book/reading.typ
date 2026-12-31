@@ -39,5 +39,5 @@
   sizes: look.draft,
   pitch: reading-pitch,
   gap: 1.25em,
-  photo: one => photo(one, look.draft, room),
+  photo: photo.with(look.draft, room),
 )

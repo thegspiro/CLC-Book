@@ -23,7 +23,9 @@ export function Picture(props: Props) {
   if (photo.state === "waits")
     return (
       <span className="photo-none">
-        <span>Being prepared</span>
+        <span>
+          {photo.problem === null ? "Being prepared" : "Not ready yet. It is tried again."}
+        </span>
       </span>
     );
   if (photo.state === "faulty")

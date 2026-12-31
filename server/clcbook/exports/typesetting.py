@@ -544,7 +544,8 @@ def _compile(folder: Path, kind: Kind) -> Json:
         block["t"] == "photo" for piece in book["pieces"] for block in piece["blocks"]
     ):
         raise _Failed("no_photos", "no photo is in the book")
-    unread = _make_pictures(folder, book)
+    boxes = _make_pictures(folder, book)
+    unread = boxes if only is None else 0  # in a part alone there is no box
     if kind == "word":
         with (folder / "book.docx").open("wb") as file:
             word_file.write_into(file, book, folder)

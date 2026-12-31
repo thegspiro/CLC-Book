@@ -1,7 +1,7 @@
 /** Made-up photos for the tests, and a stand-in for the part of the server that keeps them. */
 
 import { hill, thomas, zoe } from "../subjects/sample";
-import type { Content, Fill, FormerFile, Photo, Used, Version } from "./types";
+import type { Content, Fill, Folder, FolderRun, FormerFile, Photo, Used, Version } from "./types";
 import { shortOf } from "./words";
 
 export const said = (
@@ -45,6 +45,17 @@ export const usedOnce: Used = {
   15: [{ piece_id: 3, block_id: "a1b2c3d4e5f6", section_id: null }],
 };
 
+/** 2,000 photos of 10 MB, of which none is in the library. */
+export const folder: Folder = {
+  ...{ folder: "/mnt/cache/appdata/book/uploads/incoming", photos: 2_000, new: 2_000 },
+  ...{ bytes: 20_000_000_000, needed: 21_200_000_000, free: 300_000_000_000, fits: true },
+};
+export const folderRun = (more: Partial<FolderRun> = {}): FolderRun => ({
+  ...{ state: "running", problem: null, files: 2_000, done: 0, new: 0, there: 0, not_taken: 0 },
+  ...{ troubles: [], started_at: "2026-12-30T10:00:00Z" },
+  ...more,
+});
+
 const refusal = (status: number, error: string, more: object = {}) => ({ status, error, ...more });
 const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
 
@@ -54,7 +65,7 @@ const contentOf = ({ caption, credit, taken, place_id, people, permission, note 
 
 /** Answers as the server does, for fakeServer. */
 export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
-  const now = { photos: start, used };
+  const now = { photos: start, used, folder, run: null as FolderRun | null };
   const before = new Map<number, Version[]>();
   /** By the number of the upload, for a file that is there already. */
   const twice = new Map<number, number>();
@@ -83,6 +94,16 @@ export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
   const routes: Record<string, object | ((body: unknown) => object | Promise<object>)> = {
     "GET /photos": () => ({ photos: now.photos.map(shortOf) }),
     "GET /photos/used": () => now.used,
+    "GET /photos/folder": () => ({ ...now.folder, run: now.run }),
+    "GET /photos/folder/run": () => ({ run: now.run }),
+    "POST /photos/folder/take-in": () => {
+      if (now.run?.state !== "running") now.run = folderRun({ files: null });
+      return { run: now.run };
+    },
+    "POST /photos/folder/stop": () => {
+      if (now.run?.state === "running") now.run = { ...now.run, state: "stopped" };
+      return { run: now.run };
+    },
     "POST /photos/change": (body) => {
       const { photos, set, add_people = [], remove_people = [] } = body as Fill;
       const those = photos.map(({ id }) => find(id));
@@ -165,6 +186,7 @@ export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
       return put(id, { file_name, width, height, file, state: width === null ? "waits" : "ready" });
     };
     routes[`POST /photos/${id}/remove`] = () => put(id, { removed: true });
+    routes[`POST /photos/${id}/try-again`] = () => put(id, { state: "waits", problem: null });
     routes[`POST /photos/${id}/put-back`] = () => put(id, { removed: false });
   };
   // Also of those that are added later, as fakeServer copies the routes at the beginning.
