@@ -368,6 +368,8 @@ You specified the roles, and that guests view and may comment where you can see 
 
 ### Sharing with guests and the public
 
+On 2026-12-30 [a design of its own](2026-12-30-sharing-design.md) took the place of this section, and Gabriel approved it. Where the two differ, that one counts: above all, nothing is published until every place where a real name could still show is fixed or ticked as fine, which replaces the list of people below, and public pages are reachable by link only, which settles the question about searches. Photos in shared parts are left for later.
+
 You asked for portions of the book that anyone can view, and for guest viewing behind a shared password that you can cancel, with a count of how often it is used. The rest of this section is my proposal.
 
 | Setting | Who can read it | Comments |

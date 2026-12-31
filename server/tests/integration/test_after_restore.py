@@ -20,7 +20,16 @@ from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
 from clcbook.config import Settings
-from clcbook.models import Base, Piece, PieceVersion, Role
+from clcbook.models import (
+    Audience,
+    Base,
+    GuestDevice,
+    GuestPassword,
+    Piece,
+    PieceVersion,
+    Role,
+    Share,
+)
 from tests.integration import test_subjects
 from tests.integration.conftest import Alembic, make_user
 from tests.integration.test_cli import finish, start
@@ -30,13 +39,18 @@ from tests.integration.test_texts import Author, stored
 from tests.unit.test_document import doc, p
 
 OPS = Path(__file__).parents[3] / "ops" / "backup"
-AFTER = [OPS / f"after-restore{of}.sql" for of in ("", "-sources", "-subjects")]
+AFTER = [OPS / f"after-restore{of}.sql" for of in ("", "-sources", "-subjects", "-sharing")]
 SOURCE_TABLES = ("sources", "source_versions")
 SUBJECT_TABLES = ("subjects", "subject_versions", "subject_links")
 WRITING_TABLES = ("pieces", "piece_versions", "outline_steps")
-TABLES = (*WRITING_TABLES, *SOURCE_TABLES, *SUBJECT_TABLES)
+SHARING_TABLES = ("shares", "guest_passwords", "guest_devices")
+TABLES = (*WRITING_TABLES, *SOURCE_TABLES, *SUBJECT_TABLES, *SHARING_TABLES)
 # Those whose ids a page that is still open may name.
-COUNTED = (*TABLES, "jobs", "exports", "imports", "uploads", "source_files")
+# A device has no number of its own.
+COUNTED = (
+    *(name for name in TABLES if name != "guest_devices"),
+    *("jobs", "exports", "imports", "uploads", "source_files"),
+)
 LEAP = 1_000_000  # as in restore.sh
 
 
@@ -91,7 +105,8 @@ def restore(db: Session, backup: Backup, clock: int | None = None) -> None:
         db.execute(text(f"TRUNCATE TABLE {name}"))
         if backup.rows[name]:
             db.execute(insert(Base.metadata.tables[name]), backup.rows[name])
-        db.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = {backup.next_ids[name]}"))
+        if backup.next_ids[name]:  # the devices count nothing
+            db.execute(text(f"ALTER TABLE {name} AUTO_INCREMENT = {backup.next_ids[name]}"))
     db.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
     db.execute(text(f"SET @fresh = {fresh}"))
     for script in AFTER:
@@ -296,6 +311,48 @@ def test_another_record_never_gets_the_number_of_one_that_is_gone(
     assert admin.add(OTHER_KEY)["id"] > gone["id"]
 
 
+# --- what is shared
+
+
+def test_nothing_is_shared_after_a_restore(db: Session) -> None:
+    """What was taken down or canceled since the backup must not open again."""
+    now = datetime.now(UTC)
+    piece_id = add_piece(db)
+    body: Json = {"blocks": []}
+    db.add_all(
+        Share(slug=letter * 22, piece_id=piece_id, heading_id=heading, **how)
+        for letter, heading, how in (
+            ("a", "", {"audience": Audience.PUBLIC, "body": body, "published_at": now}),
+            ("b", "h" * 12, {"audience": Audience.GUESTS, "body": body, "published_at": now}),
+            ("c", "i" * 12, {"audience": Audience.PRIVATE}),
+        )
+    )
+    long_ago = now - timedelta(days=100)
+    works = GuestPassword(label="Readers", salt=b"s" * 16, hash=b"h" * 32, created_at=now)
+    canceled = GuestPassword(
+        label="Before", salt=b"s" * 16, hash=b"i" * 32, created_at=now, canceled_at=long_ago
+    )
+    db.add_all([works, canceled])
+    db.flush()
+    db.add(
+        GuestDevice(
+            token_hash=b"t" * 32,
+            password_id=works.id,
+            created_at=now,
+            last_seen_at=now,
+            expires_at=now + timedelta(days=30),
+        )
+    )
+    db.commit()
+    restore(db, back_up(db))
+    shares = db.scalars(select(Share)).all()
+    assert [(share.audience, share.body) for share in shares] == [(Audience.PRIVATE, None)] * 3
+    ended = {found.label: found.canceled_at for found in db.scalars(select(GuestPassword))}
+    assert ended["Before"] == long_ago  # when it was canceled is still known
+    assert ended["Readers"] is not None and ended["Readers"] >= now - timedelta(minutes=5)
+    assert db.scalars(select(GuestDevice)).all() == []
+
+
 # --- what the update makes after the restore
 
 
@@ -372,7 +429,8 @@ def test_a_backup_from_before_the_sources(
             "piece_versions": 60_000_000,
             "outline_steps": 60_000_000,
         }
-        assert min(ids[name] for name in (*SOURCE_TABLES, *SUBJECT_TABLES)) >= 60_000_000
+        later = (*SOURCE_TABLES, *SUBJECT_TABLES, "shares", "guest_passwords")
+        assert min(ids[name] for name in later) >= 60_000_000
         if cut_off_at == "raised":
             assert ids["sources"] == 60_000_005
 

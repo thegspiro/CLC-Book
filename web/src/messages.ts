@@ -142,6 +142,18 @@ export const messages = {
     "Sources cannot be read from this kind of file. In Zotero, open the File menu, choose Export Library, and under Format choose CSL JSON. Then choose the new file here.",
   nothing_in_file:
     "There is nothing in this file. In Zotero, see whether your library has sources in it, then export it again and choose the new file here.",
+  // For readers without an account.
+  guest_password: "Type the password you were given to read it.",
+  bad_guest_password:
+    "That password does not open anything here. Check each word and try again, or ask the person who gave it to you.",
+  // Publishing parts of the book, and the passwords for guests.
+  names_left:
+    "Something that could give a real name away is left. Fix each place, or tick “This is fine” beside it.",
+  nothing_written: "Nothing is written here yet, so there is nothing to publish.",
+  password_too_short: "Make it longer: at least 12 characters, not counting extra spaces.",
+  password_taken: "You have this password already. Choose another one.",
+  too_many_passwords:
+    "You have 20 passwords that work, which is the most. Cancel one of them first.",
   // Made by the web server in front of it.
   slow_down: "There were too many tries. Wait a minute, then try again.",
   // Made in the browser, or by something between it and the server.
@@ -283,5 +295,14 @@ export function uploadMessage(code: string): string {
   if (code === "other_file") return "This file was changed while it was being sent. Send it again.";
   if (code === "server_error")
     return "Something went wrong on the server with this file. The others are sent all the same. Try this one again in a few minutes.";
+  return messageFor(code);
+}
+
+/** The same for the screen on which parts of the book are published. */
+export function sharingMessage(code: string): string {
+  if (code === "not_found")
+    return "This is no longer in the book, or it is in the trash. Look at the Sharing screen for what is there now.";
+  if (code === "invalid_label")
+    return "Say who it is for in 1 to 80 characters, with no tabs or line breaks.";
   return messageFor(code);
 }

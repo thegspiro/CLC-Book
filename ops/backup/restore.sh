@@ -23,6 +23,7 @@ MIGRATIONS=/usr/local/share/clcbook/migrations
 AFTER_RESTORE=/usr/local/share/clcbook/after-restore.sql
 AFTER_RESTORE_SOURCES=/usr/local/share/clcbook/after-restore-sources.sql
 AFTER_RESTORE_SUBJECTS=/usr/local/share/clcbook/after-restore-subjects.sql
+AFTER_RESTORE_SHARING=/usr/local/share/clcbook/after-restore-sharing.sql
 RUN="docker compose run --rm restore"
 SAVED=before-restore
 # Holds one number: no restore of this book has given out a higher one. It is outside the
@@ -439,6 +440,14 @@ fi
 if has_line subject_versions "$work/now"; then
     ask "SET @fresh = $fresh; $(cat "$AFTER_RESTORE_SUBJECTS")" || give_up "$why"
 fi
+# Nothing stays shared. Each of the statements there is for one table, and is run if that table is
+# there: an update or a downgrade that was cut off leaves only some of them.
+for table in shares guest_passwords guest_devices; do
+    if has_line "$table" "$work/now"; then
+        ask "$(grep -E "^(UPDATE|DELETE FROM) $table( |;)" "$AFTER_RESTORE_SHARING")" ||
+            give_up "$why"
+    fi
+done
 # MySQL itself sees to it that an id is above all that are there.
 ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),
             '\` AUTO_INCREMENT = $fresh;')

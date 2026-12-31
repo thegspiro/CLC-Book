@@ -44,6 +44,7 @@ _MADE_LATER = (
     *("subjects", "subject_versions", "subject_links"),
     "uploads",
     "source_files",
+    *("shares", "guest_passwords"),
 )
 
 OTHER_VERSION = (

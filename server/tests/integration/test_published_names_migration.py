@@ -14,6 +14,7 @@ from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
     ATTACHED_TABLES,
     EXPECTED_TABLES,
+    SHARING_TABLES,
     UPLOAD_TABLES,
     schema_differences,
     version_number,
@@ -21,7 +22,7 @@ from tests.integration.test_migrations import (
 from tests.integration.test_subjects_migration import CONTENT, subject
 
 THIS, BEFORE = "0012", "0011"
-EARLIER_TABLES = EXPECTED_TABLES - {*UPLOAD_TABLES, *ATTACHED_TABLES}
+EARLIER_TABLES = EXPECTED_TABLES - {*UPLOAD_TABLES, *ATTACHED_TABLES, *SHARING_TABLES}
 COLUMNS = (
     ("subjects", "published"),
     ("subject_versions", "published"),

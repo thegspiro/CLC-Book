@@ -14,13 +14,14 @@ from tests.integration.test_migrating_sources import source, stops_after
 from tests.integration.test_migrations import (
     ATTACHED_TABLES,
     EXPECTED_TABLES,
+    SHARING_TABLES,
     schema_differences,
     tables,
     version_number,
 )
 
 THIS, BEFORE = "0014", "0013"
-EARLIER_TABLES = EXPECTED_TABLES - set(ATTACHED_TABLES)
+EARLIER_TABLES = EXPECTED_TABLES - {*ATTACHED_TABLES, *SHARING_TABLES}
 
 
 @pytest.fixture
