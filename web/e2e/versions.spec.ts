@@ -632,7 +632,7 @@ for (const [width, height] of [
     await page.goto("/write/3/versions?version=70");
     const restore = await heldRestore(page);
     await restore.start();
-    await toSettings(page);
+    await page.getByRole("link", { name: "Sources" }).click();
     await page.goBack();
     // The way to another chapter that is on both widths.
     await page.evaluate(() => {

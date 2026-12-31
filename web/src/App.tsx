@@ -60,6 +60,12 @@ const Import = lazy(() =>
 const IndexMarks = lazy(() =>
   import("./screens/IndexMarks").then(({ IndexMarks }) => ({ default: IndexMarks }), outdated),
 );
+const Captions = lazy(() =>
+  import("./screens/Captions").then(({ Captions }) => ({ default: Captions }), outdated),
+);
+const PhotoPage = lazy(() =>
+  import("./screens/Photo").then(({ PhotoPage }) => ({ default: PhotoPage }), outdated),
+);
 const Zotero = lazy(() =>
   import("./screens/Zotero").then(({ Zotero }) => ({ default: Zotero }), outdated),
 );
@@ -224,6 +230,22 @@ function Pages() {
                       {may(state.me.role, "work in a chapter") && (
                         <Route path="/photos">
                           <Route index element={<Photos />} />
+                          <Route
+                            path="captions"
+                            element={
+                              <Suspense fallback={<Loading />}>
+                                <Captions />
+                              </Suspense>
+                            }
+                          />
+                          <Route
+                            path=":photoId"
+                            element={
+                              <Suspense fallback={<Loading />}>
+                                <PhotoPage />
+                              </Suspense>
+                            }
+                          />
                         </Route>
                       )}
                       {may(state.me.role, "work in a chapter") && (

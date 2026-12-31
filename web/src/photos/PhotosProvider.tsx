@@ -8,15 +8,17 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { ApiError } from "../api";
 import { codeOf, isEnded, useMe, useSession } from "../session";
 import { uploadsFor } from "../uploads/queue";
 import { useOnce } from "../useOnce";
-import type { Filter } from "./search";
+import { photoDrafts } from "./drafts";
 import { PhotosSending } from "./incoming";
+import type { Filter } from "./search";
 import { photosServer, type PhotosServer } from "./server";
-import type { Content, Photo, Short } from "./types";
+import type { Content, Fill, Photo, Revised, Short } from "./types";
 import { shortOf } from "./words";
 
 export interface Narrowed {
@@ -25,10 +27,11 @@ export interface Narrowed {
 }
 export const notNarrowed: Narrowed = { words: "", filter: "all" };
 
-/** What was done last, and the photo with which it can be undone. */
+/** What was done last, and what it can be undone with: the photo that was removed, or those that
+ * were filled in. */
 interface News {
   words: string;
-  undo?: number;
+  undo?: number | Revised[];
 }
 
 interface Shared {
@@ -47,11 +50,17 @@ interface Shared {
   save: (id: number, revision: number, content: Content) => Promise<Photo>;
   remove: (id: number) => Promise<Photo>;
   putBack: (id: number) => Promise<Photo>;
+  /** Writes the same about many. Answers with those that are another by it. */
+  fill: (fill: Fill) => Promise<Revised[]>;
+  /** Answers with how many are as before, and how many someone has changed since. */
+  unfill: (photos: Revised[]) => Promise<{ back: number; left: number }>;
   server: PhotosServer;
   sending: PhotosSending;
   /** What the wall was narrowed to, for whoever comes back to it. */
   narrowed: Narrowed;
   narrow: (to: Narrowed) => void;
+  /** The photos on the wall as it was last seen, for the way from one to the next. */
+  onWall: RefObject<readonly number[] | null>;
   news: News | null;
   tell: (news: News | null) => void;
 }
@@ -60,6 +69,11 @@ const Context = createContext<Shared | null>(null);
 
 const isAlike = (one: object | undefined, other: object) =>
   one !== undefined && JSON.stringify(one) === JSON.stringify(other);
+
+/** Before the window closes over words that are nowhere else, on every page. */
+const askToStay = (event: BeforeUnloadEvent) => {
+  if (photoDrafts.isOnlyHere()) event.preventDefault();
+};
 
 /** Those that are the same stay the same objects, so that the wall draws only what is new. */
 function renewed(before: Short[] | null, now: Short[]): Short[] {
@@ -89,6 +103,7 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [narrowed, narrow] = useState(notNarrowed);
+  const onWall = useRef<readonly number[] | null>(null);
   const [news, tell] = useState<News | null>(null);
   const reading = useRef<Promise<Short[] | null> | null>(null);
   // How many changes were sent or answered. An answer to reading from before one is too old.
@@ -124,16 +139,21 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
     }
   };
   const reload = () => (reading.current ??= read());
-  const change = async (work: Promise<Photo>): Promise<Photo> => {
+  const during = async <T,>(work: Promise<T>): Promise<T> => {
     changes.current += 1;
     try {
-      const answer = await work;
-      put(answer);
-      return answer;
+      return await work;
     } finally {
       changes.current += 1;
     }
   };
+  const change = (work: Promise<Photo>): Promise<Photo> =>
+    during(
+      work.then((answer) => {
+        put(answer);
+        return answer;
+      }),
+    );
 
   const latest = useRef({ put, ended });
   useEffect(() => {
@@ -152,6 +172,13 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
         },
       }),
   );
+  useEffect(
+    () => hold(() => photoDrafts.isOnlyHere(user_key), { asksItself: true }),
+    [hold, user_key],
+  );
+  useEffect(() => {
+    window.addEventListener("beforeunload", askToStay); // and it stays there
+  }, []);
   // The files are only in this window. "Sign out" asks about them: Layout.
   useEffect(() => hold(sending.isSending, { asksItself: true }), [hold, sending]);
   useEffect(() => {
@@ -171,7 +198,20 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
   }, [isIn, sending]);
 
   const shared: Shared = {
-    ...{ photos, error, busy, reload, whole, server, sending, narrowed, narrow, news, tell },
+    ...{
+      photos,
+      error,
+      busy,
+      reload,
+      whole,
+      server,
+      sending,
+      narrowed,
+      narrow,
+      onWall,
+      news,
+      tell,
+    },
     open: async (id) => {
       let asked: number;
       let photo: Photo;
@@ -192,6 +232,19 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
       }
     },
     putBack: (id) => change(server.putBack(id)),
+    // The list is read again after each, also when it was refused: then it is not what they are.
+    fill: async (fill) => {
+      try {
+        return (await during(server.fill(fill))).photos;
+      } finally {
+        await reload();
+      }
+    },
+    unfill: async (photos) => {
+      const answer = await during(server.unfill(photos));
+      await reload();
+      return { back: answer.photos.length, left: answer.left };
+    },
   };
   return <Context value={shared}>{children}</Context>;
 }

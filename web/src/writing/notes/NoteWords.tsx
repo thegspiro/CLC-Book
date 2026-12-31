@@ -1,4 +1,7 @@
-/** The words of a footnote, in one paragraph with only bold, italic, tags, and suggestions. */
+/**
+ * The words of a footnote, in one paragraph with only bold, italic, tags, and suggestions. A
+ * caption is written here too, with bold and italic alone.
+ */
 
 import { Editor, Extension, Node } from "@tiptap/core";
 import { UndoRedo } from "@tiptap/extensions";
@@ -43,7 +46,7 @@ function inOne(nodes: Fragment): Fragment {
   return Fragment.from(words);
 }
 
-const Keys = Extension.create<{ onTag: () => void }>({
+const Keys = Extension.create<{ onTag: () => void; onEnter: () => void }>({
   name: "noteKeys",
   addProseMirrorPlugins: () => [
     anew,
@@ -67,7 +70,10 @@ const Keys = Extension.create<{ onTag: () => void }>({
       "Mod-b": () => editor.commands.toggleMark("bold"),
       "Mod-i": () => editor.commands.toggleMark("italic"),
       // A footnote is one paragraph.
-      Enter: () => true,
+      Enter: () => {
+        options.onEnter();
+        return true;
+      },
       "Shift-Enter": () => true,
       "Mod-Enter": () => true,
     };
@@ -107,13 +113,16 @@ interface Props {
   isNew?: boolean;
   /** Only bold and italic, for words that have no tags and no suggestions. */
   onlyLooks?: boolean;
+  /** The id of what else is said of it. */
+  about?: string | undefined;
+  onEnter?: () => void;
   /** At every key. Each time the person comes to the field is another visit. */
   onChange: (words: Words, visit: number) => Stored;
 }
 
 /** For the words of another part, give it another key. */
 export function NoteWords(props: Props) {
-  const { label, value, editable, onlyLooks = false } = props;
+  const { label, value, editable, onlyLooks = false, about } = props;
   const id = useId();
   const host = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -139,6 +148,7 @@ export function NoteWords(props: Props) {
     const onTag = () => {
       if (latest.current.editable && !onlyLooks) setTagging(targetOf(made.state));
     };
+    const onEnter = () => latest.current.onEnter?.();
     const made = new Editor({
       element,
       ...{
@@ -146,13 +156,17 @@ export function NoteWords(props: Props) {
         extensions: [
           ...[Doc, Paragraph, text, bold, italic],
           ...(onlyLooks ? [] : [tag, suggestion]),
-          Keys.configure({ onTag }),
+          Keys.configure({ onTag, onEnter }),
           UndoRedo,
         ],
       },
       ...{ editable, injectCSS: false, enableInputRules: false, enablePasteRules: false },
       editorProps: {
-        attributes: { role: "textbox", class: "note-words-text", dir: "auto" },
+        attributes: {
+          ...{ role: "textbox", class: "note-words-text", dir: "auto" },
+          // What the key says on a phone.
+          ...(latest.current.onEnter && { enterkeyhint: "next" }),
+        },
         ...(onlyLooks ? {} : inWords()),
         transformPastedHTML: cleanHtml,
         handlePaste: (view, _, slice) => {
@@ -243,9 +257,10 @@ export function NoteWords(props: Props) {
     dom.setAttribute("aria-label", label);
     if (editable) dom.removeAttribute("aria-readonly");
     else dom.setAttribute("aria-readonly", "true");
-    if (kept === null) dom.removeAttribute("aria-describedby");
-    else dom.setAttribute("aria-describedby", id);
-  }, [editor, editable, label, kept, id]);
+    const by = kept === null ? about : id;
+    if (by === undefined) dom.removeAttribute("aria-describedby");
+    else dom.setAttribute("aria-describedby", by);
+  }, [editor, editable, label, kept, id, about]);
 
   return (
     <div className="note-words">

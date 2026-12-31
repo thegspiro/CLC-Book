@@ -41,8 +41,24 @@ export interface Short extends About {
   words: string;
   credit: string;
   year: number | null;
+  /** Whether anything is written there, also a date without a year. */
+  dated: boolean;
+  permitted: boolean;
   place_id: number | null;
   people: number[];
+}
+
+export interface Revised {
+  id: number;
+  revision: number;
+}
+
+/** The same for many photos at once. Only what is there is changed. */
+export interface Fill {
+  photos: Revised[];
+  set: Partial<Pick<Content, "credit" | "taken" | "place_id" | "permission">>;
+  add_people?: number[];
+  remove_people?: number[];
 }
 
 export interface Added {

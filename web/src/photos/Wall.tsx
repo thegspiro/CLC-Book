@@ -3,6 +3,7 @@
 import {
   memo,
   useDeferredValue,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -15,7 +16,7 @@ import { useNavigate } from "react-router";
 import { messageFor } from "../messages";
 import { useReading } from "../subjects/useReading";
 import { useSubjects } from "../subjects/SubjectsProvider";
-import { Button } from "../ui/Button";
+import { Button, ButtonLink } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Notice } from "../ui/Notice";
 import { count, counted } from "../writing/words";
@@ -30,8 +31,10 @@ import {
   searchPhotos,
   type Filter,
 } from "./search";
+import { Picking } from "./Picking";
+import { toCaptions, withoutCaption } from "./run";
 import { AddPhotos, DropPhotos, Sending } from "./Sending";
-import { placeAfter } from "./tiles";
+import { between, placeAfter } from "./tiles";
 import type { Short } from "./types";
 import { hasCaption } from "./words";
 
@@ -45,6 +48,8 @@ interface Props {
   onChoose?: (photo: Short) => void;
   /** Before the button to add photos, in the same line. */
   head?: ReactNode;
+  /** Before the search. */
+  children?: ReactNode;
 }
 
 /** Goes straight into a dialog, which is then as wide as it needs. */
@@ -57,7 +62,7 @@ export function Wall(props: Props) {
   );
 }
 
-function Library({ onChoose, head }: Props) {
+function Library({ onChoose, head, children }: Props) {
   const isChoosing = onChoose !== undefined;
   const shared = usePhotos();
   const { photos, error, reload, server } = shared;
@@ -84,6 +89,21 @@ function Library({ onChoose, head }: Props) {
     [all, used],
   );
 
+  /** Those that are chosen to be filled in. Null while photos are opened, and not chosen. */
+  const [picked, setPicked] = useState<ReadonlySet<number> | null>(null);
+  const select = useRef<HTMLButtonElement>(null);
+  const isPicking = picked !== null;
+  const wasPicking = useRef(isPicking);
+  useEffect(() => {
+    if (wasPicking.current && !isPicking) select.current?.focus(); // what had it is gone
+    wasPicking.current = isPicking;
+  }, [isPicking]);
+
+  const { onWall } = shared;
+  useEffect(() => {
+    if (!isChoosing && photos !== null) onWall.current = found.map(({ id }) => id);
+  }, [isChoosing, photos, found, onWall]);
+
   if (photos === null)
     return (
       <>
@@ -106,6 +126,8 @@ function Library({ onChoose, head }: Props) {
     );
 
   const listed = counts.get("all") ?? 0;
+  /** Those of the same words, whatever else is shown. */
+  const left = withoutCaption(searchPhotos(all, words, index)).length;
   const isEmpty = listed === 0 && counts.get("removed") === 0;
   const offered = filters.filter(
     (one) =>
@@ -121,7 +143,16 @@ function Library({ onChoose, head }: Props) {
     <>
       <div className="sources-head">
         {head}
-        {!isEmpty && <AddPhotos />}
+        {!isEmpty && (
+          <div className="photo-ways">
+            <AddPhotos />
+            {!isChoosing && !isPicking && left > 0 && (
+              <ButtonLink kind="main" to={toCaptions(narrowed.words)}>
+                Write captions
+              </ButtonLink>
+            )}
+          </div>
+        )}
       </div>
       <DropPhotos />
       {error !== null && (
@@ -130,6 +161,7 @@ function Library({ onChoose, head }: Props) {
         </Notice>
       )}
       <Sending />
+      {children}
       {isEmpty ? (
         <div className="first-chapter">
           <p className="lead">
@@ -183,11 +215,25 @@ function Library({ onChoose, head }: Props) {
               </span>
             </div>
           </div>
-          <p className="sources-count" role="status">
-            {found.length < listed && filter !== "removed" && `${count(found.length)} of `}
-            {counted(filter === "removed" ? found.length : listed, "photo")}
-            {filter === "removed" && " removed, but kept"}
-          </p>
+          <div className="photo-count">
+            <p className="sources-count" role="status">
+              {found.length < listed && filter !== "removed" && `${count(found.length)} of `}
+              {counted(filter === "removed" ? found.length : listed, "photo")}
+              {filter === "removed" && " removed, but kept"}
+            </p>
+            {!isChoosing && !isPicking && filter !== "removed" && found.length > 0 && (
+              <button
+                ref={select}
+                type="button"
+                className="tool"
+                onClick={() => {
+                  setPicked(new Set());
+                }}
+              >
+                Select
+              </button>
+            )}
+          </div>
           {found.length === 0 ? (
             <div className="source-none-found">
               <p>
@@ -205,7 +251,21 @@ function Library({ onChoose, head }: Props) {
               </Button>
             </div>
           ) : (
-            <Tiles photos={found} {...(onChoose && { onChoose })} />
+            <Tiles
+              photos={found}
+              {...(onChoose && { onChoose })}
+              {...(isPicking && filter !== "removed" && { picked, onPick: setPicked })}
+            />
+          )}
+          {isPicking && (
+            <Picking
+              {...{ picked, photos: all }}
+              shown={filter === "removed" ? none : found}
+              onPick={setPicked}
+              onDone={() => {
+                setPicked(null);
+              }}
+            />
           )}
         </>
       )}
@@ -216,13 +276,23 @@ function Library({ onChoose, head }: Props) {
 /** Drawn at once. The rest follows a moment later, so that a phone shows the first ones soon. */
 const FIRST = 60;
 
-function Tiles({ photos, onChoose }: { photos: Short[]; onChoose?: (photo: Short) => void }) {
+interface TilesProps {
+  photos: Short[];
+  onChoose?: (photo: Short) => void;
+  /** Those that are chosen, while many can be. */
+  picked?: ReadonlySet<number>;
+  onPick?: (picked: ReadonlySet<number>) => void;
+}
+
+function Tiles({ photos, onChoose, picked, onPick }: TilesProps) {
   const navigate = useNavigate();
   const list = useRef<HTMLUListElement>(null);
   /** The one that Tab leads to. */
   const [at, setAt] = useState<number | null>(null);
   const most = useDeferredValue(Infinity, FIRST);
   const shown = useMemo(() => photos.slice(0, most), [photos, most]);
+  /** From which one a range goes. */
+  const last = useRef<number | null>(null);
   const stop = shown.find(({ id }) => id === at)?.id ?? shown[0]?.id;
 
   const photoOf = (event: { target: EventTarget }) => {
@@ -243,7 +313,25 @@ function Tiles({ photos, onChoose }: { photos: Short[]; onChoose?: (photo: Short
   const onClick = (event: MouseEvent) => {
     const photo = photoOf(event);
     if (photo === undefined) return;
-    if (onChoose !== undefined) onChoose(photo);
+    if (picked !== undefined) {
+      const { id } = photo;
+      const isOn = !picked.has(id);
+      const from = event.shiftKey ? last.current : null;
+      const those =
+        from === null
+          ? [id]
+          : between(
+              photos.map((one) => one.id),
+              from,
+              id,
+            );
+      const next = new Set(picked);
+      for (const one of those)
+        if (isOn) next.add(one);
+        else next.delete(one);
+      last.current = id;
+      onPick?.(next);
+    } else if (onChoose !== undefined) onChoose(photo);
     else if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
       event.preventDefault();
       void navigate(`/photos/${photo.id}`);
@@ -264,7 +352,8 @@ function Tiles({ photos, onChoose }: { photos: Short[]; onChoose?: (photo: Short
         <Tile
           key={photo.id}
           photo={photo}
-          how={onChoose === undefined ? "opens" : "chooses"}
+          how={onChoose !== undefined ? "chooses" : picked === undefined ? "opens" : "picks"}
+          isPicked={picked?.has(photo.id) ?? false}
           isStop={photo.id === stop}
         />
       ))}
@@ -275,14 +364,15 @@ function Tiles({ photos, onChoose }: { photos: Short[]; onChoose?: (photo: Short
 /** What it does is known to the list only, so that two thousand of them stay as they are. */
 const Tile = memo(function Tile(props: {
   photo: Short;
-  how: "opens" | "chooses";
+  how: "opens" | "chooses" | "picks";
+  isPicked: boolean;
   isStop: boolean;
 }) {
-  const { photo, how, isStop } = props;
+  const { photo, how, isPicked, isStop } = props;
   const { id, words, file_name } = photo;
   const rest = {
     "data-photo": id,
-    id: how === "opens" ? `photo-${id}` : undefined,
+    id: how === "chooses" ? undefined : `photo-${id}`,
     className: "photo-tile",
     tabIndex: isStop ? 0 : -1,
   };
@@ -290,6 +380,7 @@ const Tile = memo(function Tile(props: {
     <>
       <span className="photo-frame">
         <Picture photo={photo} size="small" alt="" lazy />
+        {how === "picks" && <span className="photo-tick">{isPicked && <Icon name="check" />}</span>}
       </span>
       <span className="photo-tile-words" dir="auto">
         {hasCaption(photo) ? (
@@ -310,7 +401,11 @@ const Tile = memo(function Tile(props: {
           {inside}
         </a>
       ) : (
-        <button {...rest} type="button">
+        <button
+          {...rest}
+          type="button"
+          {...(how === "picks" && { role: "checkbox", "aria-checked": isPicked })}
+        >
           {inside}
         </button>
       )}

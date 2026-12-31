@@ -1,7 +1,7 @@
 /** Made-up photos for the tests, and a stand-in for the part of the server that keeps them. */
 
 import { hill, thomas, zoe } from "../subjects/sample";
-import type { Content, Photo, Used, Version } from "./types";
+import type { Content, Fill, Photo, Used, Version } from "./types";
 import { shortOf } from "./words";
 
 export const said = (
@@ -76,6 +76,34 @@ export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
   const routes: Record<string, object | ((body: unknown) => object | Promise<object>)> = {
     "GET /photos": () => ({ photos: now.photos.map(shortOf) }),
     "GET /photos/used": () => now.used,
+    "POST /photos/change": (body) => {
+      const { photos, set, add_people = [], remove_people = [] } = body as Fill;
+      const those = photos.map(({ id }) => find(id));
+      if (those.some(({ removed }) => removed)) return refusal(409, "photo_removed");
+      if (photos.some(({ id, revision }) => find(id).revision !== revision))
+        return refusal(409, "photo_changed");
+      const changed = those.flatMap((one) => {
+        const people = [...new Set([...one.people, ...add_people])];
+        const next = {
+          ...{ ...contentOf(one), ...set },
+          people: people.filter((id) => !remove_people.includes(id)),
+        };
+        return same(contentOf(one), next) ? [] : [save(one.id, next)];
+      });
+      return { photos: changed.map(({ id, revision }) => ({ id, revision })) };
+    },
+    "POST /photos/change/undo": (body) => {
+      const { photos } = body as Pick<Fill, "photos">;
+      const its = photos.filter(({ id, revision }) => find(id).revision === revision);
+      const back = its.map(({ id }) => {
+        const content = contentOf(before.get(id)?.[0] as Version);
+        return save(id, content);
+      });
+      return {
+        photos: back.map(({ id, revision }) => ({ id, revision })),
+        left: photos.length - back.length,
+      };
+    },
     "POST /photos": (body) => {
       const { key, upload_id } = body as { key: string; upload_id: number };
       const there = twice.get(upload_id);
