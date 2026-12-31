@@ -2,6 +2,7 @@
 
 import { useId, useRef, useState } from "react";
 import { Button, ButtonLink } from "../../ui/Button";
+import { Icon } from "../../ui/Icon";
 import { NoteWords, type Words } from "../notes/NoteWords";
 import type { Stored } from "../sent";
 import { captionOf } from "./commands";
@@ -14,6 +15,27 @@ const names: Record<PhotoSize, string> = {
   half: "Half as wide as the text",
   page: "On a page of its own",
 };
+
+/** Beside each other there is room for one word, which its whole name has in it. */
+const short: Record<PhotoSize, string> = { text: "Wide", half: "Half", page: "Page" };
+
+/** Where the photo is in a page of lines. The second path is the photo. */
+const drawings: Record<PhotoSize, [lines: string, photo: string]> = {
+  text: ["M8 6h24M8 25h24M8 30h16", "M8 10h24v11h-24z"],
+  half: ["M8 6h24M8 25h24M8 30h16", "M14 10h12v11h-12z"],
+  page: ["", "M8 6h24v24h-24z"],
+};
+
+function Drawing({ size }: { size: PhotoSize }) {
+  const [lines, photo] = drawings[size];
+  return (
+    <svg className="photo-size-drawing" aria-hidden="true" viewBox="0 0 40 36">
+      <path d="M3 1h34v34h-34z" />
+      <path d={lines} />
+      <path className="photo-size-photo" d={photo} />
+    </svg>
+  );
+}
 
 /** What would print well, if this size does not. */
 function adviceOn(size: PhotoSize, { width, height }: KnownPhoto): string | null {
@@ -55,15 +77,19 @@ export function PhotoPanel(props: Props) {
   const advice = isThere && say === null ? adviceOn(size, known) : null;
   const words = plainCaption(captionHere(attrs, known)).trim();
   const move = (by: 1 | -1, name: string, can: boolean) => (
-    <Button
+    <button
+      type="button"
+      className="photo-move"
+      aria-label={name}
+      title={name}
       // It keeps the focus where there is no further to go.
-      busy={!can}
+      aria-disabled={!can || undefined}
       onClick={() => {
-        setMoved(onMove(place, by));
+        if (can) setMoved(onMove(place, by));
       }}
     >
-      {name}
-    </Button>
+      <Icon name={by === 1 ? "down" : "up"} />
+    </button>
   );
   return (
     <section className="about about-photo" aria-label="Photo">
@@ -76,27 +102,35 @@ export function PhotoPanel(props: Props) {
       )}
       <fieldset className="photo-sizes">
         <legend>Size</legend>
-        {(Object.keys(sizes) as PhotoSize[]).map((one) => (
-          <label key={one} className="tick">
-            <input
-              type="radio"
-              name={`${id}-size`}
-              checked={one === size}
-              aria-disabled={!editable || undefined}
-              aria-describedby={advice !== null && one === size ? `${id}-advice` : undefined}
-              onChange={() => {
-                if (editable) onChange(place, { size: one });
-              }}
-            />
-            {names[one]}
-          </label>
-        ))}
-      </fieldset>
-      {advice !== null && (
-        <p id={`${id}-advice`} className="note-problem">
-          {advice}
+        <div className="photo-size-row">
+          {(Object.keys(sizes) as PhotoSize[]).map((one) => (
+            <label key={one} className="photo-size">
+              <input
+                type="radio"
+                name={`${id}-size`}
+                aria-label={names[one]}
+                checked={one === size}
+                aria-disabled={!editable || undefined}
+                aria-describedby={advice !== null && one === size ? `${id}-advice` : undefined}
+                onChange={() => {
+                  if (editable) onChange(place, { size: one });
+                }}
+              />
+              <Drawing size={one} />
+              {short[one]}
+            </label>
+          ))}
+        </div>
+        <p className="quiet" aria-hidden="true">
+          {names[size]}
         </p>
-      )}
+        {advice !== null && (
+          <p id={`${id}-advice`} className="photo-advice">
+            <Icon name="attention" />
+            <span>{advice}</span>
+          </p>
+        )}
+      </fieldset>
       <div className="about-caption">
         <h3>Caption</h3>
         <label className="tick">
@@ -119,7 +153,7 @@ export function PhotoPanel(props: Props) {
           Use the caption of the library
         </label>
         {caption === null ? (
-          <p dir="auto" className={words === "" ? "quiet" : undefined}>
+          <p dir="auto" className={words === "" ? "quiet" : "photo-caption-there"}>
             {words === "" && isThere ? "It has no caption there yet." : words}
           </p>
         ) : (
@@ -153,7 +187,8 @@ export function PhotoPanel(props: Props) {
         )}
       </div>
       {editable && (
-        <div className="note-actions">
+        <div className="photo-moves" role="group" aria-labelledby={`${id}-moves`}>
+          <h3 id={`${id}-moves`}>Move it</h3>
           {move(-1, "Move up", canMove.up)}
           {move(1, "Move down", canMove.down)}
         </div>
@@ -161,7 +196,7 @@ export function PhotoPanel(props: Props) {
       <p className="sr-only" role="status">
         {moved}
       </p>
-      <div className="note-actions">
+      <div className="photo-lasts">
         {known !== "none" && <ButtonLink to={`/photos/${photo_id}`}>Open the photo</ButtonLink>}
         {editable && (
           <Button

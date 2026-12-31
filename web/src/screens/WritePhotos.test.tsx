@@ -119,8 +119,15 @@ test("a selected photo has its panel, and its words are said", async () => {
   expect(details().getByRole("heading", { level: 2, name: "Photo" })).toBeTruthy();
   const sizes = details().getAllByRole("radio");
   expect(sizes.map((one) => (one as HTMLInputElement).checked)).toEqual([true, false, false]);
+  // Each shows one word, which its whole name has in it for whoever speaks to the device.
+  const shown = sizes.map((one) => one.closest("label")?.textContent ?? "");
+  expect(shown).toEqual(["Wide", "Half", "Page"]);
+  sizes.forEach((one, at) => {
+    expect(one.getAttribute("aria-label")?.toLowerCase()).toContain(shown[at]?.toLowerCase());
+  });
   fireEvent.click(details().getByRole("radio", { name: "Half as wide as the text" }));
   expect((await photos())[0]).toMatchObject({ size: "half", caption: null });
+  expect(details().getByText("Half as wide as the text")).toBeTruthy();
   expect(details().getByRole("link", { name: "Open the photo" }).getAttribute("href")).toBe(
     "/photos/1",
   );
