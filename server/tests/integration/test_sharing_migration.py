@@ -13,6 +13,7 @@ from tests.integration.conftest import NOW, Alembic
 from tests.integration.test_exports_migration import add_layout, write_a_book
 from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
+    COMMENT_TABLES,
     EXPECTED_TABLES,
     SHARING_TABLES,
     piece,
@@ -23,7 +24,7 @@ from tests.integration.test_migrations import (
 from tests.integration.test_subjects_migration import subject
 
 THIS, BEFORE = "0015", "0014"
-EARLIER_TABLES = EXPECTED_TABLES - set(SHARING_TABLES)
+EARLIER_TABLES = EXPECTED_TABLES - {*SHARING_TABLES, *COMMENT_TABLES}
 
 
 @pytest.fixture
@@ -117,7 +118,9 @@ def test_one_that_stops_partway_can_be_run_again(
     assert (len(made(engine)), version_number(engine)) == (done, BEFORE)
     alembic.upgrade(THIS)
     assert (made(engine), version_number(engine)) == (set(SHARING_TABLES), THIS)
+    alembic.upgrade("head")
     assert schema_differences(engine) == []
+    alembic.downgrade(THIS)
     word = "UPDATE alembic_version" if done == 3 else "DROP TABLE"
     with stops_after(0 if done == 3 else done, word), pytest.raises(ConnectionError):
         alembic.downgrade(BEFORE)
