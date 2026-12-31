@@ -454,7 +454,7 @@ size=$(wc -c <"$tmp/photo")
     fail "a photo is not added: $(cat "$tmp/photo.body")"
 sum=$(sha256sum <"$tmp/photo" | cut -d ' ' -f 1)
 # The address names the file, as a photo can be given another one.
-large=/photos/1/file/large?file=$(printf %.12s "$sum")
+large="/photos/1/file/large?file=$(printf %.12s "$sum")"
 photo_is_made() { [ "$(send large GET "$large")" != 202 ]; }
 wait_for 60 photo_is_made || fail "the photo is not prepared within a minute"
 [ "$(header large content-type)" = image/jpeg ] || fail "it cannot be shown: $(cat "$tmp/large.body")"
