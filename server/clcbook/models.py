@@ -731,6 +731,25 @@ class PhotoFile(Base):
     replaced_by: Mapped[int | None] = _user_or_null()
 
 
+class PhotoLook(Base):
+    """A file that is looked at before a photo gets it: see photos/look.py. It says what the worker
+    found, and goes again after a day. There is one for each file, whoever asked."""
+
+    __tablename__ = "photo_looks"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    sha256: Mapped[bytes] = mapped_column(mysql.BINARY(32), unique=True)
+    extension: Mapped[str] = mapped_column(String(10))
+    asked_at: Mapped[datetime]
+    state: Mapped[PhotoState] = mapped_column(Enum(PhotoState, values_callable=_values))
+    problem: Mapped[str | None] = mapped_column(String(40))
+    width: Mapped[int | None]
+    height: Mapped[int | None]
+    # What the file says of itself: `caption`, `credit`, and `taken`, as in photos/reading.py.
+    said: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+
+
 class FolderRun(Base):
     """One time that the photos in DATA_DIR/incoming/ were taken in: see photos/folder.py. How far
     it is, is counted from the rows of FolderFile."""

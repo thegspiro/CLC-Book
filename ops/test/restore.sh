@@ -709,7 +709,7 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
-    DROP TABLE photo_files, photo_folder_files, photo_folder_runs,
+    DROP TABLE photo_looks, photo_files, photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
         source_parts, source_files, uploads, mention_refusals, subject_links, subject_versions,
         subjects, import_answers, imports, exports, jobs,
@@ -737,7 +737,7 @@ up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From before there were any texts. A page of those that were written since is still open.
-sql "DROP TABLE photo_files, photo_folder_files, photo_folder_runs,
+sql "DROP TABLE photo_looks, photo_files, photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
         source_parts, source_files, uploads, mention_refusals, subject_links, subject_versions,
         subjects, import_answers, imports, exports, jobs,
@@ -759,7 +759,7 @@ as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
 sql "UPDATE source_files SET recording_id = NULL; DELETE FROM source_files;
     DELETE FROM source_versions; DELETE FROM sources;
-    DROP TABLE photo_files, photo_folder_files, photo_folder_runs,
+    DROP TABLE photo_looks, photo_files, photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
         source_parts, source_files, uploads, mention_refusals, subject_links, subject_versions,
         subjects, import_answers, imports, exports, jobs,
@@ -1229,7 +1229,7 @@ go_on_writing
 sql "DROP TABLE source_parts, source_files, source_versions, sources"
 restored_anew
 go_on_writing
-sql "DROP TABLE photo_files, photo_folder_files, photo_folder_runs,
+sql "DROP TABLE photo_looks, photo_files, photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
     mention_refusals, subject_links,
     subject_versions, subjects"
@@ -1325,7 +1325,7 @@ refused "$good" "highest-number is a folder"
 as_root 'rmdir /t/backup/highest-number'
 # A backup from before there were any texts, on a new server whose clock is at its beginning.
 # Nothing there tells of a high number, but the update has to see that this was a restore.
-sql "DROP TABLE photo_files, photo_folder_files, photo_folder_runs,
+sql "DROP TABLE photo_looks, photo_files, photo_folder_files, photo_folder_runs,
         photo_versions, photo_people, photos,
         source_parts, source_files, uploads, mention_refusals, subject_links, subject_versions,
         subjects, import_answers, imports, exports, jobs,

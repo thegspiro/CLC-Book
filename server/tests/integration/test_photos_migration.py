@@ -24,7 +24,7 @@ from tests.integration.test_uploads_migration import upload
 
 THIS, BEFORE = "0015", "0014"
 EARLIER_TABLES = EXPECTED_TABLES - set(PHOTO_TABLES)
-MADE = set(PHOTO_TABLES) - {"photo_files"}  # which is from 0017
+MADE = set(PHOTO_TABLES) - {"photo_files", "photo_looks"}  # which are from 0017
 CONTENT: dict[str, Any] = {
     "revision": 1,
     "caption": [{"type": "text", "text": "The boat 😀"}],

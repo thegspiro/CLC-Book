@@ -86,6 +86,8 @@ const codes = [
   "photo_removed",
   "file_in_book",
   "file_in_trash",
+  "file_there",
+  "file_not_seen",
   "file_is_photo",
   "file_elsewhere",
   "photo_damaged",

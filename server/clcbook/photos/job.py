@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from clcbook.exports import jobs
 from clcbook.exports.worker import JobFailed, Running
+from clcbook.models import Photo, PhotoLook
 from clcbook.photos import PHOTOS, files, store
 
 # After so many the job ends and the next one goes on, behind all that wait. An export waits for
@@ -70,8 +71,10 @@ def make(running: Running) -> None:
 
 def _next(db: Session, data_dir: Path) -> _Photo | None:
     photo = store.next_waiting(db, datetime.now(UTC))
-    if photo is None:
-        return None
+    return None if photo is None else file_of(data_dir, photo)
+
+
+def file_of(data_dir: Path, photo: Photo | PhotoLook) -> _Photo:
     small, large = (files.copy(data_dir, photo, size) for size in ("small", "large"))
     return _Photo(photo.id, photo.sha256, files.original(data_dir, photo), small, large)
 
@@ -79,15 +82,20 @@ def _next(db: Session, data_dir: Path) -> _Photo | None:
 def _made(running: Running, photo: _Photo) -> dict[str, Any]:
     """What the process says, or why the photo cannot be shown. With `later` that is no fault of
     the photo, but of the drive or the machine, and may pass."""
+    said = said_of(running, photo)
+    if "problem" in said:
+        # Never more than this: the file's name and what it says are the book's.
+        log = "Photo %d cannot be shown: %s, %s"
+        _log.warning(log, photo.id, said["problem"], said.get("why"))
+    return said
+
+
+def said_of(running: Running, photo: _Photo) -> dict[str, Any]:
     said = _try(running, photo)
     if said.get("again"):
         said = _try(running, photo)
     if said.get("problem") == "no_room":
         raise JobFailed("no_room")
-    if "problem" in said:
-        # Never more than this: the file's name and what it says are the book's.
-        log = "Photo %d cannot be shown: %s, %s"
-        _log.warning(log, photo.id, said["problem"], said.get("why"))
     return said
 
 

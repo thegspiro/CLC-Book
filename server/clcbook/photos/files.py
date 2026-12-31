@@ -4,13 +4,13 @@ that is there is always the right one."""
 from pathlib import Path
 from typing import Literal
 
-from clcbook.models import Photo
+from clcbook.models import Photo, PhotoLook
 from clcbook.uploads import files as uploads
 
 Size = Literal["small", "large"]
 
 
-def original(data_dir: Path, photo: Photo) -> Path:
+def original(data_dir: Path, photo: Photo | PhotoLook) -> Path:
     return uploads.path_of(data_dir, photo.sha256, photo.extension)
 
 
@@ -19,7 +19,7 @@ def mark(sha256: bytes) -> str:
     return sha256.hex()[:12]
 
 
-def copy(data_dir: Path, photo: Photo, size: Size) -> Path:
+def copy(data_dir: Path, photo: Photo | PhotoLook, size: Size) -> Path:
     """It may not be there, and then has to be asked for: store.look_for()."""
     return data_dir / "made" / "photos" / f"{photo.sha256.hex()}-{size}.jpg"
 

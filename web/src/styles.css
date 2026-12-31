@@ -7913,26 +7913,40 @@ dialog:has(> .photo-chosen) {
   margin: 0;
 }
 
-.photo-other {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem 1rem;
+.photo-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.photo-pair figure {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
   margin: 0;
 }
 
-.photo-other img {
-  width: auto;
-  max-width: 100%;
-  height: auto;
-  max-height: 10rem;
+/* Both are as large as their frame, so that a small one looks as coarse as it would in print. */
+.photo-pair-frame {
+  display: grid;
+  height: clamp(8rem, 24vh, 18rem);
 }
 
-.photo-other figcaption {
+.photo-pair-frame > * {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.photo-pair figcaption {
   display: grid;
-  flex: 1 1 12rem;
-  gap: 0.25rem;
+  gap: 0.125rem;
   overflow-wrap: anywhere;
+}
+
+.photo-pair figcaption > :first-child {
+  font-weight: 600;
 }
 
 /* The photos on the page of a person or a place */

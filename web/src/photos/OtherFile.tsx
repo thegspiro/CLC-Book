@@ -1,7 +1,6 @@
 /** Another file for a photo, as when a better scan of it was found, and those that it had before. */
 
 import { useEffect, useId, useReducer, useRef, useState } from "react";
-import { useAction } from "../action";
 import { ApiError } from "../api";
 import { photoMessage, uploadMessage } from "../messages";
 import { codeOf, isEnded, useSession } from "../session";
@@ -9,27 +8,21 @@ import { useReading } from "../subjects/useReading";
 import { ChooseFile } from "../transfer/Send";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
-import { Notice } from "../ui/Notice";
 import type { Sent } from "../uploads/queue";
 import { useUploads } from "../uploads/useUploads";
 import { whenLabel } from "../writing/versions";
-import { count } from "../writing/words";
+import { Compare } from "./Compare";
+import { pixels } from "./compared";
 import { faultOf } from "./incoming";
 import { usePhotos } from "./PhotosProvider";
-import { Picture } from "./Picture";
 import { ACCEPT } from "./Sending";
-import type { OtherFile, Photo, Short } from "./types";
+import type { FormerFile, Look, OtherFile, Photo } from "./types";
 import { Wall } from "./Wall";
 
-const pixels = ({ width, height }: Pick<Short, "width" | "height">) =>
-  width === null || height === null ? null : `${count(width)} by ${count(height)} pixels`;
-
 export function OtherFiles({ photo }: { photo: Photo }) {
-  const { useFile, server } = usePhotos(false);
-  const { busy, error, run } = useAction();
-  const [isOpen, setOpen] = useState(false);
-  /** Of a file that it had before, and that is another photo by now. */
-  const [asked, setAsked] = useState<Asked | null>(null);
+  const { server } = usePhotos(false);
+  /** For a file that is chosen, or for one that it had before. */
+  const [open, setOpen] = useState<"new" | FormerFile | null>(null);
   const [isDone, setDone] = useState(false);
   const id = useId();
   const { data: before } = useReading(() => server.files(photo.id), photo.file);
@@ -40,7 +33,7 @@ export function OtherFiles({ photo }: { photo: Photo }) {
         <Button
           onClick={() => {
             setDone(false);
-            setOpen(true);
+            setOpen("new");
           }}
         >
           Use another file for this photo
@@ -49,11 +42,6 @@ export function OtherFiles({ photo }: { photo: Photo }) {
       <p role="status" className={isDone ? "quiet" : "sr-only"}>
         {isDone && "This photo has its new file, wherever it stands. The one before is kept."}
       </p>
-      {error !== null && (
-        <Notice tone="error">
-          <p>{photoMessage(error)}</p>
-        </Notice>
-      )}
       {before !== null && before.length > 0 && (
         <div className="photo-files">
           <h3 id={id}>Files it had before</h3>
@@ -74,20 +62,10 @@ export function OtherFiles({ photo }: { photo: Photo }) {
                   </p>
                 )}
                 <Button
-                  busy={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      setDone(false);
-                      const file = { file_id: one.id };
-                      try {
-                        await useFile(photo.id, file, false);
-                      } catch (cause) {
-                        const other = otherIn(cause);
-                        if (other === null) throw cause;
-                        setAsked({ file, other });
-                      }
-                    })
-                  }
+                  onClick={() => {
+                    setDone(false);
+                    setOpen(one);
+                  }}
                 >
                   Use again<span className="sr-only">: {one.file_name}</span>
                 </Button>
@@ -96,12 +74,11 @@ export function OtherFiles({ photo }: { photo: Photo }) {
           </ul>
         </div>
       )}
-      {(isOpen || asked !== null) && (
+      {open !== null && (
         <Choose
-          {...{ photo, asks: asked }}
+          {...{ photo, former: open === "new" ? null : open }}
           onClose={(isDone) => {
-            setOpen(false);
-            setAsked(null);
+            setOpen(null);
             setDone(isDone);
           }}
         />
@@ -110,50 +87,89 @@ export function OtherFiles({ photo }: { photo: Photo }) {
   );
 }
 
-/** What is to be done once it is agreed that another photo is hidden. */
+/** The server looks at a file in a second or two. */
+const AGAIN_MS = 1_000;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Whether someone has changed what was seen of the file, or it was too long ago. */
+const isOvertaken = (cause: unknown) =>
+  cause instanceof ApiError && ["file_is_photo", "file_not_seen"].includes(cause.code);
+
 interface Asked {
   file: OtherFile;
-  other: number;
+  seen: Look;
 }
 
-/** The photo to ask about, if that is what the server wants. */
-const otherIn = (cause: unknown) =>
-  cause instanceof ApiError && cause.code === "file_is_photo" ? cause.photo : null;
-
-function Choose(props: { photo: Photo; asks: Asked | null; onClose: (isDone: boolean) => void }) {
-  const { photo, asks, onClose } = props;
-  const { photos, useFile } = usePhotos(false);
+function Choose(props: {
+  photo: Photo;
+  /** One that it had before. Without it a file is chosen here. */
+  former: FormerFile | null;
+  onClose: (isDone: boolean) => void;
+}) {
+  const { photo, former, onClose } = props;
+  const { photos, useFile, server } = usePhotos(false);
   const { ended } = useSession();
   const { queue } = useUploads();
   const [sending, setSending] = useState<Sent | null>(null);
-  const [asked, setAsked] = useState(asks);
+  const [isLooking, setLooking] = useState(former !== null);
+  const [asked, setAsked] = useState<Asked | null>(null);
   const [inLibrary, setInLibrary] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setBusy] = useReducer((_: boolean, now: boolean) => now, false);
   const stop = useRef(new AbortController());
-  useEffect(() => {
-    const now = new AbortController();
-    stop.current = now;
-    return () => {
-      now.abort(); // what is not here by then is not wanted any more
-    };
-  }, []);
   const close = () => {
     onClose(false);
   };
+  const failed = (cause: unknown) => {
+    const code = codeOf(cause);
+    if (isEnded(code)) ended(code);
+    setError(photoMessage(code));
+  };
 
-  const use = async (file: OtherFile, agreed: boolean) => {
+  /** Nothing is changed by it. */
+  const lookAt = async (file: OtherFile) => {
+    const { signal } = stop.current;
+    const isOver = () => signal.aborted;
+    setLooking(true);
+    setError(null);
+    try {
+      let seen = await server.look(photo.id, file);
+      while (seen.state === "waits") {
+        await pause(AGAIN_MS);
+        if (isOver()) return;
+        seen = await server.look(photo.id, file);
+      }
+      if (!isOver()) setAsked({ file, seen });
+    } catch (cause) {
+      if (!isOver()) failed(cause);
+    } finally {
+      if (!isOver()) setLooking(false);
+    }
+  };
+  const begin = useRef(lookAt);
+  useEffect(() => {
+    begin.current = lookAt;
+  });
+  const formerId = former?.id;
+  useEffect(() => {
+    const now = new AbortController();
+    stop.current = now;
+    if (formerId !== undefined) void begin.current({ file_id: formerId });
+    return () => {
+      now.abort(); // what is not here by then is not wanted any more
+    };
+  }, [formerId]);
+
+  const use = async ({ file, seen }: Asked) => {
     setBusy(true);
     setError(null);
     try {
-      await useFile(photo.id, file, agreed);
+      await useFile(photo.id, file, seen.hides !== null);
       onClose(true);
     } catch (cause) {
-      const code = codeOf(cause);
-      if (isEnded(code)) ended(code);
-      const other = otherIn(cause);
-      if (other !== null) setAsked({ file, other });
-      else setError(photoMessage(code));
+      // Something about it is another by now, and is to be seen first.
+      if (isOvertaken(cause)) await lookAt(file);
+      else failed(cause);
     } finally {
       setBusy(false);
     }
@@ -172,49 +188,24 @@ function Choose(props: { photo: Photo; asks: Asked | null; onClose: (isDone: boo
     } finally {
       setSending(null);
     }
-    await use({ upload_id }, false);
+    await lookAt({ upload_id });
   };
 
-  const failed = error !== null && (
-    <p role="alert" className="field-error">
-      {error}
-    </p>
-  );
-  if (asked !== null) {
-    const other = photos?.find(({ id }) => id === asked.other);
-    const isSmaller = (other?.width ?? Infinity) < (photo.width ?? 0);
+  if (asked !== null)
     return (
-      <Dialog key="asked" title="This file is another of your photos" calm onClose={close}>
-        {other !== undefined && (
-          <figure className="photo-other">
-            <Picture photo={other} size="small" alt="" />
-            <figcaption>
-              <span dir="auto">{other.words.trim() || other.file_name}</span>
-              <span className="quiet">{pixels(other)}</span>
-            </figcaption>
-          </figure>
-        )}
-        {isSmaller && (
-          <p>{`This one is smaller than the file that your photo has now, which has ${pixels(photo) ?? ""}.`}</p>
-        )}
-        <p>
-          The same picture would be in your library twice. So if you use its file here, that other
-          photo is removed from the library. Nothing is lost: it is kept with all that is written
-          about it, and comes back if you use the earlier file again.
-        </p>
-        <p>
-          What is written about this photo stays. Only what is empty is filled in from the other.
-        </p>
-        {failed}
-        <div className="actions">
-          <Button kind="main" busy={isBusy} onClick={() => void use(asked.file, true)}>
-            Use its file here
-          </Button>
-          <Button onClick={close}>Cancel</Button>
-        </div>
-      </Dialog>
+      <Compare
+        key="compare"
+        {...{ photo, error, busy: isBusy, seen: asked.seen }}
+        other={photos?.find(({ id }) => id === asked.seen.hides) ?? null}
+        putsBack={"file_id" in asked.file && (former?.hidden_photo_id ?? null) !== null}
+        onUse={() => void use(asked)}
+        onOther={() => {
+          setAsked(null);
+          setError(null);
+        }}
+        onClose={close}
+      />
     );
-  }
   if (inLibrary)
     return (
       <Dialog key="library" title="Which photo has the better file?" onClose={close}>
@@ -222,7 +213,8 @@ function Choose(props: { photo: Photo; asks: Asked | null; onClose: (isDone: boo
           head={<Button onClick={close}>Cancel</Button>}
           isOffered={(one) => one.id !== photo.id}
           onChoose={({ id }) => {
-            setAsked({ file: { photo_id: id }, other: id });
+            setInLibrary(false);
+            void lookAt({ photo_id: id });
           }}
         />
       </Dialog>
@@ -230,8 +222,9 @@ function Choose(props: { photo: Photo; asks: Asked | null; onClose: (isDone: boo
   return (
     <Dialog key="file" title="Use another file for this photo" onClose={close}>
       <p>
-        For when you have a better scan. The photo gets it wherever it stands in the book, and all
-        that is written about it stays. The file that it has now is kept, and you can go back to it.
+        For when you have a better scan. First you see it beside the one that is there. The photo
+        then gets it wherever it stands in the book, and all that is written about it stays. The
+        file that it has now is kept, and you can go back to it.
       </p>
       {sending !== null && (
         <div className="import-progress">
@@ -244,16 +237,24 @@ function Choose(props: { photo: Photo; asks: Asked | null; onClose: (isDone: boo
           </p>
         </div>
       )}
-      {failed}
+      <p className="quiet" role="status">
+        {isLooking &&
+          "The server is looking at the file, and nothing is changed yet. If it is busy with something else, this can take some minutes."}
+      </p>
+      {error !== null && (
+        <p role="alert" className="field-error">
+          {error}
+        </p>
+      )}
       <div className="actions">
         <ChooseFile
           accept={ACCEPT}
-          busy={isBusy || sending !== null}
+          busy={isLooking || sending !== null}
           onFile={(file) => void send(file)}
         >
           Choose a file
         </ChooseFile>
-        {sending === null && (
+        {sending === null && !isLooking && (
           <Button
             onClick={() => {
               setError(null);

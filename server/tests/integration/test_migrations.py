@@ -44,7 +44,7 @@ LINK_TABLES = ("subject_links",)
 UPLOAD_TABLES = ("uploads",)
 ATTACHED_TABLES = ("source_files", "source_parts")
 PHOTO_TABLES = (
-    *("photos", "photo_people", "photo_versions", "photo_files"),
+    *("photos", "photo_people", "photo_versions", "photo_files", "photo_looks"),
     *("photo_folder_runs", "photo_folder_files"),
 )
 EXPECTED_TABLES = (
@@ -147,7 +147,7 @@ def test_every_time_keeps_microseconds(alembic: Alembic, engine: Engine) -> None
                 "WHERE table_schema = DATABASE() AND data_type = 'datetime'"
             )
         ).all()
-    assert precisions == [6] * 55
+    assert precisions == [6] * 56
 
 
 def test_downgrade_refuses_to_discard_accounts(

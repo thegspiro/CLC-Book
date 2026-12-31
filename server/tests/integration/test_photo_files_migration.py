@@ -21,7 +21,8 @@ from tests.integration.test_migrations import (
 from tests.integration.test_photos_migration import photo
 
 THIS, BEFORE = "0017", "0016"
-EARLIER_TABLES = EXPECTED_TABLES - {"photo_files"}
+MADE = {"photo_files", "photo_looks"}
+EARLIER_TABLES = EXPECTED_TABLES - MADE
 
 
 @pytest.fixture
@@ -46,7 +47,9 @@ def everything(db: Session) -> Any:
 
 
 def made(engine: Engine) -> bool:
-    return "photo_files" in tables(engine)
+    there = MADE & tables(engine)
+    assert there in (set(), MADE)
+    return bool(there)
 
 
 def former(photo_id: int, sha256: bytes = b"f" * 32, **more: Any) -> PhotoFile:
@@ -70,6 +73,9 @@ def test_one_that_stops_partway_can_be_run_again(
     book: Session, alembic: Alembic, engine: Engine
 ) -> None:
     before = everything(book)
+    with stops_after(1, "CREATE TABLE"), pytest.raises(ConnectionError):
+        alembic.upgrade(THIS)
+    assert MADE & tables(engine) == {"photo_files"}
     with stops_after(0, "UPDATE alembic_version"), pytest.raises(ConnectionError):
         alembic.upgrade(THIS)
     assert (made(engine), version_number(engine)) == (True, BEFORE)

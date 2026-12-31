@@ -1,6 +1,8 @@
 """Pictures that the tests draw, as files of every kind that a photo comes in."""
 
 import io
+import struct
+import zlib
 from typing import Any
 
 import pillow_heif
@@ -81,3 +83,31 @@ def xmp(inside: str, attributes: str = "") -> bytes:
  xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
  xmlns:exif="http://ns.adobe.com/exif/1.0/" {attributes}>{inside}</rdf:Description></rdf:RDF>
 </x:xmpmeta><?xpacket end="w"?>""".encode()
+
+
+def png_with(
+    rows: int, *, of: int = 100, mode: str = "RGB", interlaced: bool = False, cuts: int = 1
+) -> bytes:
+    """One that says it has more rows than there are, and is closed as it should be."""
+    kinds = {"L": (0, 8, 1), "RGB": (2, 8, 3), "P": (3, 4, 1), "RGBA": (6, 16, 4)}
+    color, depth, samples = kinds[mode]
+    width = 75
+    sizes = [(width, rows)]
+    if interlaced:
+        steps = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4)]
+        steps += [(1, 0, 2, 2), (0, 1, 1, 2)]
+        sizes = [(len(range(x, width, w)), len(range(y, rows, h))) for x, y, w, h in steps]
+    lines = b"".join(
+        (b"\0" + bytes([0x55]) * ((across * depth * samples + 7) // 8)) * down
+        for across, down in sizes
+    )
+    packed = zlib.compress(lines)
+    head = struct.pack(">IIBBBBB", width, of, depth, color, 0, 0, interlaced)
+    size = -(-len(packed) // cuts)
+    data = [(b"IDAT", packed[at : at + size]) for at in range(0, len(packed), size)]
+    palette = [(b"PLTE", bytes(range(48)))] if mode == "P" else []
+    parts = [(b"IHDR", head), *palette, *data, (b"IEND", b"")]
+    return b"\x89PNG\r\n\x1a\n" + b"".join(
+        struct.pack(">I", len(part)) + kind + part + struct.pack(">I", zlib.crc32(kind + part))
+        for kind, part in parts
+    )

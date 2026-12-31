@@ -236,7 +236,7 @@ def test_one_that_has_a_better_file_since_does_not_come_in_again(
     assert counts(take_in(admin)) == ("ended", 1, 0, 0)
     (photo,) = admin.every()
     given = {"upload_id": admin.send(sharp, "sharp.jpg")}
-    now = admin.ask("POST", f"/{photo['id']}/files", given)
+    now = admin.give(photo, **given)
     opened = reading(monkeypatch)
     assert seen(admin)["new"] == 0
     assert counts(take_in(admin)) == ("ended", 0, 1, 0) and opened == []
@@ -266,7 +266,7 @@ def test_a_better_file_from_the_folder_is_there_while_another_photo_has_it(
     assert counts(take_in(admin)) == ("ended", 1, 0, 0)
     better = next(one for one in admin.every() if one["id"] != small["id"])
     body = {"photo_id": better["id"], "agreed": True}
-    now = admin.ask("POST", f"/{small['id']}/files", body)
+    now = admin.give(small, **body)
     lay(incoming / "sharp again.jpg", saved(drawn(900)))
     assert counts(take_in(admin)) == ("ended", 0, 2, 0)
     assert admin.read(small["id"])["file"] == now["file"] and admin.read(better["id"])["removed"]

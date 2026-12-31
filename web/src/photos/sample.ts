@@ -1,7 +1,17 @@
 /** Made-up photos for the tests, and a stand-in for the part of the server that keeps them. */
 
 import { hill, thomas, zoe } from "../subjects/sample";
-import type { Content, Fill, Folder, FolderRun, FormerFile, Photo, Used, Version } from "./types";
+import type {
+  Content,
+  Fill,
+  Folder,
+  FolderRun,
+  FormerFile,
+  Look,
+  Photo,
+  Used,
+  Version,
+} from "./types";
 import { shortOf } from "./words";
 
 export const said = (
@@ -71,6 +81,8 @@ export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
   const twice = new Map<number, number>();
   const made = new Map<string, number>();
   const files = new Map<number, FormerFile[]>();
+  /** By the number of the upload, what the server finds in the file. Else it is a fine one. */
+  const sent = new Map<number, Partial<Look>>();
   const find = (id: number) => {
     const one = now.photos.find((one) => one.id === id);
     if (one === undefined) throw new Error(`no photo ${id}`);
@@ -163,16 +175,41 @@ export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
     };
     routes[`GET /photos/${id}/versions`] = () => before.get(id) ?? [];
     routes[`GET /photos/${id}/files`] = () => files.get(id) ?? [];
-    routes[`POST /photos/${id}/files`] = (body) => {
-      const { agreed, ...of } = body as { agreed: boolean } & Record<string, number>;
-      const one = find(id);
-      const formers = files.get(id) ?? [];
-      const former = formers.find((each) => each.id === of.file_id);
+    /** What a file is, and which photo has it, or why it can be none for this one. */
+    const which = (of: Record<string, number>) => {
+      const former = files.get(id)?.find((each) => each.id === of.file_id);
+      const hidden = former?.hidden_photo_id ?? null;
       const other = now.photos.find(
         (each) => each.id === (of.photo_id ?? twice.get(of.upload_id ?? 0)),
       );
-      if (other !== undefined && other.id in now.used)
-        return refusal(409, "file_in_book", { photo_id: other.id });
+      const look: Look = {
+        ...{ id: 60 + id, file: "b2b2b2b2b2b2", state: "ready", problem: null },
+        ...{ file_name: "better.jpg", width: 3000, height: 2000 },
+        ...sent.get(of.upload_id ?? 0),
+        hides: other?.id ?? null,
+      };
+      const from = former ?? other;
+      if (from !== undefined) {
+        const { file_name, width, height } = from;
+        Object.assign(look, { file_name, width, height });
+      }
+      const why =
+        other !== undefined && other.id in now.used
+          ? refusal(409, "file_in_book", { photo_id: other.id })
+          : null;
+      return { former, hidden, other, look, why };
+    };
+    routes[`POST /photos/${id}/files/look`] = (body) => {
+      const { look, why } = which(body as Record<string, number>);
+      return why ?? look;
+    };
+    routes[`POST /photos/${id}/files`] = (body) => {
+      const { agreed, ...of } = body as { agreed: boolean } & Record<string, number>;
+      const { former, hidden, other, look, why } = which(of);
+      if (why !== null) return why;
+      if (look.state !== "ready") return refusal(409, look.problem ?? "file_not_seen");
+      const one = find(id);
+      const formers = files.get(id) ?? [];
       if (other !== undefined && !agreed)
         return refusal(409, "file_is_photo", { photo_id: other.id });
       if (other !== undefined) put(other.id, { removed: true });
@@ -184,11 +221,10 @@ export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
         },
         ...formers.filter((each) => each !== former),
       ]);
-      if (former?.hidden_photo_id) put(former.hidden_photo_id, { removed: false });
-      const { file_name, width, height } = former ??
-        other ?? { file_name: "better.jpg", width: null, height: null };
+      if (hidden !== null) put(hidden, { removed: false });
+      const { file_name, width, height } = look;
       const file = `${id}${file_name}`.replace(/\W/g, "").padEnd(12, "0").slice(0, 12);
-      return put(id, { file_name, width, height, file, state: width === null ? "waits" : "ready" });
+      return put(id, { file_name, width, height, file, state: "ready", problem: null });
     };
     routes[`POST /photos/${id}/remove`] = () => put(id, { removed: true });
     routes[`POST /photos/${id}/try-again`] = () => put(id, { state: "waits", problem: null });
@@ -196,5 +232,5 @@ export function photosModel(start: Photo[] = some, used: Used = usedOnce) {
   };
   // Also of those that are added later, as fakeServer copies the routes at the beginning.
   for (let id = 1; id <= Math.max(0, ...start.map((one) => one.id)) + 5; id += 1) addRoutes(id);
-  return { now, find, save, put, twice, routes };
+  return { now, find, save, put, twice, sent, routes };
 }

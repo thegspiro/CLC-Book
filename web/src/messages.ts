@@ -150,6 +150,8 @@ export const messages = {
   file_in_trash:
     "This file is another photo of the library, and that one stands in a chapter that is in the trash. The chapter would come back without it, so nothing was done. Delete the chapter for good first, or put it back and take that photo out of it.",
   file_is_photo: "This file is another photo of the library, so nothing was done. Try again.",
+  file_there: "Your photo has this file already, so there is nothing to change.",
+  file_not_seen: "The server has not looked at this file yet, so nothing was done. Try again.",
   file_elsewhere:
     "Another photo was given this file, or the one that would be put back, meanwhile. So nothing was done.",
   // Why a photo is in the library and cannot be shown.

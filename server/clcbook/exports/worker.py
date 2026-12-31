@@ -27,7 +27,7 @@ from clcbook.exports import jobs, leftovers
 from clcbook.exports.typesetting import end_group
 from clcbook.locks import WORKER_LOCK
 from clcbook.models import Layout
-from clcbook.photos import PHOTO_FOLDER, PHOTOS
+from clcbook.photos import PHOTO_FOLDER, PHOTO_LOOK, PHOTOS
 from clcbook.photos import store as photos
 from clcbook.startup import schema_problem_on
 from clcbook.transfer import WORD_IMPORT
@@ -313,6 +313,12 @@ def _photos(running: Running) -> None:
     make(running)
 
 
+def _photo_look(running: Running) -> None:
+    from clcbook.photos.look import make
+
+    make(running)
+
+
 def _photo_folder(running: Running) -> None:
     from clcbook.photos.folder import take_in
 
@@ -340,6 +346,7 @@ HANDLERS: Handlers = {
     Layout.EVERYTHING.value: _everything,
     WORD_IMPORT: _word_import,
     PHOTOS: _photos,
+    PHOTO_LOOK: _photo_look,
     PHOTO_FOLDER: _photo_folder,
     READ_TEXT: _source_text,
     READ_SCANS: _source_scans,

@@ -49,6 +49,14 @@ export interface FormerFile {
 /** One that was sent, that of another photo, or one that it had before. */
 export type OtherFile = { upload_id: number } | { photo_id: number } | { file_id: number };
 
+/** What the server found in a file before a photo gets it. */
+export interface Look extends Pick<About, "state" | "problem" | "width" | "height" | "file"> {
+  id: number;
+  file_name: string;
+  /** The photo of its own that has this file, and is hidden if this one gets it. */
+  hides: number | null;
+}
+
 export interface Photo extends Content, About {
   updated_at: string;
 }

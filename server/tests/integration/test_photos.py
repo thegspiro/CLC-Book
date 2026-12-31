@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -15,7 +16,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from PIL import Image
-from sqlalchemy import Engine, func, select, text, update
+from sqlalchemy import Engine, delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
@@ -33,7 +34,7 @@ from clcbook.models import (
     Subject,
     User,
 )
-from clcbook.photos import job, store
+from clcbook.photos import PHOTO_LOOK, job, look, store
 from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_sources import Person, at_once
 from tests.integration.test_worker import Worker
@@ -72,6 +73,7 @@ class Photographer(Person):
 
     def __init__(self, app: FastAPI, db: Session, role: Role) -> None:
         super().__init__(app, db, role)
+        self._app = app
         self._keys = 0
 
     def ask(self, method: str, path: str = "", body: Any = None, status: int = 200) -> Any:
@@ -114,12 +116,56 @@ class Photographer(Person):
         saved: Json = self.ask("PUT", f"/{photo['id']}", change(photo, **content))
         return saved
 
+    def look(self, photo: Json, status: int = 200, **which: Any) -> Json:
+        """What is said of a file before the photo gets it, once the worker has looked at it."""
+        path = f"/{photo['id']}/files/look"
+        found: Json = self.ask("POST", path, which, status)
+        if found.get("state") == "waits":
+            look.make(Here(self._app))  # type: ignore[arg-type]
+            found = self.ask("POST", path, which)
+        return found
+
+    def give(self, photo: Json, status: int = 200, agreed: bool = False, **which: Any) -> Json:
+        """Another file, as the page does it: first it is looked at."""
+        seen = self.http.post(f"/api/photos/{photo['id']}/files/look", json=which)
+        if seen.status_code == 200:
+            self.look(photo, **which)
+        found: Json = self.ask("POST", f"/{photo['id']}/files", {**which, "agreed": agreed}, status)
+        return found
+
     def every(self) -> list[Json]:
         found: list[Json] = self.ask("GET")["photos"]
         return found
 
     def file(self, photo_id: int, size: str = "small", **headers: str) -> Any:
         return self.http.get(f"/api/photos/{photo_id}/file/{size}", headers=headers)
+
+
+class Here:
+    """Does a job of the worker at once, without one."""
+
+    def __init__(self, app: FastAPI) -> None:
+        self._engine = app.state.engine
+        self.data_dir = app.state.settings.data_dir
+
+    @contextmanager
+    def reading(self) -> Iterator[Session]:
+        with Session(self._engine) as db:
+            yield db
+
+    @contextmanager
+    def writing(self) -> Iterator[Session]:
+        with self.reading() as db:
+            yield db
+            db.commit()
+
+    def wait(self, process: subprocess.Popen[bytes], seconds: float) -> int:
+        return process.wait(seconds)
+
+    def finish(self, store: Any) -> None:
+        with self.writing() as db:
+            db.execute(delete(Job).where(Job.kind == PHOTO_LOOK))
+            store(db)
 
 
 def change(photo: Json, **content: Any) -> Json:

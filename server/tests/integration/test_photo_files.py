@@ -1,25 +1,37 @@
 """Another file for a photo: a better scan takes the place of the first one everywhere at once."""
 
 import hashlib
+import io
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import Engine, select
+from PIL import Image
+from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
 
 from clcbook.config import Settings
-from clcbook.models import AuditEntry, Photo, Role
-from clcbook.photos import job, store
+from clcbook.models import AuditEntry, Photo, PhotoLook, Role
+from clcbook.photos import PHOTO_LOOK, job, store
 from tests.integration import test_photos
-from tests.integration.test_photos import Json, Photographer, record, said, wait_for
+from tests.integration.test_photos import (
+    Json,
+    Photographer,
+    copies,
+    jobs_of,
+    made,
+    record,
+    said,
+    wait_for,
+)
+from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_sources import at_once
 from tests.integration.test_texts import Author
-from tests.photo_files import DESCRIPTION, drawn, exif, saved
+from tests.photo_files import DESCRIPTION, drawn, exif, png_with, saved
 from tests.unit.test_document import p
 from tests.unit.test_document import photo as block
 
@@ -43,8 +55,7 @@ def mark(content: bytes) -> str:
 
 
 def give(by: Photographer, photo: Json, status: int = 200, **body: Any) -> Json:
-    found: Json = by.ask("POST", f"/{photo['id']}/files", body, status)
-    return found
+    return by.give(photo, status, **body)
 
 
 def send(by: Photographer, photo: Json, content: bytes, name: str = "sharp.jpg") -> Json:
@@ -69,12 +80,9 @@ def test_a_better_file_everywhere_and_back_again(
     assert stated(small) == (mark(SMALL), "small.jpg", 120, "ready")
     assert formers(library, small) == []
     given = send(library, small, SHARP)
-    # What is written about it stays, also its number, so that nobody's form is out of date.
-    assert given | {"state": "", "width": 0, "height": 0} == small | {
-        **{"file": mark(SHARP), "file_name": "sharp.jpg"},
-        **{"state": "", "width": 0, "height": 0},
-    }
-    wait_for(db, "ready")
+    # What is written about it stays, also its number, so that nobody's form is out of date. And
+    # its copies are there at once.
+    assert given == small | {"file": mark(SHARP), "file_name": "sharp.jpg", "width": 1700}
     now = library.read(small["id"])
     assert stated(now) == (mark(SHARP), "sharp.jpg", 1700, "ready")
     assert library.every()[0]["file"] == mark(SHARP)
@@ -146,7 +154,6 @@ def test_what_the_better_file_says_of_itself_fills_what_is_empty(
     begin()
     wait_for(db, "ready")
     send(library, small, saved(drawn(900), exif=exif({DESCRIPTION: "The pier"})))
-    wait_for(db, "ready")
     assert library.read(small["id"])["caption"] == [said("The pier")]
 
 
@@ -164,9 +171,8 @@ def test_the_worker_was_at_the_former_file(
     store.cannot_be_shown(db, was.id, was.sha256, "photo_damaged")
     store.put_off(db, was.id, was.sha256, "photo_unreadable", now)
     db.commit()
-    assert store.next_waiting(db, now) is not None  # at once, and not after a pause
     after = library.read(small["id"])
-    assert (after["state"], after["width"], after["caption"]) == ("waits", None, [])
+    assert (after["state"], after["width"], after["caption"]) == ("ready", 1700, [])
 
 
 def test_another_file_begins_anew_and_so_does_try_again(
@@ -186,12 +192,15 @@ def test_another_file_begins_anew_and_so_does_try_again(
         return photo.state, photo.problem, photo.tries, photo.try_at
 
     fresh, given_up = ("waits", None, 0, None), ("faulty", "photo_too_large", 4, None)
+    ready = ("ready", None, 0, None)
     tried(SMALL)
     assert how() == given_up
     send(library, small, SHARP)
-    assert how() == fresh
+    assert how() == ready
     tried(SMALL)
-    assert how() == fresh
+    tried(SHARP)
+    assert how() == ready
+    db.execute(update(Photo).values(state="waits"))
     tried(SHARP)
     assert how() == given_up
     again = library.ask("POST", f"/{small['id']}/try-again")
@@ -199,7 +208,7 @@ def test_another_file_begins_anew_and_so_does_try_again(
     tried(SHARP)
     (former,) = formers(library, small)
     give(library, small, file_id=former["id"])
-    assert how() == fresh
+    assert how() == ready
 
 
 def test_the_answer_was_lost_and_it_has_another_file_since(
@@ -242,8 +251,9 @@ def test_a_file_that_is_a_photo_of_its_own(library: Photographer, small: Json, d
     assert library.add(SMALL)["photo"]["id"] == small["id"]  # and not the one that is hidden
     # Back: both are as they were, but for what was filled in.
     back = give(library, small, file_id=former["id"])
-    assert stated(back) == stated(small)
-    assert library.read(sharp["id"]) == sharp
+    assert stated(back) == (*stated(small)[:2], 120, "ready")
+    # It was read since.
+    assert library.read(sharp["id"]) == sharp | {"state": "ready", "width": 1700, "height": 80}
     # And once more, which asks as the first time.
     (former,) = formers(library, small)
     assert give(library, small, 409, file_id=former["id"]) == asked
@@ -256,7 +266,7 @@ def test_back_when_there_was_a_third_file_since(library: Photographer, small: Js
     give(library, small, photo_id=sharp["id"], agreed=True)
     send(library, small, THIRD, "third.jpg")
     first = next(one for one in formers(library, small) if one["file_name"] == "small.jpg")
-    assert stated(give(library, small, file_id=first["id"])) == stated(small)
+    assert stated(give(library, small, file_id=first["id"]))[:2] == stated(small)[:2]
     assert library.read(sharp["id"]) == sharp
     assert [one["file_name"] for one in formers(library, small)] == ["third.jpg", "own.jpg"]
 
@@ -334,8 +344,11 @@ def test_two_at_once(
     library: Photographer, small: Json, root_engine: Engine, engine: Engine
 ) -> None:
     uploads = [library.send(content) for content in (SHARP, THIRD)]
+    for one in uploads:
+        library.look(small, upload_id=one)
+    path = f"/{small['id']}/files"
     calls: list[Callable[[], Json]] = [
-        partial(give, library, small, upload_id=one) for one in uploads
+        partial(library.ask, "POST", path, {"upload_id": one}) for one in uploads
     ]
     at_once(root_engine, engine, calls, hold="photos")
     now = library.read(small["id"])
@@ -375,3 +388,104 @@ def test_both_have_a_file_of_their_own_at_every_moment(
     rows = db.scalars(select(Photo)).all()
     paths = [Path(settings.data_dir, "kept", f"{one.sha256.hex()}.jpg") for one in rows]
     assert {path.read_bytes() for path in paths} == {SMALL, SHARP}
+
+
+# --- looking at it first
+
+
+def test_a_file_is_looked_at_before_anything_changes(
+    library: Photographer, small: Json, db: Session, begin: Any
+) -> None:
+    begin()
+    wait_for(db, "ready")
+    small = library.read(small["id"])
+    upload = library.send(SHARP, "sharp.jpg")
+    path = f"/{small['id']}/files"
+    assert library.ask("POST", path, {"upload_id": upload}, 409) == {"error": "file_not_seen"}
+    first = library.ask("POST", f"{path}/look", {"upload_id": upload})
+    assert (first["state"], first["width"], first["hides"]) == ("waits", None, None)
+
+    def now() -> Json:
+        found: Json = library.ask("POST", f"{path}/look", {"upload_id": upload})
+        return found
+
+    wait_until(lambda: now()["state"] == "ready")
+    seen = now()
+    assert seen == first | {"state": "ready", "width": 1700, "height": 80}
+    assert (seen["file"], seen["file_name"]) == (mark(SHARP), "sharp.jpg")
+    picture = f"/api/photos/looks/{seen['id']}/large"
+    with Image.open(io.BytesIO(library.http.get(f"{picture}?file={seen['file']}").content)) as its:
+        assert its.size == (1600, 75)
+    assert library.http.get(f"{picture}?file={mark(SMALL)}").status_code == 404
+    assert library.read(small["id"]) == small and formers(library, small) == []
+    assert library.ask("POST", path, {"upload_id": upload})["file"] == mark(SHARP)
+    # The one that it had is looked at too. Nothing has to be made for that.
+    (former,) = formers(library, small)
+    again = library.look(small, file_id=former["id"])
+    assert (again["width"], again["file_name"], again["hides"]) == (120, "small.jpg", None)
+
+
+@pytest.mark.parametrize(
+    ("content", "problem"),
+    [
+        (b"\xff\xd8\xff" + b"nothing of a picture " * 50, "photo_damaged"),
+        (saved(drawn(900), "PNG")[:300], "photo_damaged"),
+        (png_with(20), "photo_damaged"),
+    ],
+)
+def test_one_that_cannot_be_shown_takes_no_photos_place(
+    library: Photographer, small: Json, content: bytes, problem: str
+) -> None:
+    upload = library.send(content, "torn")
+    seen = library.look(small, upload_id=upload)
+    assert (seen["state"], seen["problem"], seen["width"]) == ("faulty", problem, None)
+    assert give(library, small, 409, upload_id=upload) == {"error": problem}
+    assert library.read(small["id"]) == small and formers(library, small) == []
+
+
+def test_what_is_said_of_a_file_before(library: Photographer, small: Json, db: Session) -> None:
+    sharp = library.add(SHARP, "own.jpg")["photo"]
+    seen = library.look(small, photo_id=sharp["id"])
+    assert (seen["hides"], seen["file_name"], seen["width"]) == (sharp["id"], "own.jpg", 1700)
+    assert library.look(small, upload_id=library.send(SHARP))["hides"] == sharp["id"]
+    give(library, small, photo_id=sharp["id"], agreed=True)
+    (former,) = formers(library, small)
+    assert library.look(small, file_id=former["id"])["hides"] is None  # it is put back instead
+    assert library.look(small, 409, photo_id=small["id"]) == {"error": "file_there"}
+    path = f"/{small['id']}/files/look"
+    library.refused("not_found", "POST", path, {"file_id": 9999})
+    library.refused("invalid_request", "POST", path, {"upload_id": 1, "agreed": True})
+    library.ask("POST", f"/{small['id']}/remove")
+    library.refused("photo_removed", "POST", path, {"photo_id": sharp["id"]})
+
+
+def test_what_nobody_used_goes_after_a_day(
+    app: FastAPI, library: Photographer, small: Json, db: Session, settings: Settings
+) -> None:
+    send(library, small, SHARP)
+    library.look(small, upload_id=library.send(THIRD))
+    assert copies(SHARP, THIRD) <= made(settings)
+    db.execute(update(PhotoLook).values(asked_at=datetime.now(UTC) - timedelta(days=2)))
+    db.commit()
+    library.look(small, upload_id=library.send(saved(drawn(333))))
+    assert copies(SHARP) <= made(settings) and not copies(THIRD) & made(settings)
+    db.rollback()
+    assert db.scalar(select(func.count()).select_from(PhotoLook)) == 1
+
+
+def test_it_is_tried_again_and_two_ask_for_it_once(
+    library: Photographer, small: Json, db: Session, settings: Settings
+) -> None:
+    upload = library.send(SHARP)
+    path = Path(settings.data_dir, "kept", f"{hashlib.sha256(SHARP).hexdigest()}.jpg")
+    path.rename(path.with_suffix(".away"))
+    assert library.look(small, upload_id=upload)["problem"] == "photo_unreadable"
+    path.with_suffix(".away").rename(path)
+    assert library.look(small, upload_id=upload)["state"] == "faulty"  # it was only just tried
+    db.execute(update(PhotoLook).values(asked_at=datetime.now(UTC) - timedelta(minutes=1)))
+    db.commit()
+    for _ in range(3):
+        look = f"/{small['id']}/files/look"
+        assert library.ask("POST", look, {"upload_id": upload})["state"] == "waits"
+    assert [kind for kind, _ in jobs_of(db) if kind == PHOTO_LOOK] == [PHOTO_LOOK]
+    assert library.look(small, upload_id=upload)["state"] == "ready"

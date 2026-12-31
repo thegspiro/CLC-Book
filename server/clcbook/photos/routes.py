@@ -14,10 +14,10 @@ from clcbook.auth.guard import require
 from clcbook.auth.routes import client_ip
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
-from clcbook.models import Photo, Role, User
+from clcbook.models import Photo, PhotoLook, Role, User
 from clcbook.photos import files, folder, other_file, store
 from clcbook.photos.kinds import LARGEST, MEDIA_TYPES, extension_of
-from clcbook.uploads.store import take
+from clcbook.uploads.store import sent, take
 from clcbook.writing.routes import PathId, Writer
 
 PURPOSE = uploads.Purpose("photo", LARGEST, extension_of)
@@ -56,19 +56,22 @@ class PhotoChange(Body):
             raise ApiError(422, "bad_photo") from None
 
 
-class OtherFile(Body):
+class WhichFile(Body):
     """One of the three: a file that was sent, that of another photo, or one that it had before."""
 
     upload_id: SubjectId | None = None
     photo_id: SubjectId | None = None
     file_id: SubjectId | None = None
-    agreed: bool = False  # that the photo that has this file is hidden
 
     @model_validator(mode="after")
     def _one(self) -> Self:
         if [self.upload_id, self.photo_id, self.file_id].count(None) != 2:
             raise ValueError("one of the three")
         return self
+
+
+class OtherFile(WhichFile):
+    agreed: bool = False  # that the photo that has this file is hidden
 
 
 class _ContentOut(BaseModel):
@@ -103,6 +106,19 @@ class FormerFileOut(BaseModel):
     replaced_at: datetime
     by: str | None
     hidden_photo_id: int | None  # the photo that is put back if this one is used again
+
+
+class LookOut(BaseModel):
+    """A file before a photo gets it. As long as it waits, it is asked for again."""
+
+    id: int
+    file: str  # files.mark()
+    file_name: str
+    state: str
+    problem: str | None
+    width: int | None
+    height: int | None
+    hides: int | None  # the photo that has this file, and is hidden if this one gets it
 
 
 class AddedOut(BaseModel):
@@ -237,6 +253,38 @@ def list_former_files(photo_id: PathId, db: DbSession, user: Writer) -> list[For
     ]
 
 
+@router.post("/{photo_id:int}/files/look")
+def look_at_file(
+    photo_id: PathId, body: WhichFile, request: Request, db: DbSession, user: Writer
+) -> LookOut:
+    """Nothing changes by it."""
+    if body.upload_id is not None:
+        file = other_file.File(**vars(sent(db, body.upload_id, user, PURPOSE.name)))
+    elif body.photo_id is not None:
+        file = other_file.that_of(db, body.photo_id)
+    else:
+        its = [former for former, _ in other_file.formers(db, photo_id)]
+        file = other_file.one_of(body.file_id or 0)(its)
+    seen, hides = other_file.about(db, _data_dir(request), photo_id, file, user.id)
+    return LookOut(
+        **{name: getattr(seen, name) for name in ("id", "state", "problem", "width", "height")},
+        **{"file": files.mark(file.sha256), "file_name": file.file_name, "hides": hides},
+    )
+
+
+@router.get("/looks/{look_id:int}/{size}", response_class=FileResponse)
+def get_looked_at(
+    look_id: PathId, size: files.Size, file: str, request: Request, db: DbSession, user: Writer
+) -> Response:
+    seen = db.get(PhotoLook, look_id)
+    path = None if seen is None else files.copy(_data_dir(request), seen, size)
+    # The number can be that of another file by now, as after a restore.
+    if seen is None or path is None or files.mark(seen.sha256) != file or not path.is_file():
+        raise ApiError(404, "not_found")
+    headers = {"Cache-Control": "private, max-age=31536000, immutable"}
+    return FileResponse(path, headers=headers, media_type="image/jpeg")
+
+
 @router.post("/{photo_id:int}/files")
 def use_other_file(
     photo_id: PathId, body: OtherFile, request: Request, db: DbSession, user: Writer
@@ -245,8 +293,7 @@ def use_other_file(
         wanted = other_file.one_of(body.file_id)
     else:
         if body.upload_id is not None:
-            kept = take(db, body.upload_id, user, PURPOSE.name)
-            file = other_file.File(kept.sha256, kept.extension, kept.bytes, kept.file_name)
+            file = other_file.File(**vars(take(db, body.upload_id, user, PURPOSE.name)))
         else:
             file = other_file.that_of(db, body.photo_id or 0)
 

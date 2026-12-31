@@ -467,14 +467,13 @@ def test_the_better_file_stays_when_it_is_asked_for_again(
     photo_id = take(admin, ready)["photos"]["0"]
     better = png(1200, 800)
     body = {"upload_id": photos.send(better, "better.png")}
-    now = photos.ask("POST", f"/{photo_id}/files", body)
+    now = photos.give({"id": photo_id}, **body)
     assert take(admin, ready)["photos"]["0"] == photo_id
     assert len(photos.every()) == 6
     put(admin, ready)
     first = look(admin, ready)[0]
     assert (first["photo_id"], first["file"], first["is_there"]) == (photo_id, now["file"], True)
-    # Not read by the worker yet, so its size is not known.
-    assert (first["width"], first["height"]) == (None, None)
+    assert (first["width"], first["height"]) == (1200, 800)
 
 
 def test_what_cannot_be_a_photo_is_named_and_the_rest_is_done(

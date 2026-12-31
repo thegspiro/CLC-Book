@@ -9,7 +9,8 @@ that is not wanted now, until that one is used again.
 import secrets
 from collections.abc import Callable
 from dataclasses import astuple, dataclass, fields, replace
-from datetime import datetime
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -17,8 +18,8 @@ from sqlalchemy.orm import Session
 
 from clcbook.audit import record
 from clcbook.errors import ApiError
-from clcbook.models import Photo, PhotoFile, PhotoState, Piece, Place, User
-from clcbook.photos import store
+from clcbook.models import Photo, PhotoFile, PhotoLook, PhotoState, Piece, Place, User
+from clcbook.photos import look, store
 from clcbook.subjects import store as subjects
 from clcbook.writing.document import photos
 from clcbook.writing.hidden import is_hidden
@@ -83,7 +84,8 @@ def use(
 ) -> Photo:
     """Gives the photo one of its former files, or a new one. What is written about it stays.
 
-    `agreed`: also if that hides the photo that has this file.
+    `agreed`: also if that hides the photo that has this file. The file must have been looked at,
+    so nobody's photo gets one that cannot be shown, or that nobody has seen beside the other.
     """
     photo = _hold(db, Photo.id == photo_id)
     if photo is None:
@@ -107,6 +109,12 @@ def use(
             hides, other.removed_at = other.id, now
             _fill(db, photo, other, user_id, now)
         _keep(db, other, user_id, now)
+    seen = look.of(db, file.sha256)
+    if seen is None or seen.state == PhotoState.WAITS:
+        raise ApiError(409, "file_not_seen")
+    if seen.state == PhotoState.FAULTY:
+        raise ApiError(409, seen.problem or "photo_damaged")
+    is_new = file.width is None
     _keep(db, photo, user_id, now, hides)
     if other is not None:
         file = _of(other)  # which may have been read since
@@ -116,9 +124,33 @@ def use(
     _give(db, photo, file)
     if other is not None:
         _give(db, other, goes_there)
+    if is_new and seen.width and seen.height:
+        said = seen.said or {"caption": [], "credit": "", "taken": None}
+        store.copies_made(db, photo.id, file.sha256, seen.width, seen.height, said, now)
     store.ask_for_copies(db, user_id, now)
     record(db, "photo_file_changed", user_id, ip, {"photo_id": str(photo_id)})
     return photo
+
+
+def about(
+    db: Session, data_dir: Path, photo_id: int, file: File, user_id: int
+) -> tuple[PhotoLook, int | None]:
+    """What is known of the file before the photo gets it, and the photo that would be hidden for
+    it. An ApiError if it cannot have it at all."""
+    photo = store.find(db, photo_id)
+    if photo.removed_at is not None:
+        raise ApiError(409, "photo_removed")
+    if photo.sha256 == file.sha256:
+        raise ApiError(409, "file_there")
+    hides = None
+    other = db.scalars(select(Photo).where(Photo.sha256 == file.sha256)).one_or_none()
+    trade = (PhotoFile.photo_id == photo_id, PhotoFile.sha256 == file.sha256)
+    given_back = db.scalar(select(PhotoFile.hidden_photo_id).where(*trade))
+    if other is not None and given_back != other.id:
+        _may_go(db, other)
+        hides = other.id if other.removed_at is None else None
+    now = datetime.now(UTC)
+    return look.ask(db, data_dir, file.sha256, file.extension, user_id, now), hides
 
 
 def _may_go(db: Session, other: Photo) -> None:

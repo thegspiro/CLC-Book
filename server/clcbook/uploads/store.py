@@ -203,11 +203,21 @@ def take(db: Session, upload_id: int, user: User, purpose: str) -> Kept:
     """The file of a finished upload, for the row that the caller makes in this transaction. From
     then on the upload is never given up. Twice gives the same."""
     found = hold(db, upload_id, user)
+    file = _kept(found, purpose)
+    found.taken_at = found.taken_at or datetime.now(UTC)
+    return file
+
+
+def sent(db: Session, upload_id: int, user: User, purpose: str) -> Kept:
+    """The same to only look at it. If nothing takes it, it goes again."""
+    return _kept(look(db, upload_id, user), purpose)
+
+
+def _kept(found: Upload, purpose: str) -> Kept:
     if found.purpose != purpose:
         raise ApiError(404, "not_found")
     if found.done_at is None or found.sha256 is None or found.extension is None:
         raise ApiError(409, "not_ready")
-    found.taken_at = found.taken_at or datetime.now(UTC)
     return Kept(found.sha256, found.extension, found.bytes, found.file_name)
 
 
