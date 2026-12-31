@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import shutil
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 from clcbook.config import Settings
 from clcbook.models import AuditEntry, Photo, PhotoLook, Role
 from clcbook.photos import PHOTO_LOOK, job, store
+from clcbook.uploads.store import LEFT_FREE
 from tests.integration import test_photos
 from tests.integration.test_photos import (
     Json,
@@ -489,3 +491,25 @@ def test_it_is_tried_again_and_two_ask_for_it_once(
         assert library.ask("POST", look, {"upload_id": upload})["state"] == "waits"
     assert [kind for kind, _ in jobs_of(db) if kind == PHOTO_LOOK] == [PHOTO_LOOK]
     assert library.look(small, upload_id=upload)["state"] == "ready"
+
+
+def test_a_look_needs_room_as_the_copies_of_a_photo_do(
+    library: Photographer, small: Json, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upload = library.send(SHARP)
+    usage = shutil.disk_usage
+    with monkeypatch.context() as patch:
+        full = LEFT_FREE + 1000
+        patch.setattr(shutil, "disk_usage", lambda path: usage(path)._replace(free=full))
+        seen = library.look(small, upload_id=upload)
+    assert (seen["state"], seen["problem"]) == ("faulty", "no_room")
+    assert library.read(small["id"])["file"] == mark(SMALL)
+
+
+def test_one_that_the_drive_has_changed_is_not_called_damaged(
+    library: Photographer, small: Json, settings: Settings
+) -> None:
+    upload = library.send(SHARP)
+    kept = Path(settings.data_dir, "kept", f"{hashlib.sha256(SHARP).hexdigest()}.jpg")
+    kept.write_bytes(bytes(len(SHARP)))
+    assert library.look(small, upload_id=upload)["problem"] == "photo_unreadable"

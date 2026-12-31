@@ -38,6 +38,8 @@ export function whyNotShown(problem: string | null): string {
       return "It is too large to be shown";
     case "photo_raw":
       return "It is a raw file from a camera";
+    case "no_room":
+      return "There is no room left on the server’s drive";
     default:
       return "The server could not read it";
   }

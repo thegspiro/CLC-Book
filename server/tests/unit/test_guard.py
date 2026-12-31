@@ -32,6 +32,11 @@ PUBLIC = {
     "/api/auth/verify",
     "/api/auth/recover",
     "/api/auth/sign-out",
+    "/api/read",
+    "/api/read/{slug}",
+    "/api/read/{slug}/comments",
+    "/api/read/enter",
+    "/api/read/leave",
 }
 
 

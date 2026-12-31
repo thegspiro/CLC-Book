@@ -146,5 +146,7 @@
     opens("photos", "photo-list-page")
     context [#metadata(photo-places())<photo-places>]
   }
-  context [#metadata(here().page())<pages>]
+  // Not the page of this place: a long note can go on after it.
+  let before = if alone { book.first_page - 1 } else { 0 }
+  context [#metadata(counter(page).final().first() - before)<pages>]
 }

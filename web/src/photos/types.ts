@@ -99,8 +99,12 @@ export interface FolderRun {
   new: number;
   there: number;
   not_taken: number;
-  /** The first of those that were not taken in. */
+  /** Those that are in, but end too early. */
+  early: number;
+  /** The first of those that were not taken in, and of these. */
   troubles: { name: string; problem: string }[];
+  /** The damaged photos of files that came whole now. */
+  replaced: { photo_id: number; name: string }[];
   started_at: string;
 }
 

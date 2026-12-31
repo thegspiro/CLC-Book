@@ -62,7 +62,7 @@ export const folder: Folder = {
 };
 export const folderRun = (more: Partial<FolderRun> = {}): FolderRun => ({
   ...{ state: "running", problem: null, files: 2_000, done: 0, new: 0, there: 0, not_taken: 0 },
-  ...{ troubles: [], started_at: "2026-12-30T10:00:00Z" },
+  ...{ early: 0, troubles: [], replaced: [], started_at: "2026-12-30T10:00:00Z" },
   ...more,
 });
 

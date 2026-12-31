@@ -133,7 +133,7 @@ async function file(path: string, signal: AbortSignal): Promise<File> {
   return new File([blob], name, { type: blob.type });
 }
 
-// The requests still on their way. A signed-in answer renews the session cookie.
+// The requests still on their way. An answer renews the cookie of a session, or of a guest.
 const running = new Set<Promise<unknown>>();
 
 // How long signing out waits for them. Leaving matters more than an answer that never comes.
@@ -149,7 +149,7 @@ async function track<T>(request: Promise<T>): Promise<T> {
 }
 
 /**
- * Signing out is sent only when every other answer is in, or has had time to be, so that none
+ * Signing out, or leaving as a guest, is sent only when every other answer is in, or has had time to be, so that none
  * of them puts the dead cookie back afterwards.
  */
 async function send<T>(
@@ -158,7 +158,7 @@ async function send<T>(
   body?: object | Uint8Array<ArrayBuffer>,
   options: Options = {},
 ): Promise<T> {
-  if (path === "/auth/sign-out" && running.size > 0)
+  if ((path === "/auth/sign-out" || path === "/read/leave") && running.size > 0)
     await Promise.race([
       Promise.allSettled(running),
       new Promise((resolve) => setTimeout(resolve, SIGN_OUT_WAIT_MS)),
@@ -169,12 +169,12 @@ async function send<T>(
 const get = <T>(path: string, options?: Pick<Options, "signal">) =>
   send<T>("GET", path, undefined, options);
 
-/** For reading, and for signing in and out. Whatever else changes something needs apiFor. */
+/** For reading, and for signing in and out, as a guest too. Whatever else changes something needs apiFor. */
 export const api = {
   get,
   find: (path: string, signal: AbortSignal) => track(find(path, signal)),
   file: (path: string, signal: AbortSignal) => track(file(path, signal)),
-  post: <T>(path: `/auth/${string}` | `/setup/${string}`, body?: object) =>
+  post: <T>(path: `/auth/${string}` | `/setup/${string}` | `/read/${string}`, body?: object) =>
     send<T>("POST", path, body),
 };
 

@@ -7,6 +7,7 @@ only the photo that it was at.
 
 import json
 import logging
+import shutil
 import signal
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from clcbook.exports import jobs
 from clcbook.exports.worker import JobFailed, Running
 from clcbook.models import Photo, PhotoLook
 from clcbook.photos import PHOTOS, files, store
+from clcbook.uploads.store import LEFT_FREE
 
 # After so many the job ends and the next one goes on, behind all that wait. An export waits for
 # one of them only: see make().
@@ -49,16 +51,20 @@ def make(running: Running) -> None:
             photo = None if n and jobs.exports_wait(db) else _next(db, running.data_dir)
         if photo is None:
             break
-        said = _made(running, photo)
+        said: dict[str, Any] = {"problem": "no_room"}
+        if has_room(running.data_dir):
+            said = _made(running, photo)
         now = datetime.now(UTC)
         with running.writing() as db:
-            if said.get("later"):
+            if said.get("later") or said.get("problem") == "no_room":
                 store.put_off(db, photo.id, photo.sha256, said["problem"], now)
             elif "problem" in said:
                 store.cannot_be_shown(db, photo.id, photo.sha256, said["problem"])
             else:
                 size = (said["width"], said["height"])
                 store.copies_made(db, photo.id, photo.sha256, *size, said, now)
+        if said.get("problem") == "no_room":
+            raise JobFailed("no_room")
 
     def go_on(db: Session) -> None:
         jobs.forget_ended(db, PHOTOS)
@@ -67,6 +73,11 @@ def make(running: Running) -> None:
             store.ask_for_copies(db, None, now)
 
     running.finish(go_on)
+
+
+def has_room(data_dir: Path) -> bool:
+    """The database may be on the same drive, and has to be able to go on."""
+    return shutil.disk_usage(data_dir).free >= LEFT_FREE + store.COPIES
 
 
 def _next(db: Session, data_dir: Path) -> _Photo | None:
@@ -83,7 +94,7 @@ def _made(running: Running, photo: _Photo) -> dict[str, Any]:
     """What the process says, or why the photo cannot be shown. With `later` that is no fault of
     the photo, but of the drive or the machine, and may pass."""
     said = said_of(running, photo)
-    if "problem" in said:
+    if "problem" in said and said["problem"] != "no_room":
         # Never more than this: the file's name and what it says are the book's.
         log = "Photo %d cannot be shown: %s, %s"
         _log.warning(log, photo.id, said["problem"], said.get("why"))
@@ -94,8 +105,8 @@ def said_of(running: Running, photo: _Photo) -> dict[str, Any]:
     said = _try(running, photo)
     if said.get("again"):
         said = _try(running, photo)
-    if said.get("problem") == "no_room":
-        raise JobFailed("no_room")
+    if said.get("again") and not files.is_as_sent(photo.original):
+        said = {"problem": "photo_unreadable", "why": "not what was sent", "later": True}
     return said
 
 

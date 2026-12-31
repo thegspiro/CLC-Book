@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -23,7 +24,7 @@ from clcbook.app import create_app
 from clcbook.attached import READ_SCANS
 from clcbook.config import Settings
 from clcbook.exports import jobs, worker
-from clcbook.exports.worker import HANDLERS, JobFailed, Running
+from clcbook.exports.worker import HANDLERS, Running
 from clcbook.models import (
     AuditEntry,
     Job,
@@ -35,6 +36,7 @@ from clcbook.models import (
     User,
 )
 from clcbook.photos import PHOTO_LOOK, job, look, store
+from clcbook.uploads.store import LEFT_FREE
 from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_sources import Person, at_once
 from tests.integration.test_worker import Worker
@@ -687,6 +689,22 @@ def test_the_pauses_grow_and_the_drive_is_never_given_up(db: Session, admin: Pho
     assert timedelta(hours=1) <= pauses[-1] <= timedelta(days=1)
 
 
+def test_each_kind_of_trouble_has_its_own_tries(db: Session, admin: Photographer) -> None:
+    """Or one that waited long for the drive would be given up the first time it takes too long."""
+    content = saved(drawn())
+    photo_id, its = admin.add(content)["photo"]["id"], hashlib.sha256(content).digest()
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    for _ in range(store.MOST_TRIES + 1):
+        store.put_off(db, photo_id, its, "photo_unreadable", now)
+    for tries in range(1, store.MOST_TRIES + 1):
+        store.put_off(db, photo_id, its, "photo_too_large", now)
+        photo = store.find(db, photo_id)
+        assert (photo.tries, photo.state) == (
+            tries,
+            "waits" if tries < store.MOST_TRIES else "faulty",
+        )
+
+
 def test_one_that_waits_for_the_drive_is_behind_those_that_are_new(
     db: Session, admin: Photographer
 ) -> None:
@@ -763,6 +781,19 @@ def test_a_photo_that_crashes_is_given_up_and_the_worker_goes_on(
     begin()
     wait_for(db, "faulty", "ready")
     assert [one["problem"] for one in admin.every()] == [None, "photo_damaged"]
+
+
+def test_one_that_the_drive_has_changed_and_that_crashes_waits_for_a_good_file(
+    admin: Photographer, db: Session, begin: Any, settings: Settings, monkeypatch: Any
+) -> None:
+    content = saved(drawn())
+    admin.add(content)
+    kept = next((settings.data_dir / "kept").glob("*.jpg"))
+    kept.write_bytes(bytes(len(content)))
+    ending(monkeypatch, content, "import os; os.abort()")
+    begin()
+    wait_until(lambda: [one["problem"] for one in admin.every()] == ["photo_unreadable"])
+    assert states(db) == ["waits"]
 
 
 @pytest.mark.parametrize("ends", ["it is killed", "it takes too long"])
@@ -901,19 +932,55 @@ def test_exports_that_follow_each_other_leave_one_photo_a_turn(
 def test_no_room_on_the_drive_is_not_the_photos_fault(
     admin: Photographer, db: Session, begin: Any, monkeypatch: Any
 ) -> None:
-    photo_id = admin.add(saved(drawn()))["photo"]["id"]
+    """The job ends before the drive is full, as the database may be on it. Once there is room it
+    goes on, and nobody has to ask."""
+    ids = [admin.add(saved(drawn(width)))["photo"]["id"] for width in (120, 90)]
+    begun = counting(monkeypatch)
+    usage, free = shutil.disk_usage, [LEFT_FREE + 1000]
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: usage(path)._replace(free=free[0]))
+    begin()
+    wait_until(lambda: jobs_of(db) == [("photos", "failed")])
+    assert (states(db), begun) == (["waits"] * 2, [])
+    assert [admin.read(one)["problem"] for one in ids] == ["no_room", None]
+    is_due(db)
+    time.sleep(1)  # several looks
+    assert jobs_of(db) == [("photos", "failed")]  # and so it was not tried over and over
+    free[0] = 10**12
+    monkeypatch.setattr(store, "AFTER_FAILED", timedelta(0))
+    wait_for(db, "ready", "ready")
+    assert [admin.read(one)["problem"] for one in ids] == [None, None]
 
-    def full(*_: Any) -> None:
-        raise JobFailed("no_room")
 
-    with monkeypatch.context() as patch:
-        patch.setattr(job, "_made", full)
-        begin()
-        wait_until(lambda: jobs_of(db) == [("photos", "failed")])
-    assert states(db) == ["waits"]
-    # Whoever looks at it later sets it going again.
-    assert admin.file(photo_id).status_code == 202
-    wait_for(db, "ready")
+def test_a_drive_that_is_full_all_the_same(
+    admin: Photographer, db: Session, begin: Any, monkeypatch: Any
+) -> None:
+    admin.add(saved(drawn()))
+    monkeypatch.setattr(job, "_try", lambda *_: {"problem": "no_room", "why": "OSError"})
+    begin()
+    wait_until(lambda: jobs_of(db) == [("photos", "failed")])
+    assert [one["problem"] for one in admin.every()] == ["no_room"]
+
+
+@pytest.mark.parametrize("code", ["gave_up", "server_error"])
+def test_photos_whose_job_failed_are_asked_for_again_after_a_pause(
+    admin: Photographer, db: Session, code: str
+) -> None:
+    admin.add(saved(drawn()))
+    now = datetime.now(UTC)
+
+    def looks(at: datetime) -> list[tuple[str, str]]:
+        store.ask_for_those_put_off(db, at)
+        db.commit()
+        return jobs_of(db)
+
+    for state in ("waiting", "running"):
+        db.execute(update(Job).values(state=state))
+        assert looks(now + timedelta(days=1)) == [("photos", state)]
+    db.execute(update(Job).values(state="failed", error=code, finished_at=now))
+    assert looks(now + timedelta(seconds=20)) == [("photos", "failed")]
+    assert looks(now + store.AFTER_FAILED) == [("photos", "failed"), ("photos", "waiting")]
+    assert len(looks(now + timedelta(days=1))) == 2
+    assert timedelta(minutes=1) <= store.AFTER_FAILED <= timedelta(minutes=15)
 
 
 def test_one_that_is_added_while_the_last_one_is_made_is_not_forgotten(

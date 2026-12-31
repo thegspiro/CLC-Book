@@ -15,7 +15,7 @@ from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session
 
 from clcbook.exports import jobs
-from clcbook.exports.worker import JobFailed, Running
+from clcbook.exports.worker import Running
 from clcbook.models import Job, JobState, Photo, PhotoFile, PhotoLook, PhotoState
 from clcbook.photos import PHOTO_LOOK, files, job
 
@@ -72,10 +72,10 @@ def make(running: Running) -> None:
             file = None if look is None else job.file_of(running.data_dir, look)
         if file is None:
             break
-        try:
+        # Somebody waits, and has to hear of it at once.
+        said: dict[str, Any] = {"problem": "no_room"}
+        if job.has_room(running.data_dir):
             said = job.said_of(running, file)
-        except JobFailed as error:  # somebody waits, and has to hear of it
-            said = {"problem": error.code}
         with running.writing() as db:
             _store(db, file.id, said)
     with running.writing() as db:

@@ -1,5 +1,6 @@
 """Photos that somebody copied into the folder on the server, taken in by the worker."""
 
+import errno
 import hashlib
 import io
 import os
@@ -13,15 +14,17 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import Engine, func, select, text
+from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
 from clcbook.config import Settings
 from clcbook.exports import jobs, worker
-from clcbook.exports.worker import HANDLERS, Running
+from clcbook.exports.worker import HANDLERS, JobFailed, Running
 from clcbook.models import Job, Photo, Role
-from clcbook.photos import PHOTO_FOLDER, PHOTOS, folder, kinds
+from clcbook.photos import PHOTO_FOLDER, PHOTOS, folder, kinds, store
+from clcbook.uploads import files as uploads
+from clcbook.uploads.store import LEFT_FREE
 from tests.integration.test_photos import Photographer
 from tests.integration.test_restore_guards import wait_until
 from tests.integration.test_worker import Worker
@@ -327,6 +330,152 @@ def test_one_that_was_written_a_moment_ago_is_waited_for(
     assert counts(take_in(admin)) == ("ended", 1, 2, 0)
 
 
+def test_an_export_goes_before_a_file_that_is_waited_for(
+    admin: Photographer, db: Session, incoming: Path, begin: Any
+) -> None:
+    lay(incoming / "a.jpg", saved(drawn()))
+    lay(incoming / "b.jpg", saved(drawn(61)), age=0)
+    begin(draft=lambda _: None)
+    assert folder.QUIET_SECONDS >= 60  # a copy over the network can stop for a while
+    admin.ask("POST", "/folder/take-in")
+    wait_until(lambda: run_of(admin)["new"] == 1)  # what is done is told before that
+    db.rollback()
+    export = jobs.add(db, "draft", None, datetime.now(UTC))
+    db.commit()
+
+    def is_made() -> bool:
+        db.rollback()
+        return db.scalar(select(Job.state).where(Job.id == export.id)) == "done"
+
+    wait_until(is_made)
+    assert run_of(admin)["state"] == "running"
+    assert counts(admin.ask("POST", "/folder/stop")["run"]) == ("stopped", 1, 0, 0)
+
+
+@pytest.mark.parametrize("kind", ["JPEG", "PNG"])
+def test_one_that_ends_too_early_is_named_and_gives_way_to_the_whole_one(
+    admin: Photographer, db: Session, incoming: Path, begin: Any, kind: str
+) -> None:
+    """As after a copy over the network that stopped for so long that it looked done."""
+    whole = saved(drawn(600, 400), kind)
+    lay(incoming / "a.jpg", whole[: len(whole) * 2 // 3])
+    lay(incoming / "b.jpg", saved(drawn()))
+    begin()
+    run = take_in(admin)
+    early = [{"name": "a.jpg", "problem": "ends_early"}]
+    assert counts(run) == ("ended", 2, 0, 0)
+    assert (run["early"], run["troubles"], run["replaced"]) == (1, early, [])
+    damaged = next(one["id"] for one in admin.every() if one["file_name"] == "a.jpg")
+    assert seen(admin)["new"] == 0  # there is nothing better to be had
+    again = take_in(admin)
+    assert (counts(again), again["troubles"]) == (("ended", 0, 2, 0), early)
+    lay(incoming / "a.jpg", b"")  # it is copied anew, and that is broken off too
+    assert counts(take_in(admin)) == ("ended", 0, 1, 1)
+    lay(incoming / "a.jpg", whole)
+    run = take_in(admin)
+    assert counts(run) == ("ended", 1, 1, 0)
+    assert (run["early"], run["troubles"]) == (0, [])
+    assert run["replaced"] == [{"photo_id": damaged, "name": "a.jpg"}]
+    assert take_in(admin)["replaced"] == run["replaced"]
+    admin.ask("POST", f"/{damaged}/remove")
+    assert run_of(admin)["replaced"] == []
+
+
+def test_one_that_was_found_to_be_damaged_gives_way_too(
+    admin: Photographer, db: Session, incoming: Path, begin: Any
+) -> None:
+    whole = saved(drawn(600, 400), "TIFF")
+    lay(incoming / "a.tif", whole[: len(whole) // 2])
+    begin()
+    assert take_in(admin)["troubles"] == []
+    db.execute(update(Photo).values(state="faulty", problem="photo_damaged"))
+    db.commit()
+    lay(incoming / "a.tif", whole)
+    replaced = take_in(admin)["replaced"]
+    assert replaced == [{"photo_id": admin.every()[-1]["id"], "name": "a.tif"}]
+    # The good one is not, also if somebody has worked on it and laid it there again.
+    lay(incoming / "a.tif", saved(drawn(601, 400), "TIFF"))
+    assert take_in(admin)["replaced"] == replaced
+
+
+def test_a_file_mends_the_original_that_the_drive_has_damaged(
+    admin: Photographer, db: Session, settings: Settings, incoming: Path, begin: Any
+) -> None:
+    content = saved(drawn())
+    lay(incoming / "a.jpg", content)
+    begin()
+    take_in(admin)
+    kept = next((settings.data_dir / "kept").glob("*.jpg"))
+    kept.write_bytes(bytes(len(content)))  # as long as before
+    assert seen(admin)["new"] == 0  # nobody has looked into it since
+    db.execute(update(Photo).values(problem="photo_unreadable"))
+    db.commit()
+    assert seen(admin)["new"] == 1
+    assert counts(take_in(admin)) == ("ended", 0, 1, 0)
+    assert kept.read_bytes() == content and [one["problem"] for one in admin.every()] == [None]
+
+
+def test_what_is_the_matter_with_another_file_says_nothing_of_the_one_in_the_folder(
+    admin: Photographer, db: Session, incoming: Path, begin: Any
+) -> None:
+    lay(incoming / "a.jpg", saved(drawn()))
+    begin()
+    take_in(admin)
+    (photo,) = admin.every()
+    admin.give(photo, upload_id=admin.send(saved(drawn(900)), "sharp.jpg"))
+    db.execute(update(Photo).values(problem="photo_unreadable"))
+    db.commit()
+    assert seen(admin)["new"] == 0
+
+
+def test_a_damaged_one_that_was_given_another_file_is_not_offered_for_removal(
+    admin: Photographer, db: Session, incoming: Path, begin: Any
+) -> None:
+    whole = saved(drawn(600, 400))
+    lay(incoming / "a.jpg", whole[:-2])
+    begin()
+    take_in(admin)
+    (photo,) = admin.every()
+    better = saved(drawn(900, 600))
+    lay(incoming / "a.jpg", whole)
+    assert [one["photo_id"] for one in take_in(admin)["replaced"]] == [photo["id"]]
+    admin.give(photo, upload_id=admin.send(better, "sharp.jpg"))
+    assert run_of(admin)["replaced"] == []
+    assert take_in(admin)["replaced"] == []
+
+
+def test_one_without_an_ending_that_cannot_be_read_once_is_no_other_file(
+    admin: Photographer, db: Session, incoming: Path, begin: Any, monkeypatch: Any
+) -> None:
+    lay(incoming / "scan", saved(drawn()))
+    opens = os.open
+
+    def fails(path: Any, *more: Any, **options: Any) -> int:
+        if os.fsencode(path).endswith(b"/scan"):
+            raise OSError(errno.EIO, "a drive that fails")
+        return opens(path, *more, **options)
+
+    begin()
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", fails)
+        run = take_in(admin)
+    assert counts(run) == ("ended", 0, 0, 1)
+    assert run["troubles"] == [{"name": "scan", "problem": "photo_not_read"}]
+    assert counts(take_in(admin)) == ("ended", 1, 0, 0)
+
+
+def test_two_workers_have_their_own_copies(tmp_path: Path) -> None:
+    """One can be away for so long that another took its job. In containers all have one number."""
+    first, second, other = (uploads.scratch(tmp_path, n) for n in (1, 1, 2))
+    assert len({first, second, other}) == 3
+    for path in (first, second, other):
+        path.write_bytes(b"x")
+    sending = first.with_name("7")
+    sending.write_bytes(b"x")
+    uploads.clear_scratch(tmp_path, {2})
+    assert {path.name for path in first.parent.iterdir()} == {other.name, "7"}
+
+
 def test_what_cannot_be_read_is_named(
     admin: Photographer, db: Session, incoming: Path, begin: Any, monkeypatch: Any
 ) -> None:
@@ -468,29 +617,116 @@ def test_an_export_goes_first_and_the_copies_come_in_between(
     assert len([n for kind, n in order if kind == PHOTOS and n < 30]) >= 2
 
 
+@pytest.fixture
+def drive(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """What is free on it, which grows less with what is taken in."""
+    usage, left = shutil.disk_usage, [10**15]
+    keep = uploads.keep_copy
+
+    def kept(data_dir: Path, path: Path, sha256: bytes, size: int, extension: str) -> None:
+        keep(data_dir, path, sha256, size, extension)
+        left[0] -= size
+
+    monkeypatch.setattr(uploads, "keep_copy", kept)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: usage(path)._replace(free=left[0]))
+    return left
+
+
 def test_no_room_is_said_before_it_starts_and_ends_it(
-    admin: Photographer, db: Session, incoming: Path, begin: Any, monkeypatch: Any
+    admin: Photographer, db: Session, incoming: Path, begin: Any, drive: list[int]
 ) -> None:
     contents = [saved(drawn(width)) for width in (60, 61, 62)]
     for n, content in enumerate(contents):
         lay(incoming / f"{n}.jpg", content)
     begin()
-    left = [10**15]
-    usage = shutil.disk_usage
-
-    def used(path: Path) -> Any:
-        return usage(path)._replace(free=left[0])
-
-    monkeypatch.setattr(shutil, "disk_usage", used)
     assert seen(admin)["fits"] is True
-    left[0] = 100_000_000 + sum(map(len, contents))  # with nothing for the smaller copies
+    drive[0] = LEFT_FREE + sum(map(len, contents))  # with nothing for the smaller copies
     now = seen(admin)
     assert now["fits"] is False and now["free"] == sum(map(len, contents)) < now["needed"]
-    left[0] = 100_000_000 + len(contents[0]) - 1
+    drive[0] = LEFT_FREE + len(contents[0]) + store.COPIES - 1
     run = take_in(admin)
     assert (run["state"], run["problem"], run["new"]) == ("failed", "no_room", 0)
-    left[0] = 10**15
+    drive[0] = 10**15
     assert counts(take_in(admin)) == ("ended", 3, 0, 0)
+
+
+def test_there_is_room_for_the_copies_of_all_that_were_taken_in(
+    admin: Photographer, db: Session, incoming: Path, begin: Any, drive: list[int]
+) -> None:
+    """The database may be on the same drive, and would stop if that were full."""
+    for width in (60, 61):
+        admin.add(saved(drawn(width)))  # their copies are not made here either
+    contents = many(incoming, 9)
+    begin()
+    before = seen(admin)
+    assert before["needed"] == sum(map(len, contents)) + 11 * store.COPIES
+    drive[0] = LEFT_FREE + 6 * store.COPIES + 100
+    run = take_in(admin)
+    assert (run["state"], run["problem"], run["new"]) == ("failed", "no_room", 4)
+    assert drive[0] >= LEFT_FREE + 6 * store.COPIES
+    drive[0] += 5 * store.COPIES
+    assert counts(take_in(admin)) == ("ended", 5, 4, 0)
+
+
+def test_a_file_that_does_not_fit_stops_no_other(
+    admin: Photographer, db: Session, incoming: Path, begin: Any, drive: list[int]
+) -> None:
+    large = saved(drawn(900, 900))
+    lay(incoming / "a.jpg", large + bytes(30_000_000))
+    lay(incoming / "b.jpg", saved(drawn()))
+    lay(incoming / "c.jpg", saved(drawn(90)))
+    begin()
+    drive[0] = LEFT_FREE + 25_000_000
+    run = take_in(admin)
+    assert counts(run) == ("ended", 2, 0, 1)
+    assert run["troubles"] == [{"name": "a.jpg", "problem": "no_room_for_it"}]
+    drive[0] = 10**15
+    assert counts(take_in(admin)) == ("ended", 1, 2, 0)
+
+
+def test_what_was_done_is_stored_before_it_ends_for_want_of_room(
+    admin: Photographer, db: Session, incoming: Path, begin: Any, monkeypatch: Any
+) -> None:
+    many(incoming, 3)
+    opened, read = reading(monkeypatch), folder._pieces
+
+    def fills(file: io.BufferedReader) -> Iterator[bytes]:
+        if len(opened) == 3:
+            raise JobFailed("no_room")  # as if something else had filled the drive
+        yield from read(file)
+
+    monkeypatch.setattr(folder, "_pieces", fills)
+    begin()
+    run = take_in(admin)
+    assert (run["state"], run["new"]) == ("failed", 2) and len(names(db)) == 2
+
+
+@pytest.mark.parametrize("how", ["between two turns", "in the middle", "as an empty one"])
+def test_the_folder_goes_away_while_they_are_taken_in(
+    admin: Photographer, db: Session, incoming: Path, begin: Any, monkeypatch: Any, how: str
+) -> None:
+    """As when it is on another drive that is unplugged. Nobody is to think that all is in."""
+    many(incoming, 9)
+    monkeypatch.setattr(folder, "TURN_FILES", 100 if how == "in the middle" else 4)
+    opened, copied = reading(monkeypatch), folder._copied
+
+    def goes(running: Running, found: folder.Found) -> Any:
+        done = copied(running, found)
+        if len(opened) == 4:
+            incoming.rename(incoming.with_name("away"))
+            if how == "as an empty one":
+                incoming.mkdir()
+        return done
+
+    monkeypatch.setattr(folder, "_copied", goes)
+    begin()
+    run = take_in(admin)
+    assert (run["state"], run["problem"], run["new"]) == ("failed", "folder_gone", 4)
+    assert run["not_taken"] == 0
+    if incoming.exists():
+        incoming.rmdir()
+    incoming.with_name("away").rename(incoming)
+    assert counts(take_in(admin)) == ("ended", 5, 4, 0)
 
 
 def test_it_can_be_stopped(
@@ -542,9 +778,10 @@ def test_the_folder_is_made_if_it_is_missing(
     assert (now["photos"], now["new"]) == (0, 0)
     path = settings.data_dir / "incoming"
     assert path.stat().st_mode & 0o777 == 0o770
-    path.rmdir()
     begin()
     assert counts(take_in(admin)) == ("ended", 0, 0, 0)
+    path.rmdir()
+    assert seen(admin)["photos"] == 0 and path.is_dir()
 
 
 def test_a_photo_that_is_gone_from_the_database_is_taken_in_again(

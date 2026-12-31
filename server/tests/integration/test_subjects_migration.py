@@ -16,10 +16,12 @@ from tests.integration.test_migrating_sources import CONTENT as SOURCE
 from tests.integration.test_migrating_sources import source, stops_after
 from tests.integration.test_migrations import (
     ATTACHED_TABLES,
+    COMMENT_TABLES,
     EXPECTED_TABLES,
     LINK_TABLES,
     MENTION_TABLES,
     PHOTO_TABLES,
+    SHARING_TABLES,
     SUBJECT_TABLES,
     UPLOAD_TABLES,
     schema_differences,
@@ -35,6 +37,8 @@ EARLIER_TABLES = EXPECTED_TABLES - {
     *UPLOAD_TABLES,
     *ATTACHED_TABLES,
     *PHOTO_TABLES,
+    *SHARING_TABLES,
+    *COMMENT_TABLES,
 }
 CONTENT: dict[str, Any] = {
     "kind": "person",

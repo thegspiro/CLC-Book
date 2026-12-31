@@ -7,14 +7,24 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session, defer
 
 from clcbook.audit import record
 from clcbook.errors import ApiError
 from clcbook.exports import jobs
-from clcbook.models import Photo, PhotoFile, PhotoPerson, PhotoState, PhotoVersion, Subject, User
+from clcbook.models import (
+    Job,
+    JobState,
+    Photo,
+    PhotoFile,
+    PhotoPerson,
+    PhotoState,
+    PhotoVersion,
+    Subject,
+    User,
+)
 from clcbook.photos import PHOTOS, files
 from clcbook.sources.fields import check_note, clean_field
 from clcbook.subjects import store as subjects
@@ -30,6 +40,10 @@ WORDS_LENGTH = 200  # of a caption in the list
 # After each time that the drive or the machine was in the way.
 _PAUSES = (*(timedelta(minutes=minutes) for minutes in (1, 10, 60)), timedelta(hours=6))
 MOST_TRIES = 4  # of one that is killed, or takes too long
+# After a job that failed nothing is asked for by itself. Else a drive that is full, or something
+# that is wrong with the program, would keep the worker busy for ever.
+AFTER_FAILED = timedelta(minutes=5)
+COPIES = 600_000  # bytes, about what the two smaller copies of a photo take
 _LOOKS = ("bold", "italic")
 # Who or what can be where. A thing, such as a hall or a feast, is added to a photo on its own page.
 _KINDS = {"person": ("person", "thing"), "place": ("place",)}
@@ -471,10 +485,19 @@ def next_waiting(db: Session, now: datetime) -> Photo | None:
 
 
 def ask_for_those_put_off(db: Session, now: datetime) -> None:
-    """To be called now and then. Nobody else asks for them once their pause is over."""
-    is_due = (Photo.state == PhotoState.WAITS, Photo.try_at <= now)
-    if db.scalar(select(Photo.id).where(*is_due).limit(1)) is not None:
+    """To be called now and then. Nobody else asks for them once their pause is over, or for those
+    that still waited when a job failed."""
+    is_at_it = Job.state.in_((JobState.WAITING, JobState.RUNNING))
+    has_failed = and_(Job.state == JobState.FAILED, Job.finished_at > now - AFTER_FAILED)
+    hindered = select(Job.id).where(Job.kind == PHOTOS, or_(is_at_it, has_failed))
+    if db.scalar(hindered.limit(1)) is None and next_waiting(db, now) is not None:
         ask_for_copies(db, None, now)
+
+
+def still_needed(db: Session) -> int:
+    """How many bytes the copies that are not made yet will take."""
+    waiting = select(func.count()).where(Photo.state == PhotoState.WAITS)
+    return COPIES * (db.scalar(waiting) or 0)
 
 
 def copies_made(
@@ -528,7 +551,8 @@ def put_off(db: Session, photo_id: int, sha256: bytes, problem: str, now: dateti
     photo = _hold(db, photo_id)
     if photo.sha256 != sha256 or photo.state != PhotoState.WAITS:
         return
-    photo.problem, photo.tries = problem, photo.tries + 1
+    photo.tries = photo.tries + 1 if photo.problem == problem else 1
+    photo.problem = problem
     photo.try_at = now + _PAUSES[min(photo.tries, len(_PAUSES)) - 1]
     if problem == "photo_too_large" and photo.tries >= MOST_TRIES:
         photo.state, photo.try_at = PhotoState.FAULTY, None

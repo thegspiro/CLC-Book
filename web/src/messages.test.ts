@@ -94,6 +94,19 @@ const codes = [
   "photo_too_large",
   "photo_raw",
   "photo_unreadable",
+  "guest_password",
+  "bad_guest_password",
+  "name_missing",
+  "comment_missing",
+  "words_gone",
+  "key_used",
+  "guests_only",
+  "too_many_comments",
+  "names_left",
+  "nothing_written",
+  "password_too_short",
+  "password_taken",
+  "too_many_passwords",
   "too_many_requests",
   "slow_down",
   "offline",
@@ -134,9 +147,9 @@ test("the library of photos has words of its own", () => {
 });
 
 test("so has the folder on the server", () => {
-  const stops = ["no_room", "gave_up", "server_error"];
+  const stops = ["no_room", "folder_gone", "gave_up", "server_error"];
   const files = ["still_copied", "not_allowed_to_read", "empty_file", "too_big", "wrong_kind"];
-  for (const code of [...stops, ...files, "photo_not_read"]) {
+  for (const code of [...stops, ...files, "photo_not_read", "no_room_for_it", "ends_early"]) {
     expect(folderMessage(code)).toMatch(/^[A-Z][^!_\u2013\u2014]*\.$/);
     expect(folderMessage(code)).not.toBe(messageFor(code));
   }

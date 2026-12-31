@@ -20,7 +20,7 @@ from tests.integration.test_migrations import (
 )
 from tests.integration.test_photos_migration import photo
 
-THIS, BEFORE = "0017", "0016"
+THIS, BEFORE = "0019", "0018"
 MADE = {"photo_files", "photo_looks"}
 EARLIER_TABLES = EXPECTED_TABLES - MADE
 

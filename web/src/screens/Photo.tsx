@@ -164,7 +164,7 @@ function One(props: {
       {state === "waits" && problem !== null && (
         <Notice tone="attention">
           <p>
-            {problem === "photo_unreadable"
+            {problem === "photo_unreadable" || problem === "no_room"
               ? photoMessage(problem)
               : "The server could not prepare this photo yet, perhaps because it had too much else to do. It is tried again by itself. The original is safe."}
           </p>

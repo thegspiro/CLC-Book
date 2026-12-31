@@ -26,9 +26,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, null, select, update
 from sqlalchemy.dialects.mysql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from clcbook.exports import jobs
 from clcbook.exports.worker import JobFailed, Running
@@ -40,6 +40,7 @@ from clcbook.models import (
     JobState,
     Photo,
     PhotoFile,
+    PhotoState,
     User,
 )
 from clcbook.photos import PHOTO_FOLDER, kinds, store
@@ -52,10 +53,11 @@ from clcbook.uploads.store import LEFT_FREE, Kept
 TURN_SECONDS, TURN_FILES = 60.0, 200
 # How often what is done is stored.
 STORE_SECONDS = 1.0
-# A file that was written less than this ago may still be written.
-QUIET_SECONDS = 5.0
+# A file that was written less than this ago may still be written. A copy over the network can stop
+# for a good while and then go on.
+QUIET_SECONDS = 60.0
 MOST_TROUBLES = 200  # that are listed. All of them are counted.
-_COPIES = 600_000  # about what the two smaller copies of a photo take
+_NEXT_TO_NOTHING = 10_000_000  # bytes. With less room than that it ends
 _PIECE = 4 * 1024 * 1024
 _NAME = 1000
 _ENDINGS = re.compile(
@@ -65,6 +67,7 @@ _ENDINGS = re.compile(
 # What a server or a computer puts beside the files: small copies, and what was deleted.
 _NOT_OURS = frozenset({b"@eadir", b"#recycle", b"$recycle.bin", b"system volume information"})
 _KEY_LETTERS = string.ascii_lowercase + string.digits
+_EARLY = "ends_early"  # the problem of one that is taken in all the same
 _GOOD = (FolderResult.NEW, FolderResult.THERE)
 _log = logging.getLogger("clcbook")
 
@@ -106,7 +109,8 @@ class _Sorted:
 
 @dataclass(frozen=True)
 class _Copied:
-    """What became of a file: kept, or a problem, or neither if it is no photo."""
+    """What became of a file: kept, or a problem, or neither if it is no photo. One that ends too
+    early has both."""
 
     found: Found
     kept: Kept | None = None
@@ -133,6 +137,14 @@ class Trouble:
 
 
 @dataclass(frozen=True)
+class Replaced:
+    """A damaged photo, now that the file with the same name was taken in whole."""
+
+    photo_id: int
+    name: str
+
+
+@dataclass(frozen=True)
 class Progress:
     state: str  # running, ended, stopped, or failed
     problem: str | None  # why it failed
@@ -141,7 +153,9 @@ class Progress:
     new: int
     there: int
     not_taken: int
-    troubles: list[Trouble]
+    early: int  # those that are in, but end too early
+    troubles: list[Trouble]  # with these
+    replaced: list[Replaced]
     started_at: datetime
 
 
@@ -166,8 +180,7 @@ def make_folder(data_dir: Path) -> None:
 
 def _look(data_dir: Path) -> list[Found]:
     """Every file in it and in the folders inside it, in the order of their names. No link is
-    followed: it could lead anywhere on the server."""
-    make_folder(data_dir)
+    followed: it could lead anywhere on the server. A FileNotFoundError if it is not there."""
     root = os.fsencode(_folder(data_dir))
     found: list[Found] = []
     folders = [b""]
@@ -187,6 +200,8 @@ def _look(data_dir: Path) -> list[Found]:
                             its = entry.stat(follow_symlinks=False)
                             found.append(Found(path, its.st_size, its.st_mtime_ns))
         except FileNotFoundError, NotADirectoryError:
+            if not within:
+                raise FileNotFoundError from None
             continue
         except OSError:
             found.append(Found(within, 0, 0, is_closed=True))
@@ -204,12 +219,13 @@ def _open(data_dir: Path, found: Found) -> io.BufferedReader:
 
 def _known(db: Session, data_dir: Path) -> dict[bytes, _Known]:
     # A photo can have been given another file since. The size tells which is that of the folder.
-    files: dict[int, list[tuple[builtins.bytes, str, int]]] = {}
-    now = select(Photo.id, Photo.sha256, Photo.extension, Photo.bytes)
-    former = select(PhotoFile.photo_id, PhotoFile.sha256, PhotoFile.extension, PhotoFile.bytes)
-    every = [*db.execute(now), *db.execute(former)]
-    for photo_id, sha256, extension, size in every:
-        files.setdefault(photo_id, []).append((sha256, extension, size))
+    files: dict[int, list[tuple[builtins.bytes, str, int, str | None]]] = {}
+    now = select(Photo.id, Photo.sha256, Photo.extension, Photo.bytes, Photo.problem)
+    its = (PhotoFile.photo_id, PhotoFile.sha256, PhotoFile.extension, PhotoFile.bytes)
+    # What is the matter with the file that a photo has now says nothing of its former ones.
+    for row in [*db.execute(now), *db.execute(select(*its, null()))]:
+        photo_id, sha256, extension, size, problem = row
+        files.setdefault(photo_id, []).append((sha256, extension, size, problem))
     rows = db.execute(
         select(
             *(FolderFile.path_sha256, FolderFile.bytes, FolderFile.changed_ns, FolderFile.result),
@@ -217,7 +233,10 @@ def _known(db: Session, data_dir: Path) -> dict[bytes, _Known]:
         )
     )
 
-    def is_there(sha256: builtins.bytes, extension: str, size: int) -> bool:
+    def is_there(sha256: builtins.bytes, extension: str, size: int, problem: str | None) -> bool:
+        # What the drive has changed has the same size, and the file in the folder can mend it.
+        if problem == "photo_unreadable":
+            return False
         try:
             return uploads.path_of(data_dir, sha256, extension).stat().st_size == size
         except OSError:
@@ -269,7 +288,7 @@ def _begins_as_one(data_dir: Path, found: Found) -> bool:
         with _open(data_dir, found) as file:
             return kinds.extension_of(file.read(uploads.BEGINNING)) is not None
     except OSError:
-        return False
+        return True  # so that it is named, and looked into the next time
 
 
 def _shown(path: bytes, most: int) -> str:
@@ -283,10 +302,15 @@ def _shown(path: bytes, most: int) -> str:
 
 
 def standing(db: Session, data_dir: Path, folder: str) -> Standing:
-    of = _sort(data_dir, _look(data_dir), _known(db, data_dir))
+    make_folder(data_dir)
+    try:
+        all_found = _look(data_dir)
+    except FileNotFoundError:
+        all_found = []
+    of = _sort(data_dir, all_found, _known(db, data_dir))
     new = [found for found in of.new if not found.is_closed]
     size = sum(found.bytes for found in new)
-    needed = size + _COPIES * len(new)
+    needed = size + store.COPIES * len(new) + store.still_needed(db) if new else 0
     free = max(0, shutil.disk_usage(data_dir).free - LEFT_FREE)
     return Standing(
         folder=folder,
@@ -337,9 +361,23 @@ def progress(db: Session) -> Progress | None:
     new, there, not_taken = (
         counts.get(one, 0) for one in (FolderResult.NEW, FolderResult.THERE, FolderResult.TROUBLE)
     )
+    its = FolderFile.run_id == run.id
+    early = select(func.count()).where(its, FolderFile.problem == _EARLY)
     troubles = (
         select(FolderFile.name, FolderFile.problem)
-        .where(FolderFile.run_id == run.id, FolderFile.result == FolderResult.TROUBLE)
+        .where(its, FolderFile.problem.is_not(None))
+        .order_by(FolderFile.name)
+        .limit(MOST_TROUBLES)
+    )
+    damaged = aliased(Photo)
+    replaced = (
+        select(damaged.id, FolderFile.name)
+        .join(damaged, damaged.id == FolderFile.damaged_id)
+        .join(Photo, Photo.id == FolderFile.photo_id)
+        .where(its, FolderFile.problem.is_(None), damaged.removed_at.is_(None))
+        .where(Photo.state != PhotoState.FAULTY, Photo.removed_at.is_(None))
+        # One that was given another file since is not that damaged one any more.
+        .where(~exists().where(PhotoFile.photo_id == damaged.id))
         .order_by(FolderFile.name)
         .limit(MOST_TROUBLES)
     )
@@ -352,7 +390,9 @@ def progress(db: Session) -> Progress | None:
         new=new,
         there=there,
         not_taken=not_taken,
+        early=db.scalar(early) or 0,
         troubles=[Trouble(name, why or "server_error") for name, why in db.execute(troubles)],
+        replaced=[Replaced(photo_id, name) for photo_id, name in db.execute(replaced)],
         started_at=run.started_at,
     )
 
@@ -386,10 +426,17 @@ def take_in(running: Running) -> None:
         run = db.scalars(select(FolderRun).where(FolderRun.job_id == running.job_id)).one_or_none()
         if run is None or run.ended_at is not None:
             return
-        run_id, user_id = run.id, run.started_by
+        run_id, user_id, counted = run.id, run.started_by, run.files
         known = _known(db, data_dir)
-    uploads.clear_scratch(data_dir)
-    of = _sort(data_dir, _look(data_dir), known, running.go_on)
+        others = jobs.running(db) - {running.job_id}
+    uploads.clear_scratch(data_dir, others)
+    try:
+        all_found = _look(data_dir)
+    except FileNotFoundError:
+        raise JobFailed("folder_gone") from None
+    if counted and not all_found:  # as where a drive was that is not there any more
+        raise JobFailed("folder_gone")
+    of = _sort(data_dir, all_found, known, running.go_on)
 
     def is_done(found: Found) -> bool:
         before = known.get(found.key)
@@ -407,27 +454,20 @@ def take_in(running: Running) -> None:
         for found in of.others:
             if found.key not in known or not known[found.key].is_same(found):
                 _store(db, _Copied(found), run_id, user_id)
+        needed = store.still_needed(db)
         files = len(of.taken) + len(of.new)
         db.execute(update(FolderRun).where(FolderRun.id == run_id).values(files=files))
 
-    done: list[_Copied] = []
-    began = stored = time.monotonic()
-    count, may_go_on = 0, True
-    for found in left:
-        _wait_until_quiet(running, found)
-        if not found.is_closed and not _has_room(data_dir, found):
-            _store_all(running, done, run_id, user_id)
-            raise JobFailed("no_room")
-        done.append(_copied(running, found))
-        count += 1
-        now = time.monotonic()
-        if now - stored >= STORE_SECONDS or count >= TURN_FILES:
-            may_go_on = _store_all(running, done, run_id, user_id)
-            done, stored = [], now
-            if not may_go_on or now - began >= TURN_SECONDS or count >= TURN_FILES:
+    turn = _Turn(running, run_id, user_id, needed)
+    try:
+        for found in left:
+            if not turn.take(found):
                 break
-    if done:
-        _store_all(running, done, run_id, user_id)
+    except JobFailed:
+        turn.store()
+        raise
+    turn.store()
+    count = turn.count
 
     def end(db: Session) -> None:
         run = _last_held(db)
@@ -443,13 +483,59 @@ def take_in(running: Running) -> None:
     running.finish(end)
 
 
-def _store_all(running: Running, done: list[_Copied], run_id: int, user_id: int | None) -> bool:
-    """Whether this turn may go on."""
-    with running.writing() as db:
-        for one in done:
-            _store(db, one, run_id, user_id)
-        ended_at = db.scalar(select(FolderRun.ended_at).where(FolderRun.id == run_id))
-        return ended_at is None and not jobs.exports_wait(db)
+class _Turn:
+    """What one job takes in, until others have to come first."""
+
+    def __init__(self, running: Running, run_id: int, user_id: int | None, needed: int) -> None:
+        self._running, self._run_id, self._user_id = running, run_id, user_id
+        self._needed = needed  # for the copies of photos that are in, which are made later
+        self._began = self._stored = time.monotonic()
+        self.done: list[_Copied] = []  # and not stored yet
+        self.count = 0
+
+    def take(self, found: Found) -> bool:
+        """Whether there may be more."""
+        if _quiet_in(found, time.time_ns()) > 0 and not self._waited(found):
+            return False
+        if found.is_closed or self._has_room(found):
+            self.done.append(_copied(self._running, found))
+        else:
+            self.done.append(_Copied(found, problem="no_room_for_it"))
+        self.count += 1
+        now = time.monotonic()
+        is_over = self.count >= TURN_FILES or now - self._began >= TURN_SECONDS
+        if is_over or now - self._stored >= STORE_SECONDS:
+            return self.store() and not is_over
+        return True
+
+    def store(self) -> bool:
+        """Whether this turn may go on."""
+        with self._running.writing() as db:
+            for one in self.done:
+                _store(db, one, self._run_id, self._user_id)
+            self._needed = store.still_needed(db)
+            ended_at = db.scalar(select(FolderRun.ended_at).where(FolderRun.id == self._run_id))
+            may_go_on = ended_at is None and not jobs.exports_wait(db)
+        self.done, self._stored = [], time.monotonic()
+        return may_go_on
+
+    def _waited(self, found: Found) -> bool:
+        """Until nobody writes it any more. False if something else has to come first."""
+        while (left := _quiet_in(found, time.time_ns())) > 0:
+            self._running.go_on()
+            if not self.store():
+                return False
+            time.sleep(min(left, STORE_SECONDS))
+        return True
+
+    def _has_room(self, found: Found) -> bool:
+        """With the copies of all that are in. The database may be on the same drive."""
+        kept = sum(one.kept is not None for one in self.done)
+        needed = self._needed + store.COPIES * (kept + 1)
+        spare = shutil.disk_usage(self._running.data_dir).free - LEFT_FREE - needed
+        if found.bytes > spare and spare < _NEXT_TO_NOTHING:
+            raise JobFailed("no_room")
+        return found.bytes <= spare
 
 
 def _store(db: Session, one: _Copied, run_id: int, user_id: int | None) -> None:
@@ -461,6 +547,7 @@ def _store(db: Session, one: _Copied, run_id: int, user_id: int | None) -> None:
         photo_id = photo.id
         result = FolderResult.THERE if was_there else FolderResult.NEW
     values = {
+        "damaged_id": _damaged_before(db, found, photo_id),
         "name": _shown(found.path, _NAME),
         "bytes": found.bytes,
         "changed_ns": found.changed_ns,
@@ -473,8 +560,30 @@ def _store(db: Session, one: _Copied, run_id: int, user_id: int | None) -> None:
     db.execute(row.on_duplicate_key_update(**values))
 
 
-def _has_room(data_dir: Path, found: Found) -> bool:
-    return shutil.disk_usage(data_dir).free >= found.bytes + LEFT_FREE
+def _damaged_before(db: Session, found: Found, photo_id: int | None) -> int | None:
+    """The photo of an earlier file with this name that was no good, unless this is the same."""
+    row = db.execute(
+        select(FolderFile.photo_id, FolderFile.damaged_id, FolderFile.problem, Photo.problem)
+        .outerjoin(Photo, Photo.id == FolderFile.photo_id)
+        .where(FolderFile.path_sha256 == found.key)
+    ).one_or_none()
+    if row is None:
+        return None
+    before, damaged_id, file_problem, problem = row
+    if before is not None and (file_problem == _EARLY or problem == "photo_damaged"):
+        damaged_id = before
+    return None if damaged_id == photo_id else damaged_id
+
+
+def _is_gone(data_dir: Path) -> bool:
+    """Whether the folder itself is not there, or empty, as where a drive was."""
+    try:
+        with os.scandir(_folder(data_dir)) as entries:
+            return next(entries, None) is None
+    except FileNotFoundError, NotADirectoryError:
+        return True
+    except OSError:
+        return False
 
 
 def _quiet_in(found: Found, now_ns: int) -> float:
@@ -482,12 +591,6 @@ def _quiet_in(found: Found, now_ns: int) -> float:
     the future, if the clock of a camera was wrong."""
     age = (now_ns - found.changed_ns) / 1e9
     return QUIET_SECONDS - age if 0 <= age < QUIET_SECONDS else 0
-
-
-def _wait_until_quiet(running: Running, found: Found) -> None:
-    while (left := _quiet_in(found, time.time_ns())) > 0:
-        running.go_on()
-        time.sleep(min(left, 0.25))
 
 
 def _pieces(file: io.BufferedReader) -> Iterator[bytes]:
@@ -503,6 +606,8 @@ def _copied(running: Running, found: Found) -> _Copied:
     try:
         file = _open(running.data_dir, found)
     except FileNotFoundError:
+        if _is_gone(running.data_dir):
+            raise JobFailed("folder_gone") from None
         return _Copied(found, problem="still_copied")  # or it was moved away meanwhile
     except PermissionError:
         return _Copied(found, problem="not_allowed_to_read")
@@ -533,9 +638,9 @@ def _copy(running: Running, found: Found, file: io.BufferedReader) -> _Copied:
         return _Copied(found, problem="wrong_kind" if _has_ending(found) else None)
     if found.bytes > kinds.LARGEST:
         return _Copied(found, problem="too_big")
-    path = uploads.scratch(running.data_dir)
+    path = uploads.scratch(running.data_dir, running.job_id)
     sha256, size = hashlib.sha256(), 0
-    pieces = _pieces(file)
+    pieces, end = _pieces(file), kinds.EndOf(extension)
     try:
         with path.open("wb") as copy:
             while True:
@@ -546,6 +651,7 @@ def _copy(running: Running, found: Found, file: io.BufferedReader) -> _Copied:
                 if not piece:
                     break
                 sha256.update(piece)
+                end.feed(piece)
                 size += len(piece)
                 copy.write(piece)
                 running.go_on()
@@ -561,4 +667,5 @@ def _copy(running: Running, found: Found, file: io.BufferedReader) -> _Copied:
     finally:
         path.unlink(missing_ok=True)
     name = _shown(found.path, NAME_LENGTH)
-    return _Copied(found, Kept(sha256.digest(), extension, size, name))
+    problem = _EARLY if end.is_missing else None
+    return _Copied(found, Kept(sha256.digest(), extension, size, name), problem)
