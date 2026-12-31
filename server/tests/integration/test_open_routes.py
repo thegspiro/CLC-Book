@@ -36,6 +36,8 @@ OPEN = {
     ("POST", "/api/auth/sign-out"),
     ("GET", "/api/read"),
     ("GET", "/api/read/{slug}"),
+    ("GET", "/api/read/{slug}/comments"),
+    ("POST", "/api/read/{slug}/comments"),
     ("POST", "/api/read/enter"),
     ("POST", "/api/read/leave"),
 }
