@@ -6,6 +6,7 @@ import { line, words } from "../src/writing/sampleText";
 import { addPeople } from "./people";
 import { run, sql } from "./run";
 import { addSources } from "./sources";
+import { toSettings } from "./screen";
 
 /** Making PDFs, Word files, and the file of everything, against the real server, its database, and the process that makes them. */
 
@@ -446,7 +447,7 @@ test("a new look, a new page size, and the next PDF has its letters", async ({
 
   // Away, by a link and by the browser's own button, only after a question.
   const question = page.getByRole("dialog", { name: "Leave without saving?" });
-  await page.getByRole("link", { name: "Settings" }).click();
+  await toSettings(page);
   await question.getByRole("button", { name: "Stay here" }).click();
   await page.goBack();
   await question.getByRole("button", { name: "Stay here" }).click();

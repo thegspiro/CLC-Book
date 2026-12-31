@@ -330,7 +330,17 @@ export async function setUpAndSignOut(page: Page, setupUrl: string): Promise<str
  * Prints what is too wide.
  */
 export async function overflow(page: Page): Promise<number> {
-  const { over, wide } = await page.evaluate(() => {
+  const first = await tooWide(page);
+  if (first.over <= 0) return first.over;
+  // The head takes its narrow form a moment after the window: only what stays too wide is a fault.
+  await page.waitForTimeout(300);
+  const { over, wide } = await tooWide(page);
+  if (over > 0) process.stdout.write(`${over} pixels too wide: ${wide.join("; ") || "nothing"}\n`);
+  return over;
+}
+
+function tooWide(page: Page): Promise<{ over: number; wide: string[] }> {
+  return page.evaluate(() => {
     const html = document.documentElement;
     const { width } = html.getBoundingClientRect();
     const all = [...document.querySelectorAll("*")].filter(
@@ -345,8 +355,6 @@ export async function overflow(page: Page): Promise<number> {
       }),
     };
   });
-  if (over > 0) process.stdout.write(`${over} pixels too wide: ${wide.join("; ") || "nothing"}\n`);
-  return over;
 }
 
 export async function axeViolations(page: Page): Promise<string[]> {

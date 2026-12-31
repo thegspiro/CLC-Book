@@ -13,6 +13,7 @@ import {
   toChapter,
   toVersions,
   without,
+  toSettings,
 } from "./screen";
 
 /** Earlier versions, against the real server and its database. */
@@ -483,7 +484,7 @@ test("a second restore while one is on its way says so, and does not offer to ta
   await page.goto("/write/3/versions?version=70");
   const restore = await heldRestore(page);
   await restore.start();
-  await page.getByRole("link", { name: "Settings" }).click();
+  await toSettings(page);
   await expect(page.locator("h1")).toBeFocused();
   await page.goBack();
   await page.getByRole("button", { name: "Restore this version" }).click();
@@ -529,7 +530,7 @@ test("left while it is restored: what came of it is said on the page that is the
   await page.goto("/write/3/versions?version=70");
   const restore = await heldRestore(page);
   await restore.start();
-  await page.getByRole("link", { name: "Settings" }).click();
+  await toSettings(page);
   await expect(page.locator("h1")).toBeFocused();
   restore.letGo();
   const said = page.getByText(/has the text from .* again\. What was there before/);
@@ -685,6 +686,8 @@ test("a name is given and taken away, and the text now is kept with one", async 
   await page.keyboard.type("Before moving the piano");
   await page.keyboard.press("Enter");
   const named = page.getByRole("link", { name: /Before moving the piano/ });
+  // On a phone the list is not beside it, but the name is stored before the dialog closes.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   if (!isPhone(page)) await expect(named).toBeVisible();
   await page.goto("/write/3/versions");
   await expect(named).toBeVisible();
