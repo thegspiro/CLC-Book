@@ -438,8 +438,8 @@ def _in_order(left: Iterable[stand_ins.Left], every_line: Iterable[str]) -> list
 
 
 class _Problems:
-    """Their keys have in them for whom the part is. What was ticked as fine for guests is asked again
-    before it goes to anyone."""
+    """Their keys have in them for whom the part is. What was ticked as fine for guests is asked
+    again before it goes to anyone."""
 
     def __init__(self, audience: Audience) -> None:
         self._audience = audience
