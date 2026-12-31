@@ -421,7 +421,7 @@ class NameNow:
     kin: list[int]  # the other people with this last name
 
 
-class _Outline:
+class TextsNow:
     """The texts of today, and what each was when it came out of Word."""
 
     def __init__(self, db: Session, pieces: Mapping[int, Piece], held: Import, book: Book) -> None:
@@ -616,7 +616,7 @@ def _sentence(spot: Spot) -> Mention:
 
 
 def _place(
-    texts: _Outline,
+    texts: TextsNow,
     index: int,
     number: int,
     mark: IndexMark,
@@ -694,7 +694,7 @@ def read(db: Session, held: Import, pieces: Mapping[int, Piece], data_dir: Path)
     if held.pieces is None:
         raise ApiError(409, "not_brought_in")
     tells = found.knows_passages or marks_again.tell(book, data_dir, held.sha256)
-    texts = _Outline(db, pieces, held, book)
+    texts = TextsNow(db, pieces, held, book)
     ends = in_use(db)
     exact: dict[str, set[int]] = {}
     roughly: dict[str, set[int]] = {}

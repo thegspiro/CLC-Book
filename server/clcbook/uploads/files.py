@@ -11,6 +11,7 @@ DATA_DIR/made/. Backups and restores leave that folder out: ops/backup/common.sh
 import hashlib
 import os
 import re
+import tempfile
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -137,6 +138,27 @@ def keep(data_dir: Path, upload_id: int, extension: str) -> bytes:
     _sync(kept.parent)
     _sync(data_dir)  # for the very first, whose folder is new
     return sha256
+
+
+def keep_content(data_dir: Path, content: bytes, sha256: bytes, extension: str) -> None:
+    """The same as keep(), of what is on the server already. This is its sum."""
+    kept = path_of(data_dir, sha256, extension)
+    if _is_whole(kept, len(content), sha256):
+        return
+    folder = _partial(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(prefix="content-", dir=folder)  # no number, as an upload has
+    copy = Path(name)
+    try:
+        with open(handle, "wb") as file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        copy.replace(kept)
+        _sync(kept.parent)
+        _sync(data_dir)
+    finally:
+        copy.unlink(missing_ok=True)
 
 
 def drop(data_dir: Path, upload_id: int) -> None:

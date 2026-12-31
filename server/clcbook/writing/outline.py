@@ -16,8 +16,8 @@ The way back, in outline_steps.undo:
     went    [[from, heading, to, heading]]: the headings that went from one piece to another, and
             their ids there; null for the title of a piece, and all before its first heading
     where   {id: [place, part_id, joined]}: where it left every piece named above
-    by_ids  another way to undo a move, a new name, status, or note, an added section, or tags,
-            for when the texts have been written in since
+    by_ids  another way to undo a move, a new name, status, or note, an added section, tags,
+            or photos, for when the texts have been written in since
 
 Before it changes anything, undoing checks that every piece is where the step left it and says
 what the step made it say, and that what it would go back into is there. If every text is as
@@ -47,6 +47,7 @@ from sqlalchemy.orm import Session
 from clcbook.audit import record
 from clcbook.errors import ApiError
 from clcbook.models import (
+    Import,
     OutlineStep,
     Piece,
     PieceKind,
@@ -64,10 +65,12 @@ from clcbook.writing.document import (
     Doc,
     DocumentError,
     new_id,
+    photo_blocks,
     plain_text,
     put,
     tag_marks,
     take,
+    with_blocks,
     with_new_ids,
 )
 from clcbook.writing.headings import TITLE_LENGTH
@@ -117,7 +120,10 @@ Code = Literal[
     "take_out",
     "replace",
     "tag",
+    "photos",
 ]
+# What these put into the texts is taken out by its ids, wherever it is now.
+_BY_IDS_ONLY = ("tag", "photos")
 Undo = dict[str, Any]
 Group = tuple[Place, int | None]
 
@@ -298,6 +304,7 @@ class Outline:
         self.ip = ip
         self.put_back_in: Literal[Place.LOOSE] | None = None
         self.tags_left: int | None = None  # by undoing: what somebody has changed since
+        self.photos_left: int | None = None  # the same
         self.pieces = {piece.id: piece for piece in lock_outline(db)}
         self._old_texts: dict[int, Doc] = {}
         self._mend()
@@ -494,8 +501,8 @@ class Outline:
         """Takes out the steps that name these pieces, and the older ones that hang on those."""
         chain = set(gone)
         for step in reversed(self._live_steps()):
-            # Tags are taken off by their ids, wherever they are. It needs no piece.
-            if step.label != "tag" and _named_by(step.undo) & chain:
+            # These need no piece.
+            if step.label not in _BY_IDS_ONLY and _named_by(step.undo) & chain:
                 chain |= _changed_by(step.undo)
                 self.db.delete(step)
         self.db.flush()
@@ -739,6 +746,20 @@ class Outline:
             subs |= {attrs["id"]: attrs["sub"] for attrs in new if attrs["sub"]}
         self._by_ids = {"way": "untag", "tags": made, "subs": subs, "instead": instead}
         self._finish("tag")
+
+    def put_photos(
+        self, chosen: Mapping[int, Sequence[tuple[int, Block]]], import_id: int, numbers: list[int]
+    ) -> None:
+        """Puts these pictures of a Word file where they stood: each before the block of the text
+        that has this number now."""
+        self._admin_only()
+        made: dict[str, Any] = {}
+        for piece_id, blocks in chosen.items():
+            piece = self._open(piece_id)
+            self.write(piece, with_blocks(text_of(piece), blocks))
+            made |= {block["attrs"]["id"]: block["attrs"] for _, block in blocks}
+        self._by_ids = {"way": "unput", "photos": made, "import": import_id, "numbers": numbers}
+        self._finish("photos")
 
     def move(
         self,
@@ -1071,6 +1092,9 @@ class Outline:
         if how is not None and how["way"] == "untag":
             self._untag(how["tags"], how.get("subs", {}), how.get("instead", {}))
             return
+        if how is not None and how["way"] == "unput":
+            self._unput(how["photos"], how["import"], how["numbers"])
+            return
         self._check_undo(undo)
         made = [self.pieces[int(key)] for key in undo["made"]]
         touched = [
@@ -1260,6 +1284,27 @@ class Outline:
             self._free(piece)
             self.write(piece, mentions.without_tags(text_of(piece), gone, back), words_change=False)
         self.tags_left = len(changed)
+
+    def _unput(self, made: dict[str, Any], import_id: int, numbers: list[int]) -> None:
+        """Takes out the photos of a step, wherever they are now, as _untag() does with tags. One
+        that somebody gave other words or another size stays. Nothing else in a text changes."""
+        left = 0
+        for piece in self.pieces.values():
+            if piece.text is None:
+                continue
+            its = [one for one in photo_blocks(piece.text["content"]) if one["attrs"]["id"] in made]
+            gone = [one for one in its if one["attrs"] == made[one["attrs"]["id"]]]
+            left += len(its) - len(gone)
+            if gone:
+                self._free(piece)
+                content = [block for block in piece.text["content"] if block not in gone]
+                self.write(piece, {"type": "doc", "content": content}, words_change=False)
+        # So that they are offered again, and not told of as taken out by somebody.
+        held = self.db.get(Import, import_id, with_for_update=True)
+        if held is not None and held.pieces is not None:
+            ever = [n for n in held.pieces.get("photos", ()) if n not in numbers]
+            held.pieces = held.pieces | {"photos": ever}
+        self.photos_left = left
 
 
 def _heading_state(block: Block, names: Iterable[str]) -> dict[str, Any]:
