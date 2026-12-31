@@ -273,19 +273,158 @@ test("a list that was asked for before a change does not undo it", async () => {
   await screen.findByRole("button", { name: "2 comments dealt with" });
 });
 
+// --- another window, and what was deleted there
+
+const KEPT = "clc.comment-replies.a";
+const kept = () =>
+  JSON.parse(localStorage.getItem(KEPT) ?? "{}") as Record<string, { said: string; key: string }>;
+const draft = (said: string, more: object = {}) => ({
+  key: crypto.randomUUID(),
+  said,
+  isOpen: true,
+  wasSent: false,
+  ...more,
+});
+/** What another window has stored. */
+function store(drafts: object) {
+  const newValue = JSON.stringify(drafts);
+  localStorage.setItem(KEPT, newValue);
+  fireEvent(window, new StorageEvent("storage", { key: KEPT, newValue }));
+}
+
+test("a key that the server has for other words is changed, and the reply is sent", async () => {
+  const [first] = some;
+  const keys: string[] = [];
+  open("/sharing/comments", {
+    [LIST]: { comments: some.slice(0, 1) },
+    [REPLY]: (body) => {
+      keys.push(keyOf(body));
+      const { said } = body as { said: string };
+      return keys.length === 1
+        ? refused("key_used")
+        : { ...first, replies: [{ id: 9, said, written_at: "2026-12-30T12:00:00Z" }] };
+    },
+  });
+  fireEvent.click((await inCard("Ann Lee")).getByRole("button", { name: /^Reply/ }));
+  type("Mine.");
+  fireEvent.click(button("Send"));
+  await screen.findByText("Your reply was sent.");
+  expect(screen.getByText("Mine.")).toBeTruthy();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).not.toBe(keys[1]);
+  expect(kept()).toEqual({});
+});
+
+test("two windows keep the replies of each other", async () => {
+  open("/sharing/comments", { [LIST]: { comments: some } });
+  const own = await inCard("Ann Lee");
+  fireEvent.click(own.getByRole("button", { name: /^Reply/ }));
+  // The event of the other window has not come yet.
+  localStorage.setItem(KEPT, JSON.stringify({ 2: draft("Theirs") }));
+  type("Mine");
+  expect(kept()[1]?.said).toBe("Mine");
+  expect(kept()[2]?.said).toBe("Theirs");
+  store({ ...kept(), 4: draft("Also theirs") });
+  expect((await inCard("Dan Roe")).getByLabelText<HTMLTextAreaElement>("Your reply").value).toBe(
+    "Also theirs",
+  );
+  // Sent from there
+  store({});
+  expect(own.getByLabelText<HTMLTextAreaElement>("Your reply").value).toBe("");
+});
+
+test("what another window made of a reply while it was sent from here stays", async () => {
+  const [first] = some;
+  let answer: (one: object) => void = () => undefined;
+  open("/sharing/comments", {
+    [LIST]: { comments: some.slice(0, 1) },
+    [REPLY]: () => new Promise((resolve) => (answer = resolve)),
+  });
+  fireEvent.click((await inCard("Ann Lee")).getByRole("button", { name: /^Reply/ }));
+  type("Mine");
+  fireEvent.click(button("Send"));
+  localStorage.setItem(KEPT, JSON.stringify({ 1: draft("Mine, and more") }));
+  await act(async () => {
+    answer({ ...first, replies: [] });
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(kept()[1]?.said).toBe("Mine, and more");
+  expect(field().value).toBe("Mine, and more");
+});
+
+test("a comment that was deleted elsewhere stays while a reply to it is not sent", async () => {
+  const server = open("/sharing/comments", { [LIST]: { comments: some } });
+  fireEvent.click((await inCard("Ann Lee")).getByRole("button", { name: /^Reply/ }));
+  type("Not yet");
+  field().focus();
+  server.routes[LIST] = { comments: some.slice(2) };
+  fireEvent(document, new Event("visibilitychange"));
+  await screen.findByText(/^This comment was deleted meanwhile/);
+  expect(names()).toEqual(["Ann Lee", "Dan Roe", "Eve Kay"]);
+  expect(document.activeElement).toBe(field());
+  expect(field().value).toBe("Not yet");
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  // It is looked up once more, and is still kept.
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(server.count(LIST)).toBe(3);
+  });
+  expect(field().value).toBe("Not yet");
+  fireEvent.click(button(/^Take it away/));
+  expect(names()).toEqual(["Dan Roe", "Eve Kay"]);
+  expect(kept()).toEqual({});
+});
+
+test("a reply to a comment that is gone is not lost", async () => {
+  open("/sharing/comments", {
+    [LIST]: { comments: some.slice(0, 1) },
+    [REPLY]: refused("not_found", 404),
+  });
+  fireEvent.click((await inCard("Ann Lee")).getByRole("button", { name: /^Reply/ }));
+  type("Yes.");
+  fireEvent.click(button("Send"));
+  await screen.findByText(/^This comment was deleted meanwhile/);
+  expect(field().value).toBe("Yes.");
+});
+
+test("before a comment is deleted with a reply that is not sent, that is said", async () => {
+  open("/sharing/comments", { [LIST]: { comments: some.slice(0, 1) } });
+  const own = await inCard("Ann Lee");
+  fireEvent.click(own.getByRole("button", { name: /^Reply/ }));
+  type("Yes.");
+  fireEvent.click(own.getByRole("button", { name: /^Delete/ }));
+  expect(own.getByText(/The reply that you have not sent goes with it/)).toBeTruthy();
+});
+
+test("a card that stayed takes no focus when it goes later", async () => {
+  const [, second] = some;
+  const server = open("/sharing/comments", {
+    [LIST]: { comments: some },
+    "POST /sharing/comments/2/dealt-with": refused("server_error", 500),
+  });
+  fireEvent.click((await inCard("Ben Ode")).getByRole("button", { name: /^Dealt with/ }));
+  await screen.findByText(/^That was not kept/);
+  (document.activeElement as HTMLElement | null)?.blur();
+  server.routes[LIST] = { comments: some.filter((one) => one !== second) };
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(names()).not.toContain("Ben Ode");
+  });
+  expect(document.activeElement).toBe(document.body);
+});
+
 // --- the way there
 
 test("Sharing says how many wait, in all and for each part", async () => {
   open("/sharing", {
     "GET /sharing": {
       parts: [shared(1, 11, { audience: "guests", open_comments: 2 }), shared(2, 13)],
-      passwords: [],
+      ...{ passwords: [], comments_waiting: 4, has_comments: true },
     },
-    [LIST]: { comments: some },
   });
   const all = await screen.findByRole("link", { name: "4 comments wait for you" });
   expect(all.getAttribute("href")).toBe("/sharing/comments");
-  const own = screen.getByRole("link", { name: /^2 comments ?on 1. A rented hall$/ });
+  const own = screen.getByRole("link", { name: /^2 comments wait ?on 1. A rented hall$/ });
   expect(own.getAttribute("href")).toBe("/sharing/comments?part=1");
   expect(screen.getAllByRole("link", { name: /comment/ })).toHaveLength(2);
 });
@@ -293,13 +432,12 @@ test("Sharing says how many wait, in all and for each part", async () => {
 test("Sharing says nothing of comments where there are none", async () => {
   const server = open("/sharing", { "GET /sharing": { parts: [shared(1, 11)], passwords: [] } });
   await screen.findByText(/^Published/);
-  await waitFor(() => {
-    expect(server.count(LIST)).toBe(1);
-  });
+  expect(server.count(LIST)).toBe(0);
   expect(screen.queryByText(/comment/)).toBeNull();
 });
 
 test("the way to those that are dealt with stays", async () => {
-  open("/sharing", { [LIST]: { comments: [comment(3, dealt)] } });
+  const now = { parts: [], passwords: [], comments_waiting: 0, has_comments: true };
+  open("/sharing", { "GET /sharing": now });
   await screen.findByRole("link", { name: "Comments that are dealt with" });
 });

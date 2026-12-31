@@ -8,10 +8,13 @@ import type { GuestComment } from "./types";
 export const LIST = "/sharing/comments";
 export const listOf = (part: number) => `${LIST}?part=${part}`;
 
-export const waitWords = (n: number) =>
-  `${counted(n, "comment")} ${n === 1 ? "waits" : "wait"} for you`;
+export const waits = (n: number) => `${counted(n, "comment")} ${n === 1 ? "waits" : "wait"}`;
+export const waitWords = (n: number) => `${waits(n)} for you`;
 
 export const isWaiting = ({ dealt_with_at }: GuestComment) => dealt_with_at === null;
+/** How many wait, without those that are only still shown. */
+export const countOf = (comments: readonly GuestComment[]) =>
+  comments.filter((one) => isWaiting(one) && !one.isDeleted).length;
 
 const AROUND = 40;
 const inLine = (words: string) => words.replace(/\s+/g, " ");

@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { Link, useParams } from "react-router";
-import { useComments } from "../comments/CommentsProvider";
-import { isWaiting, LIST, waitWords } from "../comments/words";
+import { LIST, waitWords } from "../comments/words";
 import { sharingMessage } from "../messages";
 import { Copy } from "../sharing/Copy";
 import { aroundOf, itemOfShared, previewPath } from "../sharing/parts";
@@ -9,14 +8,13 @@ import { PartList, settingId, type TakeDown } from "../sharing/PartList";
 import { Passwords } from "../sharing/Passwords";
 import { Preview } from "../sharing/Preview";
 import { useSharing } from "../sharing/SharingProvider";
-import type { Shared } from "../sharing/types";
+import type { Shared, SharingData } from "../sharing/types";
 import { addressFor, downWords, failedWords, readers } from "../sharing/words";
 import { Button } from "../ui/Button";
 import { Float } from "../ui/Float";
 import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
-import { useOnce } from "../useOnce";
 import { useOutline } from "../writing/outline";
 import { titled } from "../writing/tree";
 import { NotFound } from "./NotFound";
@@ -68,7 +66,7 @@ export function Sharing() {
             All is private until you publish it. Readers get a copy, so what you change later stays
             private until you publish again.
           </p>
-          <ToComments parts={parts} />
+          {sharing !== null && <ToComments {...sharing} />}
         </div>
         {publishing.map(({ id, work }) => (
           <p key={id} role="status">
@@ -122,23 +120,14 @@ export function Sharing() {
 }
 
 /** How many comments of guests wait. Nothing if nobody has written any. */
-function ToComments({ parts }: { parts: readonly Shared[] }) {
-  const { every, load } = useComments();
-  useOnce(load);
-  const { comments } = every;
-  // Those on parts that are gone are in no line of the list below.
-  const n =
-    comments?.filter(isWaiting).length ??
-    parts.reduce((sum, { open_comments }) => sum + open_comments, 0);
-  if (n === 0 && (comments ?? []).length === 0) return null;
-  return (
+const ToComments = ({ comments_waiting: n, has_comments }: SharingData) =>
+  has_comments && (
     <p>
       <Link className="link link-tall" to={LIST}>
         {n > 0 ? waitWords(n) : "Comments that are dealt with"}
       </Link>
     </p>
   );
-}
 
 function JustPublished({ shared }: { shared: Shared }) {
   return (

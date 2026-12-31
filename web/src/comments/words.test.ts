@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { around, failedWords, faultIn, waitWords } from "./words";
+import { around, failedWords, faultIn, waits, waitWords } from "./words";
 
 test("a little of what stood around the words, without a word cut in two", () => {
   expect(around({ before: "", after: "." })).toEqual({ before: "", after: "." });
@@ -12,6 +12,7 @@ test("a little of what stood around the words, without a word cut in two", () =>
 
 test("how many wait", () => {
   expect(waitWords(1)).toBe("1 comment waits for you");
+  expect(waits(2)).toBe("2 comments wait");
   expect(waitWords(3)).toBe("3 comments wait for you");
 });
 

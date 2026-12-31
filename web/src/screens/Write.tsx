@@ -13,6 +13,7 @@ import {
 import { flushSync } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { ChapterComments } from "../comments/ChapterComments";
+import { DetailsName } from "../comments/DetailsName";
 import type { Range } from "../comments/inText";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
@@ -854,9 +855,9 @@ function WritePiece({ id }: { id: number }) {
     page.current?.querySelector<HTMLElement>(`[data-side="${pressed.current}"]`)?.focus();
     pressed.current = null;
   });
-  const hide = (side: Side) => <SideButton side={side} shown onPress={toggle} />;
+  const hide = (side: Side) => <SideButton piece={id} side={side} shown onPress={toggle} />;
   const bringBack = (side: Side) =>
-    !isShown(side) && <SideButton side={side} shown={false} onPress={toggle} />;
+    !isShown(side) && <SideButton piece={id} side={side} shown={false} onPress={toggle} />;
   const reading = opened.is === "elsewhere";
 
   let main: ReactNode;
@@ -996,6 +997,7 @@ function WritePiece({ id }: { id: number }) {
             <FocusBar editable={editable} state={state} onStop={stop} onLeave={leaveFocus} />
           ) : isWide ? undefined : (
             <PhoneBar
+              piece={id}
               title={piece === null ? "" : numbered({ title, number })}
               state={piece !== null && state}
               open={setSheet}
@@ -1174,37 +1176,45 @@ const ToBook = () => (
 );
 
 function SideButton(props: {
+  piece: number;
   side: Side;
   shown: boolean;
   onPress: (side: Side, on: boolean) => void;
 }) {
-  const { side, shown, onPress } = props;
+  const { piece, side, shown, onPress } = props;
   const word = shown ? "Hide" : "Show";
+  const isDetails = side === "details" && !shown; // then what is in it names it
   return (
     <button
       type="button"
       className="tool tool-words"
       data-side={side}
-      aria-label={`${word} ${side}`}
+      aria-label={isDetails ? undefined : `${word} ${side}`}
       title={shown ? undefined : `${word} ${side}`}
       onClick={() => {
         onPress(side, !shown);
       }}
     >
       <Icon name={side === "chapters" ? "left" : "details"} />
-      {shown ? word : <span className="tool-name">{`${word} ${side}`}</span>}
+      {shown ? (
+        word
+      ) : (
+        <span className="tool-name" aria-hidden={isDetails || undefined}>{`${word} ${side}`}</span>
+      )}
+      {isDetails && <DetailsName piece={piece} name="Show details" />}
     </button>
   );
 }
 
 /** On a phone there is room for one thing only: where the person is, and whether it is saved. */
 function PhoneBar(props: {
+  piece: number;
   title: string;
   state: ReactNode;
   open: (side: Side) => void;
   children: ReactNode;
 }) {
-  const { title, state, open, children } = props;
+  const { piece, title, state, open, children } = props;
   return (
     <div className="phone-bar">
       <button
@@ -1225,12 +1235,12 @@ function PhoneBar(props: {
       <button
         type="button"
         className="tool"
-        aria-label="Details"
         onClick={() => {
           open("details");
         }}
       >
         <Icon name="info" />
+        <DetailsName piece={piece} name="Details" />
       </button>
     </div>
   );

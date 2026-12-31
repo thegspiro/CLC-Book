@@ -2,14 +2,16 @@ import type { Editor } from "@tiptap/core";
 import { useEffect, useId, useRef, useState } from "react";
 import { useMe } from "../session";
 import { useSubjects } from "../subjects/SubjectsProvider";
+import { useMedia } from "../useMedia";
 import { Button } from "../ui/Button";
 import { titled } from "../writing/tree";
 import { counted } from "../writing/words";
 import { CommentCard, useNextCard } from "./CommentCard";
 import { useComments } from "./CommentsProvider";
+import { CommentWords } from "./CommentWords";
 import { wordsInText, type Range } from "./inText";
 import type { GuestComment } from "./types";
-import { isWaiting } from "./words";
+import { countOf, isWaiting } from "./words";
 
 interface Props {
   piece: number;
@@ -49,9 +51,10 @@ function Waiting({ piece, editor, onGo }: Props) {
       </div>
     );
   if (waiting.length === 0) return null;
+  const n = countOf(waiting);
   return (
     <section ref={section} className="guest-comments-beside" aria-labelledby={id}>
-      <h3 id={id}>{counted(waiting.length, "comment")} from guests</h3>
+      <h3 id={id}>{n === 0 ? "Comments" : counted(n, "comment")} from guests</h3>
       <ul className="guest-comments">
         {waiting.map((comment) => (
           <li key={comment.id}>
@@ -61,7 +64,7 @@ function Waiting({ piece, editor, onGo }: Props) {
               about={<About {...{ comment, editor, onGo }} />}
               onLeaving={() => {
                 around.current = section.current?.parentElement?.closest("section, dialog") ?? null;
-                onLeaving(comment.id);
+                return onLeaving(comment.id);
               }}
             />
           </li>
@@ -71,11 +74,27 @@ function Waiting({ piece, editor, onGo }: Props) {
   );
 }
 
+const NOT_FOUND =
+  "These words were not found in the chapter. They may have been changed, or a name in them.";
+const NOT_READ = "These words could not be looked for just now. Try again.";
+
+/** Of all cards: only the last press leads somewhere. */
+let presses = 0;
+
 function About(props: Omit<Props, "piece"> & { comment: GuestComment }) {
   const { comment, editor, onGo } = props;
-  const { part, is_whole, words } = comment;
+  const { part, is_whole } = comment;
   const { subjects, reload } = useSubjects(false);
-  const [isMissing, setMissing] = useState(false);
+  const { say } = useComments();
+  const hasFinger = useMedia("(any-pointer: coarse)");
+  const [problem, setProblem] = useState<string | null>(null);
+  const isShown = useRef(false);
+  useEffect(() => {
+    isShown.current = true;
+    return () => {
+      isShown.current = false;
+    };
+  }, []);
   if (is_whole)
     return (
       <p className="quiet">
@@ -86,15 +105,28 @@ function About(props: Omit<Props, "piece"> & { comment: GuestComment }) {
     );
   const go = async () => {
     if (editor === null) return;
-    let found = wordsInText(editor.state.doc, comment, subjects ?? []);
-    if (found === null && subjects === null) {
+    const mine = ++presses;
+    setProblem(null);
+    const { state } = editor;
+    let found = wordsInText(state.doc, comment, subjects ?? []);
+    let isRead = subjects !== null;
+    if (found === null && !isRead) {
       // The guest may have read a published name, and nobody asked for those yet.
+      const active = document.activeElement;
       const all = await reload();
-      if (editor.isDestroyed) return;
-      found = wordsInText(editor.state.doc, comment, all ?? []);
+      if (mine !== presses || !isShown.current || editor.isDestroyed) return;
+      // Nobody who has gone on meanwhile is taken away from there.
+      if (editor.state !== state || document.activeElement !== active) return;
+      isRead = all !== null;
+      found = wordsInText(state.doc, comment, all ?? []);
     }
-    setMissing(found === null);
-    if (found !== null) onGo(found);
+    if (found === null) {
+      setProblem(isRead ? NOT_FOUND : NOT_READ);
+      return;
+    }
+    onGo(found);
+    // With a finger the text does not take the focus, which would tell.
+    if (hasFinger) say("The words are shown in the text.");
   };
   return (
     <>
@@ -106,11 +138,11 @@ function About(props: Omit<Props, "piece"> & { comment: GuestComment }) {
       >
         <span className="sr-only">Go to these words: </span>
         <span className="guest-comment-words" dir="auto">
-          {words}
+          <CommentWords comment={comment} />
         </span>
       </button>
       <p className="quiet" role="status">
-        {isMissing && "These words are not in the chapter any more."}
+        {problem}
       </p>
     </>
   );

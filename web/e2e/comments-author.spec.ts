@@ -81,7 +81,7 @@ for (const [width, height] of [
     await page.reload();
     await expect(link(page, "4 comments wait for you")).toBeVisible();
     await isFine(page, "sharing");
-    await link(page, "2 comments on Finding a home").click();
+    await link(page, "2 comments wait on Finding a home").click();
     await expect(page.getByRole("heading", { name: "Comments", exact: true })).toBeFocused();
     await expect(page.getByRole("article")).toHaveCount(2);
     await link(page, "All comments").click();
@@ -138,15 +138,15 @@ for (const [width, height] of [
     const text = page.getByRole("textbox", { name: /^Text of/ });
     await expect(text).toBeVisible();
     const show = async () => {
-      if (width < 768) await button(page, "Details").click();
+      if (width < 768) await page.getByRole("button", { name: /^Details/ }).click();
     };
     await show();
     const beside = page.getByRole("region", { name: "2 comments from guests" });
     await expect(beside).toBeVisible();
     await isFine(page, "beside the chapter");
-    await beside.getByRole("button", { name: /four houses$/ }).click();
-    await expect(beside.getByText("These words are not in the chapter any more.")).toBeVisible();
-    await beside.getByRole("button", { name: /Bert had borrowed$/ }).click();
+    await beside.getByRole("button", { name: /four houses/ }).click();
+    await expect(beside.getByText(/^These words were not found in the chapter/)).toBeVisible();
+    await beside.getByRole("button", { name: /Bert had borrowed/ }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(text.locator(".found").first()).toBeInViewport();
     expect((await text.locator(".found").allTextContents()).join("")).toBe("Tom had borrowed");

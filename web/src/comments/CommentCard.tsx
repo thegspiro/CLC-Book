@@ -15,8 +15,8 @@ interface Props {
   about: ReactNode;
   /** As deep as the card is in its page. */
   level: 3 | 4;
-  /** Asked for something that takes the card out of its list. */
-  onLeaving: () => void;
+  /** Asked for something that takes the card out of its list. What it returns takes that back. */
+  onLeaving: () => () => void;
 }
 
 /** Which of these is to have the focus, once it is there. */
@@ -25,7 +25,7 @@ type Part = "field" | "reply" | "keep" | "delete" | `delete ${number}`;
 /** One comment with the replies to it, and what can be done with it. All of it is only text. */
 export function CommentCard({ comment, about, level, onLeaving }: Props) {
   const { id, name, said, written_at, replies } = comment;
-  const { askedOf, draftOf, change, reply, dealWith, remove, removeReply } = useComments();
+  const { askedOf, draftOf, change, reply, dealWith, remove, removeReply, forget } = useComments();
   /** What the card asks about before it is deleted. */
   const [deletes, setDeletes] = useState<"all" | Reply | null>(null);
   const [fault, setFault] = useState<string | null>(null);
@@ -47,6 +47,8 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
   const asked = askedOf(id);
   const isBusy = asked?.code === null;
   const draft = draftOf(id);
+  const isUnsent = draft.said.trim() !== "";
+  const isDeleted = comment.isDeleted === true;
   const Heading = `h${level}` as const;
   const whose = <span className="sr-only">{` (comment of ${name})`}</span>;
 
@@ -74,8 +76,8 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
   };
   const deleteIt = async () => {
     if (deletes === "all") {
-      onLeaving();
-      await remove(id);
+      const stays = onLeaving();
+      if (!(await remove(id))) stays();
     } else if (deletes !== null) {
       setNews("");
       if (!(await removeReply(id, deletes.id))) return;
@@ -114,7 +116,7 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
           <p className="comment-said" dir="auto">
             {one.said}
           </p>
-          {deletes !== null && deletes !== "all" && deletes.id === one.id ? (
+          {isDeleted ? null : deletes !== null && deletes !== "all" && deletes.id === one.id ? (
             sure("Delete this reply? The guest no longer sees it either.")
           ) : (
             <button
@@ -132,12 +134,13 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
           )}
         </div>
       ))}
-      {draft.isOpen && (
+      {(isDeleted ? isUnsent : draft.isOpen) && (
         <ReplyForm
           to={name}
           said={draft.said}
           fault={fault}
           isBusy={isBusy}
+          isDeleted={isDeleted}
           onChange={(words) => {
             setFault(null);
             change(id, { said: words });
@@ -156,11 +159,38 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
           <span>{failedWords(asked.work, asked.code)}</span>
         </p>
       )}
-      {deletes === "all" ? (
+      {isDeleted ? (
+        <>
+          <p className="guest-comment-failed" role="alert">
+            <Icon name="attention" />
+            <span>
+              This comment was deleted meanwhile
+              {isUnsent ? ", so your reply cannot be sent. Copy it if you still need it." : "."}
+            </span>
+          </p>
+          <div>
+            <Button
+              onClick={() => {
+                onLeaving();
+                forget(id);
+              }}
+            >
+              Take it away
+              {whose}
+            </Button>
+          </div>
+        </>
+      ) : deletes === "all" ? (
         sure(
-          replies.length === 0
-            ? "Delete this comment? The guest no longer sees it either, and it cannot be brought back."
-            : "Delete this comment and what you replied? The guest no longer sees it either, and it cannot be brought back.",
+          [
+            replies.length === 0
+              ? "Delete this comment?"
+              : "Delete this comment and what you replied?",
+            "The guest no longer sees it either, and it cannot be brought back.",
+            isUnsent ? "The reply that you have not sent goes with it." : "",
+          ]
+            .join(" ")
+            .trim(),
         )
       ) : (
         <div className="share-actions">
@@ -175,7 +205,7 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
                 change(id, { isOpen: true });
               }}
             >
-              {draft.said.trim() === "" ? "Reply" : "Go on with your reply"}
+              {isUnsent ? "Go on with your reply" : "Reply"}
               {whose}
             </button>
           )}
@@ -185,8 +215,10 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
             aria-disabled={isBusy || undefined}
             onClick={() => {
               if (isBusy) return;
-              onLeaving();
-              void dealWith(id, isWaiting(comment));
+              const stays = onLeaving();
+              void dealWith(id, isWaiting(comment)).then((isDone) => {
+                if (!isDone) stays();
+              });
             }}
           >
             {isWaiting(comment) ? "Dealt with" : "Not dealt with"}
@@ -218,11 +250,13 @@ function ReplyForm(props: {
   said: string;
   fault: string | null;
   isBusy: boolean;
+  /** Then it can only be read and copied, or gone on with. */
+  isDeleted: boolean;
   onChange: (said: string) => void;
   onSend: () => void;
   onClose: () => void;
 }) {
-  const { to, said, fault, isBusy, onChange, onSend, onClose } = props;
+  const { to, said, fault, isBusy, isDeleted, onChange, onSend, onClose } = props;
   const id = useId();
   return (
     <form
@@ -231,7 +265,7 @@ function ReplyForm(props: {
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (!isBusy) onSend();
+        if (!isBusy && !isDeleted) onSend();
       }}
     >
       <label htmlFor={id}>Your reply</label>
@@ -249,17 +283,23 @@ function ReplyForm(props: {
       />
       <p id={`${id}-help`} className={fault === null ? "quiet" : "field-error"}>
         {fault === null ? (
-          "Only this guest sees it, on the device they wrote from."
+          isDeleted ? (
+            "It is not sent."
+          ) : (
+            "Only this guest sees it, on the device they wrote from."
+          )
         ) : (
           <span role="alert">{fault}</span>
         )}
       </p>
-      <div className="actions">
-        <Button kind="main" type="submit" busy={isBusy}>
-          Send
-        </Button>
-        <Button onClick={onClose}>Not now</Button>
-      </div>
+      {!isDeleted && (
+        <div className="actions">
+          <Button kind="main" type="submit" busy={isBusy}>
+            Send
+          </Button>
+          <Button onClick={onClose}>Not now</Button>
+        </div>
+      )}
     </form>
   );
 }
@@ -281,5 +321,8 @@ export function useNextCard(ids: readonly number[], orElse: () => HTMLElement | 
   });
   return (id: number) => {
     leaving.current.set(id, ids.indexOf(id));
+    return () => {
+      leaving.current.delete(id);
+    };
   };
 }

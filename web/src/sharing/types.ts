@@ -38,6 +38,10 @@ export interface GuestPassword {
 export interface SharingData {
   parts: Shared[];
   passwords: GuestPassword[];
+  /** How many comments of guests are not dealt with, also of those whose part is gone. */
+  comments_waiting: number;
+  /** Whether there are any at all. */
+  has_comments: boolean;
 }
 
 /** What has to be fixed, or ticked as fine, before anything is published. */

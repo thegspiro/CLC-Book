@@ -31,32 +31,61 @@ export function wordsInText(
   subjects: readonly Subject[],
 ): Range | null {
   const names = publishedNames(subjects);
-  // As it would be published now, or else as it stands here: a name can be newer than the copy.
-  return (
-    (names.size > 0 ? look(doc, comment, asPublished(subjects, names)) : null) ??
-    look(doc, comment, (words) => [{ words, from: 0, to: words.length }])
-  );
+  const asItIs = look(doc, comment, (words) => [{ words, from: 0, to: words.length }]);
+  if (names.size === 0) return asItIs;
+  // As it would be published now. A name can be newer than the copy, so what stands around tells.
+  const published = look(doc, comment, asPublished(subjects, names));
+  return published !== null && published.agrees >= (asItIs?.agrees ?? 0) ? published : asItIs;
 }
 
-function look(doc: Node, comment: GuestComment, say: Say): Range | null {
+/** Where they are, and how many characters around them are as the guest saw them. */
+interface Hit extends Range {
+  agrees: number;
+}
+
+function look(doc: Node, comment: GuestComment, say: Say): Hit | null {
   const { text, spots } = saidIn(doc, say);
   const { words, before, after, part } = comment;
-  // The places of a section are counted from its heading.
-  const heading = part?.heading_id ?? null;
-  const start = heading === null ? null : positionOf(doc, heading);
-  const first =
-    start === null
-      ? 0
-      : Math.max(
-          spots.findIndex(({ from }) => from > start),
-          0,
-        );
+  const heading_id = part?.heading_id ?? null;
+  const first = heading_id === null ? 0 : startOf(doc, heading_id, spots);
   const place = first + (comment.place ?? 0);
   const at = find(text, { words, before, after, place });
   const end = at === null ? null : extent(text, words, at);
   const head = at === null ? undefined : spots[at];
   const tail = end === null ? undefined : spots[end - 1];
-  return head === undefined || tail === undefined ? null : { from: head.from, to: tail.to };
+  if (at === null || end === null || head === undefined || tail === undefined) return null;
+  const agrees =
+    alike(backwards(before), backwards(text.slice(0, at))) +
+    alike(evened(after), evened(text.slice(end)));
+  return { from: head.from, to: tail.to, agrees };
+}
+
+const evened = (words: string) => Array.from(words.slice(0, NEAR).replace(/\s+/g, " "));
+const backwards = (words: string) => Array.from(words.slice(-NEAR).replace(/\s+/g, " ")).reverse();
+/** Enough for what is kept of each side, also with more spaces between the words. */
+const NEAR = 240;
+
+function alike(one: readonly string[], other: readonly string[]): number {
+  const end = one.findIndex((character, index) => character !== other[index]);
+  return end < 0 ? one.length : end;
+}
+
+/** The server takes no longer title than this: TITLE_LENGTH in writing/headings.py. */
+const TITLE_LENGTH = 300;
+
+/** Where the text of a section begins, as readers have it: without its heading, which is the title
+ * of the page. Only one that is too long for a title is in the text as well. */
+function startOf(doc: Node, heading_id: string, spots: readonly Range[]): number {
+  const heading = positionOf(doc, heading_id);
+  const node = heading === null ? null : doc.nodeAt(heading);
+  if (heading === null || node === null) return 0;
+  if (Array.from(node.textContent.trim()).length > TITLE_LENGTH)
+    return Math.max(
+      spots.findIndex(({ from }) => from > heading),
+      0,
+    );
+  const line = spots.findIndex(({ from }) => from >= heading + node.nodeSize);
+  return line < 0 ? spots.length : line + 1; // after the line break
 }
 
 // --- the text, as it is counted in reading/comments/places.ts
@@ -144,11 +173,25 @@ function publishedNames(subjects: readonly Subject[]): Names {
       if (was.last !== "") {
         add(`${was.given} ${was.last}`, `${is.given} ${is.last}`.trim());
         add(`${was.first} ${was.last}`, `${is.first} ${is.last}`.trim());
+        const short = is.last === "" ? is.first : ` ${is.last}`;
+        const [middle] = was.given.split(/\s+/).slice(1);
+        if (middle !== undefined) {
+          add(`${was.first} ${middle.charAt(0)}. ${was.last}`, `${is.first} ${is.last}`.trim());
+          add(
+            `${initials(was.given)} ${was.last}`,
+            is.last === "" ? short : initials(is.given) + short,
+          );
+        }
+        add(
+          `${was.first.charAt(0)}. ${was.last}`,
+          is.last === "" ? short : `${is.first.charAt(0)}.${short}`,
+        );
         add(was.last, last);
         add(plural(was.last), plural(last));
       }
       add(was.given, is.given);
       add(was.first, is.first);
+      if (was.last !== "" && was.given !== was.first) add(initials(was.given), initials(is.given));
     }
     all.set(id, ways);
   }
@@ -163,6 +206,11 @@ function partsOf(name: string) {
   return { given: first, first: first.split(/\s+/)[0] ?? "", last: isListed ? last : "" };
 }
 
+const initials = (given: string) =>
+  given
+    .split(/\s+/)
+    .map((word) => `${word.charAt(0)}.`)
+    .join("");
 const plural = (name: string) => `${name}${/(?:s|x|z|ch|sh)$/i.test(name) ? "es" : "s"}`;
 const escaped = (words: string) => words.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
 

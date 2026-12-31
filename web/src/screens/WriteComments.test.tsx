@@ -1,11 +1,11 @@
 /** The comments of guests beside the chapter. */
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { App } from "../App";
 import { comment, HOME } from "../comments/sample";
 import "../screens/Write"; // or it would be loaded first
-import { fakeServer, me, setWidth } from "../testing";
+import { fakeServer, me, setDeviceFinger, setWidth } from "../testing";
 import { sample } from "../writing/sample";
 import { block, heading, line, words } from "../writing/sampleText";
 import type { PieceText } from "../writing/types";
@@ -68,15 +68,15 @@ test("those that wait are in the details, and their words are found in the text"
   expect(list.getAllByRole("article")).toHaveLength(4);
   expect(list.queryByText("Dan Roe")).toBeNull();
   expect(list.getByText("About all of “Finding a home”")).toBeTruthy();
-  fireEvent.click(list.getByRole("button", { name: /folding chairs$/ }));
+  fireEvent.click(list.getByRole("button", { name: /folding chairs/ }));
   await waitFor(() => {
     expect(found()).toBe("folding chairs");
   });
   expect(server.count("GET /subjects")).toBe(0);
-  fireEvent.click(list.getByRole("button", { name: /a red door$/ }));
-  await list.findByText("These words are not in the chapter any more.");
+  fireEvent.click(list.getByRole("button", { name: /a red door/ }));
+  await list.findByText(/^These words were not found in the chapter/);
   // The name that a guest has read
-  fireEvent.click(list.getByRole("button", { name: /Bert had$/ }));
+  fireEvent.click(list.getByRole("button", { name: /Bert had/ }));
   await waitFor(() => {
     expect(document.querySelectorAll(".found")[0]?.textContent).toBe("Tom");
   });
@@ -93,7 +93,7 @@ test("it is asked for once, also if the panel is closed meanwhile, and a reply s
   fireEvent.change(screen.getByLabelText("Your reply"), { target: { value: "Yes" } });
   fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
   expect(screen.queryByLabelText("Your reply")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show details, 4 comments wait" }));
   expect(screen.getByLabelText<HTMLTextAreaElement>("Your reply").value).toBe("Yes");
   expect(server.count(ASK)).toBe(1);
 });
@@ -118,8 +118,8 @@ test("on a phone the sheet closes over the words", async () => {
   setWidth(24);
   open();
   await screen.findByRole("textbox", { name: /^Text of/ });
-  fireEvent.click(screen.getByRole("button", { name: "Details" }));
-  fireEvent.click((await beside()).getByRole("button", { name: /folding chairs$/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Details, 4 comments wait" }));
+  fireEvent.click((await beside()).getByRole("button", { name: /folding chairs/ }));
   await waitFor(() => {
     expect(found()).toBe("folding chairs");
   });
@@ -139,4 +139,80 @@ test("if they cannot be read it says so", async () => {
   server.routes[ASK] = { comments: some };
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await beside();
+});
+
+test("a contributor has the button without a number", async () => {
+  setWidth(24);
+  const server = open({}, { ...me, role: "contributor" });
+  await screen.findByRole("textbox", { name: /^Text of/ });
+  expect(screen.getByRole("button", { name: "Details" }).textContent).toBe("Details");
+  expect(server.calls.filter((one) => one.includes("comments"))).toEqual([]);
+});
+
+test("a little of what stood around the words is there too", async () => {
+  open();
+  const go = (await beside()).getByRole("button", { name: /folding chairs/ });
+  expect(go.textContent).toContain("eleven people carried folding chairs into a hall.");
+  expect(go.querySelector("mark")?.textContent).toBe("folding chairs");
+});
+
+test("on touch it is said that the words are shown", async () => {
+  setDeviceFinger(true);
+  open();
+  fireEvent.click((await beside()).getByRole("button", { name: /folding chairs/ }));
+  expect((await screen.findByText("The words are shown in the text.")).getAttribute("role")).toBe(
+    "status",
+  );
+});
+
+/** The names are on their way until this is called. */
+function waiting() {
+  let answer: (one: object) => void = () => undefined;
+  return {
+    route: () => new Promise<object>((resolve) => (answer = resolve)),
+    come: () =>
+      act(async () => {
+        answer({ subjects: [tom] });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }),
+  };
+}
+
+test("whoever goes on writing meanwhile is not taken to the words", async () => {
+  const names = waiting();
+  const server = open({ "GET /subjects": names.route });
+  const list = await beside();
+  const press = () => {
+    fireEvent.click(list.getByRole("button", { name: /Bert had/ }));
+    return waitFor(() => {
+      expect(server.count("GET /subjects")).toBeGreaterThan(0);
+    });
+  };
+  await press();
+  fireEvent.click(list.getAllByRole("button", { name: /^Reply/ })[0] as HTMLElement);
+  await names.come();
+  expect(found()).toBeUndefined();
+  expect(document.activeElement).toBe(screen.getByLabelText("Your reply"));
+});
+
+test("of two presses the last one counts, and none once the panel is gone", async () => {
+  const names = waiting();
+  const server = open({ "GET /subjects": names.route });
+  const list = await beside();
+  fireEvent.click(list.getByRole("button", { name: /Bert had/ }));
+  await waitFor(() => {
+    expect(server.count("GET /subjects")).toBe(1);
+  });
+  fireEvent.click(list.getByRole("button", { name: /a red door/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
+  await names.come();
+  expect(found()).toBeUndefined();
+});
+
+test("if the names cannot be read, it is not said that the words are not there", async () => {
+  open({ "GET /subjects": { error: "server_error", status: 500 } });
+  const list = await beside();
+  fireEvent.click(list.getByRole("button", { name: /Bert had/ }));
+  await list.findByText("These words could not be looked for just now. Try again.");
+  expect(list.queryByText(/not found/)).toBeNull();
 });

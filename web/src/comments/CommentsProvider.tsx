@@ -44,11 +44,16 @@ interface Place {
   dealWith: (id: number, isDone: boolean) => Promise<boolean>;
   remove: (id: number) => Promise<boolean>;
   removeReply: (id: number, reply: number) => Promise<boolean>;
+  /** Takes away one that was deleted elsewhere, with the reply that is not sent. */
+  forget: (id: number) => void;
+  /** Tells a screen reader, also once what was pressed is gone. */
+  say: (words: string) => void;
 }
 
 const Context = createContext<Place | null>(null);
 const PATH = "/sharing/comments";
 const DRAFTS = "comment-replies";
+const SAY_MS = 100;
 const nothing: Listed = { comments: null, error: null };
 
 type Drafts = Readonly<Record<string, Draft>>;
@@ -84,6 +89,9 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
   const [drafts, setDrafts] = useState(() => keptDrafts(user_key));
   // As they are now, also for what goes on after an answer.
   const latest = useRef(drafts);
+  /** Null until there was something to say. */
+  const [said, setSaid] = useState<string | null>(null);
+  const saying = useRef<ReturnType<typeof setTimeout>>(undefined);
   const running = useRef(new Set<number>());
   /** How many changes were sent or answered. A list that was asked for before one is too old. */
   const changes = useRef(0);
@@ -96,6 +104,26 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
     open.current = null;
     setChapter({ ...nothing, piece: null });
   }, [pathname]);
+
+  // Another window has changed what is stored. A field that is open here stays open.
+  useEffect(() => {
+    const hear = ({ key }: StorageEvent) => {
+      if (key !== `clc.${DRAFTS}.${user_key}`) return;
+      const stored = keptDrafts(user_key);
+      const ids = new Set([...Object.keys(stored), ...Object.keys(latest.current)]);
+      latest.current = Object.fromEntries(
+        [...ids].map((id) => {
+          const [here, there] = [latest.current[id], stored[id] ?? newDraft()];
+          return [id, { ...there, isOpen: here?.isOpen ?? there.isOpen }];
+        }),
+      );
+      setDrafts(latest.current);
+    };
+    window.addEventListener("storage", hear);
+    return () => {
+      window.removeEventListener("storage", hear);
+    };
+  }, [user_key]);
 
   /** Null if it cannot be read, which `fail` was told. */
   const read = async (
@@ -121,7 +149,11 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
     const comments = await read(PATH, (error) => {
       setEvery((now) => ({ ...now, error }));
     });
-    if (comments !== null) setEvery({ comments, error: null });
+    if (comments !== null)
+      setEvery((before) => ({
+        comments: withUnsent(before.comments ?? [], comments),
+        error: null,
+      }));
   };
   const loadChapter = async (piece: number) => {
     open.current = piece;
@@ -132,15 +164,44 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
     if (comments !== null && open.current === piece) setChapter({ comments, error: null, piece });
   };
 
-  const setDraft = (id: number, draft: Draft | null) => {
+  const isUnsent = (id: number) => (latest.current[id]?.said ?? "").trim() !== "";
+  /** With those that are gone although a reply to them is not sent. Each stays where it was. */
+  const withUnsent = (before: readonly GuestComment[], now: readonly GuestComment[]) => {
+    const all = [...now];
+    before.forEach((one, at) => {
+      if (isUnsent(one.id) && !now.some(({ id }) => id === one.id))
+        all.splice(at, 0, { ...one, isDeleted: true });
+    });
+    return all;
+  };
+
+  /** Only this one is changed in what is stored, as another window may have changed the others. */
+  const store = (id: number, draft: Draft | null) => {
+    const { [`${id}`]: own, ...others } = keptDrafts(user_key);
+    // Only words are worth keeping.
+    const isKept = draft !== null && draft.said.trim() !== "";
+    if (own === undefined && !isKept) return;
+    const all = isKept ? { ...others, [`${id}`]: draft } : others;
+    remember(DRAFTS, user_key, Object.keys(all).length === 0 ? null : all);
+  };
+  const show = (id: number, draft: Draft | null) => {
     const others = Object.entries(latest.current).filter(([key]) => key !== `${id}`);
     latest.current = Object.fromEntries(draft === null ? others : [...others, [`${id}`, draft]]);
     setDrafts(latest.current);
-    // Only words are worth keeping.
-    const kept = Object.entries(latest.current).filter(([, { said }]) => said.trim() !== "");
-    remember(DRAFTS, user_key, kept.length === 0 ? null : Object.fromEntries(kept));
+  };
+  const setDraft = (id: number, draft: Draft | null) => {
+    show(id, draft);
+    store(id, draft);
   };
   const draftNow = (id: number) => latest.current[id] ?? newDraft();
+  /** After it was sent. What was made of it meanwhile, here or in another window, is another one. */
+  const sent = (id: number, { key, said }: Draft) => {
+    const isIt = (one: Draft | undefined) => one?.key === key && one.said === said;
+    const stored = keptDrafts(user_key)[id];
+    if (stored !== undefined && !isIt(stored)) {
+      if (isIt(latest.current[id])) show(id, stored);
+    } else if (isIt(latest.current[id])) setDraft(id, null);
+  };
 
   /** Puts what it is now in both lists, or takes it out. */
   const put = (id: number, turn: (one: GuestComment) => GuestComment | null) => {
@@ -183,6 +244,11 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
         tell(id, null);
         return true;
       }
+      if (code === "not_found") {
+        put(id, (one) => ({ ...one, isDeleted: true }));
+        tell(id, null);
+        return false;
+      }
       tell(id, { work, code });
       if (isEnded(code)) ended(code);
       return false;
@@ -211,15 +277,28 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
       if (asked.get(id)?.work === "reply" && !running.current.has(id)) tell(id, null);
     },
     reply: async (id) => {
-      const draft = draftNow(id);
       if (running.current.has(id)) return false;
-      setDraft(id, { ...draft, wasSent: true });
-      const { key, said } = draft;
-      const isSent = await run(id, "reply", () =>
-        api.post<GuestComment>(`${PATH}/${id}/replies`, { key, said: said.trim() }),
-      );
-      // What was typed meanwhile is another reply, which stays.
-      if (isSent && latest.current[id]?.key === key) setDraft(id, null);
+      let draft = { ...draftNow(id), wasSent: true };
+      setDraft(id, draft);
+      const send = () =>
+        api.post<GuestComment>(`${PATH}/${id}/replies`, {
+          key: draft.key,
+          said: draft.said.trim(),
+        });
+      const isSent = await run(id, "reply", async () => {
+        try {
+          return await send();
+        } catch (cause) {
+          if (codeOf(cause) !== "key_used") throw cause;
+          // Another window has sent other words with it, so these are another reply.
+          const isStill =
+            latest.current[id]?.key === draft.key && latest.current[id].said === draft.said;
+          draft = { ...draft, key: crypto.randomUUID() };
+          if (isStill) setDraft(id, draft);
+          return await send();
+        }
+      });
+      if (isSent) sent(id, draft);
       return isSent;
     },
     dealWith: (id, dealt_with) =>
@@ -246,8 +325,27 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
         () => api.delete<GuestComment>(`${PATH}/${id}/replies/${reply}`),
         (one) => ({ ...one, replies: one.replies.filter((its) => its.id !== reply) }),
       ),
+    forget: (id) => {
+      put(id, () => null);
+      setDraft(id, null);
+    },
+    say: (words) => {
+      // Empty first, or the same words would not be told again.
+      setSaid("");
+      clearTimeout(saying.current);
+      saying.current = setTimeout(setSaid, SAY_MS, words);
+    },
   };
-  return <Context value={place}>{children}</Context>;
+  return (
+    <Context value={place}>
+      {children}
+      {said !== null && (
+        <p className="sr-only" role="status">
+          {said}
+        </p>
+      )}
+    </Context>
+  );
 }
 
 /** Only an admin has them. */

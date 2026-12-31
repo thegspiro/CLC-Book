@@ -4,8 +4,9 @@ import { Icon } from "../ui/Icon";
 import { titled } from "../writing/tree";
 import { counted } from "../writing/words";
 import { CommentCard, useNextCard } from "./CommentCard";
+import { CommentWords } from "./CommentWords";
 import type { GuestComment } from "./types";
-import { around, isWaiting } from "./words";
+import { isWaiting } from "./words";
 
 const idsOf = (comments: readonly GuestComment[]) => comments.map(({ id }) => id);
 const toHeading = () => document.querySelector("h1");
@@ -56,7 +57,7 @@ function Groups(props: {
   comments: readonly GuestComment[];
   /** Said after the title of each part, as the same part can be there twice. */
   note?: string;
-  onLeaving: (id: number) => void;
+  onLeaving: (id: number) => () => void;
 }) {
   const { comments, note, onLeaving } = props;
   // In the order in which they came, which is that of the outline.
@@ -95,9 +96,7 @@ function Groups(props: {
                 comment={comment}
                 level={3}
                 about={<About comment={comment} />}
-                onLeaving={() => {
-                  onLeaving(comment.id);
-                }}
+                onLeaving={() => onLeaving(comment.id)}
               />
             </li>
           ))}
@@ -123,8 +122,7 @@ function Group(props: { title: string; note: string | undefined; children: React
 
 /** The words, with a little of what stood around them. */
 function About({ comment }: { comment: GuestComment }) {
-  const { part, part_title, is_whole, is_gone, words } = comment;
-  const { before, after } = around(comment);
+  const { part, part_title, is_whole, is_gone } = comment;
   return (
     <>
       {part === null && <p className="quiet">In “{titled(part_title)}”</p>}
@@ -132,9 +130,7 @@ function About({ comment }: { comment: GuestComment }) {
         <p className="quiet">About the whole part</p>
       ) : (
         <blockquote className="guest-comment-words" dir="auto">
-          {before}
-          <mark>{words}</mark>
-          {after}
+          <CommentWords comment={comment} />
         </blockquote>
       )}
       {is_gone && <p className="quiet">These words are no longer in the published text.</p>}

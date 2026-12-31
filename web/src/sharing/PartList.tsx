@@ -1,11 +1,10 @@
 import { useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { listOf } from "../comments/words";
+import { listOf, waits } from "../comments/words";
 import { Icon } from "../ui/Icon";
 import { Menu } from "../ui/Menu";
 import { titled } from "../writing/tree";
 import type { OutlineData } from "../writing/types";
-import { counted } from "../writing/words";
 import { Copy } from "./Copy";
 import {
   arrange,
@@ -189,7 +188,7 @@ function LineOf(props: { line: Line; closing: ReadonlySet<number>; takeDown: Tak
 const Waiting = ({ shared: { id, open_comments: n }, title }: { shared: Shared; title: string }) =>
   n > 0 && (
     <Link className="link link-tall" to={listOf(id)}>
-      {counted(n, "comment")}
+      {waits(n)}
       <span className="sr-only">{` on ${title}`}</span>
     </Link>
   );

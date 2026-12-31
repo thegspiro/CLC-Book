@@ -34,6 +34,8 @@ export interface GuestComment {
   written_at: string;
   dealt_with_at: string | null;
   replies: Reply[];
+  /** Made here: it was deleted elsewhere, and stays for the sake of a reply that is not sent. */
+  isDeleted?: true;
 }
 
 /** A reply that is not sent yet. */
