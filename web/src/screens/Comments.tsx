@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router";
 import { CommentList } from "../comments/CommentList";
 import { useComments } from "../comments/CommentsProvider";
+import { LostReplies } from "../comments/LostReplies";
 import { LIST } from "../comments/words";
 import { messageFor } from "../messages";
 import { Button } from "../ui/Button";
@@ -72,6 +73,7 @@ export function Comments() {
             Looking up the comments
           </p>
         )}
+        {part === null && <LostReplies />}
         {shown !== null && (
           <CommentList
             key={part}

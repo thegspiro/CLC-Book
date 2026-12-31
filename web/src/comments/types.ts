@@ -44,6 +44,8 @@ export interface Draft {
   key: string;
   said: string;
   isOpen: boolean;
+  /** Of the guest, for when the comment is gone. Those from before this was kept have none. */
+  name?: string;
   /** The server may have it, so other words are another reply. */
   wasSent: boolean;
 }

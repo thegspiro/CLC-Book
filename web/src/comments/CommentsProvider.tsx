@@ -27,10 +27,21 @@ interface Listed {
   error: string | null;
 }
 
+/** A reply that is not sent, to a comment that is not there any more. */
+export interface Lost {
+  id: number;
+  said: string;
+  name?: string | undefined;
+}
+
 interface Place {
   /** All that guests wrote. */
   every: Listed;
   load: () => Promise<void>;
+  /** Only once all comments are known, and without those whose comment is still shown. */
+  lost: readonly Lost[];
+  /** Whether a reply to any comment is not sent. */
+  hasUnsent: boolean;
   /** The same for the chapter that is open. */
   chapter: Listed & { piece: number | null };
   /** Asks for them once, also if the panel with them is closed and opened again. */
@@ -66,12 +77,13 @@ function keptDrafts(userKey: string): Drafts {
 
 function isDraft(kept: unknown): kept is Draft {
   if (typeof kept !== "object" || kept === null) return false;
-  const { key, said, isOpen, wasSent } = kept as Partial<Record<keyof Draft, unknown>>;
+  const { key, said, isOpen, wasSent, name } = kept as Partial<Record<keyof Draft, unknown>>;
   return (
     typeof key === "string" &&
     typeof said === "string" &&
     typeof isOpen === "boolean" &&
-    typeof wasSent === "boolean"
+    typeof wasSent === "boolean" &&
+    (name === undefined || typeof name === "string")
   );
 }
 
@@ -84,6 +96,7 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
   const { ended } = useSession();
   const { pathname } = useLocation();
   const [every, setEvery] = useState(nothing);
+  const [lost, setLost] = useState<readonly number[]>([]);
   const [chapter, setChapter] = useState<Place["chapter"]>({ ...nothing, piece: null });
   const [asked, setAsked] = useState<ReadonlyMap<number, Asked>>(new Map());
   const [drafts, setDrafts] = useState(() => keptDrafts(user_key));
@@ -146,14 +159,17 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
     }
   };
   const load = async () => {
+    // One that is begun after this may be to a comment that is newer than the answer.
+    const begun = Object.keys(latest.current).map(Number).filter(isUnsent);
     const comments = await read(PATH, (error) => {
       setEvery((now) => ({ ...now, error }));
     });
-    if (comments !== null)
-      setEvery((before) => ({
-        comments: withUnsent(before.comments ?? [], comments),
-        error: null,
-      }));
+    if (comments === null) return;
+    setLost(begun.filter((id) => !comments.some((one) => one.id === id)));
+    setEvery((before) => ({
+      comments: withDeleted(before.comments ?? [], comments),
+      error: null,
+    }));
   };
   const loadChapter = async (piece: number) => {
     open.current = piece;
@@ -165,11 +181,14 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
   };
 
   const isUnsent = (id: number) => (latest.current[id]?.said ?? "").trim() !== "";
-  /** With those that are gone although a reply to them is not sent. Each stays where it was. */
-  const withUnsent = (before: readonly GuestComment[], now: readonly GuestComment[]) => {
+  /**
+   * With those that are gone although a reply to them is not sent, and those that are shown as
+   * deleted until they are taken away. Each stays where it was.
+   */
+  const withDeleted = (before: readonly GuestComment[], now: readonly GuestComment[]) => {
     const all = [...now];
     before.forEach((one, at) => {
-      if (isUnsent(one.id) && !now.some(({ id }) => id === one.id))
+      if ((isUnsent(one.id) || one.isDeleted) && !now.some(({ id }) => id === one.id))
         all.splice(at, 0, { ...one, isDeleted: true });
     });
     return all;
@@ -260,6 +279,12 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
 
   const place: Place = {
     ...{ every, load, chapter, loadChapter },
+    lost: lost.flatMap((id) => {
+      const { said = "", name } = drafts[id] ?? {};
+      const isShown = every.comments?.some((one) => one.id === id);
+      return said.trim() === "" || isShown ? [] : { id, said, name };
+    }),
+    hasUnsent: Object.values(drafts).some(({ said }) => said.trim() !== ""),
     openChapter: (piece) => {
       if (open.current !== piece) void loadChapter(piece);
     },
@@ -267,7 +292,10 @@ export function CommentsProvider({ children }: { children: ReactNode }) {
     draftOf: (id) => drafts[id] ?? { ...{ key: "", said: "", isOpen: false, wasSent: false } },
     change: (id, what) => {
       const last = draftNow(id);
-      const next = { ...last, ...what };
+      const comment = [...(every.comments ?? []), ...(chapter.comments ?? [])].find(
+        (one) => one.id === id,
+      );
+      const next = { ...last, ...what, ...(comment && { name: comment.name }) };
       // The server may have it as it was, and would not take other words for the same reply.
       if (last.wasSent && next.said !== last.said) {
         next.key = crypto.randomUUID();

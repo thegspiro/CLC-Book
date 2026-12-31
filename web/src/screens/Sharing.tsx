@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { Link, useParams } from "react-router";
+import { useComments } from "../comments/CommentsProvider";
 import { LIST, waitWords } from "../comments/words";
 import { sharingMessage } from "../messages";
 import { Copy } from "../sharing/Copy";
@@ -119,15 +120,22 @@ export function Sharing() {
   );
 }
 
-/** How many comments of guests wait. Nothing if nobody has written any. */
-const ToComments = ({ comments_waiting: n, has_comments }: SharingData) =>
-  has_comments && (
+/** How many comments of guests wait. Nothing if there are none, and no reply is left of one. */
+function ToComments({ comments_waiting: n, has_comments }: SharingData) {
+  const { hasUnsent } = useComments();
+  if (!has_comments && !hasUnsent) return null;
+  return (
     <p>
       <Link className="link link-tall" to={LIST}>
-        {n > 0 ? waitWords(n) : "Comments that are dealt with"}
+        {!has_comments
+          ? "A reply that you have not sent"
+          : n > 0
+            ? waitWords(n)
+            : "Comments that are dealt with"}
       </Link>
     </p>
   );
+}
 
 function JustPublished({ shared }: { shared: Shared }) {
   return (

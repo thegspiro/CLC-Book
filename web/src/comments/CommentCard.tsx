@@ -3,8 +3,9 @@ import { day } from "../sharing/words";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { useComments } from "./CommentsProvider";
+import { Sure } from "./Sure";
 import type { GuestComment, Reply } from "./types";
-import { failedWords, faultIn, isWaiting } from "./words";
+import { failedWords, faultIn, isWaiting, SURE_UNSENT } from "./words";
 
 /** The id of what names a card, to give it the focus. */
 export const cardId = (id: number) => `comment-${id}`;
@@ -20,14 +21,14 @@ interface Props {
 }
 
 /** Which of these is to have the focus, once it is there. */
-type Part = "field" | "reply" | "keep" | "delete" | `delete ${number}`;
+type Part = "field" | "reply" | "keep" | "away" | "delete" | `delete ${number}`;
 
 /** One comment with the replies to it, and what can be done with it. All of it is only text. */
 export function CommentCard({ comment, about, level, onLeaving }: Props) {
   const { id, name, said, written_at, replies } = comment;
   const { askedOf, draftOf, change, reply, dealWith, remove, removeReply, forget } = useComments();
   /** What the card asks about before it is deleted. */
-  const [deletes, setDeletes] = useState<"all" | Reply | null>(null);
+  const [deletes, setDeletes] = useState<"all" | "unsent" | Reply | null>(null);
   const [fault, setFault] = useState<string | null>(null);
   const [news, setNews] = useState("");
   const card = useRef<HTMLElement>(null);
@@ -49,6 +50,9 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
   const draft = draftOf(id);
   const isUnsent = draft.said.trim() !== "";
   const isDeleted = comment.isDeleted === true;
+  // Once it is there it stays, also when it is emptied, or the focus would go with it.
+  const [hasLost, setHasLost] = useState(false);
+  if (isDeleted && isUnsent && !hasLost) setHasLost(true);
   const Heading = `h${level}` as const;
   const whose = <span className="sr-only">{` (comment of ${name})`}</span>;
 
@@ -64,18 +68,23 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
     next.current = { part: "reply", late: true };
     setNews("Your reply was sent.");
   };
-  const askFor = (what: "all" | Reply) => {
+  const askFor = (what: "all" | "unsent" | Reply) => {
     next.current = { part: "keep" };
     setDeletes(what);
   };
   const keep = () => {
-    const part =
-      deletes === "all" || deletes === null ? "delete" : (`delete ${deletes.id}` as const);
-    next.current = { part };
+    if (deletes === "unsent") next.current = { part: "away" };
+    else if (deletes === "all" || deletes === null) next.current = { part: "delete" };
+    else next.current = { part: `delete ${deletes.id}` };
     setDeletes(null);
   };
+  const takeAway = () => {
+    onLeaving();
+    forget(id);
+  };
   const deleteIt = async () => {
-    if (deletes === "all") {
+    if (deletes === "unsent") takeAway();
+    else if (deletes === "all") {
       const stays = onLeaving();
       if (!(await remove(id))) stays();
     } else if (deletes !== null) {
@@ -87,17 +96,9 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
     }
   };
   const sure = (words: string) => (
-    <div className="guest-comment-sure" role="group" aria-label="Delete it?">
-      <p>{words}</p>
-      <div className="actions">
-        <Button data-part="keep" onClick={keep}>
-          Keep it
-        </Button>
-        <Button busy={isBusy} onClick={() => void deleteIt()}>
-          Delete
-        </Button>
-      </div>
-    </div>
+    <Sure isBusy={isBusy} onKeep={keep} onDelete={() => void deleteIt()}>
+      {words}
+    </Sure>
   );
 
   return (
@@ -116,7 +117,7 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
           <p className="comment-said" dir="auto">
             {one.said}
           </p>
-          {isDeleted ? null : deletes !== null && deletes !== "all" && deletes.id === one.id ? (
+          {isDeleted ? null : typeof deletes === "object" && deletes?.id === one.id ? (
             sure("Delete this reply? The guest no longer sees it either.")
           ) : (
             <button
@@ -134,7 +135,7 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
           )}
         </div>
       ))}
-      {(isDeleted ? isUnsent : draft.isOpen) && (
+      {(isDeleted ? hasLost : draft.isOpen) && (
         <ReplyForm
           to={name}
           said={draft.said}
@@ -165,20 +166,25 @@ export function CommentCard({ comment, about, level, onLeaving }: Props) {
             <Icon name="attention" />
             <span>
               This comment was deleted meanwhile
-              {isUnsent ? ", so your reply cannot be sent. Copy it if you still need it." : "."}
+              {hasLost ? ", so your reply cannot be sent. Copy it if you still need it." : "."}
             </span>
           </p>
-          <div>
-            <Button
-              onClick={() => {
-                onLeaving();
-                forget(id);
-              }}
-            >
-              Take it away
-              {whose}
-            </Button>
-          </div>
+          {deletes === "unsent" ? (
+            sure(SURE_UNSENT)
+          ) : (
+            <div>
+              <Button
+                data-part="away"
+                onClick={() => {
+                  if (isUnsent) askFor("unsent");
+                  else takeAway();
+                }}
+              >
+                Take it away
+                {whose}
+              </Button>
+            </div>
+          )}
         </>
       ) : deletes === "all" ? (
         sure(

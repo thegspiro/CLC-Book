@@ -55,3 +55,6 @@ export function failedWords(work: Work, code: string): string {
       : "No answer came, so it is not known whether that was done. Try again.";
   return `${failures[work]} ${messageFor(code)}`;
 }
+
+/** Asked before the text of a reply goes that can no longer be sent. */
+export const SURE_UNSENT = "Delete the reply that you have not sent?";

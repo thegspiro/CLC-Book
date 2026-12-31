@@ -370,9 +370,81 @@ test("a comment that was deleted elsewhere stays while a reply to it is not sent
     expect(server.count(LIST)).toBe(3);
   });
   expect(field().value).toBe("Not yet");
+  // One press does not delete it.
+  fireEvent.click(button(/^Take it away/));
+  expect(document.activeElement).toBe(button("Keep it"));
+  fireEvent.click(button("Keep it"));
+  expect(document.activeElement).toBe(button(/^Take it away/));
+  expect(field().value).toBe("Not yet");
+  expect(kept()[1]?.said).toBe("Not yet");
+  fireEvent.click(button(/^Take it away/));
+  expect(screen.getByText("Delete the reply that you have not sent?")).toBeTruthy();
+  fireEvent.click(button("Delete"));
+  expect(names()).toEqual(["Dan Roe", "Eve Kay"]);
+  expect(document.activeElement?.textContent).toBe("Dan Roe");
+  expect(kept()).toEqual({});
+});
+
+test("the field of a deleted comment stays when it is emptied, until it is taken away", async () => {
+  const server = open("/sharing/comments", { [LIST]: { comments: some } });
+  fireEvent.click((await inCard("Ann Lee")).getByRole("button", { name: /^Reply/ }));
+  type("Not yet");
+  server.routes[LIST] = { comments: some.slice(2) };
+  fireEvent(document, new Event("visibilitychange"));
+  await screen.findByText(/^This comment was deleted meanwhile/);
+  field().focus();
+  type("");
+  expect(document.activeElement).toBe(field());
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(server.count(LIST)).toBe(3);
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve)));
+  expect(document.activeElement).toBe(field());
+  // Nothing is lost with it, so it does not ask.
   fireEvent.click(button(/^Take it away/));
   expect(names()).toEqual(["Dan Roe", "Eve Kay"]);
-  expect(kept()).toEqual({});
+});
+
+test("after a reload a reply to a comment that was deleted elsewhere is still to be had", async () => {
+  const server = open("/sharing/comments", { [LIST]: { comments: some.slice(0, 2) } });
+  fireEvent.click((await inCard("Ann Lee")).getByRole("button", { name: /^Reply/ }));
+  type("Not yet\n<b>so</b>");
+  expect(server.count(LIST)).toBe(1);
+  document.body.innerHTML = "";
+  // The other was begun before the name was kept with it.
+  localStorage.setItem(KEPT, JSON.stringify({ ...kept(), 7: draft("Another"), 2: draft("Mine") }));
+  open("/sharing/comments", { [LIST]: { comments: some.slice(1, 2) } });
+  const lost = within(await screen.findByRole("region", { name: "Replies that were not sent" }));
+  const own = within(lost.getByRole("article", { name: "To Ann Lee" }));
+  expect(own.getByText(/^Not yet/).textContent).toBe("Not yet\n<b>so</b>");
+  expect(own.getByRole("button", { name: /^Copy your reply/ })).toBeTruthy();
+  expect(lost.getAllByRole("article")).toHaveLength(2);
+  expect(lost.getByRole("article", { name: "To a guest" })).toBeTruthy();
+
+  fireEvent.click(own.getByRole("button", { name: /^Take it away/ }));
+  expect(document.activeElement).toBe(own.getByRole("button", { name: "Keep it" }));
+  fireEvent.click(own.getByRole("button", { name: "Keep it" }));
+  expect(document.activeElement).toBe(own.getByRole("button", { name: /^Take it away/ }));
+  fireEvent.click(own.getByRole("button", { name: /^Take it away/ }));
+  fireEvent.click(own.getByRole("button", { name: "Delete" }));
+  expect(document.activeElement?.textContent).toBe("To a guest");
+  expect(Object.keys(kept())).toEqual(["2", "7"]);
+  fireEvent.click(lost.getByRole("button", { name: /^Take it away/ }));
+  fireEvent.click(lost.getByRole("button", { name: "Delete" }));
+  expect(screen.queryByRole("region", { name: "Replies that were not sent" })).toBeNull();
+  expect(document.activeElement?.tagName).toBe("H1");
+  expect(Object.keys(kept())).toEqual(["2"]);
+});
+
+test("a reply is not called lost while the comments are not known", async () => {
+  localStorage.setItem(KEPT, JSON.stringify({ 1: draft("Not yet") }));
+  const server = open("/sharing/comments", { [LIST]: refused("server_error", 500) });
+  await screen.findByText(/^The comments could not be looked up/);
+  expect(screen.queryByText("Not yet")).toBeNull();
+  server.routes[LIST] = { comments: [] };
+  fireEvent.click(button("Try again"));
+  await screen.findByText("Not yet");
 });
 
 test("a reply to a comment that is gone is not lost", async () => {
@@ -440,4 +512,12 @@ test("the way to those that are dealt with stays", async () => {
   const now = { parts: [], passwords: [], comments_waiting: 0, has_comments: true };
   open("/sharing", { "GET /sharing": now });
   await screen.findByRole("link", { name: "Comments that are dealt with" });
+});
+
+test("Sharing leads to a reply that is left when all comments are gone", async () => {
+  localStorage.setItem(KEPT, JSON.stringify({ 1: draft("Not yet") }));
+  const now = { parts: [], passwords: [], comments_waiting: 0, has_comments: false };
+  open("/sharing", { "GET /sharing": now });
+  const link = await screen.findByRole("link", { name: "A reply that you have not sent" });
+  expect(link.getAttribute("href")).toBe("/sharing/comments");
 });
