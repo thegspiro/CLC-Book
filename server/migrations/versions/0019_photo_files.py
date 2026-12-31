@@ -1,5 +1,5 @@
-"""The files that a photo had before it was given another one, and those that are looked at before a
-photo gets them.
+"""Other files of photos: those that a photo had before it was given another one, and those that are
+looked at before a photo gets them.
 
 As in 0002, each table is made only if it is missing, so a run that stopped partway can simply be
 run again. Nothing that was there before is changed.
