@@ -567,14 +567,15 @@ def test_a_reviewer_and_a_stranger_get_nothing(app: FastAPI, db: Session, photo:
 def test_a_wall_of_photos_leaves_room_for_a_save(
     app: FastAPI, admin: Photographer, photo: Json, begin: Any, db: Session
 ) -> None:
-    """More at once than there are threads and connections together. Each picture would hold a
-    connection and wait for a thread, and each thread wait for a connection."""
+    """It is asked for last, and does not wait for all that came before it."""
     begin()
     wait_for(db, "ready")
     small = f"/api/photos/{photo['id']}/file/small"
     save = change(admin.read(photo["id"]), credit="Someone")
 
-    async def ask() -> list[httpx.Response]:
+    done = []  # in the order of the answers
+
+    async def ask() -> None:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app),
             base_url=str(admin.http.base_url),
@@ -582,11 +583,13 @@ def test_a_wall_of_photos_leaves_room_for_a_save(
             cookies=admin.http.cookies,
         ) as visitor:
             wall = [visitor.get(small) for _ in range(120)]
-            return await asyncio.gather(*wall, visitor.put(f"/api/photos/{photo['id']}", json=save))
+            asked = [*wall, visitor.put(f"/api/photos/{photo['id']}", json=save)]
+            for answer in asyncio.as_completed([asyncio.create_task(one) for one in asked]):
+                done.append(await answer)
 
-    began = time.monotonic()
-    assert [answer.status_code for answer in asyncio.run(ask())] == [200] * 121
-    assert time.monotonic() - began < 15  # a connection is waited for twice as long
+    asyncio.run(ask())
+    assert [answer.status_code for answer in done] == [200] * 121
+    assert [answer.request.method for answer in done].index("PUT") < 60
 
 
 def test_a_photo_that_is_not_there(admin: Photographer, photo: Json) -> None:

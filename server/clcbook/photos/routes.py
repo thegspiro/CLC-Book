@@ -26,8 +26,8 @@ uploads.register(PURPOSE)
 
 router = APIRouter(prefix="/api/photos")
 
-# How many pictures are looked up at once. A wall asks for more than a hundred. Each would hold a
-# connection to the database and wait for a thread, and each thread would wait for a connection.
+# How many pictures are looked up at once. A wall asks for more than a hundred, and a save would
+# wait behind them all in the line of clcbook/db.py: half a second in place of a twentieth.
 AT_ONCE = 4
 
 
