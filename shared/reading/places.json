@@ -542,28 +542,28 @@
       "name": "of those alike the nearest",
       "text": "so, so, so, so",
       "words": "so",
-      "before": "",
+      "before": ", ",
       "after": "",
       "place": 9,
       "found": 8
     },
     {
       "name": "of two as near the first",
-      "text": "so, so, so",
+      "text": "so, so, so, so",
       "words": "so",
-      "before": "",
+      "before": ", ",
       "after": "",
-      "place": 2,
-      "found": 0
+      "place": 6,
+      "found": 4
     },
     {
       "name": "with nothing around that agrees the nearest",
-      "text": "The river rose. The river fell. The river froze.",
-      "words": "river",
+      "text": "The river rose in the spring. The river rose in the spring.",
+      "words": "river rose in the spring",
       "before": "xyz",
       "after": "xyz",
-      "place": 21,
-      "found": 20
+      "place": 30,
+      "found": 34
     },
     {
       "name": "words that overlap themselves",
@@ -578,7 +578,7 @@
       "name": "a place beyond the end",
       "text": "so, so",
       "words": "so",
-      "before": "",
+      "before": ", ",
       "after": "",
       "place": 900,
       "found": 4
@@ -624,7 +624,7 @@
       "text": "It\nrained. It rained.",
       "words": "It rained",
       "before": "",
-      "after": ". It",
+      "after": ".",
       "place": 0,
       "found": 11
     },
@@ -686,17 +686,17 @@
       "name": "the place is now in the middle of an emoji",
       "text": "so 🌧 so",
       "words": "so",
-      "before": "",
+      "before": " ",
       "after": "",
       "place": 4,
       "found": 6
     },
     {
       "name": "nearness is counted in units too",
-      "text": "so 🌧🌧🌧 so",
+      "text": "so, 🌧🌧🌧 so,",
       "words": "so",
       "before": "",
-      "after": "",
+      "after": ",",
       "place": 5,
       "found": 0
     },
@@ -723,7 +723,7 @@
       "text": "🌧x. a x.",
       "words": "x",
       "before": "🌨",
-      "after": "",
+      "after": ".",
       "place": 7,
       "found": 7
     },
@@ -735,6 +735,132 @@
       "after": "b",
       "place": 7,
       "found": 7
+    },
+    {
+      "name": "short words inside another word are gone",
+      "text": "And then they left.",
+      "words": "he",
+      "before": "and ",
+      "after": " went",
+      "place": 4,
+      "found": null
+    },
+    {
+      "name": "short words with nothing on either side are gone",
+      "text": "so, so, so",
+      "words": "so",
+      "before": "",
+      "after": "",
+      "place": 4,
+      "found": null
+    },
+    {
+      "name": "unless they are the whole text, in other spaces too",
+      "text": "It  rained.",
+      "words": "It rained.",
+      "before": "",
+      "after": "",
+      "place": 0,
+      "found": 0
+    },
+    {
+      "name": "nine characters on one side are too few for short words",
+      "text": "1234567890 rained",
+      "words": "rained",
+      "before": "_34567890 ",
+      "after": "",
+      "place": 11,
+      "found": null
+    },
+    {
+      "name": "ten characters on one side are enough",
+      "text": "On that day it rained, they say.",
+      "words": "rained",
+      "before": "So that day it ",
+      "after": " all night",
+      "place": 15,
+      "found": 15
+    },
+    {
+      "name": "a shorter side that agrees to its end is enough",
+      "text": "We say it rained, they say.",
+      "words": "rained",
+      "before": "it ",
+      "after": " all night",
+      "place": 10,
+      "found": 10
+    },
+    {
+      "name": "a shorter side that does not is too little",
+      "text": "We say it rained, they say.",
+      "words": "rained",
+      "before": "If it ",
+      "after": " all night",
+      "place": 10,
+      "found": null
+    },
+    {
+      "name": "nine on each side are too few",
+      "text": "ab3456789 rained 123456789 ab",
+      "words": "rained",
+      "before": "xb3456789 ",
+      "after": " 12345678x yes",
+      "place": 10,
+      "found": null
+    },
+    {
+      "name": "a place that agrees in ten on one side goes before one with nine on each",
+      "text": "x123456789so123456789x b123456789so.",
+      "words": "so",
+      "before": "ab123456789",
+      "after": "123456789ab",
+      "place": 10,
+      "found": 33
+    },
+    {
+      "name": "words of nineteen characters are short",
+      "text": "A walk by the old river then.",
+      "words": "by the old river th",
+      "before": "no ",
+      "after": "x",
+      "place": 7,
+      "found": null
+    },
+    {
+      "name": "words of twenty are not",
+      "text": "A walk by the old river then.",
+      "words": "by the old river the",
+      "before": "no ",
+      "after": "x",
+      "place": 7,
+      "found": 7
+    },
+    {
+      "name": "an emoji in short words is one character",
+      "text": "A walk 🌧 the old river then.",
+      "words": "🌧 the old river the",
+      "before": "no ",
+      "after": "x",
+      "place": 7,
+      "found": null
+    },
+    {
+      "name": "five emoji that agree are five characters",
+      "text": "no 🌧🌧🌧🌧🌧so on",
+      "words": "so",
+      "before": "yes, no, 🌧🌧🌧🌧🌧",
+      "after": " far",
+      "place": 13,
+      "found": null
+    },
+    {
+      "name": "if the words as they are do not hold, those in other spaces are looked for",
+      "text": "It rained at noon. It  rained all day.",
+      "words": "It rained",
+      "before": "at noon. ",
+      "after": " all day.",
+      "place": 0,
+      "found": 19
     }
   ]
 }
