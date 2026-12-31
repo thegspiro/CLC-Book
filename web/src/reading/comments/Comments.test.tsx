@@ -693,3 +693,22 @@ test("a guest who left in another tab is gone here too", async () => {
   });
   await isGone();
 });
+
+test("what was typed for a part that is public now goes too when the guest leaves elsewhere", async () => {
+  const server = guests();
+  const { unmount } = await open();
+  await press("Comment on the whole page");
+  await type("Half of it", "Ann");
+  unmount();
+  server.routes[GET] = release(LINES, "public");
+  await open();
+  await screen.findByText("Half of it");
+  await press("Delete it");
+  localStorage.clear();
+  act(() => {
+    window.dispatchEvent(new StorageEvent("storage", { key: "clc.guest-left", newValue: "1" }));
+  });
+  expect(screen.queryByText("Half of it")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("The river froze.")).toBeTruthy();
+});

@@ -1,14 +1,21 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Copy } from "../../sharing/Copy";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Notice } from "../../ui/Notice";
-import { deleteDraft, hasText, readDraft } from "./drafts";
+import { deleteDraft, hasText, onLeftElsewhere, readDraft } from "./drafts";
 
 /** What a guest typed for a part that takes no comments any more. Nothing if there is nothing. */
 export function UnsentText({ slug }: { slug: string }) {
   const [draft, setDraft] = useState(() => readDraft(slug));
   const [asks, setAsks] = useState(false);
+  useEffect(
+    () =>
+      onLeftElsewhere(() => {
+        setDraft(null);
+      }),
+    [],
+  );
   const keep = () => {
     setAsks(false);
   };
