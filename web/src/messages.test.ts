@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { messages, messageFor, photoMessage, uploadMessage } from "./messages";
+import { folderMessage, messages, messageFor, photoMessage, uploadMessage } from "./messages";
 
 // Every code in the API reference, and those the app makes itself.
 const codes = [
@@ -125,4 +125,13 @@ test("the library of photos has words of its own", () => {
     expect(photoMessage(code)).not.toBe(messageFor(code));
   }
   expect(photoMessage("photo_raw")).toBe(messageFor("photo_raw"));
+});
+
+test("so has the folder on the server", () => {
+  const stops = ["no_room", "gave_up", "server_error"];
+  const files = ["still_copied", "not_allowed_to_read", "empty_file", "too_big", "wrong_kind"];
+  for (const code of [...stops, ...files, "photo_not_read"]) {
+    expect(folderMessage(code)).toMatch(/^[A-Z][^!_\u2013\u2014]*\.$/);
+    expect(folderMessage(code)).not.toBe(messageFor(code));
+  }
 });

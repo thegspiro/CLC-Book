@@ -4,4 +4,6 @@ Only the process of photos/making.py decodes a picture. The server and the worke
 module, nor photos/reading.py.
 """
 
-PHOTOS = "photos"  # the kind of job that makes the copies
+# The kinds of jobs.
+PHOTOS = "photos"  # makes the copies
+PHOTO_FOLDER = "photo_folder"  # takes in what stands in a folder on the server

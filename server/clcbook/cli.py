@@ -27,6 +27,7 @@ from clcbook.db import make_engine
 from clcbook.exports.worker import ALIVE, HANDLERS, work
 from clcbook.locks import DATABASE_LOCK, ServerLock
 from clcbook.models import Role, User
+from clcbook.photos.folder import make_folder
 from clcbook.startup import (
     StartupError,
     folder_problem,
@@ -151,6 +152,7 @@ def _serve(host: str, port: int, check_folders: bool) -> None:
     settings = _settings()
     if check_folders:
         _check_folders(settings, write_backups=False)
+        make_folder(settings.data_dir)
     wait_for_database(settings)
     engine = make_engine(settings)
     lock = ServerLock(engine)
@@ -200,6 +202,7 @@ def _work(check_folders: bool) -> None:
     settings = _settings()
     if check_folders:
         _check_folders(settings, write_backups=None)
+        make_folder(settings.data_dir)
     wait_for_database(settings)
     stop = threading.Event()
 

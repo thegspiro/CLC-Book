@@ -6,7 +6,8 @@
 #   monthly/db-YYYY-MM.sql.gz    the first good one of each month, the 12 newest
 #   files/                       every uploaded file, and every PDF and Word file that was made, but
 #                                not the zip files with everything, nor what is in made/, which can be
-#                                made again; nothing is ever deleted from it
+#                                made again, nor the photos in incoming/ that are not taken in yet;
+#                                nothing is ever deleted from it
 #   files-checked                which files are known to be equal in both places
 #   before-restore/              what restore.sh saves first; never deleted
 #   highest-number               the highest number a restore gave to a text; see restore.sh

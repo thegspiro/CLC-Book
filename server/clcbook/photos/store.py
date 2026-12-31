@@ -3,11 +3,11 @@
 import re
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session, defer
 
@@ -27,6 +27,9 @@ CREDIT_LENGTH = 300
 PERMISSION_LENGTH = 1_000
 MOST_PEOPLE = 100
 WORDS_LENGTH = 200  # of a caption in the list
+# After each time that the drive or the machine was in the way.
+_PAUSES = (*(timedelta(minutes=minutes) for minutes in (1, 10, 60)), timedelta(hours=6))
+MOST_TRIES = 4  # of one that is killed, or takes too long
 _LOOKS = ("bold", "italic")
 _YEAR = re.compile(r"(?<!\d)\d{4}(?!\d)")
 
@@ -259,14 +262,12 @@ def versions(db: Session, photo_id: int) -> list[tuple[PhotoVersion, Content, st
 # --- adding and writing
 
 
-def with_key(db: Session, key: str) -> Photo | None:
-    """The one that was made with this key, as when the answer to the first try was lost."""
-    return db.scalars(select(Photo).where(Photo.made_key == key)).one_or_none()
-
-
-def add(db: Session, key: str, file: Kept, user_id: int, now: datetime) -> tuple[Photo, bool]:
-    """The photo of this file, and whether it was there before. Nothing that is written about one
-    that was there is changed."""
+def add(
+    db: Session, key: str, file: Kept, user_id: int | None, now: datetime
+) -> tuple[Photo, bool]:
+    """The photo of this file, and whether it was there before: not if it was made with this key, as
+    when the answer to the first try was lost. Nothing that is written about one that was there is
+    changed."""
     # Another request may be adding it at this moment, also with another key. This waits for that
     # one, and then leaves its row as it is.
     db.execute(
@@ -291,11 +292,14 @@ def add(db: Session, key: str, file: Kept, user_id: int, now: datetime) -> tuple
         .on_duplicate_key_update(made_key=Photo.made_key)
     )
     # A plain read would show the rows as they were when this request began.
-    held = select(Photo).where(Photo.sha256 == file.sha256).with_for_update()
-    photo = db.scalars(held.execution_options(populate_existing=True)).one()
-    if photo.state == PhotoState.FAULTY:
+    held = select(Photo).with_for_update().execution_options(populate_existing=True)
+    made = db.scalars(held.where(Photo.made_key == key)).one_or_none()
+    if made is not None and made.sha256 != file.sha256:
+        raise ApiError(409, "other_file")
+    photo = made or db.scalars(held.where(Photo.sha256 == file.sha256)).one()
+    if photo.problem is not None:
         # The drive may have damaged the file, and what was sent now took its place.
-        photo.state, photo.problem = PhotoState.WAITS, None
+        _begin_anew(photo)
     if photo.state == PhotoState.WAITS:
         ask_for_copies(db, user_id, now)
     return photo, photo.made_key != key
@@ -400,6 +404,20 @@ def set_removed(
 # --- the smaller copies
 
 
+def _begin_anew(photo: Photo) -> None:
+    photo.state, photo.problem = PhotoState.WAITS, None
+    photo.tries, photo.try_at = 0, None
+
+
+def try_again(db: Session, photo_id: int, user_id: int, now: datetime) -> Photo:
+    """When somebody presses that. One that can be shown stays as it is."""
+    photo = _hold(db, photo_id)
+    if photo.state != PhotoState.READY:
+        _begin_anew(photo)
+        ask_for_copies(db, user_id, now)
+    return photo
+
+
 def ask_for_copies(db: Session, user_id: int | None, now: datetime) -> None:
     """The worker makes those of every photo that waits."""
     jobs.add_unless_waiting(db, PHOTOS, user_id, now)
@@ -417,15 +435,24 @@ def look_for(
         return path
     photo = _hold(db, photo.id)
     if photo.state == PhotoState.READY and not path.is_file():
-        photo.state = PhotoState.WAITS
-    if photo.state == PhotoState.WAITS:
+        _begin_anew(photo)
+    if photo.state == PhotoState.WAITS and (photo.try_at is None or photo.try_at <= now):
         ask_for_copies(db, user_id, now)
     return None
 
 
-def next_waiting(db: Session) -> Photo | None:
-    waiting = select(Photo).where(Photo.state == PhotoState.WAITS).order_by(Photo.id)
-    return db.scalars(waiting.limit(1)).one_or_none()
+def next_waiting(db: Session, now: datetime) -> Photo | None:
+    """One that may be tried now. Those that were put off are behind all others."""
+    is_due = or_(Photo.try_at.is_(None), Photo.try_at <= now)
+    waiting = select(Photo).where(Photo.state == PhotoState.WAITS, is_due)
+    return db.scalars(waiting.order_by(Photo.tries, Photo.id).limit(1)).one_or_none()
+
+
+def ask_for_those_put_off(db: Session, now: datetime) -> None:
+    """To be called now and then. Nobody else asks for them once their pause is over."""
+    is_due = (Photo.state == PhotoState.WAITS, Photo.try_at <= now)
+    if db.scalar(select(Photo.id).where(*is_due).limit(1)) is not None:
+        ask_for_copies(db, None, now)
 
 
 def copies_made(
@@ -434,9 +461,12 @@ def copies_made(
     """The worker made them. What the file says of itself (`caption`, `credit`, and `taken` as in
     photos/reading.py) is written only where nothing is, and only while nobody wrote anything."""
     photo = _hold(db, photo_id)
-    photo.state, photo.problem = PhotoState.READY, None
+    _begin_anew(photo)
+    photo.state = PhotoState.READY
     photo.width, photo.height = width, height
-    if photo.revision != 1:
+    # Its revision does not tell: a restore gives each photo a new one.
+    versions = select(PhotoVersion.id).where(PhotoVersion.photo_id == photo_id)
+    if db.scalar(versions.limit(1)) is not None:
         return
     chosen = chosen_people(db, photo_id)
     before = content_of(photo, chosen, {})
@@ -455,4 +485,20 @@ def copies_made(
 
 def cannot_be_shown(db: Session, photo_id: int, problem: str) -> None:
     photo = _hold(db, photo_id)
-    photo.state, photo.problem = PhotoState.FAULTY, problem
+    # Or another worker has made its copies meanwhile, or somebody sent a better file.
+    if photo.state == PhotoState.WAITS:
+        photo.state, photo.problem = PhotoState.FAULTY, problem
+
+
+def put_off(db: Session, photo_id: int, problem: str, now: datetime) -> None:
+    """The drive or the machine was in the way. It is tried again after a pause.
+
+    One that the machine cannot do is given up in the end, until somebody asks for it. The drive
+    is waited for without an end: the file is as good as it was."""
+    photo = _hold(db, photo_id)
+    if photo.state != PhotoState.WAITS:
+        return
+    photo.problem, photo.tries = problem, photo.tries + 1
+    photo.try_at = now + _PAUSES[min(photo.tries, len(_PAUSES)) - 1]
+    if problem == "photo_too_large" and photo.tries >= MOST_TRIES:
+        photo.state, photo.try_at = PhotoState.FAULTY, None
