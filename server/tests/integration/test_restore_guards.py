@@ -28,8 +28,8 @@ def free_port() -> str:
         return str(probe.getsockname()[1])
 
 
-def wait_until(ready: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 40
+def wait_until(ready: Callable[[], bool], seconds: float = 40) -> None:
+    deadline = time.monotonic() + seconds
     while not ready():
         assert time.monotonic() < deadline, "it never happened"
         time.sleep(0.05)

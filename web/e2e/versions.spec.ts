@@ -686,6 +686,8 @@ test("a name is given and taken away, and the text now is kept with one", async 
   await page.keyboard.type("Before moving the piano");
   await page.keyboard.press("Enter");
   const named = page.getByRole("link", { name: /Before moving the piano/ });
+  // On a phone the list is not beside it, but the name is stored before the dialog closes.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   if (!isPhone(page)) await expect(named).toBeVisible();
   await page.goto("/write/3/versions");
   await expect(named).toBeVisible();

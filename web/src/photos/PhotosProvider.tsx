@@ -44,6 +44,8 @@ interface Shared {
   busy: boolean;
   /** Answers with them as they are now, or with null if they cannot be read. */
   reload: () => Promise<Short[] | null>;
+  /** The same for a picture that did not come: once for all of them that ask within some seconds. */
+  reloadSoon: () => void;
   /** All that is known of those that were opened. */
   whole: ReadonlyMap<number, Photo>;
   /** Reads all of one. Throws an ApiError if it cannot be read. */
@@ -74,6 +76,9 @@ const Context = createContext<Shared | null>(null);
 
 const isAlike = (one: object | undefined, other: object) =>
   one !== undefined && JSON.stringify(one) === JSON.stringify(other);
+
+/** How long the list is not read again because of pictures that did not come. */
+const APART_MS = 10_000;
 
 /** Before the window closes over words that are nowhere else, on every page. */
 const askToStay = (event: BeforeUnloadEvent) => {
@@ -144,6 +149,26 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
     }
   };
   const reload = () => (reading.current ??= read());
+  const soon = useRef<{ last: number; timer?: ReturnType<typeof setTimeout> }>({ last: 0 });
+  const reloadSoon = () => {
+    const { last, timer } = soon.current;
+    if (timer !== undefined) return;
+    const next = setTimeout(
+      () => {
+        soon.current = { last: Date.now() };
+        void latest.current.reload();
+      },
+      Math.max(0, last + APART_MS - Date.now()),
+    );
+    soon.current = { last, timer: next };
+  };
+  useEffect(
+    () => () => {
+      clearTimeout(soon.current.timer);
+      soon.current = { last: 0 };
+    },
+    [],
+  );
   const during = async <T,>(work: Promise<T>): Promise<T> => {
     changes.current += 1;
     try {
@@ -181,9 +206,9 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
   const save = (id: number, revision: number, content: Content) =>
     change(id, server.save(id, revision, content));
 
-  const latest = useRef({ put, ended, open, save });
+  const latest = useRef({ put, ended, open, save, reload });
   useEffect(() => {
-    latest.current = { put, ended, open, save };
+    latest.current = { put, ended, open, save, reload };
   });
   const [saving] = useState(
     () =>
@@ -259,6 +284,7 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
       error,
       busy,
       reload,
+      reloadSoon,
       whole,
       server,
       sending,

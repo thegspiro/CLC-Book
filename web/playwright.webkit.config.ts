@@ -29,6 +29,8 @@ export default defineConfig<object, { passkeys: boolean }>({
       "attached",
       "comments",
       "photo-in-text",
+      "photos",
+      "captions",
     ],
   ].map((name) => `${name}.spec.ts`),
   globalSetup: "./e2e/mysql.ts",
@@ -53,8 +55,15 @@ export default defineConfig<object, { passkeys: boolean }>({
     { name: "iphone", use: devices["iPhone 15"] },
   ].map(({ name, use }) => ({
     name,
-    // They set the width of their windows themselves, so one of these is enough.
-    testIgnore: name === "iphone" ? [] : ["attached.spec.ts", "comments.spec.ts"],
+    // They set the width of their windows themselves, so one of these is enough. Captions are
+    // typed with keys as well as with a finger.
+    testIgnore:
+      name === "iphone"
+        ? []
+        : [
+            ...["attached.spec.ts", "comments.spec.ts", "photos.spec.ts"],
+            ...(name === "ipad" ? ["captions.spec.ts"] : []),
+          ],
     use: { ...use, browserName: isChromium ? "chromium" : "webkit" },
   })),
 });

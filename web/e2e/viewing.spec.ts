@@ -137,15 +137,24 @@ test("the bar is one line between a phone and a desk, with nothing of it cut off
   test.setTimeout(60_000);
   await setUp(page, setupUrl);
   await writeBook(stack.database, writtenBook);
+  // As narrow as if every font were a little wider: on another computer they are.
+  await page.addInitScript(() => {
+    addEventListener("resize", () => {
+      const bar = document.querySelector<HTMLElement>(".bar");
+      const isBroad = innerWidth >= 768;
+      if (bar) bar.style.setProperty("margin-inline-end", isBroad ? "30px" : "0");
+    });
+  });
   const isWhole = async (what: string) => {
     const bar = await page.locator(".bar").boundingBox();
     expect(bar?.height, what).toBeLessThan(64);
-    const out = await page.locator(".bar :is(a, button, .save-state)").evaluateAll((all) =>
-      all
+    const out = await page.locator(".bar :is(a, button, .save-state)").evaluateAll((all) => {
+      const edge = document.querySelector(".bar")?.getBoundingClientRect().right ?? 0;
+      return all
         .map((one) => ({ name: one.textContent, box: one.getBoundingClientRect() }))
-        .filter(({ box }) => box.top < 0 || box.bottom > 62 || box.right > innerWidth)
-        .map(({ name }) => name),
-    );
+        .filter(({ box }) => box.top < 0 || box.bottom > 62 || box.right > edge)
+        .map(({ name }) => name);
+    });
     expect(out, what).toEqual([]);
     const lines = await page
       .locator(".bar .button")
@@ -172,11 +181,43 @@ test("the bar is one line between a phone and a desk, with nothing of it cut off
   await page.getByRole("textbox", { name: /^Text of/ }).click();
   await page.keyboard.type("Mud ");
   await expect(page.getByText("Not saved yet: the server is not ready")).toBeVisible();
-  for (const width of [768, 820, 960, 980, 1024, 1088, 1280]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.waitForTimeout(100);
-    await isWhole(`not saved at ${width}`);
-  }
+  const isWholeAtEach = async (what: string) => {
+    for (let width = 768; width <= 1280; width += 16) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.waitForTimeout(50);
+      await isWhole(`${what} at ${width}`);
+    }
+  };
+  await isWholeAtEach("not saved");
+  await page.unroute("**/api/**");
+  await page.context().clearCookies();
+  await page.keyboard.type("Mud ");
+  await expect(page.locator(".bar").getByText("Sign in to save")).toBeVisible();
+  await isWholeAtEach("signed out");
+});
+
+test("the bar has the form of a phone as soon as the window is that narrow", async ({
+  page,
+  setupUrl,
+  stack,
+}) => {
+  // The page itself learns the width only a moment later than its styles. Here it never does.
+  await page.addInitScript(() => {
+    const first = new Map<string, boolean>();
+    const real = matchMedia;
+    window.matchMedia = (query) => {
+      const list = real(query);
+      if (!first.has(query)) first.set(query, list.matches);
+      Object.defineProperty(list, "matches", { value: first.get(query) });
+      return list;
+    };
+  });
+  await setUp(page, setupUrl);
+  await writeBook(stack.database, writtenBook);
+  await openAt(page, "/write/3", 1280);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const over = await page.locator(".bar").evaluate((bar) => bar.scrollWidth - bar.clientWidth);
+  expect(over).toBeLessThanOrEqual(0);
 });
 
 test("the bar of a phone is one line, with the account in a list behind a button", async ({
