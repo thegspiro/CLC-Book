@@ -133,10 +133,12 @@ def _columns(table: str) -> list[sa.schema.SchemaItem]:
                 sa.Column("result", sa.Enum("new", "there", "trouble", "other"), nullable=False),
                 sa.Column("problem", sa.String(40), nullable=True),
                 _reference("photo_id"),
+                _reference("damaged_id"),
                 _reference("run_id", null=False),
                 sa.PrimaryKeyConstraint("id", name="pk_photo_folder_files"),
                 sa.UniqueConstraint("path_sha256", name="uq_photo_folder_files_path_sha256"),
                 _foreign_key(table, "photo_id", "photos", "CASCADE"),
+                _foreign_key(table, "damaged_id", "photos", "SET NULL"),
                 _foreign_key(table, "run_id", "photo_folder_runs", "CASCADE"),
             ]
     raise ValueError(table)

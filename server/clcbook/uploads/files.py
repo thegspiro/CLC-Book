@@ -11,6 +11,7 @@ DATA_DIR/made/. Backups and restores leave that folder out: ops/backup/common.sh
 import hashlib
 import os
 import re
+import secrets
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -140,18 +141,19 @@ def keep(data_dir: Path, upload_id: int, extension: str) -> bytes:
     return sha256
 
 
-def scratch(data_dir: Path) -> Path:
-    """For a copy of a file that is on the server already, for keep_copy(). The worker makes one
-    at a time."""
+def scratch(data_dir: Path, job_id: int) -> Path:
+    """For a copy of a file that is on the server already, for keep_copy(). Another worker may be
+    at the same job, if one was away for long, so each has a name of its own."""
     folder = _partial(data_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    return folder / f"{_COPY}{os.getpid()}"
+    return folder / f"{_COPY}{job_id}-{secrets.token_hex(4)}"
 
 
-def clear_scratch(data_dir: Path) -> None:
-    """Removes what a worker that was ended left."""
+def clear_scratch(data_dir: Path, others: set[int]) -> None:
+    """Removes what a worker that was ended left, but nothing of these jobs, which go on."""
     for path in _partial(data_dir).glob(f"{_COPY}*"):
-        path.unlink(missing_ok=True)
+        if path.name.split("-")[1] not in {str(job_id) for job_id in others}:
+            path.unlink(missing_ok=True)
 
 
 def keep_copy(data_dir: Path, path: Path, sha256: bytes, size: int, extension: str) -> None:

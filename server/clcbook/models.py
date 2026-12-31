@@ -827,6 +827,10 @@ class FolderFile(Base):
     photo_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("photos.id", ondelete="CASCADE")
     )
+    # That of an earlier file with this name, which was damaged.
+    damaged_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("photos.id", ondelete="SET NULL")
+    )
     # The run that last came by it.
     run_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("photo_folder_runs.id", ondelete="CASCADE")
