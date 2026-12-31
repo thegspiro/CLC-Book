@@ -21,7 +21,7 @@ export const password = (id: number, more: Partial<GuestPassword> = {}): GuestPa
 
 export const problem = (key: string, kind: string, more: Partial<Problem> = {}): Problem => ({
   ...{ key, kind, name: "Thomas Avery", words: "Nobody asked Thomas Avery who had paid." },
-  ...{ subject_id: 7, source_id: null, heading_id: null, fine: false },
+  ...{ subject_id: 7, source_id: null, heading_id: null, other: null, fine: false },
   ...more,
 });
 

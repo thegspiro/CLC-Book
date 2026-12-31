@@ -50,6 +50,8 @@ export interface Problem {
   subject_id: number | null;
   source_id: number | null;
   heading_id: string | null;
+  /** For a name in words that are tagged for another: who that is, if it is in the list. */
+  other: string | null;
   /** It was ticked when this was published before. */
   fine: boolean;
 }

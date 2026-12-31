@@ -132,7 +132,7 @@ export function aboutProblem(
   problem: Problem,
   at: { piece_id: number; title: string },
 ): AboutProblem {
-  const { kind, name, words, subject_id, source_id, heading_id } = problem;
+  const { kind, name, words, subject_id, source_id, heading_id, other } = problem;
   const text = {
     to: addressOf({ piece_id: at.piece_id, ...(heading_id === null ? {} : { heading_id }) }),
     words: "Open the text",
@@ -150,6 +150,12 @@ export function aboutProblem(
             ? text
             : { to: `/people/mentions?of=${subject_id}`, words: "Find mentions" },
         ],
+      };
+    case "name_under_another_tag":
+      return {
+        says: `The real name of ${name} is in words that are tagged for ${other ?? "something that is no longer in your list"}, so readers would see it. Tag the name alone for ${name}, or write it another way.`,
+        excerpt,
+        links: [text],
       };
     case "name_out_of_reach": {
       const isInText = heading_id !== null || at.title.includes(words.trim());
@@ -184,6 +190,12 @@ export function aboutProblem(
     case "name_in_another":
       return {
         says: `“${name}” is in your list and has the real last name of ${realNames(words)} in it. Readers would see it wherever it is named. Write it another way in the text, or tick it if it gives nobody away.`,
+        excerpt: "",
+        links: [person],
+      };
+    case "real_name_in_stand_in":
+      return {
+        says: `The published name of ${name} has the real last name of ${realNames(words)} in it, so readers would see that. You can choose another one.`,
         excerpt: "",
         links: [person],
       };
@@ -224,7 +236,7 @@ export function settleWords(problems: readonly Problem[]): Omit<AboutProblem, "e
   if (people.length === 0) return null;
   const names = people.map(([, { name }]) => name);
   return {
-    says: `${listed(names)} ${names.length === 1 ? "is" : "are"} named without a tag in many places. Settle each in Find mentions, and it is not asked again. A tick here is only for this chapter or section.`,
+    says: `${listed(names)} ${names.length === 1 ? "is" : "are"} named without a tag in many places. Settle each in Find mentions. A tag there holds for good, and a no for as long as the words around it stay the same. A tick here is only for this chapter or section.`,
     links: people.map(([id, { name }]) => ({
       to: `/people/mentions?of=${id}`,
       words: `Find mentions of ${name}`,

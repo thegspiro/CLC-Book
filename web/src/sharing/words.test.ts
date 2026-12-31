@@ -14,6 +14,7 @@ import { password, shared } from "./sample";
 const kinds = [
   ...["name_untagged", "name_out_of_reach", "stand_in_missing", "source_names_person"],
   ...["relative_unchanged", "name_in_another", "stand_in_taken", "holds_guests_section"],
+  ...["name_under_another_tag", "real_name_in_stand_in"],
 ];
 const at = { piece_id: 3, title: "A rented hall" };
 const linksOf = (one: ReturnType<typeof problem>) =>
@@ -45,6 +46,26 @@ test("a place with a real name in its own says whose, and leads to its record", 
   expect(says).toContain("“Avery, Ann” and “Avery, Thomas”");
   expect(excerpt).toBe("");
   expect(links).toEqual([{ to: "/people/9", words: "Open Avery Hall" }]);
+});
+
+test("a name in words that are tagged for another says for whom, and leads to the text", () => {
+  const wife = { other: "Ruth Berg", heading_id: "roof", words: "Thomas’s wife came." };
+  const { says, excerpt, links } = aboutProblem(problem("k", "name_under_another_tag", wife), at);
+  expect(says).toContain("The real name of Thomas Avery is in words that are tagged for Ruth Berg");
+  expect(excerpt).toBe("Thomas’s wife came.");
+  expect(links).toEqual([{ to: "/write/3#roof", words: "Open the text" }]);
+  const gone = aboutProblem(problem("k", "name_under_another_tag", { other: null }), at);
+  expect(gone.says).toContain("tagged for something that is no longer in your list");
+});
+
+test("a published name with a real one in it says whose, and leads to its record", () => {
+  const eve = { name: "Eve Avery", subject_id: 9, words: "Avery, Thomas" };
+  const { says, excerpt, links } = aboutProblem(problem("k", "real_name_in_stand_in", eve), at);
+  expect(says).toContain(
+    "The published name of Eve Avery has the real last name of “Avery, Thomas”",
+  );
+  expect(excerpt).toBe("");
+  expect(links).toEqual([{ to: "/people/9", words: "Open Eve Avery" }]);
 });
 
 test("a name that no tag can reach is in the text, or on the title page", () => {
@@ -121,7 +142,7 @@ test("many names without a tag are better settled in Find mentions", () => {
   expect(settleWords([...untagged(4), ...untagged(4, ruth)])).toBeNull();
   expect(settleWords([...untagged(4), problem("k", "source_names_person")])).toBeNull();
   expect(settleWords(untagged(5))).toEqual({
-    says: "Thomas Avery is named without a tag in many places. Settle each in Find mentions, and it is not asked again. A tick here is only for this chapter or section.",
+    says: "Thomas Avery is named without a tag in many places. Settle each in Find mentions. A tag there holds for good, and a no for as long as the words around it stay the same. A tick here is only for this chapter or section.",
     links: [{ to: "/people/mentions?of=7", words: "Find mentions of Thomas Avery" }],
   });
   const both = settleWords([...untagged(5), ...untagged(6, ruth)]);
