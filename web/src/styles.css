@@ -1233,7 +1233,7 @@ a.title-button:hover {
 
 .menu-list {
   position: absolute;
-  z-index: 5;
+  z-index: 8; /* over what stays in place at an edge, such as the buttons of the outline */
   top: calc(100% + 0.25rem);
   left: 0;
   width: max-content;
