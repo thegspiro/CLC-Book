@@ -24,6 +24,14 @@ const contributor = { ...me, role: "contributor" };
 
 beforeEach(forgetHere);
 
+/** The form comes a moment after its page, once it has a key of its own. */
+const isOpen = async () => {
+  await screen.findByRole("heading", { level: 1 });
+  await waitFor(() => {
+    expect(screen.queryByText("Opening it")).toBeNull();
+  });
+};
+
 async function open(
   at: number | "new",
   start: Subject[] = some,
@@ -40,13 +48,13 @@ async function open(
   });
   const show = () => render(<App origin={site.public_origin} site={site} />);
   const view = show();
-  await screen.findByRole("heading", { level: 1 });
+  await isOpen();
   return {
     ...{ ...model, server },
     reload: async () => {
       view.unmount();
       show();
-      await screen.findByRole("heading", { level: 1 });
+      await isOpen();
     },
   };
 }
@@ -58,7 +66,11 @@ const type = (label: string | RegExp, value: string) => {
 };
 const value = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value;
 const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
-const isSaved = () => screen.findByText("All changes saved");
+/** Without findByText(), which prints the whole page each time that it does not find it yet. */
+const isSaved = () =>
+  waitFor(() => {
+    expect(screen.queryByText("All changes saved") !== null).toBe(true);
+  });
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 const other = (at: number, of: number) =>
   within(screen.getByRole("group", { name: `Other name ${at} of ${of}` }));
@@ -522,7 +534,10 @@ test("two are shown side by side before they are merged, and can be taken apart 
   expect(location.pathname).toBe(`/people/${zoe.id}`);
   expect(heading()).toBe("Šimek, Zoë");
   expect(find(thomas.id).merged_into).toBe(zoe.id);
-  expect(screen.getAllByLabelText("Other name")[0]).toHaveProperty("value", "Avery, Thomas");
+  expect((await screen.findAllByLabelText("Other name"))[0]).toHaveProperty(
+    "value",
+    "Avery, Thomas",
+  );
 
   const merged = within(screen.getByRole("region", { name: "Merged into this one" }));
   expect(merged.getAllByRole("link").map((one) => one.textContent)).toEqual([
@@ -564,6 +579,23 @@ test("two with too many names together are not merged, and it says why", async (
   // 30 of one, 20 that are new, and the name itself.
   expect(screen.getByText(/they would have 51 other names/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+});
+
+test("the focus is on what was done from the moment that it is said", async () => {
+  await open(thomas.id);
+  const apart = button("Take apart again Avery, Tommy");
+  apart.focus();
+  const had: boolean[] = [];
+  // Told as soon as the page has changed, before anything that React does later.
+  const watcher = new MutationObserver(() => {
+    const said = screen.queryByText(/is in the list again, as it was before/);
+    if (said !== null) had.push(document.activeElement?.className === "subject-done");
+  });
+  watcher.observe(document.body, { childList: true, subtree: true });
+  fireEvent.click(apart);
+  await screen.findByText(/is in the list again, as it was before/);
+  watcher.disconnect();
+  expect(had[0]).toBe(true);
 });
 
 test("a refused merge says why and changes nothing", async () => {
@@ -621,7 +653,8 @@ test("the focus goes to what is said after merging and taking apart, and only th
   click("Merge");
   await hasFocus(/^“Avery, Thomas” is merged into this one now/);
   expect(heading()).toBe("Šimek, Zoë");
-  click("Take apart again Avery, Thomas");
+  // It comes with the form, a moment after what is said.
+  fireEvent.click(await screen.findByRole("button", { name: "Take apart again Avery, Thomas" }));
   await hasFocus(/^“Avery, Thomas” is in the list again/);
   // It was about that visit.
   fireEvent.click(screen.getByRole("link", { name: "All people and places" }));

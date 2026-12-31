@@ -4,8 +4,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAction } from "../action";
 import { ApiError } from "../api";
 import { codeOf, isEnded, useMe, useSession } from "../session";
-import { newId } from "../writing/ids";
 import type { Begun, DraftStore } from "./drafts";
+import type { Keys } from "./useDraft";
 
 /** A record as the server has it. */
 export interface Saved {
@@ -54,8 +54,7 @@ interface Given<One, Content, Form, Draft> {
   keptFor: number | null;
   /** What was typed before and not saved, if anything. */
   begun: Begun<Form> | null;
-  /** Tells the other windows that these words are in use here. */
-  own: (key: string) => void;
+  keys: Keys;
   /** Told under which key what is typed is kept, and null when there is nothing unsaved. */
   onDraft: ((key: string | null) => void) | undefined;
   onMade: ((one: One) => void) | undefined;
@@ -68,10 +67,10 @@ interface Given<One, Content, Form, Draft> {
   toMend: (content: Content, form: Form) => string | null;
 }
 
-export function useEditor<One extends Saved & Content, Content, Form, Draft>(
+export function useEditor<One extends Saved & Content, Content, Form, Draft extends Begun<unknown>>(
   given: Given<One, Content, Form, Draft>,
 ) {
-  const { way, one, keptFor, begun, own, onDraft, onMade, server, toMend } = given;
+  const { way, one, keptFor, begun, keys, onDraft, onMade, server, toMend } = given;
   const { store, contentOf, isSame, codes } = way;
   const { user_key } = useMe();
   const { state, hold } = useSession();
@@ -106,10 +105,28 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
   // With words that are not saved the page stays when the session ends.
   useEffect(() => hold(() => latest.current.isChanged, { asksItself: true }), [hold]);
 
+  // One that was left while it was saving has let go of its keys, and its page is another by now.
+  const isGone = useRef(false);
+  useEffect(() => {
+    isGone.current = false;
+    return () => {
+      isGone.current = true;
+    };
+  }, []);
+  /**
+   * Whether what is stored is as this form left it, which stores nothing for what is no change.
+   * If not, another form has gone on with these words by now, or thrown them away.
+   */
+  const mayTouch = ({ key, at, same }: Typed<Form>) => {
+    if (!isGone.current) return true;
+    const stored = store.draftBy(user_key, key);
+    return stored === null ? same : stored.at === at;
+  };
+
   // The key that the page knows of. At first it may know one that is gone, or none.
   const told = useRef<string | null | undefined>(undefined);
   const tell = (key: string | null) => {
-    if (told.current === key) return;
+    if (told.current === key || isGone.current) return;
     told.current = key;
     onDraft?.(key);
   };
@@ -124,15 +141,17 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
     store.keepDraft(user_key, way.draft(id, { key, form, revision, at }));
   const put = (next: Typed<Form> | null) => {
     const before = latest.current.typed;
+    const last = before ?? next;
+    const isOurs = last === null || mayTouch(last);
     latest.current.typed = next;
     setTyped(next);
-    if (before !== null && before.key !== next?.key) store.dropDraft(user_key, before.key);
+    if (isOurs && before !== null && before.key !== next?.key)
+      store.dropDraft(user_key, before.key);
     if (next === null || next.same) {
-      if (next !== null) store.dropDraft(user_key, next.key);
+      if (isOurs && next !== null) store.dropDraft(user_key, next.key);
       setIsKept(true);
       tell(null);
-    } else {
-      own(next.key);
+    } else if (isOurs) {
       setIsKept(keep(keptFor, next));
       tell(next.key);
     }
@@ -143,7 +162,7 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
     setSaid(null);
     put({
       form,
-      key: typed?.key ?? newId(),
+      key: typed?.key ?? keys.next(),
       revision: typed?.revision ?? one?.revision ?? null,
       at: Date.now(),
       same: isSame(contentOf(form, one), saved.content),
@@ -175,6 +194,7 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
   }, [isDone]);
 
   const makeIt = async (sent: Typed<Form>): Promise<void> => {
+    await keys.spend(sent.key);
     let made = await server.make(sent.key, content);
     let left: { form: Form; revision: number } | null = null;
     // An answer was lost before, and it was made then, as it was typed at that time.
@@ -190,9 +210,11 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
     const { typed } = latest.current;
     if (typed !== null && typed.form !== sent.form)
       left = { form: typed.form, revision: left?.revision ?? made.revision };
-    if (left !== null) keep(made.id, { ...left, key: newId(), at: Date.now() });
+    const isOurs = mayTouch(typed ?? sent);
     put(null);
-    onMade?.(made);
+    // Under the key that is held already. It was sent for this same record.
+    if (left !== null && isOurs) keep(made.id, { ...left, key: sent.key, at: Date.now() });
+    if (!isGone.current) onMade?.(made);
   };
 
   const saveIt = async ({ id, revision }: One, sent: Typed<Form>): Promise<void> => {
@@ -259,7 +281,7 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
     else
       void send(
         typed ?? {
-          ...{ form, key: newId(), revision: one?.revision ?? null },
+          ...{ form, key: keys.next(), revision: one?.revision ?? null },
           ...{ at: Date.now(), same: true },
         },
       );
@@ -321,6 +343,6 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft>(
 }
 
 export type Editor = Omit<
-  ReturnType<typeof useEditor<Saved, unknown, unknown, unknown>>,
+  ReturnType<typeof useEditor<Saved, unknown, unknown, Begun<unknown>>>,
   "form" | "content" | "change"
 >;

@@ -234,21 +234,52 @@ function WritePiece({ id }: { id: number }) {
   useLayoutEffect(() => {
     settle.current = settleText;
   });
-  const soon = () => {
-    follow.current ??= setTimeout(() => {
-      settle.current();
-    }, FOLLOW_MS);
-  };
+  // What follows the text also moves what is beside it. A link that moves away between the press
+  // and the release is not followed, so the lists wait for the end of it.
+  const isPressed = useRef(false);
+  const hasToFollow = useRef(false);
+  const [soon] = useState(() => () => {
+    if (isPressed.current) hasToFollow.current = true;
+    else
+      follow.current ??= setTimeout(() => {
+        // At once, or a press could come before the lists have moved.
+        flushSync(() => {
+          settle.current();
+        });
+      }, FOLLOW_MS);
+  });
   useEffect(() => {
+    const press = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      isPressed.current = true;
+      if (follow.current === undefined) return;
+      clearTimeout(follow.current);
+      follow.current = undefined;
+      hasToFollow.current = true;
+    };
+    const release = () => {
+      isPressed.current = false;
+      if (!hasToFollow.current) return;
+      hasToFollow.current = false;
+      soon(); // the click is still to come
+    };
     const hide = () => {
       settle.current();
     };
+    window.addEventListener("pointerdown", press, { capture: true });
+    window.addEventListener("pointerup", release, { capture: true });
+    window.addEventListener("pointercancel", release, { capture: true });
+    window.addEventListener("contextmenu", release, { capture: true }); // it may take the release
     window.addEventListener("pagehide", hide);
     return () => {
+      window.removeEventListener("pointerdown", press, { capture: true });
+      window.removeEventListener("pointerup", release, { capture: true });
+      window.removeEventListener("pointercancel", release, { capture: true });
+      window.removeEventListener("contextmenu", release, { capture: true });
       window.removeEventListener("pagehide", hide);
       hide();
     };
-  }, []);
+  }, [soon]);
 
   const live = useMemo(() => (text === null ? null : headingsOf(text)), [text]);
   const words = text === null ? (piece?.words ?? 0) : countWords(text);

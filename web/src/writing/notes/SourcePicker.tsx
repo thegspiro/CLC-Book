@@ -4,8 +4,8 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { Locator } from "../../../../citations/src/types.ts";
 import { isInWord, useSingleEnter } from "../../held";
 import { useMe } from "../../session";
-import { draftBy, draftsOf, dropDraft, keepDraft, newKey } from "../../sources/drafts";
-import { contentOf, emptyForm } from "../../sources/form";
+import { draftBy, draftsOf, dropDraft } from "../../sources/drafts";
+import { contentOf, emptyForm, type Form } from "../../sources/form";
 import { kinds } from "../../sources/kinds";
 import { searchSources } from "../../sources/search";
 import { NewSource } from "../../sources/SourceEditor";
@@ -49,6 +49,8 @@ export function SourceName({ source }: { source: Source }) {
   );
 }
 
+const formWith = (title: string): Form => ({ ...emptyForm(), text: { title } });
+
 interface Props {
   /** The place to begin with, such as that of the source which another one takes the place of. */
   locator?: Locator | null;
@@ -70,8 +72,10 @@ export function SourcePicker(props: Props) {
   const [marked, setMarked] = useState<number | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [place, setPlace] = useState(locator);
-  /** While a new source is made: what is kept of it from before. */
+  /** While a new source is made: what is kept of it from before, or else what it is named. */
   const [making, setMaking] = useState<{ draft: string | null; title: string } | null>(null);
+  /** The words that were looked for are kept under this, once they are those of a new source. */
+  const keptAs = useRef<string | null>(null);
   const [used] = useState(() => usedLast(user_key));
   const form = useRef<HTMLFormElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -129,29 +133,28 @@ export function SourcePicker(props: Props) {
     if (done === undefined) end(source, null);
     else setPicked(source.id);
   };
-  /** A new source, named like the words that were looked for. */
-  const make = (title: string) => {
-    const draft = title === "" ? null : newKey();
-    if (draft !== null) {
-      const form = { ...emptyForm(), text: { title } };
-      keepDraft(user_key, { key: draft, source: null, form, revision: null, at: Date.now() });
-    }
-    setMaking({ draft, title });
-  };
   const back = () => {
     if (making === null) return;
     // The words that were only looked for are nothing to go on with.
-    const { draft, title } = making;
-    const left = draft === null ? null : draftBy(user_key, draft);
-    const same = { ...emptyForm(), text: { title } };
-    if (left !== null && title !== "" && JSON.stringify(left.form) === JSON.stringify(same))
+    const { title } = making;
+    const left = keptAs.current === null ? null : draftBy(user_key, keptAs.current);
+    if (left !== null && JSON.stringify(left.form) === JSON.stringify(formWith(title)))
       dropDraft(user_key, left.key);
+    keptAs.current = null;
     setMaking(null);
   };
   if (making !== null)
     return (
       <Making
         draft={making.draft}
+        first={
+          making.title === ""
+            ? undefined
+            : (key) => {
+                keptAs.current = key;
+                return formWith(making.title);
+              }
+        }
         onBack={back}
         onMade={(source) => {
           setMaking(null);
@@ -241,7 +244,7 @@ export function SourcePicker(props: Props) {
             {isKnown && (
               <Button
                 onClick={() => {
-                  make(isNone ? words.trim() : "");
+                  setMaking({ draft: null, title: isNone ? words.trim() : "" });
                 }}
               >
                 {isNone ? `Add “${words.trim()}” as a new source` : "Add a new source"}
@@ -299,10 +302,11 @@ export function SourcePicker(props: Props) {
 /** The form of a new source, in the same dialog. */
 function Making(props: {
   draft: string | null;
+  first: ((key: string) => Form) | undefined;
   onBack: () => void;
   onMade: (source: Source) => void;
 }) {
-  const { draft, onBack, onMade } = props;
+  const { onBack, ...form } = props;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     title.current?.focus();
@@ -325,7 +329,7 @@ function Making(props: {
           Back to your sources
         </button>
       </div>
-      <NewSource draft={draft} onMade={onMade} />
+      <NewSource {...form} />
     </div>
   );
 }
