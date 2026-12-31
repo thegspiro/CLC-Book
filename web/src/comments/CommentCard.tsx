@@ -1,0 +1,285 @@
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { day } from "../sharing/words";
+import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import { useComments } from "./CommentsProvider";
+import type { GuestComment, Reply } from "./types";
+import { failedWords, faultIn, isWaiting } from "./words";
+
+/** The id of what names a card, to give it the focus. */
+export const cardId = (id: number) => `comment-${id}`;
+
+interface Props {
+  comment: GuestComment;
+  /** The words that it is about. */
+  about: ReactNode;
+  /** As deep as the card is in its page. */
+  level: 3 | 4;
+  /** Asked for something that takes the card out of its list. */
+  onLeaving: () => void;
+}
+
+/** Which of these is to have the focus, once it is there. */
+type Part = "field" | "reply" | "keep" | "delete" | `delete ${number}`;
+
+/** One comment with the replies to it, and what can be done with it. All of it is only text. */
+export function CommentCard({ comment, about, level, onLeaving }: Props) {
+  const { id, name, said, written_at, replies } = comment;
+  const { askedOf, draftOf, change, reply, dealWith, remove, removeReply } = useComments();
+  /** What the card asks about before it is deleted. */
+  const [deletes, setDeletes] = useState<"all" | Reply | null>(null);
+  const [fault, setFault] = useState<string | null>(null);
+  const [news, setNews] = useState("");
+  const card = useRef<HTMLElement>(null);
+  /** `late`: after an answer that took its time. */
+  const next = useRef<{ part: Part; late?: true } | null>(null);
+  useLayoutEffect(() => {
+    if (next.current === null) return;
+    const { part, late } = next.current;
+    const target = card.current?.querySelector<HTMLElement>(`[data-part="${part}"]`);
+    if (!target) return;
+    next.current = null;
+    const { activeElement: active } = document;
+    // Whoever has gone somewhere else meanwhile stays there.
+    if (!late || active === document.body || card.current?.contains(active)) target.focus();
+  });
+
+  const asked = askedOf(id);
+  const isBusy = asked?.code === null;
+  const draft = draftOf(id);
+  const Heading = `h${level}` as const;
+  const whose = <span className="sr-only">{` (comment of ${name})`}</span>;
+
+  const send = async () => {
+    const wrong = faultIn(draft.said);
+    setFault(wrong);
+    if (wrong !== null) {
+      card.current?.querySelector("textarea")?.focus();
+      return;
+    }
+    setNews("");
+    if (!(await reply(id))) return;
+    next.current = { part: "reply", late: true };
+    setNews("Your reply was sent.");
+  };
+  const askFor = (what: "all" | Reply) => {
+    next.current = { part: "keep" };
+    setDeletes(what);
+  };
+  const keep = () => {
+    const part =
+      deletes === "all" || deletes === null ? "delete" : (`delete ${deletes.id}` as const);
+    next.current = { part };
+    setDeletes(null);
+  };
+  const deleteIt = async () => {
+    if (deletes === "all") {
+      onLeaving();
+      await remove(id);
+    } else if (deletes !== null) {
+      setNews("");
+      if (!(await removeReply(id, deletes.id))) return;
+      next.current = { part: "reply", late: true };
+      setDeletes(null);
+      setNews("Your reply was deleted.");
+    }
+  };
+  const sure = (words: string) => (
+    <div className="guest-comment-sure" role="group" aria-label="Delete it?">
+      <p>{words}</p>
+      <div className="actions">
+        <Button data-part="keep" onClick={keep}>
+          Keep it
+        </Button>
+        <Button busy={isBusy} onClick={() => void deleteIt()}>
+          Delete
+        </Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <article ref={card} className="guest-comment" aria-labelledby={cardId(id)}>
+      <Heading id={cardId(id)} tabIndex={-1} dir="auto">
+        {name}
+      </Heading>
+      <p className="quiet">{day(written_at)}</p>
+      {about}
+      <p className="comment-said" dir="auto">
+        {said}
+      </p>
+      {replies.map((one) => (
+        <div key={one.id} className="guest-comment-reply">
+          <p className="quiet">You replied, {day(one.written_at)}</p>
+          <p className="comment-said" dir="auto">
+            {one.said}
+          </p>
+          {deletes !== null && deletes !== "all" && deletes.id === one.id ? (
+            sure("Delete this reply? The guest no longer sees it either.")
+          ) : (
+            <button
+              type="button"
+              className="link-button"
+              data-part={`delete ${one.id}`}
+              aria-disabled={isBusy || undefined}
+              onClick={() => {
+                if (!isBusy) askFor(one);
+              }}
+            >
+              Delete reply
+              <span className="sr-only">{` to ${name}`}</span>
+            </button>
+          )}
+        </div>
+      ))}
+      {draft.isOpen && (
+        <ReplyForm
+          to={name}
+          said={draft.said}
+          fault={fault}
+          isBusy={isBusy}
+          onChange={(words) => {
+            setFault(null);
+            change(id, { said: words });
+          }}
+          onSend={() => void send()}
+          onClose={() => {
+            setFault(null);
+            next.current = { part: "reply" };
+            change(id, { isOpen: false });
+          }}
+        />
+      )}
+      {asked !== undefined && asked.code !== null && (
+        <p className="guest-comment-failed" role="alert">
+          <Icon name="attention" />
+          <span>{failedWords(asked.work, asked.code)}</span>
+        </p>
+      )}
+      {deletes === "all" ? (
+        sure(
+          replies.length === 0
+            ? "Delete this comment? The guest no longer sees it either, and it cannot be brought back."
+            : "Delete this comment and what you replied? The guest no longer sees it either, and it cannot be brought back.",
+        )
+      ) : (
+        <div className="share-actions">
+          {!draft.isOpen && (
+            <button
+              type="button"
+              className="link-button"
+              data-part="reply"
+              onClick={() => {
+                next.current = { part: "field" };
+                setNews("");
+                change(id, { isOpen: true });
+              }}
+            >
+              {draft.said.trim() === "" ? "Reply" : "Go on with your reply"}
+              {whose}
+            </button>
+          )}
+          <button
+            type="button"
+            className="link-button"
+            aria-disabled={isBusy || undefined}
+            onClick={() => {
+              if (isBusy) return;
+              onLeaving();
+              void dealWith(id, isWaiting(comment));
+            }}
+          >
+            {isWaiting(comment) ? "Dealt with" : "Not dealt with"}
+            {whose}
+          </button>
+          <button
+            type="button"
+            className="link-button"
+            data-part="delete"
+            aria-disabled={isBusy || undefined}
+            onClick={() => {
+              if (!isBusy) askFor("all");
+            }}
+          >
+            Delete
+            {whose}
+          </button>
+        </div>
+      )}
+      <p className="sr-only" role="status">
+        {news}
+      </p>
+    </article>
+  );
+}
+
+function ReplyForm(props: {
+  to: string;
+  said: string;
+  fault: string | null;
+  isBusy: boolean;
+  onChange: (said: string) => void;
+  onSend: () => void;
+  onClose: () => void;
+}) {
+  const { to, said, fault, isBusy, onChange, onSend, onClose } = props;
+  const id = useId();
+  return (
+    <form
+      className="guest-comment-form"
+      aria-label={`Reply to ${to}`}
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!isBusy) onSend();
+      }}
+    >
+      <label htmlFor={id}>Your reply</label>
+      <textarea
+        id={id}
+        data-part="field"
+        rows={4}
+        dir="auto"
+        value={said}
+        aria-describedby={`${id}-help`}
+        aria-invalid={fault !== null || undefined}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      />
+      <p id={`${id}-help`} className={fault === null ? "quiet" : "field-error"}>
+        {fault === null ? (
+          "Only this guest sees it, on the device they wrote from."
+        ) : (
+          <span role="alert">{fault}</span>
+        )}
+      </p>
+      <div className="actions">
+        <Button kind="main" type="submit" busy={isBusy}>
+          Send
+        </Button>
+        <Button onClick={onClose}>Not now</Button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * For a list from which cards go: the focus goes on to the one that comes next, or to what
+ * `orElse` finds. Whoever is somewhere else by then stays there.
+ */
+export function useNextCard(ids: readonly number[], orElse: () => HTMLElement | null | undefined) {
+  const leaving = useRef(new Map<number, number>());
+  useLayoutEffect(() => {
+    for (const [id, at] of leaving.current) {
+      if (ids.includes(id)) continue;
+      leaving.current.delete(id);
+      if (document.activeElement !== document.body) continue;
+      const next = ids[Math.min(at, ids.length - 1)];
+      (next === undefined ? orElse() : document.getElementById(cardId(next)))?.focus();
+    }
+  });
+  return (id: number) => {
+    leaving.current.set(id, ids.indexOf(id));
+  };
+}

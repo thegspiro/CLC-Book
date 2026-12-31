@@ -12,6 +12,8 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { ChapterComments } from "../comments/ChapterComments";
+import type { Range } from "../comments/inText";
 import { messageFor } from "../messages";
 import { useMe, useSession } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
@@ -657,6 +659,19 @@ function WritePiece({ id }: { id: number }) {
     });
     toText();
   };
+  /** To the words that a guest has commented on. */
+  const toWords = (spot: Range) => {
+    if (editor === null) return;
+    stay();
+    flushSync(() => {
+      setSheet(null);
+    });
+    const { doc, tr } = editor.state;
+    tr.setSelection(TextSelection.near(doc.resolve(spot.to), -1));
+    editor.view.dispatch(showFound(tr, spot));
+    if (!hasFinger) editor.view.focus();
+    editor.view.dom.querySelector(".found")?.scrollIntoView({ block: "center" });
+  };
   const notes = useNotes(editor);
   const tags = useTags({
     ...{ userKey: user_key, piece: id, editor, editable, text, place },
@@ -816,6 +831,7 @@ function WritePiece({ id }: { id: number }) {
         </SidePanel>
       )
     );
+  const comments = <ChapterComments piece={id} editor={editor} onGo={toWords} />;
   const toVersions = (
     <a className="link link-tall" href={versionsPath(id)}>
       Earlier versions
@@ -1015,6 +1031,7 @@ function WritePiece({ id }: { id: number }) {
                 {hide("details")}
               </div>
               {panel}
+              {comments}
               {toVersions}
               {!hasSize && size}
             </section>
@@ -1068,6 +1085,7 @@ function WritePiece({ id }: { id: number }) {
           >
             <div className="contents" {...staying}>
               {panel}
+              {comments}
               {toVersions}
               {size}
             </div>
