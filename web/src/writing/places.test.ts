@@ -237,3 +237,27 @@ test("a chapter with words before its first section can be split there", () => {
   const [, first] = rowsOf(with_, shelves);
   expect(first && possible(with_, first, "admin").split).toBe(true);
 });
+
+test("a chapter with only a photo before its first section can be split there too", () => {
+  const first = { ...section("First", 50, [{ ...topic("Below", 10), photos: 2 }]), photos: 3 };
+  const splits = (photos: number) => {
+    const [, row] = rowsOf(outline({ body: [piece(1, "One", [first], { photos })] }), shelves);
+    return (
+      row && possible(outline({ body: [piece(1, "One", [first], { photos })] }), row, "admin").split
+    );
+  };
+  expect(splits(3)).toBe(false);
+  expect(splits(4)).toBe(true);
+});
+
+test("photos go with the section that is moved", () => {
+  const before = outline({
+    body: [
+      piece(1, "One", [{ ...section("First"), photos: 2 }], { photos: 3 }),
+      piece(2, "Two", [section("Other")]),
+    ],
+  });
+  const [, first] = rowsOf(before, shelves);
+  const after = first && moved(before, first.item, { piece_id: 2 });
+  expect(after?.body.map((entry) => "photos" in entry && entry.photos)).toEqual([1, 2]);
+});

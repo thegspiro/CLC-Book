@@ -35,7 +35,7 @@ import {
 import { FolderLine, FromFolder, useFolder } from "./FromFolder";
 import { Picking } from "./Picking";
 import { toCaptions, withoutCaption } from "./run";
-import { AddPhotos, DropPhotos, Sending } from "./Sending";
+import { AddPhotos, DropPhotos, Sending, WithChooser } from "./Sending";
 import { between, placeAfter } from "./tiles";
 import type { Short } from "./types";
 import { hasCaption } from "./words";
@@ -56,12 +56,12 @@ interface Props {
 
 /** Goes straight into a dialog, which is then as wide as it needs. */
 export function Wall(props: Props) {
-  if (props.onChoose === undefined) return <Library {...props} />;
-  return (
-    <div className="photo-chooser">
+  const all = (
+    <WithChooser>
       <Library {...props} />
-    </div>
+    </WithChooser>
   );
+  return props.onChoose === undefined ? all : <div className="photo-chooser">{all}</div>;
 }
 
 function Library({ onChoose, head, children }: Props) {
@@ -97,7 +97,12 @@ function Library({ onChoose, head, children }: Props) {
   const isPicking = picked !== null;
   const wasPicking = useRef(isPicking);
   useEffect(() => {
-    if (wasPicking.current && !isPicking) select.current?.focus(); // what had it is gone
+    // The button that was pressed is gone.
+    if (wasPicking.current && !isPicking) select.current?.focus();
+    if (!wasPicking.current && isPicking)
+      document
+        .querySelector<HTMLElement>('.photo-wall [tabindex="0"]')
+        ?.focus({ preventScroll: true });
     wasPicking.current = isPicking;
   }, [isPicking]);
 

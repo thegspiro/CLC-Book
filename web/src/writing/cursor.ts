@@ -8,6 +8,7 @@ import { Extension, type Editor } from "@tiptap/core";
 import { GapCursor } from "@tiptap/pm/gapcursor";
 import { NodeSelection, Plugin, Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
+import { PHOTO } from "./photos/shape";
 
 /** Whether letters have a place to go. What is selected in a label is left alone. */
 function hasPlace(view: EditorView): boolean {
@@ -41,6 +42,13 @@ export function toMark(editor: Editor, at: number) {
   elementAt(editor)?.scrollIntoView({ block: "center" });
 }
 
+/** Selects the photo at this place, in the middle of the window. */
+export function toPhoto({ view, state }: Editor, at: number) {
+  view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, at)));
+  const photo = view.nodeDOM(at);
+  if (photo instanceof Element) photo.scrollIntoView({ block: "center" });
+}
+
 /** What the cursor is at: the sign before it, as of a footnote, or else its paragraph. */
 export function elementAt({ view, state }: Editor): Element | null {
   const { head } = state.selection;
@@ -63,10 +71,14 @@ export function lineBeside({ $from, $to }: Selection): Selection {
   );
 }
 
-/** A scene break or photo at the start is selected, and a letter would take its place. */
-function toLine(view: EditorView): void {
+/**
+ * A scene break is selected, and a letter would take its place. Below a photo it goes by itself, so
+ * one that somebody has selected stays so.
+ */
+function toLine(view: EditorView, isPlaced: boolean): void {
   const { selection, tr } = view.state;
   if (!(selection instanceof NodeSelection) || selection.node.isInline) return;
+  if (isPlaced && selection.node.type.name === PHOTO) return;
   view.dispatch(tr.setSelection(lineBeside(selection)));
 }
 
@@ -86,6 +98,8 @@ function cursorOnFocus(): Plugin {
   let isTab = false;
   /** Whether only the window lost the focus. Its selection is as it was. */
   let isAway = false;
+  /** Whether the cursor was put anywhere yet, or is only where a new text has it. */
+  let isPlaced = false;
   let page: EditorView | null = null;
   const put = () => {
     if (page?.editable === true && page.hasFocus() && !hasPlace(page)) page.focus();
@@ -112,6 +126,9 @@ function cursorOnFocus(): Plugin {
       document.addEventListener("mouseup", onMouseUp, true);
       document.addEventListener("keydown", onKeyDown, true);
       return {
+        update: ({ state }, before) => {
+          if (!state.selection.eq(before.selection)) isPlaced = true;
+        },
         destroy: () => {
           page = null;
           document.removeEventListener("mousedown", onMouseDown, true);
@@ -131,7 +148,7 @@ function cursorOnFocus(): Plugin {
           isAway = false;
           // With the mouse, the cursor goes where it is pressed.
           if (isPressed || isBack || !view.editable) return false;
-          toLine(view);
+          toLine(view, isPlaced);
           view.focus();
           // Not with the others, which may be on their way to another place in the text.
           if (isTab) view.dispatch(view.state.tr.scrollIntoView());

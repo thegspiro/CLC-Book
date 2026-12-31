@@ -45,8 +45,8 @@ const shown = {
 };
 const both = [shown, { ...shown, photo_id: 2, width: 4000, height: 3000, credit: "" }];
 
-function open(more: Record<string, object | null | ((body: unknown) => object)> = {}) {
-  history.replaceState(null, "", "/write/11");
+function open(more: Record<string, object | null | ((body: unknown) => object)> = {}, hash = "") {
+  history.replaceState(null, "", `/write/11${hash}`);
   let revision = hall.revision;
   const server = fakeServer({
     "GET /me": me,
@@ -379,4 +379,86 @@ test("on a phone Photo is in the menu of styles, and is among the keys", async (
   fireEvent.click(screen.getByRole("button", { name: /^Style/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
   expect(screen.getByText("Put a photo into the text")).toBeTruthy();
+});
+
+const selected = () => document.querySelector("figure.ProseMirror-selectednode");
+const GONE = "What this link led to is not in the text any more.";
+
+test("a link to a photo selects it and shows it", async () => {
+  const seen: Element[] = [];
+  vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+    seen.push(this);
+  });
+  open({}, "#two000000000");
+  await settle(300);
+  expect(selected()?.textContent).toContain("Own words");
+  expect(seen.at(-1)).toBe(selected());
+  expect(screen.queryByText(GONE)).toBeNull();
+  expect(details().getByRole("heading", { level: 2, name: "Photo" })).toBeTruthy();
+  expect(document.activeElement).toBe((await editor()).view.dom);
+});
+
+test("a link to a photo that is gone says so", async () => {
+  open({}, "#three0000000");
+  await settle(300);
+  expect(selected()).toBeNull();
+  expect(screen.getByText(GONE)).toBeTruthy();
+});
+
+test("a chapter that begins with a photo opens at its first line, as any other does", async () => {
+  const text = block("doc", photo(3, "zero"), heading(1, "The first gathering", "gathering"));
+  open({ "POST /pieces/11/editing": { token: "t", piece: { ...hall, text } } });
+  await settle(300);
+  expect(selected()).toBeNull();
+  expect((await editor()).state.selection).toBeInstanceOf(TextSelection);
+});
+
+test("the caption for this place comes back when that of the library was only tried", async () => {
+  open();
+  await settle();
+  await choose("two");
+  const tick = () => details().getByRole("checkbox", { name: "Use the caption of the library" });
+  fireEvent.click(tick());
+  expect((await photos())[1]).toMatchObject({ caption: null });
+  fireEvent.click(tick());
+  expect((await photos())[1]?.caption).toMatchObject([{ text: "Own words" }]);
+});
+
+test("the second press of a double one in the dialog does nothing on the page behind", async () => {
+  open(choosing);
+  await settle();
+  await goTo("Thomas");
+  byKey();
+  await settle();
+  const pressed = vi.fn();
+  const behind = document.querySelector("h1") as Element;
+  for (const kind of ["mousedown", "click"]) behind.addEventListener(kind, pressed);
+  fireEvent.click(dialog().getByRole("button", { name: /A picnic/ }), { detail: 1 });
+  const again = (detail: number) => {
+    for (const kind of ["mousedown", "mouseup", "click"] as const)
+      fireEvent(behind, new MouseEvent(kind, { detail, bubbles: true, cancelable: true }));
+  };
+  again(2);
+  expect(pressed).not.toHaveBeenCalled();
+  expect(selected()).not.toBeNull();
+  // The next one is meant.
+  again(1);
+  expect(pressed).toHaveBeenCalledTimes(2);
+  again(2);
+  expect(pressed).toHaveBeenCalledTimes(4);
+});
+
+test("in Editing, where there is no room for a button, Photo is at the end of Cite", async () => {
+  setWidth(60);
+  open(choosing);
+  await settle();
+  await goTo("Thomas");
+  fireEvent.click(screen.getByRole("button", { name: "Editing" }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Cite" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Photo/ }));
+  await settle();
+  fireEvent.click(dialog().getByRole("button", { name: /A picnic/ }));
+  await settle();
+  expect(await photos()).toHaveLength(3);
 });

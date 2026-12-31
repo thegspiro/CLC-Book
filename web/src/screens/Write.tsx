@@ -28,7 +28,7 @@ import * as changes from "../writing/changes";
 import { copyWords } from "../writing/copyWords";
 import { ChapterList } from "../writing/ChapterList";
 import { setHeading, typeIn } from "../writing/commands";
-import { elementAt, showCursor, toMark } from "../writing/cursor";
+import { elementAt, lineBeside, showCursor, toMark, toPhoto } from "../writing/cursor";
 import { Editor } from "../writing/Editor";
 import { passageOf, rangeOf, showFound } from "../writing/found";
 import { forgetPlace, keepPlace, placeIn } from "../writing/lastPlace";
@@ -65,6 +65,8 @@ import { useOutline } from "../writing/outline";
 import { PageTitle } from "../writing/PageTitle";
 import { usePanels, type Side } from "../writing/panels";
 import { may } from "../writing/places";
+import { photoAt, selectedPhoto } from "../writing/photos/commands";
+import { PHOTO } from "../writing/photos/shape";
 import { NOT_PASTED, useTextPhotos } from "../writing/photos/useTextPhotos";
 import { useShownPhotos } from "../writing/photos/useShownPhotos";
 import { countWords, headingsOf, positionOf, type Place } from "../writing/reading";
@@ -136,10 +138,11 @@ function withLive(
   live: Heading[],
   words: number,
   come_back: number,
+  photos: number,
 ): OutlineData {
   const put = <T extends OutlineData["body"][number]>(entry: T): T => {
     if (isPart(entry)) return { ...entry, chapters: entry.chapters.map(put) };
-    return entry.id === id ? { ...entry, sections: live, words, come_back } : entry;
+    return entry.id === id ? { ...entry, sections: live, words, come_back, photos } : entry;
   };
   return {
     ...outline,
@@ -340,6 +343,13 @@ function WritePiece({ id }: { id: number }) {
   const jump = (heading: string | null, focus = !hasFinger, isLink = false) => {
     if (editor === null) return;
     const { doc, tr } = editor.state;
+    const photo = heading === null ? null : photoAt(editor.state, heading);
+    if (photo !== null) {
+      toPhoto(editor, photo);
+      if (focus) editor.view.focus();
+      if (editor.isEditable) takeWords(editor, !focus);
+      return;
+    }
     const at = heading === null ? 0 : positionOf(doc, heading);
     const mark = heading === null || at !== null ? null : placeOf(doc, heading);
     if (at === null) {
@@ -365,17 +375,27 @@ function WritePiece({ id }: { id: number }) {
     const isToFirst = hash === `#${FIRST_SUGGESTED}`;
     const first = isToFirst ? suggestionsIn(doc)[0]?.to : undefined;
     const asked = hash === "" ? null : positionOf(doc, hash.slice(1));
+    const photo = hash === "" ? null : photoAt(made.state, hash.slice(1));
     const mark = hash === "" || asked !== null ? null : placeOf(doc, hash.slice(1));
     const spot = passage === null ? null : rangeOf(doc, passage);
     const isTitle = passage?.block === null;
     if (passage !== null && !isTitle && spot === null) setNotice(WORDS_GONE);
-    else if (hash !== "" && !isToFirst && spot === null && asked === null && mark === null)
+    else if (
+      hash !== "" &&
+      !isToFirst &&
+      spot === null &&
+      asked === null &&
+      photo === null &&
+      mark === null
+    )
       setNotice(LINK_GONE);
     const { size } = doc.content;
     const last = placeIn(user_key, { piece: id, revision: here.revision(), size });
     const place = asked === null ? (mark ?? first ?? (isTitle ? 0 : last) ?? 0) : asked + 1;
     const at = spot === null ? place : spot.to;
     tr.setSelection(TextSelection.near(doc.resolve(at), spot === null ? 1 : -1));
+    // Nobody went to the photo that is there.
+    if (selectedPhoto(tr) !== null) tr.setSelection(lineBeside(tr.selection));
     made.view.dispatch(spot === null ? tr : showFound(tr, spot));
     // Whoever has gone somewhere else while it was opening stays there.
     const active = document.activeElement;
@@ -396,6 +416,10 @@ function WritePiece({ id }: { id: number }) {
       if (!made.isDestroyed && made.isEditable) takeWords(made, isFree && waits);
     });
     window.scrollTo(0, 0);
+    if (photo !== null && spot === null) {
+      toPhoto(made, photo);
+      return;
+    }
     if (at <= 1) return;
     if (spot !== null) {
       made.view.dom.querySelector(".found")?.scrollIntoView({ block: "center" });
@@ -499,8 +523,9 @@ function WritePiece({ id }: { id: number }) {
             live,
             words,
             (marks ?? []).filter(({ kind }) => kind === "comeBack").length,
+            text?.children.filter(({ type }) => type.name === PHOTO).length ?? 0,
           ),
-    [outline, live, words, marks, id],
+    [outline, live, words, marks, text, id],
   );
   const freshRows = useMemo(() => {
     if (now === null) return [];

@@ -708,6 +708,7 @@ def test_the_tree(admin: Writer) -> None:
         "note": "plan",
         "words": 5,
         "come_back": 0,
+        "photos": 0,
         "topics": [
             {
                 "id": B,
@@ -717,14 +718,15 @@ def test_the_tree(admin: Writer) -> None:
                 "note": "",
                 "words": 2,
                 "come_back": 0,
+                "photos": 0,
                 "topics": [],
             }
         ],
     }
     assert (c["come_back"], c["topics"][0]["come_back"]) == (2, 0)
     assert set(first) == {
-        "id", "kind", "title", "number", "status", "note", "words", "come_back", "revision",
-        "updated_at", "sections",
+        "id", "kind", "title", "number", "status", "note", "words", "come_back", "photos",
+        "revision", "updated_at", "sections",
     }  # fmt: skip
 
 

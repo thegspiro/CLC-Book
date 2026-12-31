@@ -701,6 +701,8 @@ class PhotoVersion(Base):
         BigInteger, ForeignKey("subjects.id", ondelete="RESTRICT")
     )
     people: Mapped[list[int]] = mapped_column(JSON)
+    # Of the change of many at once that ended it, so that the same one is not made twice.
+    change_key: Mapped[str | None] = mapped_column(String(12))
     permission: Mapped[str] = mapped_column(String(1000))
     note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
     created_at: Mapped[datetime]

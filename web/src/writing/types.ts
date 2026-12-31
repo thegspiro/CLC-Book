@@ -14,6 +14,7 @@ export interface Heading {
   /** With those of its topics. */
   words: number;
   come_back: number;
+  photos: number;
   topics: Heading[];
 }
 
@@ -26,6 +27,7 @@ export interface Piece {
   note: string;
   words: number;
   come_back: number;
+  photos: number;
   revision: number;
   updated_at: string;
   sections: Heading[];

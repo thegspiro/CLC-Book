@@ -495,7 +495,11 @@ def test_a_reviewer_and_a_stranger_get_nothing(app: FastAPI, db: Session, photo:
         ("GET", f"{path}/versions", None),
         ("POST", f"{path}/remove", None),
         ("POST", f"{path}/put-back", None),
-        ("POST", "/change", {"photos": [{"id": photo["id"], "revision": 1}], "set": {}}),
+        (
+            "POST",
+            "/change",
+            {"key": "a" * 12, "photos": [{"id": photo["id"], "revision": 1}], "set": {}},
+        ),
         ("POST", "/change/undo", {"photos": [{"id": photo["id"], "revision": 1}]}),
         *(("GET", f"{path}/file/{size}", None) for size in ("small", "large", "original")),
     ]

@@ -3,12 +3,25 @@
 import { closeHistory } from "@tiptap/pm/history";
 import type { Node } from "@tiptap/pm/model";
 import { Plugin } from "@tiptap/pm/state";
-import type { EditorView } from "@tiptap/pm/view";
+import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import { isInWord } from "../../held";
 import { belowPhoto, deletePhoto, selectedPhoto } from "./commands";
 import { onlyPictures, tellOfPictures } from "./outside";
 
 const below = (view: EditorView, words = "") =>
   view.editable && belowPhoto(words)(view.state, view.dispatch, view);
+
+/**
+ * An unseen place for a cursor right behind the photo that is selected. A voice, a pen, and some
+ * keyboards write with no key before it, and where no line follows the photo the browser has
+ * nowhere to begin the word, and drops it without telling anyone.
+ */
+function placeBehind(): HTMLElement {
+  const place = document.createElement("div");
+  place.className = "text-photo-behind";
+  place.setAttribute("aria-hidden", "true");
+  return place;
+}
 
 export function photoKeys(): Plugin {
   /** The text with an empty line below a photo, made for a key that did not say which it is. */
@@ -22,10 +35,18 @@ export function photoKeys(): Plugin {
   };
   return new Plugin({
     props: {
-      handleKeyDown: (view, { key }) => {
+      decorations: (state) => {
+        const photo = selectedPhoto(state);
+        if (photo === null) return null;
+        // `raw`, or the editor would make it one that cannot be written in.
+        const behind = Decoration.widget(photo.to, placeBehind, { raw: true, key: "behind" });
+        return DecorationSet.create(state.doc, [behind]);
+      },
+      handleKeyDown: (view, event) => {
         made = null;
         // The cursor has to be in its line before the first letter comes, or it is there twice.
-        if (!["Unidentified", "Process", "Dead"].includes(key)) return false;
+        if (!isInWord(event) && !["Unidentified", "Process", "Dead"].includes(event.key))
+          return false;
         const photo = selectedPhoto(view.state)?.from;
         if (photo === undefined || !below(view)) return false;
         made = { doc: view.state.doc, photo };
