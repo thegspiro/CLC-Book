@@ -9,10 +9,8 @@ that size: everything is done to a part of it at a time, and what is large is ma
 """
 
 import errno
-import hashlib
 import json
 import os
-import re
 import resource
 import sys
 from collections.abc import Callable
@@ -24,7 +22,7 @@ from pathlib import Path
 from PIL import Image, ImageCms, ImageFile
 
 from clcbook.photos import cut_short, reading
-from clcbook.photos.files import part_of
+from clcbook.photos.files import is_as_sent, part_of
 from clcbook.photos.reading import PhotoError
 
 SMALL, LARGE = 400, 1600
@@ -33,7 +31,6 @@ MOST_MEMORY = 1_300_000_000
 # How much larger than its copy a picture is before the last and best step.
 _GAP = 1.5
 _ROWS = 256  # at a time
-_SUM = re.compile(r"[0-9a-f]{64}")
 _TURNS = {
     2: Image.Transpose.FLIP_LEFT_RIGHT,
     3: Image.Transpose.ROTATE_180,
@@ -202,18 +199,6 @@ def _work(source: Path, small: Path, large: Path) -> dict[str, object]:
     return asdict(found)
 
 
-def _is_as_sent(source: Path) -> bool:
-    """False if the drive has changed it, or a restore has not brought back all of it yet. The name
-    of a kept file says what is in it."""
-    if not _SUM.fullmatch(source.stem):
-        return True
-    try:
-        with source.open("rb") as file:
-            return hashlib.file_digest(file, "sha256").hexdigest() == source.stem
-    except OSError:
-        return False
-
-
 def main(source: str, small: str, large: str, out: str) -> None:
     # What the photo needs beyond that ends this process alone, and not another on the machine.
     resource.setrlimit(resource.RLIMIT_DATA, (MOST_MEMORY, MOST_MEMORY))
@@ -223,7 +208,7 @@ def main(source: str, small: str, large: str, out: str) -> None:
         # Only its type: its words can quote what is in the file.
         cause = type(error.__cause__).__name__ if error.__cause__ else ""
         answer = {"problem": error.code, "why": cause}
-        if error.code == "photo_damaged" and not _is_as_sent(Path(source)):
+        if error.code == "photo_damaged" and not is_as_sent(Path(source)):
             answer = {"problem": "photo_unreadable", "why": "not what was sent"}
     except MemoryError:
         answer = {"problem": "photo_too_large", "why": "MemoryError"}
