@@ -374,12 +374,14 @@ class WordPhotoOut(BaseModel):
 
 
 class WordPhotosOut(BaseModel):
-    """`open` are those of the pieces that wait for some and are open for writing."""
+    """`open` are those of the pieces that wait for some and are open for writing, and
+    `open_with_photos` those that have some in their text, which undoing would take out."""
 
     id: int
     file_name: str
     pictures: list[WordPhotoOut]
     open: list[OpenPieceOut]
+    open_with_photos: list[OpenPieceOut]
 
 
 def photos_view(
@@ -415,14 +417,17 @@ def photos_view(
             why=one.why or (photos.cannot_be_one(data_dir, one.name) if photo is None else None),
         )
 
+    def opened(ids: set[int | None]) -> list[OpenPieceOut]:
+        those = [piece for piece in pieces.values() if piece.id in ids]
+        return open_view(those, numbers, person, now)
+
     waiting = {one.piece_id for one in every if one.why is None and not one.is_there}
     return WordPhotosOut(
         id=held.id,
         file_name=held.file_name,
         pictures=[shown(one) for one in every],
-        open=open_view(
-            [piece for piece in pieces.values() if piece.id in waiting], numbers, person, now
-        ),
+        open=opened(waiting),
+        open_with_photos=opened({one.piece_id for one in every if one.is_there}),
     )
 
 

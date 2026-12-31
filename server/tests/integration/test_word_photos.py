@@ -380,6 +380,21 @@ def test_one_that_is_open_for_writing_is_left_alone(
 # --- undoing, and what was done by hand
 
 
+def test_what_is_open_and_has_photos_already_is_told_for_whoever_undoes(
+    app: FastAPI, admin: Importer, db: Session, ready: int, pieces: list[int]
+) -> None:
+    both(admin, ready)
+    for who in (admin, Importer(app, db, Role.ADMIN)):
+        token = opened(who, pieces[0])
+        found = admin.call("GET", f"/{ready}/photos")
+        assert found["open"] == []
+        with_photos = [(one["id"], one["mine"]) for one in found["open_with_photos"]]
+        assert with_photos == [(pieces[0], who is admin)]
+        body = {"token": token["token"]}
+        who.http.post(f"/api/pieces/{pieces[0]}/editing/leave", json=body)
+        db.rollback()
+
+
 def test_undo_after_somebody_wrote_on(
     admin: Importer, db: Session, ready: int, pieces: list[int]
 ) -> None:

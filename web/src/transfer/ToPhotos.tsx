@@ -4,6 +4,7 @@ import { useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useAction } from "../action";
 import { OpenPieces } from "../mentions/OpenPieces";
+import type { OpenPiece } from "../mentions/types";
 import { photoMessage } from "../messages";
 import { Picture } from "../photos/Picture";
 import { usePhotos, usePreparing } from "../photos/PhotosProvider";
@@ -109,15 +110,16 @@ export function ToPhotos() {
             key={all.id}
             all={all}
             onLook={again}
-            onChanged={async () => {
+            onChanged={() =>
               // If it fails, it is read again when the person is back at the page.
-              await server.photos(all.id).then(
+              server.photos(all.id).then(
                 (read) => {
                   put({ ...now, all: read });
+                  return read;
                 },
-                () => undefined,
-              );
-            }}
+                () => null,
+              )
+            }
             onTake={(numbers, onDone) => intoLibrary(server, all.id, numbers, onDone)}
           />
         )}
@@ -130,8 +132,18 @@ interface Props {
   all: WordPhotos;
   /** To read them again. */
   onLook: () => void;
-  onChanged: () => Promise<void>;
+  /** Answers with them as they are now, or with null if they cannot be read. */
+  onChanged: () => Promise<WordPhotos | null>;
   onTake: (numbers: number[], onDone: (done: number) => void) => Promise<Set<number>>;
+}
+
+interface News {
+  words: string;
+  /** What Undo takes back, and the numbers of those that this puts out of the text. */
+  step: changes.Step | null;
+  put?: number[];
+  /** Whether this says why it may be better not to. */
+  isWarning?: boolean;
 }
 
 function Pictures({ all, onLook, onChanged, onTake }: Props) {
@@ -143,7 +155,7 @@ function Pictures({ all, onLook, onChanged, onTake }: Props) {
   const [ticks, setTicks] = useState<ReadonlyMap<number, boolean>>(new Map());
   const [step, setStep] = useState("");
   const [taken, setTaken] = useState(0);
-  const [news, setNews] = useState<{ words: string; step: changes.Step | null } | null>(null);
+  const [news, setNews] = useState<News | null>(null);
   const [isNothing, setNothing] = useState(false);
   const [onlySmall, setOnlySmall] = useState(false);
   const line = useRef<HTMLHeadingElement>(null);
@@ -205,6 +217,7 @@ function Pictures({ all, onLook, onChanged, onTake }: Props) {
             without: chosen.filter(({ n }) => without.has(n)),
           }),
           step: newest?.code === "photos" ? newest : null,
+          put: done.put,
         });
         setTicks(new Map());
       } finally {
@@ -213,9 +226,18 @@ function Pictures({ all, onLook, onChanged, onTake }: Props) {
       }
     });
   };
-  const undo = (step: changes.Step) => {
-    setNews(null);
+  const undo = (step: changes.Step, before: News) => {
     void run(async () => {
+      const now = before.isWarning ? null : await onChanged();
+      const its = now?.pictures.filter(({ n }) => before.put?.includes(n)) ?? [];
+      const open = now?.open_with_photos.filter(
+        ({ id, mine }) => mine && its.some(({ piece }) => piece?.id === id),
+      );
+      if (open !== undefined && open.length > 0) {
+        setNews({ ...before, words: openWords(open), isWarning: true });
+        return;
+      }
+      setNews(null);
       setStep("Taking them out of the text");
       const outcome = await change(changes.undo(step));
       if (outcome !== null) {
@@ -308,10 +330,10 @@ function Pictures({ all, onLook, onChanged, onTake }: Props) {
             <Button
               busy={busy}
               onClick={() => {
-                if (news.step !== null) undo(news.step);
+                if (news.step !== null) undo(news.step, news);
               }}
             >
-              Undo
+              {news.isWarning ? "Undo all the same" : "Undo"}
             </Button>
           )}
           <Button
@@ -327,6 +349,11 @@ function Pictures({ all, onLook, onChanged, onTake }: Props) {
       </Float>
     </>
   );
+}
+
+function openWords(open: OpenPiece[]): string {
+  const [names, it] = [namesOf(open.map(({ title }) => title)), open.length === 1 ? "it" : "them"];
+  return `You have ${names} open for writing in another window or on another device. Close ${it} there before you take the photos out. What is typed there after that goes to the earlier versions, and not into the text.`;
 }
 
 /** A caption can be as long as a paragraph, and this stands over the page. */

@@ -21,8 +21,12 @@ const picture = (n: number, more: Partial<WordPhoto> = {}): WordPhoto => ({
   ...{ piece: hall, why: null, is_there: false, was_taken_out: false },
   ...more,
 });
-const all = (pictures: WordPhoto[], open: WordPhotos["open"] = []): WordPhotos => ({
-  ...{ ...file, pictures, open },
+const all = (
+  pictures: WordPhoto[],
+  open: WordPhotos["open"] = [],
+  open_with_photos: WordPhotos["open"] = [],
+): WordPhotos => ({
+  ...{ ...file, pictures, open, open_with_photos },
 });
 
 type Routes = Parameters<typeof fakeServer>[0];
@@ -101,6 +105,30 @@ test("they go to the library in small groups, then into the text in one step, an
     "2 photos stay, because they were changed since. Any others are out of the text again. All of them stay in the library.",
   );
   expect(server.bodies["POST /outline/undo"]).toEqual({ step_id: 9 });
+});
+
+test("before they are taken out it is said that a chapter is open in another window", async () => {
+  const UNDO = "POST /outline/undo";
+  const server = open(all([picture(0)]), {
+    [LIBRARY]: { photos: { 0: 100 }, without: [] },
+    [TEXT]: { put: [0], open: [], without: [], outline },
+    [UNDO]: sample(),
+  });
+  await row("Picture of 0");
+  const there = [picture(0, { photo_id: 5, is_there: true })];
+  server.routes[READ] = all(there);
+  press(PUT);
+  await screen.findByText(/^1 photo is in the text now/);
+  // It is opened after they were put in.
+  const its = { ...hall, mine: true };
+  server.routes[READ] = all(there, [], [its, { ...its, id: 99, title: "Another" }]);
+  press("Undo");
+  const said = await screen.findByText(/^You have “A rented hall” open for writing/);
+  expect(said.textContent).toContain("goes to the earlier versions");
+  expect(server.count(UNDO)).toBe(0);
+  press("Undo all the same");
+  await screen.findByText(/^The photos are out of the text again\./);
+  expect(server.bodies[UNDO]).toEqual({ step_id: 9 });
 });
 
 test("what is not wanted is left out, and what somebody took out is not put in again unasked", async () => {

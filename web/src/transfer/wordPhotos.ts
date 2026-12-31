@@ -37,7 +37,10 @@ export interface WordPhoto {
 
 export interface WordPhotos extends WordFile {
   pictures: WordPhoto[];
+  /** That wait for some, and are open for writing. */
   open: OpenPiece[];
+  /** That have some in their text already, and are open for writing. */
+  open_with_photos: OpenPiece[];
 }
 
 /** As many as the server copies for one request: MOST_FILES in server/clcbook/transfer/routes.py. */
