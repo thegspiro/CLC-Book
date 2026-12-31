@@ -49,4 +49,5 @@ Approved by Gabriel on 2026-12-30 as written, guest comments included. Public pa
 - A part whose chapter is in the trash is closed for as long as it is there. A section whose heading is gone from the book is closed too, and can be taken off the list.
 - After a backup is restored, all parts are private and all guest passwords are canceled. An older backup could otherwise open again what was taken down since.
 - Whoever is signed in reads the guests' parts without a password.
+- A comment is found again by its words and the 60 characters on each side. A passage that is repeated with more than 60 like characters on each side can be taken for its neighbor after publishing again.
 - Contributor and reviewer accounts, and photos in shared parts, are not in this.
