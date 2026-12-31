@@ -6,6 +6,7 @@
 
 #let draft-pitch = 23.05pt // double-spaced
 #let page-pitch = 14.49pt
+#let reading-pitch = 15.85pt // with the letters of the draft
 
 #let label-of(piece) = if piece.number != none and piece.kind != "page" {
   (if piece.kind == "part" { "Part " } else { "Chapter " }) + str(piece.number)

@@ -134,9 +134,9 @@ test("words that were cut off have three dots, and no half word", () => {
 });
 
 test("names and sizes", () => {
-  expect(formatName("draft")).toBe("PDF");
+  expect(formatName("draft")).toBe("Editing draft (PDF)");
   expect(formatName("word", "real")).toBe("Word file with real names");
-  expect(formatName("draft", "published")).toBe("PDF with published names");
+  expect(formatName("draft", "published")).toBe("Editing draft (PDF) with published names");
   expect(sizeName("5.5x8.5")).toBe("5.5 × 8.5 inches");
   expect([sizeOf(900), sizeOf(840_000), sizeOf(1_260_000)]).toEqual(["1 KB", "840 KB", "1.3 MB"]);
   expect(sizeOf(999_990_000)).toBe("1 GB");
@@ -209,4 +209,26 @@ test("so are titles and changes of the outline, but no planning notes, which nev
   drafts.titles.set("5", "One and a half");
   drafts.onTheirWay = 1;
   expect(unsavedIn(drafts, quiet, book, null)).toEqual(["the title of “One”", "the outline"]);
+});
+
+test("photos have lines of their own, and those about the pictures only where they print", () => {
+  const codes = [
+    ...["photo_removed", "photo_faulty", "photo_no_caption", "photo_small", "photo_names_person"],
+  ];
+  const checks = codes.map((code) => ({ code, count: 2, places: [] }));
+  const keys = (kind: "draft" | "reading" | "word") =>
+    checkLines(checks, kind).map(({ key }) => key);
+  expect(keys("reading")).toEqual(codes);
+  expect(keys("draft")).toEqual(["photo_removed", "photo_no_caption", "photo_names_person"]);
+  // Whether one is sharp enough is found out for the pages of the reading copy.
+  expect(keys("word")).toEqual(keys("reading").filter((key) => key !== "photo_small"));
+  for (const { words } of checkLines(checks, "reading")) expect(words).toMatch(/^2 photos /);
+  expect(noticeOf("photo_unread:1")).toContain("1 photo could not be read");
+  expect(noticeOf("photo_unread:3")).toContain("3 photos could not be read");
+});
+
+test("a reading copy does not show where a source is needed, and it says so", () => {
+  const checks = [{ code: "source_needed", count: 1, places: [] }];
+  expect(checkLines(checks, "reading")[0]?.words).toContain("does not show it");
+  expect(checkLines(checks, "draft")[0]?.words).toContain("[source needed]");
 });

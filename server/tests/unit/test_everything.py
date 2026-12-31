@@ -1,5 +1,6 @@
 """The one file with everything in it: its names, what is in it, and what stops it."""
 
+import csv
 import errno
 import hashlib
 import io
@@ -7,6 +8,7 @@ import os
 import shutil
 import zipfile
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,7 @@ from clcbook.attached.packing import Attached
 from clcbook.exports import everything
 from clcbook.exports.everything import Brought, Contents, Faults, pack
 from clcbook.exports.worker import JobFailed
+from clcbook.photos.packing import Packed, called
 from clcbook.transfer import files
 from tests.word_files import png
 
@@ -363,7 +366,7 @@ def test_it_does_not_begin_what_the_drive_has_no_room_for(
 ) -> None:
     contents = Contents("", book, None, b"[]", [sent(data, "a.docx", b"x" * 5000)])
     usage = shutil.disk_usage(data)
-    needed = 5000 + everything._LEFT_FREE
+    needed = 5000 + book.stat().st_size + everything._LEFT_FREE
     for free, fits in ((needed, True), (needed - 1, False)):
         monkeypatch.setattr(shutil, "disk_usage", lambda _, free=free: usage._replace(free=free))
         if fits:
@@ -444,3 +447,106 @@ def test_the_texts_and_recordings_are_in_folders_of_their_sources(
 
 def test_nothing_is_said_of_texts_and_recordings_where_there_are_none(packed: Pack) -> None:
     assert "recordings" not in words(packed()[0])
+
+
+# --- the photos
+
+
+def packed_photo(data: Path, name: str, content: bytes, **more: str) -> Packed:
+    path = data / hashlib.sha256(content).hexdigest()
+    path.write_bytes(content)
+    said = {"Number": "7", "Caption": name} | more
+    return Packed(name, "jpg", path, hashlib.sha256(content).digest(), said)
+
+
+def zipped(data: Path, tmp_path: Path, contents: Contents) -> tuple[zipfile.ZipFile, Faults]:
+    with (tmp_path / "with.zip").open("wb") as file:
+        faults = pack(file, data, contents, lambda: None)
+    return zipfile.ZipFile(io.BytesIO((tmp_path / "with.zip").read_bytes())), faults
+
+
+def table(archive: zipfile.ZipFile) -> list[dict[str, str]]:
+    # With the sign by which Excel knows that letters with accents are in it.
+    text = archive.read("Photos.csv").decode("utf-8-sig")
+    assert archive.read("Photos.csv").startswith(b"\xef\xbb\xbf")
+    return list(csv.DictReader(io.StringIO(text, newline="")))
+
+
+def test_the_originals_of_the_photos_and_what_is_known_of_them(
+    data: Path, book: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    several = [
+        packed_photo(data, "The mill: seen from Zürich", b"\xff\xd8 mill"),
+        packed_photo(data, "the MILL seen from Zürich", b"\xff\xd8 other"),
+        packed_photo(
+            data,
+            "=SUM(A1)",
+            b"\xff\xd8 sum",
+            Credit="- by hand",
+            **{"Notes to yourself": 'a "b",\nc'},
+        ),
+        packed_photo(data, "Gone", b"\xff\xd8 gone"),
+        packed_photo(data, "Changed", b"\xff\xd8 changed"),
+    ]
+    several[3].path.unlink()
+    several[4].path.write_bytes(b"\xff\xd8 not the same")
+    contents = Contents("", book, None, b"[]", [], photos=several)
+    archive, faults = zipped(data, tmp_path, contents)
+    names = [
+        *("Photos/The mill seen from Zürich.jpg", "Photos/the MILL seen from Zürich (2).jpg"),
+        *("Photos/=SUM(A1).jpg", "Photos/Changed.jpg"),
+    ]
+    assert archive.namelist() == [*ALWAYS[:2], *names, "Photos.csv", ALWAYS[2]]
+    assert faults == Faults(["Photos/Gone.jpg"], ["Photos/Changed.jpg"])
+    assert archive.read(names[0]) == b"\xff\xd8 mill"
+    rows = table(archive)
+    # One that is missing is named nowhere as if it were there.
+    assert [row["File"] for row in rows] == [*names[:3], "", names[3]]
+    assert rows[0]["Caption"] == "The mill: seen from Zürich"
+    # A spreadsheet would take these for something to reckon.
+    assert (rows[2]["Caption"], rows[2]["Credit"]) == ("'=SUM(A1)", "'- by hand")
+    assert rows[2]["Notes to yourself"] == 'a "b",\nc'
+    said = words(archive)
+    assert "\nPhotos\n" in said and "\nPhotos.csv\n" in said and "just as they were sent" in said
+    assert "removed" in said and "left out" not in said
+    needed = sum(one.path.stat().st_size for one in several if one.path.exists())
+    usage = shutil.disk_usage(data)
+    free = needed + everything._LEFT_FREE - 1
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: usage._replace(free=free))
+    with pytest.raises(JobFailed):
+        everything.look_for_room(data, contents)
+    everything.look_for_room(data, replace(contents, without_photos=True))
+
+
+def test_without_the_photos_only_what_is_known_of_them_is_there(
+    data: Path, book: Path, tmp_path: Path
+) -> None:
+    one = packed_photo(data, "The mill", b"\xff\xd8 mill")
+    contents = Contents("", book, None, b"[]", [], photos=[one], without_photos=True)
+    archive, faults = zipped(data, tmp_path, contents)
+    assert (archive.namelist(), faults) == ([*ALWAYS[:2], "Photos.csv", ALWAYS[2]], NONE)
+    assert [(row["File"], row["Caption"]) for row in table(archive)] == [("", "The mill")]
+    said = words(archive)
+    assert "\nPhotos\n" not in said and "just as they were sent" not in said
+    _, _, not_in_it = said.partition("What is not in it")
+    assert "The originals of the photos" in not_in_it
+
+
+def test_nothing_is_said_of_photos_where_there_are_none(packed: Pack) -> None:
+    assert "photo" not in words(packed()[0]).lower()
+
+
+@pytest.mark.parametrize(
+    ("caption", "year", "sent_as", "name"),
+    [
+        ("The mill", 1931, "IMG_1.jpg", "The mill, 1931"),
+        ("The mill in 1931", 1931, "IMG_1.jpg", "The mill in 1931"),
+        ("", 1931, "Hall roof.jpg", "Hall roof, 1931"),
+        ("", None, "Hall.roof.jpg", "Hall.roof"),
+        ("word " * 40, None, "IMG_1.jpg", "word " * 15 + "word…"),
+    ],
+)
+def test_a_photo_is_named_by_what_it_shows(
+    caption: str, year: int | None, sent_as: str, name: str
+) -> None:
+    assert called(caption, year, sent_as) == name

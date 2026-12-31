@@ -628,6 +628,7 @@ for (const scheme of ["Light", "Dark", "High contrast"])
         route.fulfill({
           json: {
             has_index: false,
+            has_photos: false,
             checks: [
               { code: "source_needed", count: 1, places: [one] },
               { code: "missing_characters", count: 1, places },
@@ -659,8 +660,14 @@ for (const scheme of ["Light", "Dark", "High contrast"])
           },
         }),
       );
+      await page.route("**/api/exports/everything", (route) =>
+        route.fulfill({
+          json: { bytes: 20.4e9, photos: 2000, photo_bytes: 20e9, room: 6e9 },
+        }),
+      );
       await page.goto("/export");
       await expect(page.getByText("docker compose up -d")).toBeVisible();
+      await expect(page.getByText(/^It will have about 20.4 GB/)).toBeVisible();
       await shot("trouble");
       await list
         .getByRole("button", { name: /^Delete/ })
@@ -680,6 +687,7 @@ for (const scheme of ["Light", "Dark", "High contrast"])
         route.fulfill({
           json: {
             has_index: false,
+            has_photos: false,
             checks: [
               {
                 ...{ code: "source_removed", count: 2 },

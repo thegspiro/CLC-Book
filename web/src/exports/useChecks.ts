@@ -16,6 +16,7 @@ interface Found {
   /** As the last answer had it. */
   hasIndex: boolean;
   hasNames: boolean;
+  hasPhotos: boolean;
 }
 
 /** `now` is anything that makes an earlier answer old. Nothing chosen is nothing to ask. */
@@ -41,9 +42,9 @@ export function useChecks(scope: Scope, only: Only | null, names: Names, now: st
       apiFor(user_key)
         .post<Looked>("/exports/checks", JSON.parse(chosen) as object)
         .then(
-          ({ checks, has_index: hasIndex, published }) => {
+          ({ checks, has_index: hasIndex, has_photos: hasPhotos, published }) => {
             const hasNames = published > 0;
-            if (isCurrent) setFound({ key, checks, error: null, hasIndex, hasNames });
+            if (isCurrent) setFound({ key, checks, error: null, hasIndex, hasNames, hasPhotos });
           },
           (cause: unknown) => {
             if (!isCurrent) return;
@@ -53,6 +54,7 @@ export function useChecks(scope: Scope, only: Only | null, names: Names, now: st
               setFound((before) => ({
                 ...{ key, checks: null, error: code, hasIndex: before?.hasIndex ?? false },
                 hasNames: before?.hasNames ?? false,
+                hasPhotos: before?.hasPhotos ?? false,
               }));
           },
         );
@@ -79,6 +81,7 @@ export function useChecks(scope: Scope, only: Only | null, names: Names, now: st
     hasIndex: found?.hasIndex ?? false,
     /** Whether anybody has a published name. */
     hasNames: found?.hasNames ?? false,
+    hasPhotos: found?.hasPhotos ?? false,
     isReading: found?.key !== key,
     again: () => {
       setRound(round + 1);

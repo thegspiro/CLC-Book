@@ -1,10 +1,13 @@
 """One zip file with everything in it: the book, what is beside it, its sources, its people and
-places, the texts and recordings of its sources, and the Word files that were brought in, with
-their pictures.
+places, the texts and recordings of its sources, its photos, and the Word files that were brought
+in, with their pictures.
 
 It can be larger than the memory. So it is made in the folder for unfinished files on the drive,
-and what goes into it is read from the drive bit by bit. Only the Word files that are made for it
-begin in /tmp, as they do when they are asked for by themselves: they hold no pictures.
+and what goes into it is read from the drive bit by bit. Only Word files without photos begin in
+/tmp, as they do when they are asked for by themselves.
+
+The originals of the photos can be left out, as they are most of it: thousands of photos are tens
+of gigabytes. The table of what is written about them is small, and is always there.
 
 The same content gives the same bytes. So there is no day in it, only in the name of the download.
 """
@@ -12,7 +15,6 @@ The same content gives the same bytes. So there is no day in it, only in the nam
 import hashlib
 import os
 import shutil
-import tempfile
 import unicodedata
 import zipfile
 from collections.abc import Callable, Iterable
@@ -21,22 +23,26 @@ from datetime import date
 from pathlib import Path, PurePath
 from typing import BinaryIO
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from clcbook.attached import packing
 from clcbook.attached.packing import Attached
 from clcbook.exports import files, leftovers
-from clcbook.exports.book import chosen, read_layout, read_pieces, to_book
-from clcbook.exports.draft import failures, finish, read_book, typeset
+from clcbook.exports.book import chosen, read_layout, read_photos, read_pieces, to_book
+from clcbook.exports.draft import failures, finish, read_book, typeset, work_folder
+from clcbook.exports.typesetting import PHOTOS as PREPARED
 from clcbook.exports.typesetting import Book
 from clcbook.exports.worker import JobFailed, Running
-from clcbook.models import Import, PieceKind, Place
+from clcbook.models import Export, Import, Photo, PieceKind, Place, Source, SourceFile
+from clcbook.photos import packing as photos
+from clcbook.photos.packing import Packed
 from clcbook.sources import store, zotero
 from clcbook.subjects import in_words, links
 from clcbook.subjects import store as subjects
 from clcbook.transfer import files as sent
 from clcbook.transfer import saved
+from clcbook.writing import document
 
 LOOSE = "Loose and set aside.docx"
 SOURCES = "Sources for Zotero.json"
@@ -44,6 +50,8 @@ PEOPLE = "People and places.txt"
 READ_ME = "Read me.txt"
 BROUGHT_IN = "Brought in"
 ATTACHED = "Texts and recordings"
+PHOTOS = "Photos"
+PHOTO_TABLE = "Photos.csv"
 _UNNAMED = "Word file"
 
 _CHUNK = 1024 * 1024
@@ -80,6 +88,12 @@ class Contents:
     brought: list[Brought]
     people: bytes | None = None  # None if there are no records
     attached: list[Attached] = field(default_factory=list)
+    photos: list[Packed] = field(default_factory=list)
+    without_photos: bool = False  # only their originals
+
+    @property
+    def originals(self) -> list[Packed]:
+        return [] if self.without_photos else self.photos
 
 
 @dataclass(frozen=True)
@@ -100,45 +114,107 @@ class _Unreadable(Exception):
 
 def make(running: Running) -> None:
     data_dir = running.data_dir
-    with failures(), tempfile.TemporaryDirectory(prefix="clcbook-") as name:
+    with failures():
         files.clear_left_behind(data_dir)
         with running.reading() as db:
-            book, loose = read_book(db, running.job_id, "word"), _read_loose(db)
+            book, loose = read_book(db, data_dir, running.job_id, "word"), _read_loose(db, data_dir)
             sources, brought, people = _read_sources(db), _read_brought(db), _read_people(db)
             attached = packing.every(db, data_dir, running.reading)
+            library = photos.every(db, data_dir)
+            scope = db.scalars(select(Export.scope).where(Export.job_id == running.job_id)).one()
+        with work_folder(running, book, *([loose] if loose else [])) as work:
+            notices: list[str] = []
 
-        def word_file(what: str, its_book: Book) -> Path:
-            folder = Path(name) / what
-            folder.mkdir()
-            typeset(running, folder, its_book, "word")
-            return folder / "book.docx"
+            def word_file(what: str, its_book: Book) -> Path:
+                folder = work / what
+                folder.mkdir()
+                notices.extend(typeset(running, folder, its_book, "word").notices)
+                shutil.rmtree(folder / PREPARED, ignore_errors=True)  # they are in it by now
+                return folder / "book.docx"
 
-        contents = Contents(
-            book["title"],
-            word_file("book", book),
-            word_file("loose", loose) if loose else None,
-            sources,
-            brought,
-            people,
-            attached,
+            contents = Contents(
+                book["title"],
+                word_file("book", book),
+                word_file("loose", loose) if loose else None,
+                sources,
+                brought,
+                people,
+                attached,
+                library,
+                scope.get("without_photos", False),
+            )
+            _make_zip(running, contents, work, notices)
+
+
+def _make_zip(running: Running, contents: Contents, work: Path, notices: list[str]) -> None:
+    data_dir = running.data_dir
+    with files.making(data_dir, running.job_id, ".zip", beside=work) as path:
+        with running.reading() as db:
+            leftovers.clear(db, data_dir)
+        look_for_room(data_dir, contents)
+        with path.open("wb") as file:
+            faults = pack(file, data_dir, contents, running.go_on)
+            _sync(file)
+        # The zip goes back to write how large each file in it is, so this is known only now.
+        sha256 = _sum(path, running.go_on)
+        made = files.Incoming(data_dir, path, sha256, path.stat().st_size, path.suffix)
+        finish(running, made, None, faults.notices() + _together(notices))
+
+
+def _together(notices: list[str]) -> list[str]:
+    """Those of both Word files, each kind once."""
+    numbers: dict[str, int] = {}
+    for notice in notices:
+        code, _, number = notice.partition(":")
+        numbers[code] = numbers.get(code, 0) + int(number or 0)
+    return [f"{code}:{number}" if number else code for code, number in numbers.items()]
+
+
+# --- how large it will be
+
+# What a photo takes in a Word file, about.
+_IN_WORD = 300_000
+
+
+@dataclass(frozen=True)
+class Size:
+    """About how many bytes it has, and how many of these are the originals of so many photos.
+    `room` is what the drive has for it."""
+
+    bytes: int
+    photos: int
+    photo_bytes: int
+    room: int
+
+
+def size(db: Session, data_dir: Path) -> Size:
+    """Without the words, which take little."""
+    count, photo_bytes = db.execute(
+        select(func.count(), func.coalesce(func.sum(Photo.bytes), 0)).where(
+            Photo.removed_at.is_(None)
         )
-        with files.making(data_dir, running.job_id, ".zip") as path:
-            with running.reading() as db:
-                leftovers.clear(db, data_dir)
-            look_for_room(data_dir, contents)
-            with path.open("wb") as file:
-                faults = pack(file, data_dir, contents, running.go_on)
-                _sync(file)
-            # The zip goes back to write how large each file in it is, so this is known only now.
-            sha256 = _sum(path, running.go_on)
-            made = files.Incoming(data_dir, path, sha256, path.stat().st_size, path.suffix)
-            finish(running, made, None, faults.notices())
+    ).one()
+    attached = db.scalar(
+        select(func.coalesce(func.sum(SourceFile.bytes), 0))
+        .join(Source, Source.id == SourceFile.source_id)
+        .where(SourceFile.removed_at.is_(None), Source.removed_at.is_(None))
+    )
+    # All that are there are in it. What was found in each Word file would be long to read.
+    brought = [*data_dir.glob("imports/*.docx"), *data_dir.glob("pictures/*")]
+    shown = {
+        one.photo_id
+        for piece in read_pieces(db, with_texts=True)
+        for one in document.photos(piece.text or document.EMPTY)
+    }
+    others = int(attached or 0) + sum(map(_size, brought)) + len(shown) * _IN_WORD
+    room = max(0, shutil.disk_usage(data_dir).free - _LEFT_FREE)
+    return Size(others + int(photo_bytes), count, int(photo_bytes), room)
 
 
 # --- reading
 
 
-def _read_loose(db: Session) -> Book | None:
+def _read_loose(db: Session, data_dir: Path) -> Book | None:
     pieces = read_pieces(db, with_texts=True)
     beside = [
         piece.id
@@ -148,7 +224,12 @@ def _read_loose(db: Session) -> Book | None:
     if not beside:
         return None
     library = store.for_formatter(db)
-    return to_book(chosen(pieces, beside), read_layout(db), date.today(), library, whole=False)
+    return to_book(
+        *(chosen(pieces, beside), read_layout(db), date.today(), library),
+        whole=False,
+        kind="word",
+        library_of_photos=read_photos(db, data_dir),
+    )
 
 
 def _read_sources(db: Session) -> bytes:
@@ -223,6 +304,9 @@ def _in_folders(attached: list[Attached]) -> Iterable[tuple[str, Attached]]:
 def look_for_room(data_dir: Path, contents: Contents) -> None:
     """Fails before the drive is full, and not after: whatever else is on it needs room too."""
     needed = _LEFT_FREE + sum(_size(each.path) for each in contents.attached)
+    needed += sum(_size(each.path) for each in contents.originals)
+    # They may be large, if there are photos in them.
+    needed += _size(contents.book) + (_size(contents.loose) if contents.loose else 0)
     for each in contents.brought:
         paths = [sent.path_of(data_dir, each.sha256)]
         paths += [sent.picture_path(data_dir, name) for name in each.pictures]
@@ -251,6 +335,8 @@ def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> Fau
             into.copy_sent(f"{name}.{one.extension}", one.path, one.sha256, faults)
             if one.words is not None:
                 into.write(f"{name}{one.words_ending}", one.words())
+        if contents.photos:
+            _add_photos(into, contents, faults)
         names = _Names()
         for each in contents.brought:
             name = f"{BROUGHT_IN}/{names.give(_without_ending(each.file_name), _UNNAMED, '.docx')}"
@@ -262,6 +348,19 @@ def pack(file: BinaryIO, data_dir: Path, contents: Contents, go_on: GoOn) -> Fau
                 into.copy_sent(its_name, sent.picture_path(data_dir, picture), sha256, faults)
         into.write(READ_ME, _read_me(title, contents, faults).encode())
     return faults
+
+
+def _add_photos(into: _Zip, contents: Contents, faults: Faults) -> None:
+    """The originals, and then the table, which names only those that are there."""
+    names, there = _Names(), []
+    for each in contents.photos:
+        name = ""
+        if not contents.without_photos:
+            stem = names.give(each.name, "Photo", f".{each.extension}")
+            name = f"{PHOTOS}/{stem}.{each.extension}"
+            into.copy_sent(name, each.path, each.sha256, faults)
+        there.append("" if name in faults.missing else name)
+    into.write(PHOTO_TABLE, photos.table(contents.photos, there))
 
 
 class _Zip:
@@ -355,6 +454,8 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
     parts = [
         "This file holds the book, what is beside it, its sources, its people and places, "
         + ("the texts and recordings of its sources, " if contents.attached else "")
+        + ("what is known of its photos, " if contents.photos and contents.without_photos else "")
+        + ("its photos, " if contents.originals else "")
         + "and the Word files that were sent to the site, as all of it was when the file was made.",
         f"{title}.docx\nThe book, with its footnotes, bibliography, and index, to open in Word. "
         "When Word asks whether to update the fields, choose Yes. Then the contents and the index "
@@ -389,6 +490,19 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
             + " Any program that plays recordings can open those. Files that were removed are not "
             "in it."
         )
+    if contents.originals:
+        parts.append(
+            f"{PHOTOS}\nThe photos of your library, just as they were sent, each named by its "
+            "caption, or by the name that it came with if it has none. Photos that were removed "
+            "are not in it."
+        )
+    if contents.photos:
+        parts.append(
+            f"{PHOTO_TABLE}\nWhat is written about each photo of your library, with your private "
+            "notes, and where in the book it stands. Any program for spreadsheets can open it. "
+            "Words that such a program would take for a formula have a ' before them. Photos that "
+            "were removed are not in it."
+        )
     if contents.brought:
         parts.append(
             f"{BROUGHT_IN}\nEvery Word file that was sent to the site, just as it was, also those "
@@ -411,10 +525,19 @@ def _read_me(title: str, contents: Contents, faults: Faults) -> str:
             "whole in the backups:\n" + "\n".join(faults.damaged)
         )
     parts.append(
-        "What is not in it\nYour notes on chapters, sections, and topics in the outline, and their "
+        "What is not in it\n"
+        + (
+            "The originals of the photos, because the file was asked for without them. A photo "
+            "that stands in the text is in the Word file, but smaller. Also your notes"
+            if contents.photos and contents.without_photos
+            else "Your notes"
+        )
+        + " on chapters, sections, and topics in the outline, and their "
         "status; the private marks and the tags in the text, and the notes of the marks; suggested "
         "changes that are not accepted or rejected yet; comments; earlier versions of texts, "
-        "sources, people, and places; and what is in the trash. All of "
+        "sources, people, "
+        + ("places, and photos" if contents.photos else "and places")
+        + "; and what is in the trash. All of "
         "these are only on the site and in its backups."
     )
     return "\n\n".join(parts) + "\n"

@@ -5,6 +5,7 @@ beside them, with a Spot that says where.
 """
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 
 from clcbook.writing.document import Doc, Node
@@ -37,7 +38,8 @@ class Spot:
 class IndexMark:
     """An entry for the index. `see` names another entry to go to in place of a page, or `also`
     beside the pages, as with "See also". One for a passage stands where that begins. Imports from
-    before these two were kept have neither."""
+    before these two were kept have neither. Of one that is `slanted` the page is in italics, which
+    only the writer knows."""
 
     at: Spot
     entry: str
@@ -45,6 +47,7 @@ class IndexMark:
     see: str = ""
     also: bool = False
     is_passage: bool = False
+    slanted: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -97,6 +100,25 @@ class Picture:
     credit: str = ""
 
 
+@dataclass(frozen=True)
+class Photo:
+    """A photo of the library, for the writer. Of its width and height only the shape counts."""
+
+    file: Path | None  # a JPEG. Without one there is a box, which says that it could not be read.
+    width: float
+    height: float
+    size: Literal["text", "half", "page"] = "text"
+    caption: list[Node] = field(default_factory=list)
+    credit: str = ""
+    # Who is in it. The photo is their place, and not the spot of the mark.
+    index_marks: list[IndexMark] = field(default_factory=list)
+
+    @property
+    def has_page(self) -> bool:
+        """A box needs none."""
+        return self.size == "page" and self.file is not None
+
+
 @dataclass
 class Piece:
     """A chapter, or a page before or after the chapters."""
@@ -109,6 +131,8 @@ class Piece:
     index_marks: list[IndexMark] = field(default_factory=list)
     links: list[Link] = field(default_factory=list)
     signs: list[Sign] = field(default_factory=list)
+    # By the ids of the blocks in the text that are photos. Only the writer knows these.
+    photos: dict[str, Photo] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

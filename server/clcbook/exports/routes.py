@@ -19,12 +19,11 @@ from sqlalchemy.orm import Session
 from clcbook.auth.passkeys import clean_label
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
-from clcbook.exports import files, jobs, stand_ins
+from clcbook.exports import files, jobs, photos, stand_ins
 from clcbook.exports.book import (
     LAYOUT_ID,
     Check,
     Entry,
-    Only,
     PieceNotFound,
     WhichNames,
     checks,
@@ -33,7 +32,9 @@ from clcbook.exports.book import (
     has_index,
     listed,
     name_checks,
+    printed_photos,
     read_layout,
+    read_photos,
     read_pieces,
     sample_pages,
     shown_pages,
@@ -41,6 +42,7 @@ from clcbook.exports.book import (
 )
 from clcbook.exports.looks import LOOKS, PAGE_SIZES
 from clcbook.exports.pictures import Pictures, Shown
+from clcbook.exports.typesetting import Only
 from clcbook.models import BookLayout, Export, Job, JobState, Layout, Role, Subject, User
 from clcbook.sources import store
 from clcbook.subjects import links
@@ -69,6 +71,7 @@ class _File:
 
 _FILES = {
     Layout.DRAFT: _File("editing draft", ".pdf", "application/pdf"),
+    Layout.READING: _File("reading copy", ".pdf", "application/pdf"),
     Layout.WORD: _File(
         "Word file",
         ".docx",
@@ -97,18 +100,38 @@ class WhatToCheck(_Request):
     @model_validator(mode="after")
     def _is_of_the_whole_book(self) -> Self:
         if self.only is not None and self.piece_ids is not None:
-            raise ValueError("only the whole book has a bibliography and an index")
+            raise ValueError("only the whole book has a bibliography, an index, and a photo list")
         return self
 
 
 class NewExport(WhatToCheck):
-    layout: Literal["draft", "word", "everything"]
+    layout: Literal["draft", "reading", "word", "everything"]
+    # The pages of a part by itself are those of a book with the list, or without it.
+    photo_list: bool = False
+    # Of everything: without the originals of the photos, which can be most of it.
+    without_photos: bool = False
+
+    @model_validator(mode="after")
+    def _only_everything_has_the_originals(self) -> Self:
+        if self.without_photos and self.layout != "everything":
+            raise ValueError("only the file of everything has the originals of the photos")
+        return self
 
     @model_validator(mode="after")
     def _everything_has_no_choices(self) -> Self:
         chosen = (self.piece_ids, self.only, self.names)
-        if self.layout == "everything" and any(one is not None for one in chosen):
+        if self.layout == "everything" and (
+            self.photo_list or any(one is not None for one in chosen)
+        ):
             raise ValueError("everything is not a part")
+        return self
+
+    @model_validator(mode="after")
+    def _the_list_is_of_the_whole_book(self) -> Self:
+        if self.photo_list and self.piece_ids is not None:
+            raise ValueError("only the whole book has a photo list")
+        if self.layout == "word" and self.only == "photos":
+            raise ValueError("Word makes the photo list from the pages of the whole book")
         return self
 
     @model_validator(mode="after")
@@ -151,8 +174,8 @@ class ExportOut(BaseModel):
     """`title` is the book's when it was asked for. `pieces` is null for the whole book, and
     `only` names the one part of it that was made. `names` says which names the people in it have,
     and is null if none of them had another one. `pages` is null for all but a
-    PDF. `notices` has check_pages, check_index, or file_missing:2 if so many files were not on the
-    drive."""
+    PDF. `notices` has check_pages, check_index, photo_unread:2 if so many photos are only a box, or
+    file_missing:2 if so many files were not on the drive."""
 
     id: int
     layout: Layout
@@ -163,6 +186,8 @@ class ExportOut(BaseModel):
     title: str
     pieces: list[ChosenPiece] | None
     only: Only | None
+    photo_list: bool
+    without_photos: bool
     names: WhichNames | None
     pages: int | None
     bytes: int | None
@@ -178,12 +203,24 @@ class ExportsOut(BaseModel):
 
 
 class ChecksOut(BaseModel):
-    """`has_index`: something in the book is tagged for the index, whatever was chosen.
+    """`has_index`: something in the book is tagged for the index, or somebody is in a photo,
+    whatever was chosen. `has_photos`: whether one is in the book.
     `published`: how many people have a published name."""
 
     checks: list[Check]
     has_index: bool
+    has_photos: bool
     published: int
+
+
+class EverythingOut(BaseModel):
+    """About how many bytes the file of everything will have, and how many of these are the
+    originals of so many photos. `room`: how many the drive has for it."""
+
+    bytes: int
+    photos: int
+    photo_bytes: int
+    room: int
 
 
 class LayoutOut(BaseModel):
@@ -228,6 +265,8 @@ def _view(export: Export, job: Job, by: str | None, user: User) -> ExportOut:
         title=export.title,
         pieces=export.scope["pieces"],
         only=_only(export),
+        photo_list=export.scope.get("photo_list", False),
+        without_photos=export.scope.get("without_photos", False),
         names=export.scope.get("names"),
         pages=export.pages,
         bytes=export.bytes,
@@ -246,6 +285,10 @@ def _chosen(db: Session, piece_ids: list[int] | None, *, with_texts: bool) -> li
         return chosen(read_pieces(db, with_texts=with_texts), piece_ids)
     except PieceNotFound:
         raise ApiError(404, "not_found") from None
+
+
+def _photos(db: Session, request: Request) -> photos.Library:
+    return read_photos(db, _data_dir(request))
 
 
 # --- how the book looks
@@ -360,8 +403,16 @@ def list_exports(db: DbSession, user: Writer) -> ExportsOut:
     )
 
 
+@router.get("/everything")
+def get_size_of_everything(request: Request, db: DbSession, user: Admin) -> EverythingOut:
+    from clcbook.exports.everything import size  # which needs the worker, as nothing else here does
+
+    found = size(db, _data_dir(request))
+    return EverythingOut(**vars(found))
+
+
 @router.post("", status_code=201)
-def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
+def add_export(body: NewExport, request: Request, db: DbSession, user: Writer) -> ExportOut:
     now, user_id = datetime.now(UTC), user.id
     if body.layout == "everything" and user.role != Role.ADMIN:
         raise ApiError(403, "not_allowed")
@@ -370,9 +421,13 @@ def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
     ):
         raise ApiError(409, "no_bibliography")
     if body.only == "index" and not has_index(
-        _chosen(db, None, with_texts=True), subject_store.every(db)
+        *(_chosen(db, None, with_texts=True), subject_store.every(db), _photos(db, request))
     ):
         raise ApiError(409, "no_index")
+    if body.only == "photos" and not printed_photos(
+        _chosen(db, None, with_texts=True), _photos(db, request)
+    ):
+        raise ApiError(409, "no_photos")
     # One at a time from here on, or two could both be the tenth. The row is the one that a change
     # of the outline holds too (writing/pieces.py), and each has it for a moment only. What is
     # read after it is new, because the transaction before is ended first.
@@ -392,6 +447,8 @@ def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
         scope={
             "pieces": None if body.piece_ids is None else pieces,
             "only": body.only,
+            "photo_list": body.photo_list,
+            "without_photos": body.without_photos,
             "names": None if layout == Layout.EVERYTHING else _names(body.names, subjects),
         },
         title=read_layout(db).title,
@@ -404,30 +461,35 @@ def add_export(body: NewExport, db: DbSession, user: Writer) -> ExportOut:
 
 
 @router.post("/checks")
-def check_book(body: WhatToCheck, db: DbSession, user: Writer) -> ChecksOut:
+def check_book(body: WhatToCheck, request: Request, db: DbSession, user: Writer) -> ChecksOut:
     """What to look at before a file is made. It changes nothing."""
     entries = _chosen(db, body.piece_ids, with_texts=True)
     layout, sources, subjects = read_layout(db), store.every(db), subject_store.every(db)
-    whole = body.piece_ids is None
+    library, whole = _photos(db, request), body.piece_ids is None
     found: list[Check] = []
     records, names_note = subjects, ""
     if _names(body.names, subjects) == "published":
-        changed = stand_ins.change(entries, subjects, refusals(db, subject_store.ends(db)))
+        seen = printed_photos(entries, library)
+        changed = stand_ins.change(entries, subjects, refusals(db, subject_store.ends(db)), seen)
         records, names_note = changed.subjects, layout.names_note if changed.is_changed else ""
         found = name_checks(
             *(entries, layout, sources, subjects, links.every(db), changed),
             whole=whole,
             only=body.only,
+            library=library,
         )
     found += checks(
         *(entries, layout, sources, records),
         names_note=names_note,
         whole=whole,
         only=body.only,
+        library=library,
     )
+    all_entries = entries if whole else _chosen(db, None, with_texts=True)
     return ChecksOut(
         checks=found,
-        has_index=has_index(entries if whole else _chosen(db, None, with_texts=True), subjects),
+        has_index=has_index(all_entries, subjects, library),
+        has_photos=bool(printed_photos(all_entries, library)),
         published=sum(map(has_one, subjects)),
     )
 
@@ -453,7 +515,8 @@ def get_file(export_id: PathId, request: Request, db: DbSession, user: Writer) -
     # FileResponse opens the file itself, by its path. If the export is deleted in the moment
     # before that, the answer is a 500. That is accepted: the next one is the right 404.
     day = finished_at.astimezone().date()  # in the time zone of TZ
-    kind = _only(export) or file.kind
+    only = _only(export)
+    kind = "photo list" if only == "photos" else only or file.kind
     if export.scope.get("names") == "real":  # so that it is not sent to a reader by mistake
         kind += ", real names"
     name = files.download_name(export.title, kind, day, file.suffix)

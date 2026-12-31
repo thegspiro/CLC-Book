@@ -1,6 +1,6 @@
 // Everything that the draft and the book pages share: from the data of a book to its text.
 // The words are strings throughout. Nothing here evaluates them or reads them as markup.
-#import "looks.typ": bar, draft-pitch, label-of, looks, page-pitch
+#import "looks.typ": bar, draft-pitch, label-of, looks, page-pitch, reading-pitch
 
 #let book = json(bytes(sys.inputs.book))
 #let look = looks.at(book.look)
@@ -351,17 +351,18 @@
   it
 }
 
-// `gap` is the space around a quote or a list. A list within a list has none of its own.
-#let blocks(all, gap) = {
+// `gap` is the space around a quote or a list. A list within a list has none of its own. `photo` is
+// how a photo is set, which stands in none of these, and `lead` what has to stay with it, and the
+// notes in that: see photos.typ.
+#let only-lead(_, lead: none) = if lead != none { lead.body }
+#let blocks(all, gap, photo: only-lead) = {
   let apart(it) = if gap == none { it } else { block(width: 100%, above: gap, below: gap, it) }
-  for one in all {
+  let set-one(one) = {
     if one.t == "p" {
-      if has-words(one.runs) {
-        let is-marked = one.runs.any(run => "marks" in run)
-        par(if is-marked { context runs(one.runs, in-context: true) } else { runs(one.runs) })
-      }
+      let is-marked = one.runs.any(run => "marks" in run)
+      par(if is-marked { context runs(one.runs, in-context: true) } else { runs(one.runs) })
     } else if one.t == "h" {
-      if has-words(one.runs) { heading(level: one.level + 1, runs(one.runs, aside: it => context it)) }
+      heading(level: one.level + 1, runs(one.runs, aside: it => context it))
     } else if one.t == "quote" {
       apart(quote(block: true, blocks(one.blocks, none)))
     } else if one.t == "list" {
@@ -374,6 +375,28 @@
       })
     }
   }
+  let all = all.filter(one => one.t not in ("p", "h") or has-words(one.runs))
+  // At the end there may be only photos with a page each, and what leads to these. No words follow
+  // with which a heading there could stay, so it goes with the photo.
+  let last = all.len()
+  while last > 0 and all.at(last - 1).t in ("photo", "h", "break") {
+    let one = all.at(last - 1)
+    if one.t == "photo" and one.size != "page" { break }
+    last -= 1
+  }
+  let lead = none
+  for (number, one) in all.enumerate() {
+    if one.t == "photo" {
+      photo(one, lead: lead)
+      lead = none
+    } else if number >= last and all.slice(number).any(one => one.t == "photo") {
+      if lead == none { lead = (body: none, notes: ()) }
+      lead.body += set-one(one)
+      if one.t == "h" { lead.notes += one.runs.filter(run => run.t == "note") }
+    } else {
+      set-one(one)
+    }
+  }
 }
 
 // ---------------------------------------------------------------- openings
@@ -381,6 +404,18 @@
 #let place-of(index) = label("piece-" + str(index))
 
 #let folio = text(font: look.display, ..look.folio, context counter(page).display())
+
+// One line of a title, cut off after a word if it does not fit.
+#let shortened(title, style, room) = {
+  let fits(it) = measure(style(it)).width <= room * 0.85
+  if fits(title) { return style(title) }
+  let kept = title.split(" ")
+  while kept.len() > 1 and not fits(kept.join(" ") + " …") { let _ = kept.pop() }
+  // A single word that does not fit is cut off inside it.
+  let kept = kept.join(" ")
+  while kept != "" and not fits(kept + " …") { kept = kept.clusters().slice(0, -1).join() }
+  style(kept + " …")
+}
 
 // The top of the page on which a piece opens. `drop` is the space above it.
 #let opening(label-text, title, drop) = {
@@ -391,7 +426,7 @@
   if look.after-title != none { block(above: 1.3em, look.after-title) }
 }
 
-#let piece-page(piece, index, drop, gap) = {
+#let piece-page(piece, index, drop, gap, photo: only-lead) = {
   let label-text = label-of(piece)
   let part = piece.kind == "part"
   show heading.where(level: 1): block(width: 100%, below: 3.36em, {
@@ -407,5 +442,5 @@
   counter(footnote).update(0)
   [#heading(level: 1, name)#place-of(index)]
   piece.at("marks", default: ()).map(mark).join()
-  blocks(piece.blocks, gap)
+  blocks(piece.blocks, gap, photo: photo)
 }

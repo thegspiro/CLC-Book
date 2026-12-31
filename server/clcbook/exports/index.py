@@ -46,6 +46,7 @@ class Place:
     mark: int
     end: int | None  # the mark at the end of a passage: on several paragraphs, or on many words
     note: int | None  # the number of the footnote in whose words it stands
+    photo: bool = False  # they are in a photo, and no tag is there
 
 
 @dataclass
@@ -90,6 +91,28 @@ class OfSubject:
         return self.subject is not None and self.subject.removed_at is None
 
 
+@dataclass(frozen=True)
+class OfPhoto:
+    """A photo that is printed, and who is in it."""
+
+    piece: int
+    mark: int
+    people: tuple[int, ...]
+
+
+def pictured(
+    photos: Iterable[OfPhoto], subjects: Iterable[Subject]
+) -> Iterator[tuple[OfPhoto, Subject]]:
+    """Everyone in these photos who has an entry, once for each photo."""
+    by_id = {subject.id: subject for subject in subjects}
+    ends = follow({one.id: one.merged_into for one in by_id.values() if one.merged_into})
+    for photo in photos:
+        for subject_id in dict.fromkeys(ends.get(one, one) for one in photo.people):
+            subject = by_id.get(subject_id)
+            if subject is not None and subject.removed_at is None:
+                yield photo, subject
+
+
 def tagged(entries: Sequence[Entry], subjects: Iterable[Subject]) -> Iterator[OfSubject]:
     """The tags in these pieces that are no passing mentions, in the order of the book."""
     by_id = {subject.id: subject for subject in subjects}
@@ -102,9 +125,14 @@ def tagged(entries: Sequence[Entry], subjects: Iterable[Subject]) -> Iterator[Of
 
 
 def build(
-    entries: Sequence[Entry], subjects: Iterable[Subject], *, for_word: bool = False
+    entries: Sequence[Entry],
+    subjects: Iterable[Subject],
+    photos: Sequence[OfPhoto] = (),
+    *,
+    for_word: bool = False,
 ) -> Index:
-    """The index of these pieces, sorted. It has no entries if nothing in them is tagged.
+    """The index of these pieces, sorted. It has no entries if nothing in them is tagged and nobody
+    is in a photo.
 
     In a footnote each tag has a mark of its own `for_word`, and else the note has one for all."""
     found: dict[int, tuple[Subject, Name, dict[str, Sub]]] = {}
@@ -115,7 +143,8 @@ def build(
         ids = [note["attrs"]["id"] for note in all_notes if note["type"] == "footnote"]
         numbers |= {(number, note_id): at for at, note_id in enumerate(ids, 1)}
     long = [_long(entry.piece.text or EMPTY) for entry in entries]
-    last = 0
+    subjects = list(subjects)
+    last = max((photo.mark for photo in photos), default=0)
     for one in tagged(entries, subjects):
         if one.subject is None or not one.prints:
             continue
@@ -134,6 +163,10 @@ def build(
         words = " ".join(tag.sub.split())
         of = subs.setdefault(_alike(words), Sub(words)) if words else name
         of.places.append(Place(one.piece, tag.id, mark, end, note))
+    for photo, subject in pictured(photos, subjects):
+        new = Name(subject.name, _letter(subject.name))
+        _, name, _ = found.setdefault(subject.id, (subject, new, {}))
+        name.places.append(Place(photo.piece, "", photo.mark, None, None, photo=True))
     for _, name, subs in found.values():
         name.subs = sorted(subs.values(), key=lambda sub: _order_under_a_name(sub.words))
     names = [name for _, name, _ in found.values()]
@@ -471,4 +504,9 @@ def to_print(index: Index) -> list[IndexEntry]:
 
 
 def _places(places: list[Place]) -> list[IndexPlace]:
-    return [{"mark": place.mark, "end": place.end, "note": place.note} for place in places]
+    printed: list[IndexPlace] = []
+    for place in places:
+        printed.append({"mark": place.mark, "end": place.end, "note": place.note})
+        if place.photo:
+            printed[-1]["photo"] = True
+    return printed

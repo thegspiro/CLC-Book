@@ -13,14 +13,18 @@ words are part of the text, but an address that the words do not show is not in 
 
 import hashlib
 import io
+import math
 import re
+import shutil
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import BinaryIO
 from xml.sax.saxutils import escape, quoteattr
 
 from clcbook.word import templates
-from clcbook.word.model import IndexMark, IndexPassage, Picture, Piece
+from clcbook.word.model import IndexMark, IndexPassage, Photo, Picture, Piece
 from clcbook.word.templates import Layout
 from clcbook.writing.document import Block, Node, textblocks, typed_words, without_private
 
@@ -53,6 +57,13 @@ _LOOKS = {
 _POINT = 12_700  # in the units of a drawing
 _PICTURE_HEIGHT = 0.85  # of the page at most, so that a caption still fits under it
 _NO_SIZE = (288.0, 216.0)
+# Of a photo that is no page of its own, with its words: how much of the height of the page at most.
+_PHOTO_HEIGHT = 2 / 3
+_LEAST_HEIGHT = 108.0  # of a photo with many words, in points
+_ABOVE_WORDS, _AROUND_PHOTO = 5.0, 12.0  # the room above its words, and above and below it all
+# Both are larger than they are for most letters, so that what is reckoned with them fits.
+_LETTER_WIDTH, _LINE_HEIGHT = 0.52, 1.25
+_MOST_IN_THE_MIDDLE = 3  # lines of a caption: more are hard to read there
 _SAME_DATE = (1980, 1, 1, 0, 0, 0)
 
 
@@ -89,6 +100,14 @@ class Index:
 
 
 @dataclass(frozen=True)
+class PhotoList:
+    """The captions of the photos. Word makes it from all lines in its style for captions, as they
+    are then, and finds the pages."""
+
+    title: str
+
+
+@dataclass(frozen=True)
 class Credits:
     """The pictures that have a credit, each by its caption."""
 
@@ -101,7 +120,7 @@ class Bibliography:
     entries: Sequence[list[Node]]
 
 
-type Item = Piece | TitlePage | PartTitle | Contents | Index | Credits | Bibliography
+type Item = Piece | TitlePage | PartTitle | Contents | Index | PhotoList | Credits | Bibliography
 
 
 def write(
@@ -119,7 +138,16 @@ def write(
     and the id of the note. A footnote made only of words needs none. ValueError if one that
     cites a source is missing. With `source_needed`, the places that need one say so.
     """
-    return _Writer(items, layout, notes or {}, source_needed).file(title, author)
+    result = io.BytesIO()
+    _Writer(items, layout, notes or {}, source_needed).file(result, title, author)
+    return result.getvalue()
+
+
+def write_into(
+    target: BinaryIO, items: Sequence[Item], *, layout: Layout, title: str = "", author: str = ""
+) -> None:
+    """The same, for a book whose photos would not all fit into the memory."""
+    _Writer(items, layout, {}, source_needed=True).file(target, title, author)
 
 
 # --- XML
@@ -173,7 +201,8 @@ def _index_field(mark: IndexMark, *, has_pages: bool = False, bookmark: str = ""
 
     entry = ":".join(level(words) for words in (mark.entry, mark.sub) if words)
     if not mark.see:
-        return _field(f'XE "{entry}"' + (f' \\r "{bookmark}"' if bookmark else ""))
+        slanted = " \\i" if mark.slanted else ""
+        return _field(f'XE "{entry}"' + (f' \\r "{bookmark}"' if bookmark else "") + slanted)
     # The first words are slanted, as Word proposes it. What stands before them is in the index.
     see = _code("see also" if has_pages else "see", "<w:rPr><w:i/></w:rPr>")
     code = _code(f' XE "{entry}" \\t "') + see + _code(f' {quoted(mark.see)}" ')
@@ -188,10 +217,13 @@ class _Paragraph:
     section: str = ""  # that ends here
     before: str = ""  # XML around it
     after: str = ""
+    keep: str = ""  # with what, before the other properties
+    on_new_page: bool = False
 
     def xml(self) -> str:
+        kept = self.keep + ("<w:pageBreakBefore/>" if self.on_new_page else "")
         return (
-            f'{self.before}<w:p><w:pPr><w:pStyle w:val="{self.style}"/>{self.properties}'
+            f'{self.before}<w:p><w:pPr><w:pStyle w:val="{self.style}"/>{kept}{self.properties}'
             f"{self.section}</w:pPr>{self.inside}</w:p>{self.after}"
         )
 
@@ -226,28 +258,36 @@ class _Writer:
         self.footnotes: list[str] = []
         self.lists: list[tuple[int, int, int]] = []
         self.chapters: tuple[int, int] | None = None  # the list of the last one, and its number
-        self.media: dict[str, tuple[str, bytes]] = {}  # by relationship: file and data
+        # By relationship: its name, and the data or the file that has them.
+        self.media: dict[str, tuple[str, bytes | Path]] = {}
         self.drawings = 0
         self.room = layout.text_width  # for a picture in the paragraph being written
-        pieces = (item for item in items if isinstance(item, Piece))
+        pieces = [item for item in items if isinstance(item, Piece)]
         self.pictures = [shown for piece in pieces for shown in piece.pictures]
         # The credits may stand before the pictures, so every caption has its name from the start.
-        self.captioned = {id(shown): number for number, shown in enumerate(self.pictures, 1)}
+        self.photos = [one for piece in pieces for one in piece.photos.values()]
+        every: list[Picture | Photo] = [*self.pictures, *self.photos]
+        self.captioned = {id(shown): number for number, shown in enumerate(every, 1)}
+        self.page_ends = False  # before the next paragraph, after a photo with a page of its own
+        self.begins = 0  # how many paragraphs there were before this item
         self.passages = 0  # those of the index so far, each with a bookmark
-        marks = (mark for item in items if isinstance(item, Piece) for mark in item.index_marks)
+        marks = [mark for piece in pieces for mark in piece.index_marks]
+        marks += [mark for one in self.photos for mark in one.index_marks]
         self.with_pages = {mark.entry for mark in marks if not mark.see}
 
     # --- the file
 
-    def file(self, title: str, author: str) -> bytes:
+    def file(self, target: BinaryIO, title: str, author: str) -> None:
         for position, item in enumerate(self.items):
             self.position = position
             if self.paragraphs:
                 self.paragraphs[-1].section = self.section(self.items[position - 1])
+            self.page_ends, self.begins = False, len(self.paragraphs)  # each begins a page anyway
             self.item(item)
         body = "".join(paragraph.xml() for paragraph in self.paragraphs)
         body += self.section(self.items[-1] if self.items else None)
-        is_updated = any(isinstance(item, Contents | Index) for item in self.items)
+        made_by_word = Contents | Index | PhotoList
+        is_updated = any(isinstance(item, made_by_word) for item in self.items)
         separators = "".join(
             f'<w:footnote w:type="{kind}" w:id="{number}"><w:p><w:r><w:{kind}/></w:r></w:p>'
             "</w:footnote>"
@@ -266,7 +306,7 @@ class _Writer:
             "rFootnotes": ("footnotes", "footnotes.xml"),
             "rFooter": ("footer", "footer1.xml"),
         } | {key: ("image", f"media/{name}") for key, (name, _) in self.media.items()}
-        parts: dict[str, str | bytes] = {
+        parts: dict[str, str | bytes | Path] = {
             "[Content_Types].xml": templates.content_types(pictures),
             "_rels/.rels": templates.relationships(
                 {
@@ -277,20 +317,23 @@ class _Writer:
             "docProps/core.xml": templates.core(escape(_clean(title)), escape(_clean(author))),
             "word/document.xml": templates.part("document", f"<w:body>{body}</w:body>"),
             "word/_rels/document.xml.rels": templates.relationships(related),
-            "word/styles.xml": templates.styles(self.layout),
+            "word/styles.xml": templates.styles(self.layout, has_photos=bool(self.photos)),
             "word/numbering.xml": templates.numbering(self.lists),
             "word/settings.xml": templates.settings(self.layout, is_updated),
             "word/footnotes.xml": templates.part("footnotes", separators + "".join(self.footnotes)),
             "word/footer1.xml": templates.footer(),
         } | {f"word/media/{name}": data for name, data in self.media.values()}
-        result = io.BytesIO()
-        with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
             for name, content in parts.items():
                 # Without the time, the same book gives the same file.
                 information = zipfile.ZipInfo(name, _SAME_DATE)
+                if isinstance(content, Path):  # it is packed already
+                    information.file_size = content.stat().st_size
+                    with content.open("rb") as given, archive.open(information, "w") as taken:
+                        shutil.copyfileobj(given, taken)
+                    continue
                 information.compress_type = zipfile.ZIP_DEFLATED
                 archive.writestr(information, content)
-        return result.getvalue()
 
     def section(self, item: Item | None) -> str:
         """The end of the section that this item is."""
@@ -319,7 +362,8 @@ class _Writer:
         )
 
     def add(self, style: str, inside: str = "", properties: str = "") -> _Paragraph:
-        paragraph = _Paragraph(style, inside, properties)
+        paragraph = _Paragraph(style, inside, properties, on_new_page=self.page_ends)
+        self.page_ends = False
         self.paragraphs.append(paragraph)
         return paragraph
 
@@ -346,6 +390,11 @@ class _Writer:
                 'INDEX \\h " " \\c "2" \\k ", "',
                 [(f"Index{level}", words) for level, words in item.lines],
             )
+        elif isinstance(item, PhotoList):
+            self.add("Heading1", _run(item.title))
+            captions = (_plain(one.caption).strip() for one in self.photos)
+            lines = [("TOC1", words) for words in captions if words]
+            self.made('TOC \\h \\z \\t "Caption,1"', lines)
         elif isinstance(item, Credits):
             self.credits(item)
         else:
@@ -409,8 +458,11 @@ class _Writer:
             self.add("Heading1", title, self.chapter_number(piece.number))
         start = len(self.paragraphs)
         count = 0
-        for block in without_private(piece.text)["content"]:
-            count = self.block(block, beside, count)
+        for block in _in_order(without_private(piece.text)["content"], piece.photos):
+            if block["type"] != "photo":
+                count = self.block(block, beside, count)
+            elif photo := piece.photos.get(block["attrs"]["id"]):
+                self.photo(photo)
         for shown in beside.before.get(count, []):
             self.picture(shown)
         if len(self.paragraphs) == start:
@@ -605,17 +657,68 @@ class _Writer:
         self.add("Picture", self.drawing(shown, self.layout.text_width), keep)
         self.caption(shown)
 
-    def name(self, shown: Picture) -> str:
+    def photo(self, shown: Photo) -> None:
+        """With its words under it, on the same page."""
+        words = _plain(shown.caption).strip()
+        credit = shown.credit.strip()
+        lines, height = self.under(words, credit)
+        room = self.layout.text_height - 2 * _AROUND_PHOTO
+        shape = shown.width / shown.height
+        most = room if shown.size == "page" else self.layout.text_height * _PHOTO_HEIGHT
+        widest = self.layout.text_width / (2 if shown.size == "half" else 1)
+        its_height = min(widest / shape, max(min(_LEAST_HEIGHT, widest / shape), most - height))
+        fits = its_height + height <= room
+        marks = "".join(
+            _index_field(mark, has_pages=mark.entry in self.with_pages)
+            for mark in shown.index_marks
+        )
+        close = f'<w:spacing w:after="{round(_ABOVE_WORDS * 20)}"/>' if words or credit else ""
+        if shown.file is None:
+            sides = ("top", "left", "bottom", "right")
+            edges = "".join(f'<w:{side} w:val="single" w:sz="6" w:space="12"/>' for side in sides)
+            inside = _run("PHOTO", [{"type": "bold"}]) + "<w:r><w:br/></w:r>"
+            inside += _run("This photo could not be read")
+            close = f"<w:pBdr>{edges}</w:pBdr>{close}"
+        else:
+            inside = self.shown(
+                shown,
+                self.file_of(f"rPhoto{shown.file.stem}", "jpeg", shown.file),
+                (its_height * shape, its_height),
+                words or "Photo",
+            )
+        if shown.has_page and len(self.paragraphs) > self.begins:
+            self.page_ends = True
+        self.add("Photo", marks + inside, close).keep = "<w:keepNext/>" if words or credit else ""
+        whole = "<w:keepLines/>" if fits else ""
+        side = '<w:jc w:val="left"/>' if lines > _MOST_IN_THE_MIDDLE else ""
+        if words:
+            self.caption(shown, ('<w:spacing w:after="40"/>' if credit else "") + side)
+            self.paragraphs[-1].keep = ("<w:keepNext/>" if credit else "") + whole
+        if credit:
+            self.add("PhotoCredit", _run(credit), side).keep = whole
+        self.page_ends = shown.has_page
+
+    def under(self, words: str, credit: str) -> tuple[int, float]:
+        """About how many lines the caption has, and how high it is with the credit."""
+        height, lines = 0.0, []
+        for said, size in ((words, templates.CAPTION_SIZE), (credit, templates.CREDIT_SIZE)):
+            letter = self.layout.size * size
+            lines.append(math.ceil(len(said) * letter * _LETTER_WIDTH / self.layout.text_width))
+            height += lines[-1] * letter * _LINE_HEIGHT
+        return lines[0], height + (_ABOVE_WORDS if words or credit else 0)
+
+    def name(self, shown: Picture | Photo) -> str:
         """The bookmark on its caption."""
         return f"_Picture{self.captioned[id(shown)]}"
 
-    def caption(self, shown: Picture) -> None:
+    def caption(self, shown: Picture | Photo, properties: str = "") -> None:
         if shown.caption:
             number = self.captioned[id(shown)]
             self.add(
                 "Caption",
                 f'<w:bookmarkStart w:id="{number}" w:name="{self.name(shown)}"/>'
                 f'{self.inline(shown.caption)}<w:bookmarkEnd w:id="{number}"/>',
+                properties,
             )
 
     def drawing(self, shown: Picture, room: float) -> str:
@@ -632,6 +735,24 @@ class _Writer:
             max(room, 1) / width,
             self.layout.text_height * _PICTURE_HEIGHT / height,
         )
+        key = self.file_of(
+            f"rPicture{hashlib.sha256(shown.data).hexdigest()}", extension, shown.data
+        )
+        return self.shown(shown, key, (width * fit, height * fit), shown.description, shown.crop)
+
+    def file_of(self, key: str, extension: str, data: bytes | Path) -> str:
+        """The key again. The same picture is in the file once."""
+        self.media.setdefault(key, (f"image{len(self.media) + 1}.{extension}", data))
+        return key
+
+    def shown(
+        self,
+        shown: Picture | Photo,
+        key: str,
+        extent: tuple[float, float],
+        description: str,
+        crop: tuple[float, float, float, float] = (0, 0, 0, 0),
+    ) -> str:
         # Word keeps bookmarks, so the reader can tell which caption belongs to which picture.
         named = ""
         if shown.caption:
@@ -640,17 +761,15 @@ class _Writer:
                 f'<w:bookmarkStart w:id="{number}" w:name="{self.name(shown)}_shown"/>'
                 f'<w:bookmarkEnd w:id="{number}"/>'
             )
-        size = f'cx="{round(width * fit * _POINT)}" cy="{round(height * fit * _POINT)}"'
-        key = f"rPicture{hashlib.sha256(shown.data).hexdigest()}"
-        self.media.setdefault(key, (f"image{len(self.media) + 1}.{extension}", shown.data))
+        size = 'cx="{}" cy="{}"'.format(*(round(side * _POINT) for side in extent))
         self.drawings += 1
         naming = (
             f'id="{self.drawings}" name="Picture {self.drawings}"'
-            f" descr={quoteattr(_clean(shown.description))}"
+            f" descr={quoteattr(_clean(description))}"
         )
         edges = "".join(
             f' {side}="{round(part * 100_000)}"'
-            for side, part in zip("ltrb", shown.crop, strict=True)
+            for side, part in zip("ltrb", crop, strict=True)
             if part
         )
         return (
@@ -665,6 +784,25 @@ class _Writer:
             '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
             "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
         )
+
+
+def _in_order(blocks: list[Block], photos: Mapping[str, Photo]) -> list[Block]:
+    """A photo with a page of its own comes after the words behind the headings that it follows,
+    which would else be alone at the foot of a page."""
+    ordered: list[Block] = []
+    waiting: list[Block] = []
+    for block in blocks:
+        shown = photos.get(block["attrs"]["id"]) if block["type"] == "photo" else None
+        if (shown and shown.has_page) and (
+            waiting or (ordered and ordered[-1]["type"] == "heading")
+        ):
+            waiting.append(block)
+            continue
+        ordered.append(block)
+        if block["type"] != "heading" and (block["type"] != "paragraph" or block.get("content")):
+            ordered += waiting
+            waiting = []
+    return ordered + waiting
 
 
 def _numbered(number: int, level: int) -> str:

@@ -111,7 +111,7 @@ for (const [width, height] of [
     const files = page.getByRole("region", { name: "Your files" });
     await page.getByRole("button", { name: "Make PDF" }).click();
     await expect(files.getByText(/\d+ pages, /)).toHaveCount(1, { timeout: 30_000 });
-    await expect(files.getByText(/^PDF with published names, /)).toBeVisible();
+    await expect(files.getByText(/^Editing draft \(PDF\) with published names, /)).toBeVisible();
     const published = await newest(page);
     const text = published.pages.join(" ").replace(/\s+/g, " ");
     expect(text).toContain("Bert brought the piano.");

@@ -1,10 +1,10 @@
 /** What the server says about PDFs, Word files, and the file of everything: see server/clcbook/exports/routes.py. */
 
 /** What can be made of the whole book instead of all of it. */
-export type Only = "bibliography" | "index";
+export type Only = "bibliography" | "index" | "photos";
 
-/** What can be made of what is chosen. The editing draft is a PDF. */
-export type Kind = "draft" | "word";
+/** What can be made of what is chosen. The editing draft and the reading copy are PDFs. */
+export type Kind = "draft" | "reading" | "word";
 
 /** What the people in it are called, if any of them has a published name. */
 export type Names = "published" | "real";
@@ -22,6 +22,8 @@ export interface Pdf {
   /** Null for the whole book, and for what `only` names. */
   pieces: { id: number; title: string }[] | null;
   only: Only | null;
+  /** Of everything: the originals of the photos were left out. */
+  without_photos?: boolean;
   /** Null if nobody had a published name then, or it was made before there were any. */
   names: Names | null;
   /** Of a PDF only: those of a Word file only Word knows. */
@@ -29,6 +31,16 @@ export interface Pdf {
   bytes: number | null;
   notices: string[];
   may_delete: boolean;
+}
+
+/** About how large the file of everything will be, in bytes. */
+export interface SizeOfAll {
+  bytes: number;
+  photos: number;
+  /** How much of it their originals are. */
+  photo_bytes: number;
+  /** What the drive has for it. */
+  room: number;
 }
 
 export interface PdfList {
@@ -45,6 +57,8 @@ export interface CheckPlace {
   source_id: number | null;
   /** The person, place, or thing it is about, if it is about one. */
   subject_id: number | null;
+  /** The photo to be changed in the library, if it is not the text that has to be. */
+  photo_id?: number | null;
   /** The piece's, or without a piece that of what it is about. */
   title: string;
   excerpt: string;
@@ -61,6 +75,8 @@ export interface Looked {
   checks: Check[];
   /** Something in the book is tagged for the index, whatever was chosen. */
   has_index: boolean;
+  /** A photo is in the book. */
+  has_photos: boolean;
   /** How many people have a published name. */
   published: number;
 }

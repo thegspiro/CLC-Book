@@ -18,7 +18,8 @@ const MOST_SHOWN = 12;
 const TITLE_PAGE = "/export/layout";
 
 function hrefOf(place: CheckPlace, code: string): string {
-  const { piece_id, heading_id, source_id, subject_id } = place;
+  const { piece_id, heading_id, source_id, subject_id, photo_id = null } = place;
+  if (photo_id !== null) return `/photos/${photo_id}`;
   if (subject_id !== null) {
     if (code === "name_untagged") return `/people/mentions?of=${subject_id}`;
     if (code === "stand_in_missing") return `/people/${subject_id}`;

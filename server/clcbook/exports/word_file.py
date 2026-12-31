@@ -8,16 +8,18 @@ Only the index is one that Word makes. It is given the names, and marks in the t
 This runs in the process of typesetting.py, which holds nothing of the database.
 """
 
+import io
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, BinaryIO, Literal
 
 from clcbook.exports.looks import PAGE_SIZES
 from clcbook.word import writer
-from clcbook.word.model import IndexMark, IndexPassage, Piece, Spot
+from clcbook.word.model import IndexMark, IndexPassage, Photo, Piece, Spot
 from clcbook.word.templates import Layout
-from clcbook.word.writer import Bibliography, Contents, Index, Item, PartTitle, TitlePage
+from clcbook.word.writer import Bibliography, Contents, Index, Item, PartTitle, PhotoList, TitlePage
 from clcbook.writing.document import Node
 
 if TYPE_CHECKING:  # that module needs this one
@@ -75,11 +77,21 @@ _FIRST_WORD = re.compile(r"\s*\S+")
 _COUNTED = re.compile("\r\n|[^\u200b]", re.DOTALL)
 
 
-def write(book: Book) -> bytes:
-    """The .docx file. The citations must be words by now."""
-    layout = layout_of(book["look"], book["page_size"])
-    return writer.write(
-        list(_items(book)), layout=layout, title=book["title"], author=book["author"]
+def write(book: Book, folder: Path = Path()) -> bytes:
+    """The .docx file. The citations must be words by now, and the photos be in the folder."""
+    target = io.BytesIO()
+    write_into(target, book, folder)
+    return target.getvalue()
+
+
+def write_into(target: BinaryIO, book: Book, folder: Path) -> None:
+    """The same, for a book whose photos would not all fit into the memory."""
+    writer.write_into(
+        target,
+        list(_items(book, folder)),
+        layout=layout_of(book["look"], book["page_size"]),
+        title=book["title"],
+        author=book["author"],
     )
 
 
@@ -102,29 +114,65 @@ def layout_of(look: str, page_size: str) -> Layout:
     )
 
 
-def _items(book: Book) -> Iterator[Item]:
-    """In the order of the PDF: see typeset/book/draft.typ."""
+def _items(book: Book, folder: Path) -> Iterator[Item]:
+    """In the order of the PDF: see typeset/book/whole.typ."""
     if not book["bibliography_only"]:
         if book["title_page"]:
             note = book.get("names_note", "")
             yield TitlePage(book["title"], book["subtitle"], book["author"], note)
         if book["contents"]:
             yield Contents("Contents")
-        yield from map(_piece, book["pieces"], _index_marks(book), strict=True)
+        marks, seen = _index_marks(book)
+        pieces = [
+            _piece(piece, its, seen, folder)
+            for piece, its in zip(book["pieces"], marks, strict=True)
+        ]
+        # Word makes the list from the captions, so without any there is nothing to list.
+        if book.get("photo_list") and any(_has_captions(piece) for piece in pieces):
+            yield PhotoList("Photo list")
+        yield from pieces
     if book["bibliography"]:
         yield Bibliography("Bibliography", [_nodes(entry) for entry in book["bibliography"]])
     if book["index"] and not book["bibliography_only"]:
         yield Index("Index", [line for entry in book["index"] for line in _index_lines(entry)])
 
 
-def _piece(piece: typesetting.Piece, index_marks: list[IndexMark]) -> Item:
+def _has_captions(item: Item) -> bool:
+    return isinstance(item, Piece) and any(one.caption for one in item.photos.values())
+
+
+def _piece(
+    piece: typesetting.Piece,
+    index_marks: list[IndexMark],
+    seen: Mapping[int, list[IndexMark]],
+    folder: Path,
+) -> Item:
+    """`seen` has who is in each photo, by its mark."""
     title, number = piece["title"], piece["number"]
     if piece["kind"] == "part":
         # Word numbers the chapters by itself, but a part has its number in its words.
         return PartTitle(f"Part {number}. {title}".strip())
     text = {"type": "doc", "content": _blocks(piece["blocks"])}
     place: Literal["body", "front"] = "body" if piece["kind"] == "chapter" else "front"
-    return Piece(place, title, text, number, index_marks=index_marks)
+    photos = {
+        block["id"]: _photo(block, seen.get(block["mark"], []), folder)
+        for block in piece["blocks"]
+        if block["t"] == "photo"
+    }
+    return Piece(place, title, text, number, index_marks=index_marks, photos=photos)
+
+
+def _photo(block: typesetting.Photo, index_marks: list[IndexMark], folder: Path) -> Photo:
+    path = block["path"]
+    return Photo(
+        file=None if path is None else folder / path.lstrip("/"),
+        width=block["width"],
+        height=block["height"],
+        size=block["size"],
+        caption=_line(block["caption"]),
+        credit=block["credit"],
+        index_marks=index_marks,
+    )
 
 
 def _blocks(blocks: list[Block]) -> list[Node]:
@@ -146,6 +194,8 @@ def _block(block: Block) -> Node:
             return {"type": kind, "content": items}
         case "break":
             return {"type": "sceneBreak"}
+        case "photo":
+            return {"type": "photo", "attrs": {"id": block["id"]}}  # the piece has the rest
 
 
 def _line(runs: list[Run]) -> list[Node]:
@@ -191,14 +241,20 @@ def _id_of(note: Note) -> str:
 # --- the index
 
 
-def _index_marks(book: Book) -> list[list[IndexMark]]:
-    """Those of each piece. Word finds out on which page each is, and puts the names in order."""
+def _index_marks(book: Book) -> tuple[list[list[IndexMark]], dict[int, list[IndexMark]]]:
+    """Those of each piece, and those of each photo, by its number. Word finds out on which page
+    each is, and puts the names in order."""
     pieces = book["pieces"]
     at = {mark: (n, spot) for n, piece in enumerate(pieces) for mark, spot in _spots(piece)}
     # Each once, although two tags in one note can say the same.
     found: list[dict[IndexMark, None]] = [{} for _ in pieces]
+    seen: dict[int, list[IndexMark]] = {}
 
     def add(place: IndexPlace, name: str, sub: str = "", see: str = "") -> None:
+        if place.get("photo"):
+            mark = IndexMark(Spot(-1), name, sub, see, slanted=not see)
+            seen.setdefault(place["mark"], []).append(mark)
+            return
         number, spot = at[place["mark"]]
         mark = IndexMark(spot, name, sub, see)
         if place["end"] is not None and not see:
@@ -222,7 +278,7 @@ def _index_marks(book: Book) -> list[list[IndexMark]]:
         if entry["points_to"]:
             # It prints no page, and so stands where the name is that it leads to.
             add(first[entry["points_to"][0]], entry["name"], see="; ".join(entry["points_to"]))
-    return [list(marks) for marks in found]
+    return [list(marks) for marks in found], seen
 
 
 def _spots(piece: typesetting.Piece) -> Iterator[tuple[int, Spot]]:

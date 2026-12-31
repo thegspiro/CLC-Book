@@ -283,6 +283,12 @@ def _draft(running: Running) -> None:
     make(running)
 
 
+def _reading(running: Running) -> None:
+    from clcbook.exports.draft import make_reading
+
+    make_reading(running)
+
+
 def _word(running: Running) -> None:
     from clcbook.exports.draft import make_word
 
@@ -329,6 +335,7 @@ Handlers = Mapping[str, Callable[[Running], None]]
 # What is done for each kind of job.
 HANDLERS: Handlers = {
     Layout.DRAFT.value: _draft,
+    Layout.READING.value: _reading,
     Layout.WORD.value: _word,
     Layout.EVERYTHING.value: _everything,
     WORD_IMPORT: _word_import,

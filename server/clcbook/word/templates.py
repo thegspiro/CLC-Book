@@ -14,6 +14,7 @@ BULLETS = 2  # the list that every bullet belongs to
 _CHAPTERS, _POINTS, _NUMBERS = 1, 2, 3  # the kinds of list
 LIST_INDENT = 360  # of each level, in twentieths of a point
 QUOTE_INDENT = 720  # at both sides
+CAPTION_SIZE, CREDIT_SIZE = 0.9, 0.8  # against that of the text
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,8 @@ def _size(points: float) -> str:
     return f'<w:sz w:val="{half}"/><w:szCs w:val="{half}"/>'
 
 
-def styles(layout: Layout) -> str:
+def styles(layout: Layout, *, has_photos: bool = False) -> str:
+    """With photos the caption stands close under its photo, and there are two more."""
     font = quoteattr(layout.font)
     line = round(240 * layout.line_spacing)
     single = '<w:spacing w:before="{}" w:after="{}" w:line="240" w:lineRule="auto"/>'
@@ -92,6 +94,12 @@ def styles(layout: Layout) -> str:
         )
 
     title = f"{single.format(240, 240)}{center}"
+    photo_styles = _style("Photo", "Photo", title) + _style(
+        "PhotoCredit",
+        "Photo Credit",
+        f"{single.format(0, 240)}{center}",
+        _size(size * CREDIT_SIZE),
+    )
     first_line = f'<w:ind w:firstLine="{round(layout.first_line * 20)}"/>'
     hanging = '<w:ind w:left="720" w:hanging="720"/>'
     return part(
@@ -127,7 +135,13 @@ def styles(layout: Layout) -> str:
         + _style("ListParagraph", "List Paragraph")
         + _style("SceneBreak", "Scene Break", title)
         + _style("Picture", "Picture", title)
-        + _style("Caption", "caption", title, _size(size * 0.9))
+        + _style(
+            "Caption",
+            "caption",
+            f"{single.format(0, 240)}{center}" if has_photos else title,
+            _size(size * CAPTION_SIZE),
+        )
+        + (photo_styles if has_photos else "")
         + _style("Bibliography", "Bibliography", hanging)
         + _style("PictureCredit", "Picture Credit", hanging)
         + _style("TOCHeading", "TOC Heading", title, bold + _size(size * 1.6))

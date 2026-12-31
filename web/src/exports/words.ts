@@ -42,20 +42,30 @@ export function listed(names: readonly string[]): string {
 }
 
 const kinds: Record<Pdf["layout"], string> = {
-  ...{ draft: "PDF", word: "Word file", everything: "file of everything" },
+  ...{ draft: "PDF", reading: "PDF", word: "Word file", everything: "file of everything" },
+};
+const formats: Record<Pdf["layout"], string> = {
+  ...{ draft: "Editing draft (PDF)", reading: "Reading copy (PDF)" },
+  ...{ word: "Word file", everything: "Zip file" },
 };
 export const kindName = (kind: Pdf["layout"]) => kinds[kind];
 /** Beside what is in it, which says "Everything" already. */
 export const formatName = (kind: Pdf["layout"], names: Names | null = null) =>
-  `${kind === "everything" ? "Zip file" : kinds[kind]}${names === null ? "" : ` with ${names} names`}`;
+  `${formats[kind]}${names === null ? "" : ` with ${names} names`}`;
 
 export function contentsOf({
   layout,
   pieces,
   only,
-}: Pick<Pdf, "layout" | "pieces" | "only">): string {
-  if (layout === "everything") return "Everything";
-  if (only !== null) return only === "index" ? "The index" : "The bibliography";
+  without_photos,
+}: Pick<Pdf, "layout" | "pieces" | "only" | "without_photos">): string {
+  if (layout === "everything")
+    return without_photos === true ? "Everything, without the photos" : "Everything";
+  if (only !== null)
+    return {
+      ...{ index: "The index", bibliography: "The bibliography" },
+      photos: "The photo list",
+    }[only];
   return pieces === null ? "The whole book" : listed(pieces.map(({ title }) => titled(title)));
 }
 
@@ -66,6 +76,10 @@ export function noticeOf(notice: string): string {
     return "Look over the page numbers in the contents before you rely on them.";
   if (code === "check_index")
     return "Look over the page numbers in the index before you rely on them.";
+  if (code === "photo_unread")
+    return Number(number) === 1
+      ? "1 photo could not be read. A box with its caption is in its place."
+      : `${count(Number(number))} photos could not be read. A box with the caption is in the place of each.`;
   if (code === "file_missing")
     return Number(number) === 1
       ? "1 file is missing from it, because the server could not find or read it. “Read me” in the zip file says which one. It may still be in the backups."
@@ -139,6 +153,24 @@ const wordsFor: Record<string, (count: number) => string> = {
     n === 1
       ? "1 published name is also what someone else in your list is called"
       : `${count(n)} published names are also what someone else in your list is called`,
+  photo_removed: (n) =>
+    n === 1
+      ? "1 photo was removed from Photos. It is left out."
+      : `${count(n)} photos were removed from Photos. They are left out.`,
+  photo_faulty: (n) =>
+    n === 1
+      ? "1 photo cannot be read. A box with its caption prints in its place."
+      : `${count(n)} photos cannot be read. A box with the caption prints in the place of each.`,
+  photo_no_caption: (n) =>
+    n === 1 ? "1 photo has no caption" : `${count(n)} photos have no caption`,
+  photo_small: (n) =>
+    n === 1
+      ? "1 photo is too small to print well at its size. Make it smaller in the text, or use a sharper one."
+      : `${count(n)} photos are too small to print well at their size. Make them smaller in the text, or use sharper ones.`,
+  photo_names_person: (n) =>
+    n === 1
+      ? "1 photo has the real name of someone with a published name, in its caption or credit. It prints as it is, so change it yourself."
+      : `${count(n)} photos have the real name of someone with a published name, in the caption or credit. They print as they are, so change them yourself.`,
   no_title: () => "The book has no title yet",
 };
 
@@ -174,12 +206,23 @@ function equalNames(places: readonly CheckPlace[]): CheckPlace[] {
   );
 }
 
-/** Not said of a Word file. Word takes a character that its font does not have from another font. */
-const notInWord = "missing_characters";
+/** What is not said of a file. Word takes a character that its font does not have from another font.
+ * The editing draft has no pictures, and whether one is sharp enough is reckoned for the pages of
+ * the reading copy. */
+const notSaid: Record<Kind, readonly string[]> = {
+  ...{ draft: ["photo_faulty", "photo_small"], reading: [] },
+  word: ["missing_characters", "photo_small"],
+};
+
+/** The reading copy says nothing where a source is needed. */
+const leftOut = (n: number) =>
+  n === 1
+    ? "1 place where a source is needed. A reading copy does not show it."
+    : `${count(n)} places where a source is needed. A reading copy does not show them.`;
 
 /** One line for each check, in the server's order. The two kinds of marks share one. */
 export function checkLines(all: readonly Check[], kind: Kind = "draft"): CheckLine[] {
-  const checks = all.filter(({ code }) => kind !== "word" || code !== notInWord);
+  const checks = all.filter(({ code }) => !notSaid[kind].includes(code));
   const back = checks.find(({ code }) => code === "come_back");
   const edit = checks.find(({ code }) => code === "re_edit");
   const lines: CheckLine[] = [];
@@ -219,7 +262,9 @@ export function checkLines(all: readonly Check[], kind: Kind = "draft"): CheckLi
           ? missing(characters)
           : code === "same_name"
             ? sameName(places, kind)
-            : (wordsFor[code]?.(all) ?? `${counted(all, "place")} to look at`),
+            : code === "source_needed" && kind === "reading"
+              ? leftOut(all)
+              : (wordsFor[code]?.(all) ?? `${counted(all, "place")} to look at`),
       places: places.map((place) => ({
         ...{ ...place, about: null },
         excerpt: excerptOf(place.excerpt, code),

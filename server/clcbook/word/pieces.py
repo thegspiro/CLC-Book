@@ -132,6 +132,8 @@ class Maker:
         self._fresh: dict[int, Picture] = {}  # by id, those that a caption here would belong to
         self._named: dict[str, Picture] = {}  # by the bookmark that is on its caption
         self._excused: list[Picture] = []  # those that share the caption of another
+        # The one just above. A line in the style that writer.py has for it says who it is from.
+        self._credited: Picture | None = None
 
     def make(self, part: Part, lines: list[Line]) -> None:
         self.piece = Piece(part.place, "", {"type": "doc", "content": self._blocks})
@@ -158,6 +160,9 @@ class Maker:
                 if above is not None:
                     self._caption(above)
                 above = None
+            elif self._credited is not None and "photo credit" in line.style.names:
+                self._credited.credit = plain(line.atoms).strip()
+                self._credited = None
             else:
                 self._words(line)
         if self._carried:
@@ -244,6 +249,7 @@ class Maker:
         self._beside(settle(line.atoms)[1], Spot(self._count))
         for shown in self._fresh.values():
             shown.alone = True
+            self._credited = shown
 
     def _captioned(self, found: list[Found], in_row: int) -> Picture | None:
         """The picture that a caption with these things in it belongs to.
@@ -287,6 +293,7 @@ class Maker:
             return
         shown = captioned
         shown.caption = nodes
+        self._credited = shown
         if len(self._excused) > excused:
             self._doubt("shared_caption", words_in(nodes), shown.at)
         for each in found:
@@ -301,7 +308,7 @@ class Maker:
     # --- the words
 
     def _words(self, line: Line) -> None:
-        self._fresh = {}
+        self._fresh, self._credited = {}, None
         if _SCENE.fullmatch(plain(line.atoms)) and "##" not in plain(line.atoms):
             nodes, found = settle(as_before(line.atoms))
             if all(node["type"] in ("text", "hardBreak") for node in nodes):
