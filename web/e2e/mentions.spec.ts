@@ -219,6 +219,7 @@ test("a chapter that is open in another window is named before a yes", async ({
   page,
   context,
 }) => {
+  test.setTimeout(60_000); // the page asks again only every 15 s, and that is waited for
   const other = await context.newPage();
   await other.goto("/write/2");
   await expect(text(other)).toHaveAttribute("contenteditable", "true");
