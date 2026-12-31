@@ -65,6 +65,8 @@ def printable(source: Path, target: Path, longest: int) -> Path:
 def _copy(source: Path, longest: int) -> Image.Image:
     with reading.opened(source) as image:
         try:
+            if image.format == "PNG" and cut_short.png_lacks_rows(source):
+                raise PhotoError("photo_damaged")
             try:
                 return _upright(image, longest)
             except OSError as error:
@@ -73,6 +75,8 @@ def _copy(source: Path, longest: int) -> Image.Image:
                     raise
                 with cut_short.opened(content) as same, cut_short.as_it_is():
                     return _upright(same, longest)
+        except PhotoError:
+            raise
         except MemoryError:
             raise PhotoError("photo_too_large") from None
         except OSError as error:

@@ -1,14 +1,19 @@
-"""JPEGs that end too early, as when a camera or a copy was stopped at the very end.
+"""Pictures that end too early, as when a camera or a copy was stopped at the very end.
 
 Browsers show whatever there is of one. Here it is shown only if nothing of the picture is missing
 that anyone would see. One that was cut in the middle is damaged, and whoever has a better file has
 to hear of it.
+
+Of a JPEG that is cut off Pillow says so. It says nothing of a PNG that was closed properly with
+too few rows in it, and shows the rest as black.
 """
 
 import re
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from io import BytesIO
+from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFile
 
@@ -19,6 +24,14 @@ _TAILS = (64, 1024)
 _MARKER = re.compile(rb"\xff([\x01-\xcf\xd8-\xfe])")  # what is not a part of the picture's data
 _FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
 _SCAN, _END = 0xDA, 0xD9
+_PNG_START = 8  # bytes, before its first part
+_SAMPLES = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}  # for each kind of color of a PNG
+# Where each round of an interlaced PNG begins, and its steps: across and down.
+_ROUNDS = (
+    *((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4)),
+    *((0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)),
+)
+_AT_ONCE = 1 << 20
 
 
 def lacks_only_its_end(content: bytes) -> bool:
@@ -90,3 +103,45 @@ def _eighth(content: bytes) -> Image.Image:
     image = opened(content)
     image.draft(None, (max(1, image.width // 8), max(1, image.height // 8)))
     return image.convert("RGB")
+
+
+def png_lacks_rows(source: Path) -> bool:
+    """Whether more of a PNG is missing than nobody would see."""
+    with source.open("rb") as file:
+        file.seek(_PNG_START)
+        head: bytes | None = None
+        there = 0
+        unpack = zlib.decompressobj()
+        while len(start := file.read(8)) == 8:
+            size, kind = int.from_bytes(start[:4], "big"), start[4:]
+            if kind == b"IHDR":
+                head = file.read(size)
+            elif kind == b"IDAT" and head is not None:
+                enough = _size_of_png(head) * (1 - _MOST_MISSING)
+                while size and (packed := file.read(min(size, _AT_ONCE))):
+                    size -= len(packed)
+                    while packed and not unpack.eof:
+                        there += len(unpack.decompress(packed, _AT_ONCE))
+                        packed = unpack.unconsumed_tail
+                        if there >= enough:
+                            return False
+                file.seek(size, 1)
+            elif kind == b"IEND":
+                break
+            else:
+                file.seek(size, 1)
+            file.seek(4, 1)  # its checksum
+    return True
+
+
+def _size_of_png(head: bytes) -> int:
+    """In bytes, once it is unpacked. Each row has one more, which says how it is written."""
+    width, height = (int.from_bytes(head[at : at + 4], "big") for at in (0, 4))
+    bits = head[8] * _SAMPLES[head[9]]
+    rounds = _ROUNDS if head[12] else ((0, 0, 1, 1),)
+    size = 0
+    for left, top, across, down in rounds:
+        columns, rows = -((left - width) // across), -((top - height) // down)
+        if columns > 0 and rows > 0:
+            size += rows * (1 + (columns * bits + 7) // 8)
+    return size
