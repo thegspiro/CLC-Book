@@ -67,6 +67,8 @@ def get_shown(
     db: DbSession,
     user: TextReader,
 ) -> Response:
+    """For who may read this text, but gets nothing of the library. No screen asks for it yet: it is
+    kept for the pages of such readers."""
     text = texts.read_text(db, piece_id, datetime.now(UTC))
     if photo_id not in {placed.photo_id for placed in photos(text)}:
         raise ApiError(404, "not_found")

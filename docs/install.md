@@ -474,7 +474,7 @@ You should see: `Total reclaimed space`, or `Total`, and a number.
 docker compose logs migrate
 ```
 
-You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports`, `Imports`, `Full downloads`, `People and places`, `Find mentions`, `Family`, `Published names`, `Large files` and `Texts and recordings`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs, the Word files and the file of everything, and reads the Word files that you bring in. At the end of the whole book is the bibliography. It lists the sources that your footnotes cite, and those that you marked to be listed always. After it comes the index, as soon as something in the text is tagged. In a Word file, [Word makes it](#the-index-in-word). Then read [what to know when you write](#what-to-know-when-you-write).
+You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports`, `Imports`, `Full downloads`, `People and places`, `Find mentions`, `Family`, `Published names`, `Large files`, `Texts and recordings`, `Sharing`, `Comments` and `Photos`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs, the Word files and the file of everything, and reads the Word files that you bring in. At the end of the whole book is the bibliography. It lists the sources that your footnotes cite, and those that you marked to be listed always. After it comes the index, as soon as something in the text is tagged. In a Word file, [Word makes it](#the-index-in-word). Then read [what to know when you write](#what-to-know-when-you-write).
 
 If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
 
@@ -636,6 +636,14 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 **If it says `This is open on` and the name of a device,** the chapter is still open there. You can only write in it in one place at a time. Press **Continue here** to go on where you are. If you then type on the other device, it says so, and shows **Continue here** too. What you typed there too late is not lost: it is kept with the **Earlier versions** of that chapter, which you find under **Details** beside the text.
 
+**Your photos** are on the page **Photos**. Press **Add photos** and choose as many as you like at once, or drag them onto the page, also a whole folder. Keep the page open until all of them are sent. If they are on the server already, an admin can take them in with **From the server**: see [many photos at once](#photos-from-a-folder).
+
+- **Which photos:** those of an iPhone (HEIC) and of any other phone, and JPEG, PNG, TIFF, WebP, AVIF, GIF and BMP. Raw files from a camera are not taken: save them as JPEG or TIFF first. One photo can have up to 500 MB.
+- **The originals are kept exactly as you sent them.** What you see in the book are smaller copies. On the page of each photo you can download the original.
+- **Captions:** **Write captions** shows the photos that have none, one after another, with the cursor in the field. What you write is saved while you go on with the next.
+- **The same for many:** press **Select**, choose the photos, press **Fill in**, and write once what they have in common, such as the year or whom the photo is from.
+- **Remove** only hides a photo. It is kept with all you wrote about it: choose **Removed** under **Show**, open it, and press **Put back**.
+
 ## What sharing opens to the internet
 
 Until you share something, a visitor without an account finds the page **Sign in**, and a page for readers with nothing on it. Once you publish a chapter or a section on the page **Sharing**, or add a guest password there, this is what others can reach, and nothing else of the book:
@@ -760,4 +768,4 @@ What is passed over: files that are no photos, links to other places, and files 
 
 We measured it on a test machine with an almost empty book. Running and at rest, the whole book took about 650 MB, of which the database took 460 MB. While a new version was being built beside the running book, the whole machine, with its own system and the test programs, stayed just under 2 GB. Making a PDF takes more for a moment: for a book of 150,000 words, on 500 pages, about 750 MB on top, for some seconds. With 1,000 tags for people, places, and things in such a book, it was up to about 950 MB, for about ten seconds. A single, very long chapter can take several GB for a moment.
 
-So a machine with 1 GB is too small. One with 2 GB would be tight, above all during an update or while a long PDF is made. With 4 GB there is room to spare. On Unraid, that is what it adds to everything else you run. Many pictures and long recordings need room on the drive, not more memory. Reading a scanned page takes a few hundred MB for some seconds, but never at the same time as a PDF is made. Showing the pages of a PDF beside their words takes about as much, for at most two pages at once.
+So a machine with 1 GB is too small. One with 2 GB would be tight, above all during an update or while a long PDF is made. With 4 GB there is room to spare. On Unraid, that is what it adds to everything else you run. Many pictures and long recordings need room on the drive, not more memory. Reading a scanned page takes a few hundred MB for some seconds, but never at the same time as a PDF is made. Showing the pages of a PDF beside their words takes about as much, for at most two pages at once. A single, very large photo can take up to 1.3 GB for a moment, while its smaller copies are made. Photos are done one after another, so many of them take no more than one.

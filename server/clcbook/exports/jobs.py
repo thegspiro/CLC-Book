@@ -33,7 +33,8 @@ def add_unless_waiting(db: Session, kind: str, user_id: int | None, now: datetim
     """For work that is found in the database and not in the job: one that waits does all of it.
 
     That job is held until the caller commits, so nobody begins it before what the caller wrote
-    can be seen. One that is running does not count, as it may have looked already."""
+    can be seen. One that is running does not count, as it may have looked already. Callers at the
+    same moment do not see each other's, so more than one may wait: such work has to bear that."""
     waiting = (Job.kind == kind, Job.state == JobState.WAITING)
     # Found without a lock and then locked, for the reason given in take().
     for job_id in db.scalars(select(Job.id).where(*waiting).order_by(Job.id)).all():

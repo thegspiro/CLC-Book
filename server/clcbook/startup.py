@@ -35,7 +35,8 @@ _REFUSED = frozenset({1044, 1045, 1049})
 # No book has so many people. After a restore the next ids are at least this, whatever the clock
 # says: see LEAP in ops/backup/restore.sh.
 _HIGH_ID = 1_000_000
-# The tables that the first backups did not have, and whose ids a page can hold.
+# The tables that the first backups did not have, and whose ids a page can hold. Those of
+# photo_folder_runs and photo_folder_files never leave the server.
 _MADE_LATER = (
     *("pieces", "piece_versions", "outline_steps"),
     *("sources", "source_versions"),
