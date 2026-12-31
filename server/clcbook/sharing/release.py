@@ -59,6 +59,7 @@ from clcbook.writing.document import (
     marks,
     needed,
     notes,
+    photo_blocks,
     plain_text,
     suggestions,
     tag_marks,
@@ -716,8 +717,11 @@ def guests_sections(db: Session, part: Piece, heading_id: str) -> Iterator[tuple
 # --- all of it
 
 
-def _warnings(part: Piece, removed: set[int], left_out: int, *, is_empty: bool) -> list[str]:
-    """`removed` are the sources that are no longer in the list."""
+def _warnings(
+    part: Piece, removed: set[int], photos: int, left_out: int, *, is_empty: bool
+) -> list[str]:
+    """`removed` are the sources that are no longer in the list, and `left_out` is what readers do
+    not get besides the photos."""
     text = _text(part)
     counts = {
         "come_back": sum(mark.kind == "comeBack" for mark in marks(text)),
@@ -725,6 +729,7 @@ def _warnings(part: Piece, removed: set[int], left_out: int, *, is_empty: bool) 
         "suggestions": suggestions(text),
         "unsure_note": sum(note["unsure"] for note in footnotes(text)),
         "source_removed": sum(one.count for one in cited(text) if one.source_id in removed),
+        "photos": photos,
         "left_out": left_out,
     }
     found = [f"{code}:{count}" for code, count in counts.items() if count]
@@ -832,6 +837,7 @@ def make(db: Session, piece_id: int, heading_id: str, audience: Audience) -> Rel
     layout = seen_layout(layout)
     refused = still_refused(as_it_is.title, _text(as_it_is), people.all, refused)
     part, left_out = _as_seen(as_it_is)
+    photos = sum(1 for _ in photo_blocks(_text(as_it_is)["content"]))
     used = _cited_sources(part, library)
     named = _with_published_names(piece, part, people, refused)
     title, text = title_of(named.part.title)[0], _text(named.part)
@@ -849,7 +855,8 @@ def make(db: Session, piece_id: int, heading_id: str, audience: Audience) -> Rel
         warnings=_warnings(
             part,
             _cited_ids(part) - set(db.scalars(rows)),
-            left_out + more_left_out,
+            photos,
+            left_out - photos + more_left_out,
             is_empty=count_words(text) == 0 and not footnotes(text),
         ),
         real_names=sorted(

@@ -28,6 +28,7 @@ export default defineConfig<object, { passkeys: boolean }>({
       "index-marks",
       "attached",
       "comments",
+      "photo-in-text",
       "photos",
       "captions",
     ],

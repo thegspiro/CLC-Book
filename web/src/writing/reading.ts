@@ -5,6 +5,7 @@ import type { Selection } from "@tiptap/pm/state";
 import { noteAt } from "./notes/numbers";
 import { tagsAt } from "./tags/reading";
 import { nested } from "./tree";
+import { PHOTO } from "./photos/shape";
 import type { Heading, Status } from "./types";
 import { wordsIn } from "./words";
 
@@ -56,12 +57,13 @@ export function headingsOf(doc: Node): Heading[] {
       all.push({
         ...{ id: id as string, level: level as 1 | 2, status: status as Status },
         ...{ title: plainText(block, " "), note: note as string, topics: [] },
-        ...{ words: 0, come_back: 0 },
+        ...{ words: 0, come_back: 0, photos: 0 },
       });
     }
     const { words, comeBack } = countedIn(block);
     const last = all.at(-1);
     if (last !== undefined) last.words += words;
+    if (last !== undefined && block.type.name === PHOTO) last.photos += 1;
     // A mark counts where it starts.
     for (const id of comeBack) {
       if (!seen.has(id) && last !== undefined) last.come_back += 1;
@@ -83,6 +85,8 @@ export interface Place {
   in_title: boolean;
   /** The footnote, or the source that is needed, that it is right after. */
   note: string | null;
+  /** The place of the photo that is selected, by its id. */
+  photo: string | null;
 }
 
 export function placeAt(doc: Node, selection: Selection): Place {
@@ -103,7 +107,12 @@ export function placeAt(doc: Node, selection: Selection): Place {
   });
   const in_title = $head.parent.type.name === "heading";
   const note = noteAt({ doc, selection })?.attrs.id ?? null;
-  return { heading_id, marks: [...new Set(marks)], tags: tagsAt(selection), in_title, note };
+  // Only a selected node has one.
+  const { node } = selection as { node?: Node };
+  const photo = node?.type.name === PHOTO ? (node.attrs.id as string) : null;
+  return {
+    ...{ heading_id, marks: [...new Set(marks)], tags: tagsAt(selection), in_title, note, photo },
+  };
 }
 
 /** Where a section or topic begins, or null if it is not there. */

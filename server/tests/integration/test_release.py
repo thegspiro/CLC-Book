@@ -596,9 +596,12 @@ def test_a_kind_of_block_that_nobody_knows_here(desk: Desk) -> None:
     release = desk.make(piece_id)
     assert said(release.blocks) == "One|Hale came.|one|"
     assert [one["t"] for one in release.blocks] == ["h", "p", "list"]
-    assert release.warnings == ["left_out:6"]
+    assert release.warnings == ["photos:2", "left_out:4"]
     section = desk.make(piece_id, A)
-    assert (said(section.blocks), section.warnings) == ("Hale came.|one|", ["left_out:5"])
+    assert (said(section.blocks), section.warnings) == (
+        "Hale came.|one|",
+        ["photos:1", "left_out:4"],
+    )
     assert "SECRET" not in repr((release, section))
 
 

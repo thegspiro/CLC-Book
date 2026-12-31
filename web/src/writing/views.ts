@@ -25,6 +25,8 @@ export const CITE_KEYS = "Ctrl+Alt+F";
 
 export const TAG_KEYS = "Ctrl+Alt+T";
 
+export const PHOTO_KEYS = "Ctrl+Alt+P";
+
 const NAME = "write.view";
 
 /** What the person is looking at: a place on the page, and how far down the window it is. */
@@ -87,11 +89,12 @@ interface Actions {
   stop: () => void;
   cite: () => void;
   tag: () => void;
+  photo: () => void;
 }
 
 const marks: Record<string, PrivateKind> = { 3: "like", 4: "reEdit", 5: "comeBack" };
 
-/** The keys for the views, anywhere on the page, and for the marks, Cite, and Tag, in the text. */
+/** The keys for the views, anywhere on the page, and for the marks, Cite, Tag, and Photo, in the text. */
 export function useMarkKeys(actions: Actions): void {
   const latest = useRef(actions);
   useLayoutEffect(() => {
@@ -99,7 +102,8 @@ export function useMarkKeys(actions: Actions): void {
   });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { editor, editable, view, setView, leaveFocus, stop, cite, tag } = latest.current;
+      const { editor, editable, view, setView, leaveFocus, stop, cite, tag, photo } =
+        latest.current;
       if (isInWord(event) || document.querySelector("dialog[open]") !== null) return;
       if (event.key === "Escape" && view === "focus") {
         leaveFocus();
@@ -111,15 +115,17 @@ export function useMarkKeys(actions: Actions): void {
       const sign = isApple ? event.code.replace(/^(Digit|Key)/, "") : event.key.toUpperCase();
       const isCite = sign === "F";
       const isTag = sign === "T";
+      const isPhoto = sign === "P";
       const to = views.find(({ keys }) => keys.endsWith(`+${sign}`))?.view;
       const kind = marks[sign];
       if (to !== undefined) {
         if (to === "focus" && view === "focus") leaveFocus();
         else setView(to);
-      } else if (sign !== "6" && !isCite && !isTag && kind === undefined) return;
+      } else if (sign !== "6" && !isCite && !isTag && !isPhoto && kind === undefined) return;
       else if (editor !== null && editable && editor.view.hasFocus()) {
         // In Focus a tag could not be seen, and the two other marks only in Editing.
         if (isCite) cite();
+        else if (isPhoto) photo();
         else if (isTag) {
           if (view !== "focus") tag();
         } else if (sign === "6") stop();

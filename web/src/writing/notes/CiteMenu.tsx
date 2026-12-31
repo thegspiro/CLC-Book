@@ -6,7 +6,7 @@ import { locatorWords } from "../../attached/words";
 import { untilEnterIsUp } from "../../held";
 import { useMe } from "../../session";
 import { Menu, type MenuItem } from "../../ui/Menu";
-import { CITE_KEYS } from "../views";
+import { CITE_KEYS, PHOTO_KEYS } from "../views";
 import { insertFootnote } from "./commands";
 import { notesOf } from "./numbers";
 
@@ -17,9 +17,11 @@ interface Props {
   editable: boolean;
   tabIndex: number;
   onCite: (what: Cited) => void;
+  /** Where a photo is put in from here, for want of room for a button of its own. */
+  onPhoto?: () => void;
 }
 
-export function CiteMenu({ editor, editable, tabIndex, onCite }: Props) {
+export function CiteMenu({ editor, editable, tabIndex, onCite, onPhoto }: Props) {
   const { user_key } = useMe();
   const items = (): MenuItem[][] => {
     if (editor === null) return [];
@@ -64,6 +66,14 @@ export function CiteMenu({ editor, editable, tabIndex, onCite }: Props) {
           ...{ sign, onSelect: choice("words") },
         },
       ],
+      onPhoto === undefined
+        ? []
+        : [
+            {
+              ...{ label: "Photo", about: "One of your photos, below this paragraph" },
+              ...{ keys: PHOTO_KEYS, onSelect: onPhoto },
+            },
+          ],
     ];
   };
   return (

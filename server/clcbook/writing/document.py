@@ -154,7 +154,7 @@ class Placed:
 
 @dataclass
 class Section:
-    """A section or a topic. A section's words and marks include those of its topics."""
+    """A section or a topic. A section's words, marks and photos include those of its topics."""
 
     id: str
     title: str
@@ -162,6 +162,7 @@ class Section:
     status: str
     note: str
     words: int = 0
+    photos: int = 0
     marks: list[MarkPlace] = field(default_factory=list)
     topics: list[Section] = field(default_factory=list)
 
@@ -957,6 +958,7 @@ def sections(doc: Doc) -> list[Section]:
         words = _words(block)
         for entry in current:
             entry.words += words
+            entry.photos += block["type"] == "photo"
     for mark in marks(doc):
         if mark.section_id is not None:
             for entry in by_id[mark.section_id]:

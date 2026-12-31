@@ -5,6 +5,7 @@ import { askedIn } from "./asked";
 import { makeEditor } from "./makeEditor";
 import type { Missing } from "./markLook";
 import { placeAt, type Place } from "./reading";
+import type { PhotoFacts } from "./photos/facts";
 import type { Doc } from "./types";
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
   text: Doc;
   editable: boolean;
   label: string;
+  /** What the library says of its photos. Another one later changes nothing. */
+  photos: PhotoFacts;
   /** After every change. The text itself is never changed afterwards, so it can be kept. */
   onChange: (text: Node) => void;
   /** Where the cursor is, and which mark or note there was asked for last. */
@@ -20,7 +23,9 @@ interface Props {
   onMarks: (ids: string[]) => void;
   /** A footnote, or a source that is needed, was pressed. */
   onNote: (id: string) => void;
-  /** Something was pasted that had private notes or tags, and they are not known here. */
+  /** A photo was pressed, and is selected. */
+  onPhoto?: () => void;
+  /** Something was pasted with private notes or tags that are not known here, or with pictures. */
   onNotesMissing: (what: Missing) => void;
   /** The editor itself, for the toolbar, and null when it goes. */
   onReady: (editor: TextEditor | null) => void;
@@ -50,9 +55,11 @@ export function Editor(props: Props) {
   useLayoutEffect(() => {
     const element = host.current;
     if (element === null) return;
-    const { text, editable, label, onReady } = latest.current;
+    const { text, editable, label, photos, onReady } = latest.current;
     const attributes = { class: "text", "aria-label": label };
-    const editor = makeEditor({ element, text, editable, attributes, margin: margin() });
+    const editor = makeEditor({
+      ...{ element, text, editable, attributes, photos, margin: margin() },
+    });
     let place = "";
     const tellPlace = () => {
       const now = placeAt(editor.state.doc, editor.state.selection);
@@ -72,6 +79,8 @@ export function Editor(props: Props) {
       if (at !== null) latest.current.onMarks((at.dataset.marks ?? "").split(" "));
       const note = target instanceof Element ? target.closest<HTMLElement>("[data-note-id]") : null;
       if (note !== null) latest.current.onNote(note.dataset.noteId ?? "");
+      if (target instanceof Element && target.closest("figure.text-photo") !== null)
+        latest.current.onPhoto?.();
     };
     const onMissing = (event: Event) => {
       latest.current.onNotesMissing((event as CustomEvent<Missing>).detail);

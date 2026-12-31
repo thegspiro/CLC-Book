@@ -23,6 +23,7 @@ from clcbook.writing.document import (
     cited,
     marks,
     needed,
+    photo_blocks,
     photos,
     sections,
     suggestions,
@@ -51,6 +52,7 @@ class HeadingOut(BaseModel):
     note: str
     words: int
     come_back: int
+    photos: int
     topics: list[HeadingOut]
 
 
@@ -63,6 +65,7 @@ class PieceOut(BaseModel):
     note: str
     words: int
     come_back: int
+    photos: int
     revision: int
     updated_at: datetime
     sections: list[HeadingOut]
@@ -100,6 +103,7 @@ class TrashOut(BaseModel):
     note: str
     words: int
     come_back: int
+    photos: int
     revision: int
     updated_at: datetime
     sections: list[HeadingOut]
@@ -352,6 +356,7 @@ def _heading(section: Section) -> HeadingOut:
         note=section.note,
         words=section.words,
         come_back=_come_back(section.marks),
+        photos=section.photos,
         topics=[_heading(topic) for topic in section.topics],
     )
 
@@ -366,6 +371,7 @@ def _common(piece: Piece) -> dict[str, Any]:
         "note": piece.note,
         "words": piece.words,
         "come_back": _come_back(marks(text)),
+        "photos": sum(1 for _ in photo_blocks(text["content"])),
         "revision": piece.revision,
         "updated_at": piece.updated_at,
         "sections": [_heading(section) for section in sections(text)],

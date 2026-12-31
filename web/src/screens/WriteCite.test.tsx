@@ -112,7 +112,7 @@ test("Cite offers three things, and says what each is for", async () => {
   await goAfter(editor, "winter.");
   const bar = within(screen.getByRole("toolbar", { name: "Text" }));
   expect(bar.getAllByRole("button").map((one) => one.textContent)).toEqual([
-    ...["B", "I", "Body", "Cite", "Tag", "Stop here"],
+    ...["B", "I", "Body", "Cite", "Tag", "Photo", "Stop here"],
   ]);
   fireEvent.click(button("Cite"));
   const all = screen.getAllByRole("menuitem");

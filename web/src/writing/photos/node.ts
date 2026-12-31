@@ -2,9 +2,13 @@
 
 import { Node } from "@tiptap/core";
 import type { DOMOutputSpec } from "@tiptap/pm/model";
+import type { PhotoFacts } from "./facts";
+import { photoKeys } from "./keys";
+import { PhotoView } from "./look";
 import {
   captionRuns,
   isRight,
+  PHOTO,
   PHOTO_TAG,
   photoIn,
   photoWords,
@@ -25,9 +29,15 @@ function shown({ text, bold, italic }: CaptionRun): DOMOutputSpec | string {
   return bold ? ["strong", own] : own;
 }
 
-export const Photo = Node.create({
-  name: "photo",
+export const Photo = Node.create<{
+  /** What the library says of them. Without it a photo is only the words that stand in the text. */
+  facts: PhotoFacts | null;
+}>({
+  name: PHOTO,
+  priority: 250, // its keys come before those of the text
   group: "block",
+  draggable: true,
+  addOptions: () => ({ facts: null }),
   addAttributes: () => ({
     id: only("id"),
     photo_id: only("photo_id"),
@@ -45,4 +55,9 @@ export const Photo = Node.create({
     ];
   },
   renderText: ({ node }) => photoWords(node.attrs),
+  addNodeView() {
+    const { facts } = this.options;
+    return ({ node }) => new PhotoView(node, facts);
+  },
+  addProseMirrorPlugins: () => [photoKeys()],
 });

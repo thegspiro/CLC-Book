@@ -315,7 +315,7 @@ function afterDeleting(done: readonly Transaction[], before: Node, now: Node): v
 }
 
 /** What of a paste stayed in another browser. */
-export type Missing = "notes" | "tags";
+export type Missing = "notes" | "tags" | "pictures";
 
 /** What is pasted, with the marks and tags that it is to have. */
 function pastedHere(slice: Slice, { state, dom }: EditorView): Slice {

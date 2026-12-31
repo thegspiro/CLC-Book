@@ -23,6 +23,7 @@ export function section(
     ...{ id: id(title), level: 1, title, status, note: "", topics },
     words: topics.reduce((sum, one) => sum + one.words, own),
     come_back: topics.reduce((sum, one) => sum + one.come_back, 0),
+    photos: topics.reduce((sum, one) => sum + one.photos, 0),
   };
 }
 
@@ -36,6 +37,7 @@ export function piece(
     ...{ id: number, kind: "page", title, number: null, status: "drafting", note: "" },
     words: sections.reduce((sum, one) => sum + one.words, 0),
     come_back: sections.reduce((sum, one) => sum + one.come_back, 0),
+    photos: sections.reduce((sum, one) => sum + one.photos, 0),
     revision: 1,
     updated_at: "2026-03-01T09:00:00Z",
     sections,

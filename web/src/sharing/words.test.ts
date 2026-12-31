@@ -85,13 +85,20 @@ test("a wording that nothing stands in for is named, whatever it is", () => {
 
 test.each([
   ...["come_back", "source_needed", "suggestions", "unsure_note", "source_removed"],
-  ...["left_out", "something_new"],
+  ...["photos", "left_out", "something_new"],
 ])("the warning %s is a sentence for one and for many", (code) => {
   for (const count of [1, 1200]) {
     const words = warningWords({ code, count });
     expect(words).toMatch(/^[A-Z0-9].*\.$/);
     expect(words).toContain(count === 1 ? "1 " : "1,200 ");
   }
+});
+
+test("photos that readers do not get are called so", () => {
+  expect(warningWords({ code: "photos", count: 1 })).toMatch(/^1 photo in it is not shown to/);
+  expect(warningWords({ code: "photos", count: 2 })).toBe(
+    "2 photos in it are not shown to readers yet.",
+  );
 });
 
 test("a changed name is said before a changed text", () => {
