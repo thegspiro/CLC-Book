@@ -311,9 +311,9 @@ test("Ctrl+Home goes before a photo that is first, and Ctrl+End behind one that 
     process.platform === "darwin"
       ? ["Meta+ArrowUp", "Meta+ArrowDown"]
       : ["Control+Home", "Control+End"];
-  await page.keyboard.press(first ?? "");
+  await page.keyboard.press(first);
   await page.keyboard.type("Before");
-  await page.keyboard.press(last ?? "");
+  await page.keyboard.press(last);
   await page.keyboard.type("Behind");
   expect(await order(page)).toEqual(["Before", "P", "Middle", "P", "Behind"]);
 });
