@@ -1,6 +1,6 @@
 /** What the Sharing screen says, in words. */
 
-import { excerptOf } from "../exports/words";
+import { excerptOf, listed } from "../exports/words";
 import { isUnanswered, sharingMessage } from "../messages";
 import type { Audience } from "../reading/types";
 import { addressOf } from "../writing/tree";
@@ -209,6 +209,27 @@ export function aboutProblem(
     default:
       return { says: "Look at this before readers see it.", excerpt, links: [text] };
   }
+}
+
+const MANY = 5;
+
+/** Of whoever is named without a tag so often that ticking each would be done without a look, or
+ * null if nobody is. */
+export function settleWords(problems: readonly Problem[]): Omit<AboutProblem, "excerpt"> | null {
+  const places = new Map<number, { name: string; n: number }>();
+  for (const { kind, name, subject_id } of problems)
+    if (kind === "name_untagged" && subject_id !== null)
+      places.set(subject_id, { name, n: (places.get(subject_id)?.n ?? 0) + 1 });
+  const people = [...places].filter(([, { n }]) => n >= MANY);
+  if (people.length === 0) return null;
+  const names = people.map(([, { name }]) => name);
+  return {
+    says: `${listed(names)} ${names.length === 1 ? "is" : "are"} named without a tag in many places. Settle each in Find mentions, and it is not asked again. A tick here is only for this chapter or section.`,
+    links: people.map(([id, { name }]) => ({
+      to: `/people/mentions?of=${id}`,
+      words: `Find mentions of ${name}`,
+    })),
+  };
 }
 
 const warnings: Record<string, (n: number) => string> = {

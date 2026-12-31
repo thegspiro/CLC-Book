@@ -1,6 +1,14 @@
 import { expect, test } from "vitest";
 import { problem } from "./sample";
-import { aboutProblem, inAround, settings, sinceThen, usedWords, warningWords } from "./words";
+import {
+  aboutProblem,
+  inAround,
+  settings,
+  settleWords,
+  sinceThen,
+  usedWords,
+  warningWords,
+} from "./words";
 import { password, shared } from "./sample";
 
 const kinds = [
@@ -100,4 +108,26 @@ test("a public part is said to be on the list for readers", () => {
   expect(settings.public.about).toBe(
     "Anyone, without a password. It is listed on the book’s reading page. Search engines are asked not to list it.",
   );
+});
+
+const untagged = (n: number, more: Parameters<typeof problem>[2] = {}) =>
+  Array.from({ length: n }, (_, i) => problem(`${more.name ?? ""}${i}`, "name_untagged", more));
+
+test("many names without a tag are better settled in Find mentions", () => {
+  expect(settleWords([])).toBeNull();
+  expect(settleWords(untagged(4))).toBeNull();
+  // Not by several people together, and not by what no tag settles.
+  const ruth = { name: "Ruth Hale", subject_id: 8 };
+  expect(settleWords([...untagged(4), ...untagged(4, ruth)])).toBeNull();
+  expect(settleWords([...untagged(4), problem("k", "source_names_person")])).toBeNull();
+  expect(settleWords(untagged(5))).toEqual({
+    says: "Thomas Avery is named without a tag in many places. Settle each in Find mentions, and it is not asked again. A tick here is only for this chapter or section.",
+    links: [{ to: "/people/mentions?of=7", words: "Find mentions of Thomas Avery" }],
+  });
+  const both = settleWords([...untagged(5), ...untagged(6, ruth)]);
+  expect(both?.says).toMatch(/^Thomas Avery and Ruth Hale are named without a tag/);
+  expect(both?.links.map(({ to }) => to)).toEqual([
+    "/people/mentions?of=7",
+    "/people/mentions?of=8",
+  ]);
 });
