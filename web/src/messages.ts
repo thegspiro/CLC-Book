@@ -147,6 +147,8 @@ export const messages = {
   // Another file for a photo.
   file_in_book:
     "This file is another photo of the library, and that one is in the book itself. So it keeps its file, and nothing was done. To have it here, take this photo out of the text and put that one in.",
+  file_in_trash:
+    "This file is another photo of the library, and that one stands in a chapter that is in the trash. The chapter would come back without it, so nothing was done. Delete the chapter for good first, or put it back and take that photo out of it.",
   file_is_photo: "This file is another photo of the library, so nothing was done. Try again.",
   file_elsewhere:
     "Another photo was given this file, or the one that would be put back, meanwhile. So nothing was done.",

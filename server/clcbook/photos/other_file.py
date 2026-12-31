@@ -12,14 +12,16 @@ from dataclasses import astuple, dataclass, fields, replace
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from clcbook.audit import record
 from clcbook.errors import ApiError
-from clcbook.models import Photo, PhotoFile, PhotoState, User
+from clcbook.models import Photo, PhotoFile, PhotoState, Piece, Place, User
 from clcbook.photos import store
 from clcbook.subjects import store as subjects
+from clcbook.writing.document import photos
+from clcbook.writing.hidden import is_hidden
 from clcbook.writing.view import used_view
 
 
@@ -98,8 +100,7 @@ def use(
         goes_there = _own_file(db, photo, other)
         other.removed_at = None
     elif other is not None:
-        if other.id in used_view(db):
-            raise ApiError(409, "file_in_book", photo_id=other.id)
+        _may_go(db, other)
         if other.removed_at is None:
             if not agreed:
                 raise ApiError(409, "file_is_photo", photo_id=other.id)
@@ -107,8 +108,6 @@ def use(
             _fill(db, photo, other, user_id, now)
         _keep(db, other, user_id, now)
     _keep(db, photo, user_id, now, hides)
-    if former is not None:
-        db.delete(former)
     if other is not None:
         file = _of(other)  # which may have been read since
         # No two may have the same at any moment, not even within this change.
@@ -120,6 +119,17 @@ def use(
     store.ask_for_copies(db, user_id, now)
     record(db, "photo_file_changed", user_id, ip, {"photo_id": str(photo_id)})
     return photo
+
+
+def _may_go(db: Session, other: Photo) -> None:
+    """Not where a text shows it, or will once its chapter comes back."""
+    if other.id in used_view(db):
+        raise ApiError(409, "file_in_book", photo_id=other.id)
+    trash = db.scalars(select(Piece).where(Piece.place == Place.TRASH))
+    # What went into another piece is in the text of that one, if it still is.
+    texts = [piece.text for piece in trash if piece.text and not is_hidden(piece)]
+    if any(one.photo_id == other.id for text in texts for one in photos(text)):
+        raise ApiError(409, "file_in_trash", photo_id=other.id)
 
 
 def _own_file(db: Session, photo: Photo, other: Photo) -> File:
@@ -148,6 +158,10 @@ def _keep(db: Session, photo: Photo, user_id: int, now: datetime, hides: int | N
 def _give(db: Session, photo: Photo, file: File) -> None:
     for name, value in zip((each.name for each in fields(File)), astuple(file), strict=True):
         setattr(photo, name, value)
+    db.flush()
+    # It is not a former one any more, also if it comes back by way of another photo.
+    its = PhotoFile.photo_id == photo.id
+    db.execute(delete(PhotoFile).where(its, PhotoFile.sha256 == file.sha256))
     # If it was read before, its copies are there, or are made again when somebody misses them.
     store.begin_anew(photo)
     if file.width is not None:

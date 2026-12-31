@@ -299,6 +299,37 @@ def test_one_that_stands_in_the_book_keeps_its_file(
     assert (library.read(small["id"]), library.read(sharp["id"])) == (small, sharp)
 
 
+def test_one_that_stands_in_a_chapter_in_the_trash_keeps_its_file_too(
+    app: FastAPI, library: Photographer, small: Json, db: Session
+) -> None:
+    author = Author(app, db, Role.ADMIN)
+    sharp = library.add(SHARP)["photo"]
+    piece = author.chapter("One", p("x"), block(sharp["id"]))
+    author.call("POST", "/outline/trash", {"item": {"piece_id": piece}})
+    for body in ({"photo_id": sharp["id"]}, {"upload_id": library.send(SHARP)}):
+        for agreed in (False, True):
+            refused = give(library, small, 409, **body, agreed=agreed)
+            assert refused == {"error": "file_in_trash", "photo_id": sharp["id"]}
+    assert (library.read(small["id"]), library.read(sharp["id"])) == (small, sharp)
+    author.call("POST", "/outline/put-back", {"item": {"piece_id": piece}})
+    (stands,) = author.call("GET", f"/pieces/{piece}/photos")
+    assert (stands["file"], stands["removed"]) == (mark(SHARP), False)
+
+
+def test_a_file_that_it_had_by_way_of_a_trade(library: Photographer) -> None:
+    contents = {name: saved(drawn(300 + n)) for n, name in enumerate("ABCD")}
+    one = library.add(contents["A"], "A.jpg")["photo"]
+    send(library, one, contents["B"], "B.jpg")
+    two = library.add(contents["C"], "C.jpg")["photo"]
+    send(library, two, contents["A"], "A.jpg")
+    give(library, two, upload_id=library.send(contents["B"], "B.jpg"), agreed=True)
+    library.ask("POST", f"/{one['id']}/put-back")
+    given = send(library, one, contents["D"], "D.jpg")
+    assert given["file"] == mark(contents["D"])
+    assert [former["file_name"] for former in formers(library, one)] == ["A.jpg", "B.jpg"]
+    assert library.read(two["id"])["file"] == mark(contents["B"])
+
+
 def test_two_at_once(
     library: Photographer, small: Json, root_engine: Engine, engine: Engine
 ) -> None:
