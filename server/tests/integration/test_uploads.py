@@ -501,8 +501,9 @@ def test_the_worker_clears_when_it_starts_and_from_time_to_time(
     age(db, settings, upload_id, 8)
     working = Worker(settings, {}, tmp_path / "alive")
     try:
-        wait_until(lambda: stored(settings) == set())
-        assert row(db, upload_id).given_up_at is not None
+        # The file goes first, and what is written of it a moment later.
+        wait_until(lambda: row(db, upload_id).given_up_at is not None)
+        assert stored(settings) == set()
         db.execute(update(Upload).values(given_up_at=None))
         db.commit()
         wait_until(lambda: row(db, upload_id).given_up_at is not None)

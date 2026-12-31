@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { useAction } from "../action";
 import { api } from "../api";
@@ -67,13 +67,13 @@ export function Layout(props: Props) {
   );
 }
 
-/** It has no room for all the links and the account in one line, and a second is taken from the page. */
-const useIsPhone = () => !useMedia("(width >= 36rem)");
+/** A phone, or a narrow window, has no room for everything beside the links. What is left out is in the account menu. */
+const ROOMY = "(width >= 48rem)";
 
 function Areas() {
   const { pathname } = useLocation();
   const { role } = useMe();
-  const isPhone = useIsPhone();
+  const isRoomy = useMedia(ROOMY);
   // The outline belongs to writing, but the link leads from it to the page.
   const writes = /^\/write(\/|$)/.test(pathname) ? "page" : pathname === "/outline" && "true";
   return (
@@ -94,7 +94,8 @@ function Areas() {
           <NavLink to="/export">Export</NavLink>
         </>
       )}
-      {!isPhone && <NavLink to="/settings">Settings</NavLink>}
+      {role === "admin" && isRoomy && <NavLink to="/sharing">Sharing</NavLink>}
+      {isRoomy && <NavLink to="/settings">Settings</NavLink>}
     </nav>
   );
 }
@@ -153,8 +154,10 @@ export function SignOutFailed({ code }: { code: string }) {
 
 function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean }) {
   const { ask, besideMenu } = props;
-  const isFolded = useIsPhone() && besideMenu;
-  const { display_name } = useMe();
+  // A phone has no room for both beside the links, and a second line would take it from the page.
+  const isFolded = !useMedia(ROOMY) && besideMenu;
+  const { display_name, role } = useMe();
+  const toSharing = useRef<HTMLAnchorElement>(null);
   const { busy, error, signOut } = useSignOut();
   const { isAtRisk } = useSession();
   const { askAboutForms, question } = useLeaving();
@@ -183,6 +186,15 @@ function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean })
             className="account-button"
             off={busy}
             items={() => [
+              role === "admin"
+                ? [
+                    {
+                      label: "Sharing",
+                      // Through the link, as a page with something unsaved asks before a link is followed.
+                      onSelect: () => toSharing.current?.click(),
+                    },
+                  ]
+                : [],
               [
                 {
                   label: "Settings",
@@ -209,6 +221,11 @@ function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean })
           </>
         )}
       </div>
+      {isFolded && role === "admin" && (
+        <Link ref={toSharing} to="/sharing" hidden>
+          Sharing
+        </Link>
+      )}
       {error !== null && <SignOutFailed code={error} />}
       {asksForFiles && (
         <NotSaved

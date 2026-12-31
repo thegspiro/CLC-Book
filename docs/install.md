@@ -24,7 +24,7 @@ Words in capitals, such as `SERVER-IP`, stand for something of your own. Put you
 7. [Sign in for the first time](#7-sign-in-for-the-first-time)
 8. [Check the first backup, and keep a copy elsewhere](#8-check-the-first-backup-and-keep-a-copy-elsewhere)
 
-Afterwards: [putting the book on your home screen](#put-the-book-on-your-home-screen), [updating](#updating), [what to know when you write](#what-to-know-when-you-write), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
+Afterwards: [putting the book on your home screen](#put-the-book-on-your-home-screen), [updating](#updating), [what to know when you write](#what-to-know-when-you-write), [what sharing opens to the internet](#what-sharing-opens-to-the-internet), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
 
 **If this server takes the place of an old one that had the book on it,** do steps 1 and 2 here, then follow [Part 2 of the restore guide](restore.md#part-2-on-a-new-server) instead of the rest.
 
@@ -341,7 +341,7 @@ If your tunnel is set up with a file on the server instead, [this page](https://
 
 Older guides also name Auto Minify. Cloudflare [gave that up in 2024](https://developers.cloudflare.com/fundamentals/api/reference/deprecations/), so there is nothing to turn off. If you use Cloudflare's Web Analytics, it tries to add a script too. The book blocks it, which does no harm.
 
-**4. Leave Cloudflare Access off for this address.** It is a second sign-in, in front of the book's own. The book does not need it. If you do put it there, choose a long session: once that session has ended, the open page cannot save or load anything until you reload it.
+**4. Leave Cloudflare Access off for this address.** It is a second sign-in, in front of the book's own. The book does not need it. If you do put it there, choose a long session: once that session has ended, the open page cannot save or load anything until you reload it. It also shuts out everybody who reads what you share, unless you [leave their pages open](#cloudflare-access-and-your-readers).
 
 **5. Look at it.** Open `https://clcbook.gabrieljspiro.com`.
 
@@ -636,6 +636,46 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 **If it says `This is open on` and the name of a device,** the chapter is still open there. You can only write in it in one place at a time. Press **Continue here** to go on where you are. If you then type on the other device, it says so, and shows **Continue here** too. What you typed there too late is not lost: it is kept with the **Earlier versions** of that chapter, which you find under **Details** beside the text.
 
+## What sharing opens to the internet
+
+Until you share something, a visitor without an account finds the page **Sign in**, and a page for readers with nothing on it. Once you publish a chapter or a section on the page **Sharing**, or add a guest password there, this is what others can reach, and nothing else of the book:
+
+- **The pages for readers,** whose addresses begin with `https://clcbook.gabrieljspiro.com/read`. The first one lists what is public, and takes a guest password.
+- **What these pages ask the server for,** under `/api/read`. That is the title and the author of the book, and the copies you published. Your own text, your notes and the records of people are never sent there. Guests can also send comments there on what they read. Each guest gets only their own comments, and your replies to them.
+
+Know this before you publish:
+
+- **Anybody who has the link can read a public part,** and can pass the link on. What is for guests opens for anybody who has a password that you have not canceled.
+- **Search engines are asked not to list these pages.** The large ones keep to that, but nothing forces them to.
+- **You can take a part down at any time,** and it closes at once. But somebody may have saved it before.
+- **What is kept of a guest:** the name they type, their comments, the password they came in with, and when. To know a guest's device again, the book puts two small cookies on it, one for the password and one for their comments. **Leave** takes both away, so on a computer that others use too, guests should press it.
+- **Only published names are hidden.** Look at what [the page says about names](#published-names), and read the part yourself before you publish it.
+
+**The book knows visitors by the address that Cloudflare names,** in a line called `CF-Connecting-IP` that it adds to each request. You have nothing to set for that. By this address the book slows down whoever tries many guest passwords, as it does for signing in. So let nothing on the way take that line out: all visitors would then count as one, and one who guesses would make everybody wait. It is also one more reason to [never open port 1972](#6-connect-the-cloudflare-tunnel).
+
+### Cloudflare Access and your readers
+
+If you have not turned on Cloudflare Access for the book's address, there is nothing to do here. If you have, your readers see Cloudflare's sign-in in place of the page, also with the right link or password. Either turn Access off for this address, or leave open only what readers need:
+
+1. In Cloudflare's dashboard, where your Access applications are, add another application for the same address, `clcbook.gabrieljspiro.com`. Leave the one you have as it is.
+2. Give the new one these paths, each as an address of its own. If it takes no more of them, make one more application in the same way for the rest.
+
+   | Path | What it is |
+   | --- | --- |
+   | `read` | the pages for readers |
+   | `api/read` | what they are filled with |
+   | `api/site` | the first thing every page asks: at which address the book is |
+   | `assets` | the program of the pages, and their letters |
+   | `favicon.svg`, `apple-touch-icon.png`, `manifest.json` | the small pictures, and the name of the site for a home screen |
+
+3. Give it one policy: the action **Bypass**, and under **Include**, **Everyone**.
+
+Cloudflare takes the rule with the more exact path, so everything else stays behind Access. ([Its page about paths](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/), and [the one about Bypass](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/).) Never give a Bypass to `api` alone or to the whole address: that would take Access away from all of the book. Nothing that you wrote is in the files under `assets`.
+
+Then look at it in a private window, where you are not signed in. Open `https://clcbook.gabrieljspiro.com/read`.
+
+You should see: the page for readers, not Cloudflare's. Then open `https://clcbook.gabrieljspiro.com` in the same window. There you should see Cloudflare's sign-in.
+
 ## Good to know
 
 - **The PDFs, Word files and files of everything that you make are in the folder `exports`,** inside the folder for uploaded files, `DATA_PATH` in your settings. Their names there are long rows of letters and numbers, so it is easier to download them in the book. The nightly backup saves them too, but for the files of everything, which end in `.zip`: what is in those is in the backup already. After a restore, a file of everything can be in your list although it is gone. If you then press **Download**, it says that the file is no longer on the server. Delete that one and make a new one. A small text file, `about-this-folder.txt`, comes with the first of them. Leave it there: with it, a backup can tell an empty folder from a drive that is missing.
@@ -653,6 +693,7 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.
 - **Attempts to sign in that were refused are kept for 90 days,** with the address they came from. Then they are deleted.
 - You stay signed in for 30 days after you last used the book.
+- **On a computer that others use, sign out when you are done.** That also has the browser forget the photos that it kept for itself. An old browser may not do so, and neither does any browser if you were signed out in another way, as after those 30 days. On such a computer, open the book in a private window, which keeps nothing once it is closed.
 
 ### Where the large files are
 
@@ -703,7 +744,7 @@ D=$(sh ops/setting.sh DATA_PATH) && sudo chown -R --reference="$D" "$D/incoming"
 
 **2. Take them in.** In the book, as an admin, open **Photos** and choose **From the server**. It says how many photos stand in the folder, how much room they need, and whether that is there. Press **Take them in**. You can close the page. It goes on by itself, also after the server was started anew. PDFs and other files that somebody asks for come first.
 
-**3. Look at the end what it says.** It names each file that could not be taken in, and why. A file that was still being copied is taken in the next time. Press the button again whenever you have put more into the folder: only what is new is read.
+**3. Look at the end what it says.** It names each file that could not be taken in, and why. A file that was still being copied is taken in the next time. A file that was written less than a minute ago is waited for. If a file ends too early, as when a copy was broken off, it is taken in and named. Copy the whole file into the folder under the same name and press the button again, and the list has a button to remove the damaged photo. Press the button again whenever you have put more into the folder: only what is new is read.
 
 **4. Then you can empty the folder.** The book has its own copies in `kept`, and never changes what is in `incoming`. Until you empty it, the photos take up their room twice. Look at some of them in the book first.
 
@@ -713,7 +754,7 @@ D=$(sh ops/setting.sh DATA_PATH) && sudo find "$D/incoming" -mindepth 1 -delete 
 
 What is passed over: files that are no photos, links to other places, and files and folders whose name begins with a dot. A photo that is in the library already is not added twice, even if its file has another name.
 
-**About the room.** The photos need their own size on the drive of `DATA_PATH`, and about a twentieth more for the smaller copies. The next backup needs the same size again on the other drive. So 2,000 photos of 10 MB take 20 GB on each. If the room runs out, the book stops there and says so. What was taken in by then is safe. Make room, and press the button again.
+**About the room.** The photos need their own size on the drive of `DATA_PATH`, and about a twentieth more for the smaller copies. The next backup needs the same size again on the other drive. So 2,000 photos of 10 MB take 20 GB on each. The book leaves 100 MB free, and room for the smaller copies of all that it took in, because its database may be on the same drive. A photo that is too large for what is left is passed over and named. If next to nothing is left, the book stops there and says so. What was taken in by then is safe. Make room, and press the button again. Smaller copies that could not be made for want of room are made by themselves, some minutes after there is room.
 
 ### How much memory it takes
 

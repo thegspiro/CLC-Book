@@ -19,11 +19,13 @@ from tests.integration.test_exports_migration import (
 from tests.integration.test_migrating_hidden import stops_after
 from tests.integration.test_migrations import (
     ATTACHED_TABLES,
+    COMMENT_TABLES,
     EXPORT_TABLES,
     IMPORT_TABLES,
     LINK_TABLES,
     MENTION_TABLES,
     PHOTO_TABLES,
+    SHARING_TABLES,
     SUBJECT_TABLES,
     UPLOAD_TABLES,
     schema_differences,
@@ -95,7 +97,7 @@ def test_the_book_is_the_same_after_the_upgrade_and_the_way_back(
         alembic.upgrade("head")
         assert everything(engine) == with_the_note(before)
         made = {*IMPORT_TABLES, *SUBJECT_TABLES, *MENTION_TABLES, *LINK_TABLES, *UPLOAD_TABLES}
-        made |= {*ATTACHED_TABLES, *PHOTO_TABLES}
+        made |= {*ATTACHED_TABLES, *SHARING_TABLES, *COMMENT_TABLES, *PHOTO_TABLES}
         assert tables(engine) == AT_0006 | made
         assert schema_differences(engine) == []
     alembic.downgrade("0006")  # nothing is in the new tables

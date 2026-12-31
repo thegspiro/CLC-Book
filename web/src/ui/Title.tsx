@@ -6,19 +6,23 @@ interface Props {
   late?: boolean;
   /** What it is about. While that stays, other words for it, such as another day, take no focus. */
   about?: string;
+  /** What the window is called, where that is not these words and the name of the app. */
+  names?: string;
 }
 
 /**
  * The heading of a screen. It names the window, and takes the focus when the screen opens or
  * turns into another one. React may keep this element for the next screen, so the words decide.
  */
-export function Title({ children, late = false, about }: Props) {
+export function Title({ children, late = false, about, names }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   // Before the screen is painted, so that the heading is never there without the focus.
   const isLate = useRef(late);
   const last = useRef<string>(undefined);
   useLayoutEffect(() => {
-    document.title = `${children}, CLC Book`;
+    document.title = names ?? `${children}, CLC Book`;
+  }, [children, names]);
+  useLayoutEffect(() => {
     const isStill = about !== undefined && about === last.current;
     last.current = about;
     if (isStill) return;

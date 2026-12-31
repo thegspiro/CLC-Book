@@ -6,8 +6,9 @@ interface Made {
   kind: string;
   name: string;
   thing?: string;
-  others?: { name: string; points: boolean }[];
+  others?: { name: string; points: boolean; published?: string }[];
   note?: string;
+  published?: string;
 }
 
 export const somePeople: Made[] = [
@@ -35,10 +36,11 @@ export const somePeople: Made[] = [
 
 export async function addPeople(page: Page, people: Made[] = somePeople): Promise<number[]> {
   const ids: number[] = [];
-  for (const [index, { kind, name, thing = null, others = [], note = "" }] of people.entries()) {
+  for (const [index, one] of people.entries()) {
+    const { kind, name, thing = null, others = [], note = "", published } = one;
     const key = `person${String(index).padStart(6, "0")}`;
     const response = await page.request.post("/api/subjects", {
-      data: { key, kind, thing, name, others, note },
+      data: { key, kind, thing, name, others, note, ...(published && { published }) },
       headers: { Origin: new URL(page.url()).origin },
     });
     if (!response.ok()) throw new Error(await response.text());

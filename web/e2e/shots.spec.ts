@@ -1,6 +1,7 @@
 import { longBook, longChapter, markedBook, smallBook, writeBook, writtenBook } from "./books";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { sql } from "./run";
+import { addPassword, HALL, HOME, publish, send, writeNames } from "./sharing";
 import { addSources } from "./sources";
 import { pressSignOut } from "./screen";
 
@@ -757,4 +758,122 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await shot("look-problem");
       await page.getByRole("link", { name: "Sources" }).click();
       await shot("look-leave", false);
+    });
+
+for (const scheme of ["Light", "Dark", "High contrast"])
+  for (const [width, height] of sizes)
+    test(`Sharing in ${scheme} at ${width}`, async ({ page, setupUrl, stack }) => {
+      test.setTimeout(120_000);
+      await setUp(page, setupUrl);
+      await page.setViewportSize({ width, height });
+      await page.goto("/settings");
+      await page.getByRole("radio", { name: scheme, exact: true }).check();
+      const look = scheme.toLowerCase().replace(" ", "-");
+      const shot = async (name: string, fullPage = true) => {
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(350);
+        await page.screenshot({ path: `${folder}/sharing-${name}-${look}-${width}.png`, fullPage });
+      };
+      const button = (name: string | RegExp) => page.getByRole("button", { name });
+      await page.goto("/sharing");
+      await expect(page.getByText(/There are no chapters yet/)).toBeVisible();
+      await shot("empty");
+      if (width < 768) {
+        await button("Account").click();
+        await shot("account", false);
+        await page.keyboard.press("Escape");
+      }
+
+      const { thomas } = await writeNames(page, stack.database);
+      await publish(page, HALL, null, "public");
+      await publish(page, HALL, HOME, "guests");
+      await publish(page, 6, null, "guests");
+      await publish(page, 7, null, "public");
+      const old = await addPassword(page, "Choir", "cedar boat candle hill");
+      await addPassword(page, "Reading group", "maple river stone lamp");
+      await send(page, "/read/enter", { password: "maple river stone lamp" });
+      await send(page, `/sharing/passwords/${old}/cancel`, {});
+      // One has another name since, one has other words, and one is in the trash.
+      await sql(
+        `USE ${stack.database}; UPDATE subjects SET published = 'Hale, Conrad' WHERE id = ${thomas}; UPDATE pieces SET text = JSON_SET(text, '$.content[0].content[0].text', 'It rained.') WHERE id = 6; UPDATE pieces SET place = 'trash', trashed_at = UTC_TIMESTAMP() WHERE id = 7;`,
+      );
+      await page.goto("/sharing");
+      await expect(page.getByText(/still has an old name/)).toBeVisible();
+      await shot("list");
+      // Its chapter is for guests, and has other words since.
+      await button(/^2 sections that may be open with the chapter/).click();
+      await button("Private: who can read The roof").click();
+      await shot("setting", false);
+      await page.keyboard.press("Escape");
+      await button(/^Take down ?1/).click();
+      await expect(page.getByText(/is private now/)).toBeVisible();
+      await shot("taken-down", false);
+      await button("Close").click();
+
+      await button("Add a password").click();
+      await expect(page.getByLabel("Password", { exact: true })).toHaveValue(/ /);
+      await button("Add").and(page.locator("[type=submit]")).click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await shot("password-refused");
+      await page.getByLabel("Who it is for").fill("Cousins");
+      await button("Add").and(page.locator("[type=submit]")).click();
+      await expect(page.locator(".code-box")).toBeVisible();
+      await button("1 canceled password").click();
+      await shot("password-once");
+      await button("Done").click();
+      await button("Cancel Reading group").click();
+      await shot("cancel", false);
+      await button("Keep it").click();
+
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/api/sharing/preview", async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.goto(`/sharing/${HALL}?for=public`);
+      await expect(page.getByText(/^Making the preview/)).toBeVisible();
+      await page.waitForTimeout(400); // until the button looks unavailable
+      await shot("making");
+      release();
+      await expect(page.locator(".share-paper")).toBeVisible();
+      await page.getByRole("checkbox", { name: "This is fine" }).first().uncheck();
+      await shot("preview");
+      for (const box of await page.getByRole("checkbox", { name: "This is fine" }).all())
+        await box.check();
+      await page.route("**/api/sharing/publish", (route) =>
+        route.fulfill({ status: 409, json: { error: "changed_since" } }),
+      );
+      await button("Publish for anyone").click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(page.getByText("The preview is ready.")).toBeAttached();
+      await shot("changed");
+      await page.unroute("**/api/sharing/publish");
+      await button("Publish for anyone").click();
+      await expect(page.getByText(/is published for anyone/)).toBeVisible();
+      await shot("published", false);
+      await page.goto("/sharing/999?for=guests");
+      await expect(page.getByRole("alert")).toBeVisible();
+      await shot("not-there", false);
+
+      // As readers have it
+      const { parts } = (await (await page.request.get("/api/sharing")).json()) as {
+        parts: { slug: string; piece_id: number }[];
+      };
+      await page.context().clearCookies();
+      await page.addInitScript(
+        (chosen) => {
+          localStorage.setItem(
+            "clc.viewing.reader",
+            JSON.stringify({ scheme: chosen, followDevice: false }),
+          );
+        },
+        scheme === "High contrast" ? "contrast" : scheme.toLowerCase(),
+      );
+      await page.goto("/read");
+      await expect(page.getByLabel("Guest password")).toBeVisible();
+      await shot("read");
+      await page.goto(`/read/${parts.find(({ piece_id }) => piece_id === HALL)?.slug}`);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await shot("read-part");
     });

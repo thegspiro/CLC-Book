@@ -243,6 +243,13 @@ test("one whose file cannot be read just now says that it is tried again by itse
   expect(button("Try again")).toBeTruthy();
 });
 
+test("one for whose copies there is no room says what to do", async () => {
+  await open(5, [photo(5, { state: "waits", problem: "no_room" })]);
+  await caption();
+  expect(screen.getByText(/Make room there.*goes on by itself/)).toBeTruthy();
+  expect(screen.getByText(/Not ready yet: there is no room/)).toBeTruthy();
+});
+
 test("for a damaged one it is of no use to try again", async () => {
   await open(13);
   await caption();

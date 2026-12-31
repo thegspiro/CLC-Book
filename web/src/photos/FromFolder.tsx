@@ -4,9 +4,10 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { useAction } from "../action";
 import { sizeOf } from "../exports/words";
-import { folderMessage, messageFor } from "../messages";
+import { folderMessage, messageFor, photoMessage } from "../messages";
 import { codeOf, isEnded, useSession } from "../session";
 import { useOnce } from "../useOnce";
 import { Button } from "../ui/Button";
@@ -25,11 +26,13 @@ const WALL_EVERY = 5;
 const were = (photos: number) => `${counted(photos, "photo")} ${photos === 1 ? "was" : "were"}`;
 
 /** What came of it, or came of it so far. */
-function outcome({ new: added, there, not_taken }: FolderRun): string {
+function outcome({ new: added, there, not_taken, early, replaced }: FolderRun): string {
   const parts = [
     `${were(added)} taken in.`,
     there > 0 && `${count(there)} ${there === 1 ? "was" : "were"} here already.`,
+    early > 0 && `${counted(early, "file")} ${early === 1 ? "ends" : "end"} too early.`,
     not_taken > 0 && `${count(not_taken)} could not be taken in.`,
+    replaced.length > 0 && `${counted(replaced.length, "damaged photo")} can be removed.`,
   ];
   return parts.filter(Boolean).join(" ");
 }
@@ -146,7 +149,7 @@ function InFolder({ folder, onClose }: { folder: Shared; onClose: () => void }) 
         {run !== null && !isRunning && (
           <>
             <p className="quiet">The last time, {lowered(outcome(run))}</p>
-            <Troubles run={run} />
+            <Troubles {...{ run, put }} />
           </>
         )}
       </div>
@@ -205,10 +208,17 @@ function Standing({ standing }: { standing: Folder }) {
   );
 }
 
-function Troubles({ run: { troubles, not_taken } }: { run: FolderRun }) {
-  if (troubles.length === 0) return null;
+const hasList = ({ troubles, replaced }: FolderRun) => troubles.length + replaced.length > 0;
+
+function Troubles({ run, put }: { run: FolderRun; put: Shared["put"] }) {
+  const { troubles, replaced, not_taken, early } = run;
+  const more = not_taken + early - troubles.length;
+  if (!hasList(run)) return null;
   return (
     <ul>
+      {replaced.map(({ photo_id, name }) => (
+        <Whole key={photo_id} {...{ photo_id, name, put }} />
+      ))}
       {troubles.map(({ name, problem }) => (
         <li key={name}>
           <span className="photo-sending-name" dir="auto">
@@ -217,10 +227,37 @@ function Troubles({ run: { troubles, not_taken } }: { run: FolderRun }) {
           <span className="quiet">{folderMessage(problem)}</span>
         </li>
       ))}
-      {not_taken > troubles.length && (
-        <li className="quiet">{`and ${count(not_taken - troubles.length)} more`}</li>
-      )}
+      {more > 0 && <li className="quiet">{`and ${count(more)} more`}</li>}
     </ul>
+  );
+}
+
+/** A file that was damaged the time before. */
+function Whole(props: { photo_id: number; name: string; put: Shared["put"] }) {
+  const { photo_id, name, put } = props;
+  const { server, remove, tell } = usePhotos(false);
+  const { busy, error, run } = useAction();
+  const takeOut = () =>
+    run(async () => {
+      await remove(photo_id);
+      tell({ words: "The damaged photo was removed.", undo: photo_id });
+      put((await server.folderRun()).run);
+    });
+  return (
+    <li>
+      <span className="photo-sending-name" dir="auto">
+        {name}
+      </span>
+      <span className="quiet">
+        This file was damaged before, and is whole now. The damaged photo is still in the library.
+        What you wrote about it stays with it.
+      </span>
+      <Link to={`/photos/${photo_id}`}>Look at the damaged one</Link>
+      <Button busy={busy} onClick={() => void takeOut()}>
+        Remove the damaged one
+      </Button>
+      {error !== null && <span role="alert">{photoMessage(error)}</span>}
+    </li>
   );
 }
 
@@ -236,7 +273,7 @@ export function FolderLine({ folder }: { folder: Shared }) {
     });
   };
   if (run === null || !isNews) return null;
-  const { state, files, done, problem, troubles } = run;
+  const { state, files, done, problem } = run;
   const isRunning = state === "running";
   const said = {
     running: "",
@@ -263,7 +300,7 @@ export function FolderLine({ folder }: { folder: Shared }) {
           {/* Said aloud only at the end. */}
           <span role="status">{said}</span>
         </p>
-        {troubles.length > 0 && (
+        {hasList(run) && (
           <button
             type="button"
             className="below-open"
@@ -299,7 +336,7 @@ export function FolderLine({ folder }: { folder: Shared }) {
           <Button onClick={hide}>Close</Button>
         )}
       </div>
-      {open && <Troubles run={run} />}
+      {open && <Troubles {...{ run, put }} />}
     </section>
   );
 }

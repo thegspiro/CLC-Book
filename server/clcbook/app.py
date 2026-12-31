@@ -26,6 +26,8 @@ from clcbook.exports import routes as exports
 from clcbook.exports.pictures import Pictures
 from clcbook.photos import in_texts, many
 from clcbook.photos import routes as photos
+from clcbook.sharing import reading
+from clcbook.sharing import routes as sharing
 from clcbook.sources import routes as sources
 from clcbook.subjects import routes as subjects
 from clcbook.transfer import routes as transfer
@@ -246,6 +248,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(photos.router)
     app.include_router(many.router)
     app.include_router(in_texts.router)
+    app.include_router(sharing.router)
+    app.include_router(reading.router)
     check_guards(app)
     return app
 

@@ -24,7 +24,11 @@ export function Picture(props: Props) {
     return (
       <span className="photo-none">
         <span>
-          {photo.problem === null ? "Being prepared" : "Not ready yet. It is tried again."}
+          {photo.problem === null
+            ? "Being prepared"
+            : photo.problem === "no_room"
+              ? "Not ready yet: there is no room on the server’s drive."
+              : "Not ready yet. It is tried again."}
         </span>
       </span>
     );

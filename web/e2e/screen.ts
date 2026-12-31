@@ -38,9 +38,9 @@ export async function toOutline(page: Page) {
   await show(page, "Chapters");
   await page.getByRole("link", { name: "Open outline" }).click();
 }
-/** The narrowest windows have it in a list behind a button, wherever the bar has its links. */
+/** Narrow windows have it in a list behind a button, wherever the bar has its links. */
 export async function pressSignOut(page: Page) {
-  if ((page.viewportSize()?.width ?? 1280) >= 576) {
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
     await page.locator(".bar").getByRole("button", { name: "Sign out" }).click();
     return;
   }
