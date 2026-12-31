@@ -14,6 +14,7 @@ from clcbook.app import create_app
 from clcbook.auth import routes
 from clcbook.auth.guard import (
     COOKIE,
+    _anyone,
     check_guards,
     declarations,
     is_public,
@@ -61,6 +62,12 @@ def test_every_route_declares_who_may_use_it(app: FastAPI) -> None:
 
 def test_only_these_routes_are_public(app: FastAPI) -> None:
     assert {r.path for r in api_routes(app) if is_public(r.dependant)} == PUBLIC
+
+
+def test_a_public_route_says_so_before_it_asks_for_the_database(app: FastAPI) -> None:
+    """Its turn is one of those for everybody then: clcbook/db.py."""
+    opened = [r.dependant.dependencies for r in api_routes(app) if is_public(r.dependant)]
+    assert all(first.call is _anyone for first, *_ in opened)
 
 
 def test_routes_added_later_are_swept_with_either_guard(app: FastAPI) -> None:

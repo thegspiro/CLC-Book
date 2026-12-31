@@ -64,8 +64,10 @@ class _Require:
         return user
 
 
-def _anyone() -> None:
-    """Does nothing: it says that a route is meant to be open."""
+async def _anyone(request: Request) -> None:
+    """Says that a route is meant to be open, also to clcbook.db, which has fewer places for these.
+    The guard of a route runs before all else in it."""
+    request.state.is_open = True
 
 
 def require(*roles: Role) -> Any:
