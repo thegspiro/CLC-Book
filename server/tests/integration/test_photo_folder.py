@@ -549,7 +549,7 @@ def test_three_thousand_of_them(
         assert run["files"] in (None, 3000)
         return str(run["state"]) != "running"
 
-    wait_until(is_over)
+    wait_until(is_over, 150)  # some 15 ms for each, half of it for the asking
     assert counts(run_of(admin)) == ("ended", 3000, 0, 0)
     assert shown == sorted(shown) and len(set(shown)) > 3
     began = time.monotonic()
