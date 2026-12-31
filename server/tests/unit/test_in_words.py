@@ -143,3 +143,11 @@ def test_a_published_name_is_said() -> None:
     assert made is not None
     assert "Avery, Thomas\nPublished name: Hale, Bertram\n" in made.decode()
     assert "Other names: Tom (published as Bert) (with a pointer in the index)" in made.decode()
+
+
+def test_how_many_photos_there_are_of_each() -> None:
+    made = written([subject("Avery, Thomas"), subject("Lee, Ann", id=2)], [], photos={1: 3})
+    assert made is not None
+    said = made.decode()
+    assert "Avery, Thomas\nPhotos: 3, listed in Photos.csv\n" in said
+    assert said.endswith("Lee, Ann\n")

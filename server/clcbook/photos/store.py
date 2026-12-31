@@ -28,6 +28,8 @@ PERMISSION_LENGTH = 1_000
 MOST_PEOPLE = 100
 WORDS_LENGTH = 200  # of a caption in the list
 _LOOKS = ("bold", "italic")
+# Who or what can be where. A thing, such as a hall or a feast, is added to a photo on its own page.
+_KINDS = {"person": ("person", "thing"), "place": ("place",)}
 _YEAR = re.compile(r"(?<!\d)\d{4}(?!\d)")
 
 
@@ -342,7 +344,7 @@ def as_chosen(photo: Photo, chosen: list[int], content: Content, ends: dict[int,
 def need(db: Session, ids: set[int], kind: str) -> None:
     """Asked only of those that are new, so that nobody has to mend a record to save a photo."""
     if ids:
-        there = select(Subject.id).where(Subject.id.in_(ids), Subject.kind == kind)
+        there = select(Subject.id).where(Subject.id.in_(ids), Subject.kind.in_(_KINDS[kind]))
         if set(db.scalars(there.with_for_update(read=True))) != ids:
             raise ApiError(422, "bad_photo")
 

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
-from clcbook.models import Photo, PhotoState, PhotoVersion, Role
+from clcbook.models import Photo, PhotoState, PhotoVersion, Role, Subject
 from tests.integration import test_photos
 from tests.integration.test_photos import Json, Photographer, record, said
 from tests.integration.test_sources import at_once
@@ -216,3 +216,20 @@ def test_the_list_says_what_is_there_already(admin: Photographer, three: list[Js
     first, second = listed[three[0]["id"]], listed[three[1]["id"]]
     assert (first["year"], first["dated"], first["permitted"]) == (None, True, True)
     assert (second["dated"], second["permitted"]) == (False, False)
+
+
+def test_a_thing_can_be_in_photos_and_brings_them_along_when_it_is_merged(
+    db: Session, admin: Photographer, three: list[Json]
+) -> None:
+    hall, twice = record(db, "The Hall", "thing"), record(db, "A Hall", "thing")
+    hill = record(db, "The Hill", "place")
+    first, second, _ = three
+    fill(admin, [first], add_people=[hall])
+    fill(admin, [second], add_people=[twice])
+    # A place is where a photo was taken, and nobody in it.
+    first = admin.read(first["id"])
+    assert fill(admin, [first], 422, add_people=[hill]) == {"error": "bad_photo"}
+    db.get_one(Subject, twice).merged_into = hall
+    db.commit()
+    listed = {one["id"]: one["people"] for one in admin.ask("GET", "")["photos"]}
+    assert (listed[first["id"]], listed[second["id"]]) == ([hall], [hall])
