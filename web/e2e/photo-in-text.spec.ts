@@ -506,16 +506,16 @@ test("versions show their photos, and a comparison shows them small", async ({
 test("the tools stay in one row with Photo among them", async ({ page, browser }) => {
   test.skip(page.viewportSize()?.width !== 1280, "the widths are chosen here");
   await page.goto("/outline");
-  for (const [hasTouch, widths] of [
-    [false, [820, 1280, 1440]],
-    [true, [820, 1280, 1366]],
+  for (const [hasTouch, sizes] of [
+    [false, [820, 1090, 1280, 1440]],
+    [true, [820, 1090, 1280, 1366]],
   ] as const) {
     const context = await browser.newContext({
       ...{ hasTouch, storageState: await page.context().storageState() },
     });
     const own = await context.newPage();
     await own.goto(new URL("/write/3", page.url()).href);
-    for (const width of widths)
+    for (const width of sizes)
       for (const view of ["Editing", "Writing"]) {
         await own.setViewportSize({ width, height: 900 });
         await own.getByRole("button", { name: view, exact: true }).click();
@@ -537,6 +537,26 @@ test("the tools stay in one row with Photo among them", async ({ page, browser }
             clip: { x: 0, y: 0, width, height: 130 },
           });
       }
+    // Below the page on a phone there would be less of the text above the keys otherwise.
+    await own.setViewportSize({ width: 390, height: 844 });
+    for (const view of ["Editing", "Writing"]) {
+      await own.getByRole("button", { name: view, exact: true }).click();
+      expect((await own.locator(".tools-below").boundingBox())?.height, view).toBeLessThan(60);
+      expect(await overflow(own)).toBe(0);
+    }
+    // Each name of a style is as wide as the others, or the row would break at some of them.
+    const style = own.locator(".tools-below .tool-style");
+    const widths = await style.evaluate((dom) => {
+      const name = dom.firstChild as Text;
+      const before = name.data;
+      const all = ["Body", "Section", "Topic", "Quote", "Bullets", "Numbers"].map((one) => {
+        name.data = one;
+        return dom.getBoundingClientRect().width;
+      });
+      name.data = before;
+      return all;
+    });
+    expect(Math.max(...widths) - Math.min(...widths), widths.join(" ")).toBeLessThan(0.5);
     await context.close();
   }
 });

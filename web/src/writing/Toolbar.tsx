@@ -174,7 +174,8 @@ export function Toolbar(
       {...withKeys(TAG_NAME, TAG_KEYS)}
       {...tool(index, onTag, is("canTag"))}
     >
-      Tag
+      <Icon name="tag" />
+      <span>Tag</span>
     </button>
   );
   const photo = (index: number) => (
@@ -183,7 +184,8 @@ export function Toolbar(
       {...withKeys(PHOTO_NAME, PHOTO_KEYS)}
       {...tool(index, onPhoto)}
     >
-      Photo
+      <Icon name="photo" />
+      <span>Photo</span>
     </button>
   );
   const cite = (index: number) => (
@@ -209,65 +211,73 @@ export function Toolbar(
     >
       {isEditing ? (
         <>
-          {seenIn(view).map((kind, index) => {
-            const { name, keys } = kinds[kind];
-            return (
-              <button
-                key={kind}
-                className="tool tool-mark"
-                {...withKeys(name, keys)}
-                aria-pressed={is(kind)}
-                {...tool(
-                  index,
-                  (editor) => toggleMark(editor, kind),
-                  kind === "comeBack" || is("canMark"),
-                )}
-              >
-                <MarkIcon kind={kind} />
-                <span>{name}</span>
-              </button>
-            );
-          })}
-          {cite(seenIn(view).length)}
-          {tag(seenIn(view).length + 1)}
-          {hasPhoto && photo(seenIn(view).length + 2)}
+          <div className="tool-group">
+            {seenIn(view).map((kind, index) => {
+              const { name, keys } = kinds[kind];
+              return (
+                <button
+                  key={kind}
+                  className="tool tool-mark"
+                  {...withKeys(name, keys)}
+                  aria-pressed={is(kind)}
+                  {...tool(
+                    index,
+                    (editor) => toggleMark(editor, kind),
+                    kind === "comeBack" || is("canMark"),
+                  )}
+                >
+                  <MarkIcon kind={kind} />
+                  <span>{name}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="tool-group">
+            {cite(seenIn(view).length)}
+            {tag(seenIn(view).length + 1)}
+            {hasPhoto && photo(seenIn(view).length + 2)}
+          </div>
         </>
       ) : (
         <>
-          {looks.map(({ name, keys, mark, show }, index) => (
-            <button
-              key={name}
-              className="tool"
-              aria-label={name}
-              {...withKeys(name, keys)}
-              aria-pressed={is(mark)}
-              {...tool(index, (editor) => editor.commands.toggleMark(mark))}
+          <div className="tool-group">
+            {looks.map(({ name, keys, mark, show }, index) => (
+              <button
+                key={name}
+                className="tool"
+                aria-label={name}
+                {...withKeys(name, keys)}
+                aria-pressed={is(mark)}
+                {...tool(index, (editor) => editor.commands.toggleMark(mark))}
+              >
+                {show}
+              </button>
+            ))}
+            <Menu
+              className="tool tool-style"
+              label={`Style: ${style.name}`}
+              tabIndex={current === looks.length ? 0 : -1}
+              off={!editable}
+              items={items}
             >
-              {show}
+              {style.short ?? style.name}
+              <Icon name="down" />
+            </Menu>
+          </div>
+          <div className="tool-group">
+            {cite(looks.length + 1)}
+            {hasTag && tag(looks.length + 2)}
+            {hasPhoto && photo(looks.length + 3)}
+            <button
+              className="tool tool-stop"
+              aria-label="Stop here"
+              {...withKeys("Stop here", STOP_KEYS)}
+              {...tool(looks.length + 2 + Number(hasTag) + Number(hasPhoto), onStop)}
+            >
+              <MarkIcon kind="comeBack" />
+              <span className="tool-name">Stop here</span>
             </button>
-          ))}
-          <Menu
-            className="tool tool-style"
-            label={`Style: ${style.name}`}
-            tabIndex={current === looks.length ? 0 : -1}
-            off={!editable}
-            items={items}
-          >
-            {style.short ?? style.name}
-            <Icon name="down" />
-          </Menu>
-          {cite(looks.length + 1)}
-          {hasTag && tag(looks.length + 2)}
-          {hasPhoto && photo(looks.length + 3)}
-          <button
-            className="tool tool-stop"
-            aria-label="Stop here"
-            {...withKeys("Stop here", STOP_KEYS)}
-            {...tool(looks.length + 2 + Number(hasTag) + Number(hasPhoto), onStop)}
-          >
-            <MarkIcon kind="comeBack" />
-            <span className="tool-name">Stop here</span>
-          </button>
+          </div>
         </>
       )}
       {listsKeys && (
