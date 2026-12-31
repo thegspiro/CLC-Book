@@ -14,6 +14,7 @@ import {
 } from "react";
 import { useNavigate } from "react-router";
 import { messageFor } from "../messages";
+import { useMe } from "../session";
 import { useReading } from "../subjects/useReading";
 import { useSubjects } from "../subjects/SubjectsProvider";
 import { Button, ButtonLink } from "../ui/Button";
@@ -31,6 +32,7 @@ import {
   searchPhotos,
   type Filter,
 } from "./search";
+import { FolderLine, FromFolder, useFolder } from "./FromFolder";
 import { Picking } from "./Picking";
 import { toCaptions, withoutCaption } from "./run";
 import { AddPhotos, DropPhotos, Sending } from "./Sending";
@@ -99,6 +101,10 @@ function Library({ onChoose, head, children }: Props) {
     wasPicking.current = isPicking;
   }, [isPicking]);
 
+  const isAdmin = useMe().role === "admin" && !isChoosing;
+  const folder = useFolder(isAdmin);
+  const fromFolder = isAdmin && <FromFolder folder={folder} />;
+
   const { onWall } = shared;
   useEffect(() => {
     if (!isChoosing && photos !== null) onWall.current = found.map(({ id }) => id);
@@ -146,6 +152,7 @@ function Library({ onChoose, head, children }: Props) {
         {!isEmpty && (
           <div className="photo-ways">
             <AddPhotos />
+            {fromFolder}
             {!isChoosing && !isPicking && left > 0 && (
               <ButtonLink kind="main" to={toCaptions(narrowed.words)}>
                 Write captions
@@ -161,6 +168,7 @@ function Library({ onChoose, head, children }: Props) {
         </Notice>
       )}
       <Sending />
+      <FolderLine folder={folder} />
       {children}
       {isEmpty ? (
         <div className="first-chapter">
@@ -170,6 +178,7 @@ function Library({ onChoose, head, children }: Props) {
           </p>
           <div className="actions">
             <AddPhotos kind="main" />
+            {fromFolder}
           </div>
           <p className="quiet">You can also drag them, or a whole folder, onto this page.</p>
         </div>

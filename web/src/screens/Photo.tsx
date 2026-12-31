@@ -14,7 +14,7 @@ import { fileOf } from "../photos/server";
 import type { Photo } from "../photos/types";
 import { usePhoto } from "../photos/usePhoto";
 import { Versions } from "../photos/Versions";
-import { captionWords } from "../photos/words";
+import { canTryAgain, captionWords } from "../photos/words";
 import { useMe } from "../session";
 import { useSubjects } from "../subjects/SubjectsProvider";
 import { Button } from "../ui/Button";
@@ -96,7 +96,7 @@ function One(props: {
   user: string;
 }) {
   const { photo, reload, outdated, user } = props;
-  const { remove, putBack, tell } = usePhotos(false);
+  const { remove, putBack, tryAgain, tell } = usePhotos(false);
   const { busy, error, run } = useAction();
   const navigate = useNavigate();
   const { draft, onDraft } = useDraftInAddress();
@@ -109,6 +109,18 @@ function One(props: {
       tell({ words: "The photo was removed.", undo: id });
       void navigate("/photos");
     });
+  const again = canTryAgain(photo) && !removed && (
+    <Button
+      busy={busy}
+      onClick={() =>
+        void run(async () => {
+          await tryAgain(id);
+        })
+      }
+    >
+      Try again
+    </Button>
+  );
   const picture = <Large photo={photo} />;
   return (
     <>
@@ -142,6 +154,17 @@ function One(props: {
       {state === "faulty" && (
         <Notice tone="attention">
           <p>{photoMessage(problem ?? "photo_damaged")}</p>
+          {again}
+        </Notice>
+      )}
+      {state === "waits" && problem !== null && (
+        <Notice tone="attention">
+          <p>
+            {problem === "photo_unreadable"
+              ? photoMessage(problem)
+              : "The server could not prepare this photo yet, perhaps because it had too much else to do. It is tried again by itself. The original is safe."}
+          </p>
+          {again}
         </Notice>
       )}
       {outdated !== null && (

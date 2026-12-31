@@ -24,6 +24,11 @@ export function shortOf(photo: Photo): Short {
 
 export const hasCaption = ({ words }: Pick<Short, "words">) => words.trim() !== "";
 
+/** Where the drive or the machine was in the way, and not the photo. */
+export const canTryAgain = ({ state, problem }: Pick<Short, "state" | "problem">) =>
+  problem !== null &&
+  (state === "waits" || problem === "photo_too_large" || problem === "photo_unreadable");
+
 /** In the room that a photo has on the wall. Its own page says more: see photoMessage. */
 export function whyNotShown(problem: string | null): string {
   switch (problem) {

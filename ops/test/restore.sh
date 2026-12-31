@@ -576,7 +576,15 @@ must_restore "$good"
 [ ! -e "$data/made/one.jpg" ] || fail "what can be made again was brought back"
 [ "$(cat "$data/made/two.jpg")" = 'a new copy' ] || fail "what can be made again was changed"
 rm -r "$data/made" "$backups/files/made"
-ok "files that cannot be copied back are named, and the writing is restored all the same; zip files and made/ stay out"
+# And for the photos that somebody put into the folder for them, which may be gone by then.
+mkdir -p "$backups/files/incoming" "$data/incoming/1987"
+printf 'an old one' >"$backups/files/incoming/one.jpg"
+printf 'a new one' >"$data/incoming/1987/two.jpg"
+must_restore "$good"
+[ ! -e "$data/incoming/one.jpg" ] || fail "a photo that was not taken in was brought back"
+[ "$(cat "$data/incoming/1987/two.jpg")" = 'a new one' ] || fail "a photo that was not taken in was changed"
+rm -r "$data/incoming/1987" "$backups/files/incoming"
+ok "files that cannot be copied back are named, and the writing is restored all the same; zip files, made/ and incoming/ stay out"
 
 # 8, cut off while it loads: by Ctrl-C, which sends INT, and by a crash
 load_held() { [ -e "$tmp/say/held" ]; }
@@ -984,18 +992,20 @@ status_is true null
 rm "$data/other.zip"
 # Nor is what can be made again, or a large file of which only a part is here. A folder of the same
 # name that is elsewhere is.
-mkdir -p "$data/made/small" "$data/kept/.clcbook-partial" "$data/photos/made"
+mkdir -p "$data/incoming/1987" "$data/made/small" "$data/kept/.clcbook-partial" "$data/photos/made"
 printf 'a small copy' >"$data/made/small/one.jpg"
+printf 'not taken in' >"$data/incoming/1987/one.jpg"
 printf 'half a phot' >"$data/kept/.clcbook-partial/7"
 printf 'a photo' >"$data/photos/made/one.jpg"
 printf 'a large photo' >"$data/kept/$photo.jpg"
 must_back_up
 status_is true null
 [ ! -e "$backups/files/made" ] || fail "what can be made again was saved"
+[ ! -e "$backups/files/incoming" ] || fail "a photo that was not taken in yet was saved"
 [ ! -e "$backups/files/kept/.clcbook-partial" ] || fail "a part of a file was saved"
 cmp "$data/kept/$photo.jpg" "$backups/files/kept/$photo.jpg" || fail "a large file is not backed up"
 cmp "$data/photos/made/one.jpg" "$backups/files/photos/made/one.jpg" || fail "a photo is not backed up"
-rm -r "$data/made" "$data/kept" "$data/photos"
+rm -r "$data/made" "$data/incoming/1987" "$data/kept" "$data/photos"
 up worker
 person delete-pdfs || fail "the PDF cannot be deleted"
 [ "$(cd "$data" && find . -type f)" = "./$note" ] || fail "not only the note: $(files "$data")"
