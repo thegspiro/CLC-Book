@@ -386,6 +386,9 @@ for (const [width, height] of sizes)
     await expect(page.getByRole("heading", { level: 1, name: "new.png" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Next" })).toBeVisible();
     await page.goBack();
+    // What comes in above the button moves it, and a press is lost when that is in its middle.
+    await expect(part.getByRole("link")).toHaveCount(3);
+    await expect(page.getByText(/^Looking (for|in) /)).toHaveCount(0);
     await part.getByRole("button", { name: "Add photos of this person" }).click();
     await dialog.getByRole("checkbox").first().click();
     await dialog.getByRole("button", { name: "Add 1 photo" }).click();
