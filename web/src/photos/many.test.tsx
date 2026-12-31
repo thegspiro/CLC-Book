@@ -160,3 +160,44 @@ test("at most five hundred are filled in at once", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText("Up to 500 can be filled in at once.")).toBeTruthy();
 });
+
+test("after Select the focus is on the photos", async () => {
+  await open();
+  expect((document.activeElement as HTMLElement).dataset.photo).toBe("5");
+});
+
+test("a lost answer is asked for again with the same key, and can be undone", async () => {
+  const { find, server } = await open();
+  const answer = server.routes["POST /photos/change"] as (body: unknown) => object;
+  const keys: string[] = [];
+  server.routes["POST /photos/change"] = (body: unknown) => {
+    keys.push((body as Fill).key);
+    const done = answer(body);
+    return keys.length === 1 ? { error: "unavailable", status: 503 } : done;
+  };
+  fireEvent.click(button("Select all 4"));
+  fireEvent.click(button("Fill in"));
+  fireEvent.change(dialog().getByLabelText("Credit"), { target: { value: "Mine" } });
+  fireEvent.click(dialog().getByRole("button", { name: "Save for 4 photos" }));
+  await dialog().findByRole("alert");
+  fireEvent.click(dialog().getByRole("button", { name: "Save for 4 photos" }));
+  await screen.findByText("4 photos were filled in.");
+  expect(keys[0]).toMatch(/^[a-z0-9]{12}$/);
+  expect(new Set(keys).size).toBe(1);
+  fireEvent.click(button("Undo"));
+  await screen.findByText("4 photos are as they were before.");
+  expect(find(5).credit).toBe("An archive");
+});
+
+test("what was filled in is not thrown away without asking", async () => {
+  await open();
+  fireEvent.click(box(/scan 5/));
+  fireEvent.click(button("Fill in"));
+  fireEvent.change(dialog().getByLabelText("Credit"), { target: { value: "Mine" } });
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Stay here" }));
+  expect(dialog().getByLabelText("Credit")).toHaveProperty("value", "Mine");
+  fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Throw it away" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

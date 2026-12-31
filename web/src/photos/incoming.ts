@@ -32,6 +32,8 @@ export interface Progress {
   total: number;
   /** How many of them are new photos by now. */
   added: number;
+  /** How many someone has left out before they were sent. */
+  stopped: number;
 }
 
 interface One extends SentPhoto {
@@ -43,7 +45,7 @@ interface One extends SentPhoto {
   isOff: boolean;
 }
 
-const nothing: Progress = { files: [], total: 0, added: 0 };
+const nothing: Progress = { files: [], total: 0, added: 0, stopped: 0 };
 
 const PURPOSE = "photo";
 /** As in server/clcbook/photos/routes.py. */
@@ -72,6 +74,7 @@ export class PhotosSending extends Telling<Progress> {
   #all: One[] = [];
   #total = 0;
   #added = 0;
+  #stopped = 0;
   #isFilling = false;
   #stopListening: (() => void) | null = null;
 
@@ -98,7 +101,7 @@ export class PhotosSending extends Telling<Progress> {
   readonly isSending = (): boolean => this.#all.some((one) => !isOver(one));
 
   readonly add = (files: readonly File[]): void => {
-    if (!this.isSending()) [this.#all, this.#total, this.#added] = [[], 0, 0];
+    if (!this.isSending()) [this.#all, this.#total, this.#added, this.#stopped] = [[], 0, 0, 0];
     this.#all.push(
       ...files.map((file): One => {
         const error = file.size > MOST_BYTES ? "too_big" : file.size === 0 ? "empty_file" : null;
@@ -136,9 +139,19 @@ export class PhotosSending extends Telling<Progress> {
     this.#fill();
   };
 
+  /** Those that have not arrived. What has become of the others is still told. */
+  readonly stopRest = (): void => {
+    const rest = this.#all.filter(({ is }) => ["waits", "sending", "held"].includes(is));
+    this.#all = this.#all.filter((one) => !rest.includes(one));
+    this.#total -= rest.length;
+    this.#stopped += rest.length;
+    for (const one of rest.toReversed()) this.#callOff(one);
+    this.#fill();
+  };
+
   readonly stopAll = (): void => {
     const all = this.#all;
-    [this.#all, this.#total, this.#added] = [[], 0, 0];
+    [this.#all, this.#total, this.#added, this.#stopped] = [[], 0, 0, 0];
     // The last ones first, or the queue would begin with each that comes next.
     for (const one of all.toReversed()) this.#callOff(one);
     this.tell(nothing);
@@ -195,6 +208,7 @@ export class PhotosSending extends Telling<Progress> {
       })),
       total: this.#total,
       added: this.#added,
+      stopped: this.#stopped,
     });
   }
 

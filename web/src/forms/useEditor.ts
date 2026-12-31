@@ -308,6 +308,11 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft exte
     /** Where to go, as something is wrong there. A new one each time. */
     wrong,
     ...{ isChanged, isBehind },
+    /** What is typed and not saved, also what this render does not know of yet. */
+    now: () => {
+      const { typed } = latest.current;
+      return typed === null || typed.same ? null : typed;
+    },
     isNew: one === null,
     /** Whether the browser keeps all that is typed in this window. */
     isKept: isKept && !store.isOnlyHere(user_key),

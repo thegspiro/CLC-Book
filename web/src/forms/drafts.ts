@@ -24,6 +24,8 @@ export interface DraftStore<Draft> {
   /** Keeps it in place of the one before. Returns whether the browser has kept it. */
   keepDraft: (user: string, draft: Draft) => boolean;
   dropDraft: (user: string, key: string) => void;
+  /** Tells when this window has dropped one. Of the others the browser tells. */
+  onDropped: (listener: () => void) => () => void;
   /** Everything that this person has typed and not saved, in any window, the last one first. */
   draftsOf: (user: string) => Draft[];
   /** Whether some of it would be lost with this window. */
@@ -53,6 +55,8 @@ export function draftsIn<Draft extends Begun<unknown>>(
   /** What the browser would not keep, by person and key, for as long as the page is open. */
   const onlyHere = new Map<string, Draft>();
 
+  const listeners = new Set<() => void>();
+
   const draftBy = (user: string, key: string): Draft | null => {
     const stored = recall(nameOf(key), user);
     return onlyHere.get(placeOf(user, key)) ?? (isDraft(stored) ? stored : null);
@@ -71,6 +75,13 @@ export function draftsIn<Draft extends Begun<unknown>>(
     dropDraft(user, key) {
       remember(nameOf(key), user, null);
       onlyHere.delete(placeOf(user, key));
+      for (const listener of listeners) listener();
+    },
+    onDropped(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     draftsOf(user) {
       const [start, end] = [`clc.${nameOf("")}`, `.${user}`];

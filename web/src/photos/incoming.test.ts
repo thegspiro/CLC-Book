@@ -42,7 +42,7 @@ test("each file becomes a photo, one after another, and is counted", async () =>
   expect(sending.isSending()).toBe(true);
   await settle();
   expect(added).toEqual([1, 2, 3]);
-  expect(sending.now()).toEqual({ files: [], total: 3, added: 3 });
+  expect(sending.now()).toEqual({ files: [], total: 3, added: 3, stopped: 0 });
   expect(sending.isSending()).toBe(false);
   // The next ones are counted by themselves.
   sending.add([file("d")]);
@@ -72,7 +72,7 @@ test("one that was there already is named, also if it was removed", async () => 
   expect(sending.now().added).toBe(1);
   expect(sending.isSending()).toBe(false);
   sending.close();
-  expect(sending.now()).toEqual({ files: [], total: 0, added: 0 });
+  expect(sending.now()).toEqual({ files: [], total: 0, added: 0, stopped: 0 });
 });
 
 test("one that is refused holds up no other, and is tried again only if that can help", async () => {
@@ -147,11 +147,26 @@ test("one or all can be stopped, and nothing is sent after that", async () => {
   sending.stop(first?.key ?? "");
   expect(look().map(({ name }) => name)).toEqual(["b", "c"]);
   sending.stopAll();
-  expect(sending.now()).toEqual({ files: [], total: 0, added: 0 });
+  expect(sending.now()).toEqual({ files: [], total: 0, added: 0, stopped: 0 });
   failure = null;
   await settle(60_000);
   expect(queue.now()).toEqual([]);
   expect(added).toEqual([]);
+});
+
+test("stopping the rest says how many there are and how many were left out", async () => {
+  const { sending } = begin();
+  sending.add([file("a")]);
+  await settle();
+  failure = () => offline;
+  sending.add([file("b"), file("c")]);
+  await settle();
+  sending.stopRest();
+  expect(sending.now()).toMatchObject({ files: [], total: 0, stopped: 2 });
+  expect(sending.isSending()).toBe(false);
+  failure = null;
+  await settle(60_000);
+  expect(added).toHaveLength(1);
 });
 
 test("whoever leaves takes them along", async () => {
