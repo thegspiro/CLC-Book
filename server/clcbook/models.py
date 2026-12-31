@@ -414,6 +414,33 @@ class SourcePart(Base):
     updated_by: Mapped[int | None] = _user_or_null()
 
 
+class SourcePassage(Base):
+    """From one time in a recording to another, with what is said there and notes about it. A
+    footnote does not name it: it cites the same times."""
+
+    __tablename__ = "source_passages"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Made by the browser, as that of a source.
+    made_key: Mapped[str] = mapped_column(String(12), unique=True)
+    # The recording, or the transcript if that is all there is.
+    file_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("source_files.id", ondelete="RESTRICT"), index=True
+    )
+    starts: Mapped[int]  # in seconds, as a footnote says it
+    ends: Mapped[int]
+    # A copy of the transcript, a line each. It stays when the transcript is corrected.
+    words: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
+    words_at: Mapped[datetime]
+    note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+    updated_at: Mapped[datetime]
+    updated_by: Mapped[int | None] = _user_or_null()
+    removed_at: Mapped[datetime | None]
+
+
 class Subject(Base):
     """The record of a person, a place, or a thing. Nothing deletes one for good."""
 

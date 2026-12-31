@@ -14,6 +14,7 @@ from tests.integration.test_exports_migration import add_layout, write_a_book
 from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
     EXPECTED_TABLES,
+    PASSAGE_TABLES,
     PHOTO_TABLES,
     schema_differences,
     tables,
@@ -23,7 +24,7 @@ from tests.integration.test_subjects_migration import subject
 from tests.integration.test_uploads_migration import upload
 
 THIS, BEFORE = "0017", "0016"
-EARLIER_TABLES = EXPECTED_TABLES - set(PHOTO_TABLES)
+EARLIER_TABLES = EXPECTED_TABLES - {*PHOTO_TABLES, *PASSAGE_TABLES}
 MADE = set(PHOTO_TABLES) - {"photo_files", "photo_looks"}  # which are from 0019
 CONTENT: dict[str, Any] = {
     "revision": 1,

@@ -15,6 +15,7 @@ from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
     COMMENT_TABLES,
     EXPECTED_TABLES,
+    PASSAGE_TABLES,
     PHOTO_TABLES,
     SHARING_TABLES,
     piece,
@@ -25,7 +26,12 @@ from tests.integration.test_migrations import (
 from tests.integration.test_subjects_migration import subject
 
 THIS, BEFORE = "0015", "0014"
-EARLIER_TABLES = EXPECTED_TABLES - {*SHARING_TABLES, *COMMENT_TABLES, *PHOTO_TABLES}
+EARLIER_TABLES = EXPECTED_TABLES - {
+    *SHARING_TABLES,
+    *COMMENT_TABLES,
+    *PHOTO_TABLES,
+    *PASSAGE_TABLES,
+}
 
 
 @pytest.fixture

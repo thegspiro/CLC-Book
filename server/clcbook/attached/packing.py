@@ -10,7 +10,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from clcbook.attached import store, transcripts
-from clcbook.models import Source, SourceFile, SourcePart
+from clcbook.models import Source, SourceFile, SourcePart, SourcePassage
 from clcbook.subjects.in_words import source_in_words
 
 type Reading = Callable[[], AbstractContextManager[Session]]
@@ -92,3 +92,33 @@ def _pages(file: SourceFile, parts: list[SourcePart]) -> Iterator[str]:
             yield f"--- Page {printed} ---" if printed > 0 else f"--- Sheet {part.n + 1} ---"
         if part.words:
             yield part.words
+
+
+def _time(seconds: int) -> str:
+    """As in a footnote, such as 12:34 or 1:02:03."""
+    hours, minutes = seconds // 3600, seconds // 60 % 60
+    return (f"{hours}:{minutes:02}" if hours else f"{minutes}") + f":{seconds % 60:02}"
+
+
+def passages(db: Session) -> bytes | None:
+    """The passages of recordings, as a text: what was said, and the private notes. None if there
+    are none. Those of a recording that was removed are in it, as footnotes still cite them."""
+    rows = db.execute(
+        select(SourcePassage, SourceFile.file_name, Source)
+        .join(SourceFile, SourceFile.id == SourcePassage.file_id)
+        .join(Source, Source.id == SourceFile.source_id)
+        .where(SourcePassage.removed_at.is_(None), Source.removed_at.is_(None))
+        .order_by(Source.id, SourceFile.id, SourcePassage.starts, SourcePassage.ends)
+    ).all()
+    if not rows:
+        return None
+    said = []
+    for passage, file_name, source in rows:
+        times = f"{_time(passage.starts)}\u2013{_time(passage.ends)}"
+        said.append(f"{source_in_words(source)}\n{file_name}, {times}")
+        if passage.words:
+            said.append(f"What was said:\n{passage.words}")
+        if passage.note:
+            said.append(f"Notes:\n{passage.note}")
+        said.append("----")
+    return "\n\n".join(said[:-1]).encode() + b"\n"

@@ -14,6 +14,7 @@ from tests.integration.test_exports_migration import write_a_book
 from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
     EXPECTED_TABLES,
+    PASSAGE_TABLES,
     schema_differences,
     tables,
     version_number,
@@ -22,7 +23,7 @@ from tests.integration.test_photos_migration import photo
 
 THIS, BEFORE = "0019", "0018"
 MADE = {"photo_files", "photo_looks"}
-EARLIER_TABLES = EXPECTED_TABLES - MADE
+EARLIER_TABLES = EXPECTED_TABLES - MADE - set(PASSAGE_TABLES)
 
 
 @pytest.fixture
