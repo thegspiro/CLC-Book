@@ -187,7 +187,8 @@ function Standing({ standing }: { standing: Folder }) {
     <>
       <p>
         {`${counted(photos, "photo")} ${photos === 1 ? "is" : "are"} in the folder. `}
-        {added < photos && `${count(added)} of them ${added === 1 ? "is" : "are"} new. `}
+        {added < photos &&
+          `${count(added)} of them ${added === 1 ? "is" : "are"} not in the library yet. `}
         {fits && room}
       </p>
       {!fits && (
