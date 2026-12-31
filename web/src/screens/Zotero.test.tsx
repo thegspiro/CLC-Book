@@ -105,10 +105,7 @@ test("what is there already has a link to it, and coming back finds the list as 
   });
   await list();
   expect(box(/^Mud/).checked).toBe(false);
-  // The heading has the focus first, as on every screen, and the link a moment after it.
-  await waitFor(() => {
-    expect(document.activeElement?.textContent).toContain("Look at it");
-  });
+  expect(document.activeElement?.textContent).toContain("Look at it");
 });
 
 test("one that was removed says so, and is not brought back by a tick", async () => {

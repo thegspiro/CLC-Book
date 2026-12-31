@@ -1,11 +1,25 @@
 /** Helpers for the unit tests: a stand-in server, device, and dialog. */
 
-import { cleanup, waitFor } from "@testing-library/react";
+import { cleanup, configure, getConfig, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { browser, onlyHere } from "./writing/browser";
 import { memoryDrafts } from "./writing/drafts";
 import { restores } from "./writing/restores";
 import { typedAhead } from "./writing/typedAhead";
+
+// What a test waited for can be on the screen before its effects have run: the focus is not yet
+// where it goes, and no listener is there. React runs them in a turn of its own, which is late on
+// a busy machine. So whoever waited goes on after that turn. Kept here, as a test may stop the clock.
+const before = getConfig();
+const nextTurn = setImmediate;
+configure({
+  asyncWrapper: (wait) =>
+    before.asyncWrapper(async () => {
+      const found: unknown = await wait();
+      await new Promise<void>((resolve) => nextTurn(resolve));
+      return found;
+    }) as Promise<unknown>,
+});
 
 /** What this browser keeps of unsent words, new for each test. jsdom has no IndexedDB. */
 export let kept = memoryDrafts();
