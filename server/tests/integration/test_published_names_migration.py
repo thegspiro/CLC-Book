@@ -12,6 +12,7 @@ from tests.integration.conftest import NOW, Alembic
 from tests.integration.test_exports_migration import add_layout, write_a_book
 from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
+    ATTACHED_TABLES,
     EXPECTED_TABLES,
     SHARING_TABLES,
     UPLOAD_TABLES,
@@ -21,6 +22,7 @@ from tests.integration.test_migrations import (
 from tests.integration.test_subjects_migration import CONTENT, subject
 
 THIS, BEFORE = "0012", "0011"
+EARLIER_TABLES = EXPECTED_TABLES - {*UPLOAD_TABLES, *ATTACHED_TABLES, *SHARING_TABLES}
 COLUMNS = (
     ("subjects", "published"),
     ("subject_versions", "published"),
@@ -45,7 +47,7 @@ def book(alembic: Alembic, engine: Engine) -> Iterator[Session]:
 def everything(db: Session) -> Any:
     """Every row of every table and how they are made, without the new columns."""
     found = {}
-    for table in sorted(EXPECTED_TABLES - {*UPLOAD_TABLES, *SHARING_TABLES}):
+    for table in sorted(EARLIER_TABLES):
         order = ", ".join(f"`{column.name}`" for column in Base.metadata.tables[table].primary_key)
         rows = db.execute(text(f"SELECT * FROM {table} ORDER BY {order}")).mappings()
         new = {column for of, column in COLUMNS if of == table}

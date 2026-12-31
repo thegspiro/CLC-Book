@@ -12,6 +12,7 @@ from clcbook.models import Base, SubjectLink, SubjectVersion
 from tests.integration.conftest import Alembic
 from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
+    ATTACHED_TABLES,
     EXPECTED_TABLES,
     LINK_TABLES,
     SHARING_TABLES,
@@ -23,7 +24,7 @@ from tests.integration.test_migrations import (
 from tests.integration.test_subjects_migration import CONTENT, subject
 
 THIS, BEFORE = "0011", "0010"
-EARLIER_TABLES = EXPECTED_TABLES - {*LINK_TABLES, *UPLOAD_TABLES, *SHARING_TABLES}
+EARLIER_TABLES = EXPECTED_TABLES - {*LINK_TABLES, *UPLOAD_TABLES, *ATTACHED_TABLES, *SHARING_TABLES}
 
 
 @pytest.fixture

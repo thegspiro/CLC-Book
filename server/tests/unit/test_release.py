@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from clcbook.models import Piece, Subject
+from clcbook.models import Audience, Piece, Subject
 from clcbook.sharing.release import NotThere, _Cleaning, _Problems, digests, part_of
 from clcbook.writing.document import Doc, check
 from tests.unit.test_book import NONE, piece
@@ -254,10 +254,19 @@ def test_only_what_is_known_goes_through() -> None:
 
 
 def keys(*places: tuple[str, int, str]) -> list[str]:
-    problems = _Problems()
+    problems = _Problems(Audience.PUBLIC)
     for kind, about, near in places:
         problems.add(kind, about, "Thomas Avery", near)
     return [one.key for one in problems.found()]
+
+
+def test_what_was_fine_for_guests_is_asked_again_for_anyone() -> None:
+    keys = set()
+    for audience in (Audience.GUESTS, Audience.PUBLIC):
+        problems = _Problems(audience)
+        problems.add("name_untagged", 1, "Thomas Avery", "Avery came", subject_id=1)
+        keys.add(problems.found()[0].key)
+    assert len(keys) == 2
 
 
 def test_a_tick_never_moves_to_another_place_with_the_same_words() -> None:

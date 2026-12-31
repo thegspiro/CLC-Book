@@ -1,9 +1,13 @@
 /** The button "Cite", with what a footnote can be. */
 
 import type { Editor } from "@tiptap/core";
+import { carried, carry } from "../../attached/carried";
+import { locatorWords } from "../../attached/words";
 import { untilEnterIsUp } from "../../held";
+import { useMe } from "../../session";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { CITE_KEYS } from "../views";
+import { insertFootnote } from "./commands";
 import { notesOf } from "./numbers";
 
 export type Cited = "source" | "needed" | "words";
@@ -16,6 +20,7 @@ interface Props {
 }
 
 export function CiteMenu({ editor, editable, tabIndex, onCite }: Props) {
+  const { user_key } = useMe();
   const items = (): MenuItem[][] => {
     if (editor === null) return [];
     const { doc, selection } = editor.state;
@@ -26,7 +31,24 @@ export function CiteMenu({ editor, editable, tabIndex, onCite }: Props) {
       untilEnterIsUp();
       onCite(what);
     };
+    // What was chosen in the text of a source or in a recording, perhaps in another window.
+    const place = carried(user_key);
+    const its: MenuItem[] = [];
+    if (place !== null) {
+      const { source_id, locator, title } = place;
+      const where = locatorWords(locator);
+      its.push({
+        label: where === "" ? "Cite what you chose" : `Cite ${where}`,
+        ...{ about: `Of “${title}”, as you chose it there`, sign },
+        onSelect: () => {
+          untilEnterIsUp();
+          const part = { type: "source" as const, prefix: "", suffix: "", source_id, locator };
+          if (insertFootnote(editor, [part]) !== null) carry(user_key, null);
+        },
+      });
+    }
     return [
+      its,
       [
         {
           ...{ label: "Cite a source", about: "A numbered footnote from your source list" },

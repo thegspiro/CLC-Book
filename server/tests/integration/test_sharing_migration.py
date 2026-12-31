@@ -22,7 +22,7 @@ from tests.integration.test_migrations import (
 )
 from tests.integration.test_subjects_migration import subject
 
-THIS, BEFORE = "0014", "0013"
+THIS, BEFORE = "0015", "0014"
 EARLIER_TABLES = EXPECTED_TABLES - set(SHARING_TABLES)
 
 

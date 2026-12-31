@@ -6979,6 +6979,453 @@ dialog:has(> .subject-sides) {
   }
 }
 
+/* The texts and recordings of a source */
+
+.attached {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  max-width: 40rem;
+}
+
+.attached > .notice,
+.attached-files {
+  width: 100%;
+}
+
+.attached-files {
+  border: var(--hairline);
+  border-radius: 0.75rem;
+  list-style: none;
+}
+
+.attached-files li {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+  padding: 0.375rem 1.125rem 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.attached-files li + li {
+  border-top: var(--hairline);
+}
+
+.attached-files :is(progress, .notice) {
+  width: 100%;
+}
+
+.attached-name {
+  padding-top: 0.5rem;
+  font-weight: 600;
+}
+
+.attached-removed ul {
+  list-style: none;
+}
+
+.attached-removed li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1rem;
+  overflow-wrap: anywhere;
+}
+
+.attached-page {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 1.75rem 1.25rem 6rem;
+}
+
+.attached-page > .source-back {
+  justify-self: start;
+}
+
+.attached-taken:not(:empty) {
+  padding: 0.75rem 1rem;
+  background: var(--sel);
+  border-radius: 0.5rem;
+}
+
+.find-piece > .attached-taken:not(:empty) {
+  margin: 0 1.125rem 0.75rem;
+}
+
+.attached-reader,
+.attached-recording {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.attached-reader > .link-button {
+  justify-self: start;
+  white-space: normal;
+  text-align: start;
+}
+
+.attached-bar,
+.attached-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.attached-bar {
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+}
+
+.attached-pages label {
+  font-weight: 600;
+}
+
+.attached-pages input {
+  width: 5rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--page);
+  border: var(--outline);
+  border-radius: 0.5rem;
+  text-align: center;
+}
+
+.attached-pages input[aria-invalid] {
+  border: 2px solid var(--acc);
+}
+
+/* The arrow of the first button points the other way. */
+.attached-pages .tool:first-child .icon {
+  transform: scaleX(-1);
+}
+
+.attached-numbers {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 24rem;
+  padding: 1rem 1.125rem;
+  border: var(--hairline);
+  border-radius: 0.75rem;
+}
+
+.attached-both {
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.attached-side {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.attached-side > :is(.attached-correct, .attached-words, .notice) {
+  width: 100%;
+}
+
+.attached-words {
+  padding: 1.25rem;
+  background: var(--page);
+  border: var(--hairline);
+  border-radius: 0.5rem;
+  font-family: var(--serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.attached-picture {
+  min-width: 0;
+}
+
+.attached-picture :is(img, .attached-coming) {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: var(--hairline);
+  border-radius: 0.25rem;
+}
+
+/* Room for it, so that the words below do not move when it comes. */
+.attached-coming {
+  aspect-ratio: 8.5 / 11;
+  background: var(--page);
+}
+
+@media (width >= 60rem) {
+  .attached-reader-pdf .attached-both {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .attached-reader:not(.attached-reader-pdf) .attached-both,
+  .attached-find,
+  .attached-recording {
+    max-width: 48rem;
+  }
+}
+
+.attached-correct {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.attached-correct textarea {
+  width: 100%;
+  padding: 0.625rem 0.875rem;
+  background: var(--page);
+  border: var(--outline);
+  border-radius: 0.5rem;
+  font-family: var(--serif);
+  resize: vertical;
+}
+
+.attached-correct summary {
+  min-height: 2.75rem;
+  align-content: center;
+  cursor: pointer;
+}
+
+.attached-was {
+  max-height: 14rem;
+  padding: 0.75rem;
+  overflow-y: auto;
+  border: var(--hairline);
+  border-radius: 0.5rem;
+  font-family: var(--serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.attached-find {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.attached-places {
+  max-height: min(24rem, 60vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: var(--hairline);
+  border-radius: 0.5rem;
+  list-style: none;
+}
+
+.attached-places li + li {
+  border-top: var(--hairline);
+}
+
+.attached-places button {
+  display: grid;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.875rem;
+  background: none;
+  border: 0;
+  color: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.attached-no-number {
+  padding: 0.5rem 0.875rem;
+}
+
+.attached-places button:is(:hover, [aria-current]) {
+  background: var(--sel);
+}
+
+.attached-places button:focus-visible {
+  outline-offset: -3px;
+}
+
+.attached-places .quiet {
+  font-size: 0.9375rem;
+}
+
+.attached-place {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: 1.125rem;
+}
+
+@media (width < 36rem) {
+  .attached-place {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    padding: 0 0 0.75rem;
+  }
+
+  .attached-place .button {
+    margin-left: 1.125rem;
+  }
+}
+
+/* A recording stays within reach while its lines are read. */
+.attached-player {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  gap: 0.5rem;
+  margin-inline: -1.25rem;
+  padding: 0.75rem 1.25rem;
+  background: var(--bg);
+  border-bottom: var(--hairline);
+}
+
+.attached-player audio {
+  width: 100%;
+}
+
+.attached-no-lines {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.attached-lines-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 1.5rem;
+}
+
+.attached-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attached-lines li {
+  display: grid;
+  grid-template-columns: 4.75rem minmax(0, 1fr);
+  align-items: start;
+  border-radius: 0.375rem;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 2.75rem;
+  scroll-margin-block: 11rem 2rem;
+}
+
+/* The bar at its side tells it from the rest without the color. */
+.attached-lines li[aria-current] {
+  background: var(--sel);
+  box-shadow: inset 4px 0 0 var(--pri);
+}
+
+.attached-time {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.5rem 0.5rem 0.75rem;
+  background: none;
+  border: 0;
+  border-radius: 0.375rem;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+  color: var(--mut);
+}
+
+button.attached-time {
+  color: var(--pri);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+button.attached-time:focus-visible,
+.attached-line-opens:focus-visible {
+  outline-offset: -3px;
+}
+
+.attached-line {
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  font-family: var(--serif);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.plays .attached-line {
+  cursor: pointer;
+}
+
+.attached-line-opens {
+  min-height: 2.75rem;
+  background: none;
+  border: 0;
+  cursor: text;
+}
+
+.attached-line-opens:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+}
+
+:is(.attached-words, .attached-line) mark {
+  padding: 0.1em 0;
+  background: var(--sel);
+  color: inherit;
+  box-shadow: 0 2px 0 var(--pri);
+  font-weight: 700;
+}
+
+.attached-lines li[aria-current] mark {
+  background: none;
+}
+
+.attached-which,
+.attached-about {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 1rem;
+  border-top: var(--hairline);
+  overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+  .attached-lines li[aria-current],
+  :is(.attached-words, .attached-line) mark {
+    outline: 1px solid;
+  }
+}
+
+/* The same in a footnote and in the dialog for one */
+.note-hear,
+.note-in-text,
+.note-finding {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.note-finding,
+.note-finding :is(input, ul) {
+  width: 100%;
+}
+
+.note-finding input {
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  background: var(--page);
+  border: var(--outline);
+  border-radius: 0.5rem;
+}
+
+.note-finding .attached-places {
+  max-height: 16rem;
+}
+
 /* The pages for guests and the public */
 
 .reader-brand {

@@ -438,7 +438,11 @@ def _in_order(left: Iterable[stand_ins.Left], every_line: Iterable[str]) -> list
 
 
 class _Problems:
-    def __init__(self) -> None:
+    """Their keys have in them for whom the part is. What was ticked as fine for guests is asked again
+    before it goes to anyone."""
+
+    def __init__(self, audience: Audience) -> None:
+        self._audience = audience
         self._found: list[tuple[list[Any], Problem]] = []  # each with what its key is made of
 
     def add(
@@ -453,7 +457,12 @@ class _Problems:
     ) -> None:
         """`about` is the record or the section. For a source all that it says counts for the key,
         as which of several names in it is told can be another each time."""
-        said = [kind, about, words if source is None else [source["kind"], source["fields"]]]
+        said = [
+            self._audience,
+            kind,
+            about,
+            words if source is None else [source["kind"], source["fields"]],
+        ]
         places = {"subject_id": None, "source_id": None, "heading_id": None} | where
         self._found.append((said, Problem("", kind, name, words, **places)))
 
@@ -624,7 +633,7 @@ def _all_problems(
     beside += _in_names_of_sources(subjects, by_source.values(), set(told))
     by_id = {one.id: one for one in subjects}
     in_it = tagged | {one.id for one in _named(part, subjects, by_source.values())}
-    problems = _Problems()
+    problems = _Problems(audience)
     for one in [*_in_order(left, _every_line(part, [])), *_in_order(beside, title_page)]:
         # That one is told of the whole book, also of people who are not in this part.
         if one.kind != "stand_in_taken" or one.subject_id in in_it:
