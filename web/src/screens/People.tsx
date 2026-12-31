@@ -10,14 +10,13 @@ import { isListed, searchSubjects } from "../subjects/search";
 import { useSubjects } from "../subjects/SubjectsProvider";
 import type { Kind, Subject } from "../subjects/types";
 import { kindLabels, kindOf } from "../subjects/words";
-import { importServer } from "../transfer/server";
+import { useInTheBook } from "../transfer/useInTheBook";
 import { Button, ButtonLink } from "../ui/Button";
 import { Float } from "../ui/Float";
 import { Icon } from "../ui/Icon";
 import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
-import { useOnce } from "../useOnce";
 import { count } from "../writing/words";
 
 const none: Subject[] = [];
@@ -53,18 +52,7 @@ export function People() {
     row.focus();
   });
   useForThisVisit(tell);
-  // Whether a Word file is in the book. Without an answer there is no link, and all else is here.
-  const [hasFile, setHasFile] = useState(false);
-  useOnce(() => {
-    importServer(user_key)
-      .inTheBook()
-      .then(
-        (files) => {
-          setHasFile(files.length > 0);
-        },
-        () => undefined,
-      );
-  }, role === "admin");
+  const hasFile = useInTheBook();
 
   const words = useDeferredValue(narrowed.words);
   const all = useMemo(() => subjects?.filter(isListed) ?? none, [subjects]);

@@ -311,7 +311,7 @@ function Names(props: {
     setBusy(true);
     const outcome = await change(changes.undo(step));
     if (outcome !== null) {
-      const tags = changes.tagsLeft(outcome.after) ?? "The tags are off again.";
+      const tags = changes.leftBehind(outcome.after) ?? "The tags are off again.";
       setNews({
         words: `${tags} The people, places, and things stay in your list.`,
         step: null,

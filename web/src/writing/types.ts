@@ -68,7 +68,8 @@ export type StepCode =
   | "import"
   | "take_out"
   | "replace"
-  | "tag";
+  | "tag"
+  | "photos";
 
 export interface OutlineData {
   front: Piece[];
@@ -82,6 +83,8 @@ export interface OutlineData {
   put_back_in: "loose" | null;
   /** In the answer to undoing tags: how many stay, because somebody has changed them since. */
   tags_left?: number | null;
+  /** The same for the photos of a Word file. */
+  photos_left?: number | null;
   /** In the answer to a change that added something, or gave it a new id: the id it has now. */
   made?: { piece_id: number; heading_id: string | null } | null;
 }

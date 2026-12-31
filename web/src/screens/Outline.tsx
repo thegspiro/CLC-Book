@@ -308,7 +308,7 @@ export function Outline() {
     void change(changes.undo(step), (outcome) => {
       follow(outcome, null, null);
     }).then((outcome) => {
-      const left = outcome === null ? null : changes.tagsLeft(outcome.after);
+      const left = outcome === null ? null : changes.leftBehind(outcome.after);
       setNews(left);
       setSaid(outcome === null || left !== null ? "" : "Undone");
       goLater(held, []);

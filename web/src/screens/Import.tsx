@@ -11,6 +11,7 @@ import { Answering, answeringOf } from "../transfer/answering";
 import { aboutAnswer, bookOf, leftIn, undoing, type Book } from "../transfer/book";
 import { BringIn, HasStayed, IsIn } from "../transfer/BringIn";
 import { Chapters } from "../transfer/Chapters";
+import { intoLibrary } from "../transfer/wordPhotos";
 import type { Desk } from "../transfer/desk";
 import { Notes } from "../transfer/Notes";
 import { Other, othersIn } from "../transfer/Other";
@@ -142,6 +143,7 @@ function Finished(props: {
       what={found === null ? null : piecesIn(found)}
       open={open}
       marks={found?.kept.index_marks ?? 0}
+      pictures={found?.pictures.length ?? 0}
       onAnother={onAnother}
       onTakeOut={async () => {
         const stayed = await server.takeOut(now.id);
@@ -388,8 +390,20 @@ function Checking(props: {
     },
     say: setSaid,
   };
-  const bringIn = async () => {
+  const bringIn = async (onStep: (words: string) => void) => {
     await answering.settled();
+    const pictures = found.pictures.map(({ n }) => n);
+    const say = (done: number) => {
+      onStep(`Putting its pictures into your photos: ${count(done)} of ${count(pictures.length)}`);
+    };
+    try {
+      if (pictures.length > 0) say(0);
+      await intoLibrary(server, now.id, pictures, say);
+    } catch (cause) {
+      // The book can do without. Those that are missing can be put in later.
+      if (isEnded(codeOf(cause))) throw cause;
+    }
+    onStep("Bringing in the chapters");
     try {
       await server.bringIn(now.id);
     } catch (cause) {

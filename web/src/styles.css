@@ -6936,6 +6936,11 @@ dialog:has(> .import-form) {
   padding-bottom: 14rem;
 }
 
+/* What is said there is longer, and the button has to stay within reach. */
+.word-photos:has(.float) {
+  padding-bottom: 28rem;
+}
+
 .subject-done {
   max-width: 42rem;
   border-radius: 0.75rem;
