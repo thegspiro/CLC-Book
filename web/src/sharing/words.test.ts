@@ -5,7 +5,7 @@ import { password, shared } from "./sample";
 
 const kinds = [
   ...["name_untagged", "name_out_of_reach", "stand_in_missing", "source_names_person"],
-  ...["relative_unchanged", "stand_in_taken", "holds_guests_section"],
+  ...["relative_unchanged", "name_in_another", "stand_in_taken", "holds_guests_section"],
 ];
 const at = { piece_id: 3, title: "A rented hall" };
 const linksOf = (one: ReturnType<typeof problem>) =>
@@ -28,6 +28,15 @@ test("each kind leads to where it can be fixed", () => {
   expect(
     linksOf(problem("k", "holds_guests_section", { subject_id: null, heading_id: "roof" })),
   ).toEqual(["/sharing/3/roof?for=guests"]);
+});
+
+test("a place with a real name in its own says whose, and leads to its record", () => {
+  const hall = { name: "Avery Hall", subject_id: 9, words: "Avery, Ann; Avery, Thomas" };
+  const { says, excerpt, links } = aboutProblem(problem("k", "name_in_another", hall), at);
+  expect(says).toContain("“Avery Hall” is in your list");
+  expect(says).toContain("“Avery, Ann” and “Avery, Thomas”");
+  expect(excerpt).toBe("");
+  expect(links).toEqual([{ to: "/people/9", words: "Open Avery Hall" }]);
 });
 
 test("a name that no tag can reach is in the text, or on the title page", () => {

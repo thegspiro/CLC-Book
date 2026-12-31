@@ -120,6 +120,13 @@ interface AboutProblem {
   links: { to: string; words: string }[];
 }
 
+/** The server divides them with a semicolon. */
+const realNames = (words: string) =>
+  words
+    .split("; ")
+    .map((name) => `“${name}”`)
+    .join(" and ");
+
 /** `at` is the piece that is looked at, and its title. */
 export function aboutProblem(
   problem: Problem,
@@ -170,8 +177,14 @@ export function aboutProblem(
       };
     case "relative_unchanged":
       return {
-        says: `${name} is a relative of someone with a published name, and still has the same last name. Readers could tell who is meant. You can give ${name} a published name too.`,
+        says: `${name} has the same last name as someone with a published name, and keeps it. Readers could tell who is meant. You can give ${name} a published name too.`,
         excerpt: "", // it is the name of the other one, which says less than it seems to
+        links: [person],
+      };
+    case "name_in_another":
+      return {
+        says: `“${name}” is in your list and has the real last name of ${realNames(words)} in it. Readers would see it wherever it is named. Write it another way in the text, or tick it if it gives nobody away.`,
+        excerpt: "",
         links: [person],
       };
     case "stand_in_taken":

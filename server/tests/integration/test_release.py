@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from clcbook.errors import ApiError
+from clcbook.exports.book import read_layout
 from clcbook.models import (
     Audience,
     BookLayout,
@@ -363,8 +364,8 @@ def test_each_kind_of_problem(desk: Desk) -> None:
         ("name_out_of_reach", him, "as Avery says"),
         ("name_out_of_reach", him, "The Averys"),
         ("source_names_person", him, "Letters of Thomas Avery"),
-        ("relative_unchanged", "John Avery", "Avery, Thomas"),
         ("stand_in_taken", him, "Hale, Bertram"),
+        ("relative_unchanged", "John Avery", "Avery, Thomas"),
         ("holds_guests_section", "One", "One"),
     ]
     places = [(one.subject_id, one.source_id, one.heading_id) for one in release.problems]
@@ -375,8 +376,8 @@ def test_each_kind_of_problem(desk: Desk) -> None:
         (tom, None, A),
         (tom, None, None),
         (tom, book, None),
-        (son, None, None),
         (tom, None, None),
+        (son, None, None),
         (None, None, A),
     ]
     assert len({one.key for one in release.problems}) == len(release.problems)
@@ -716,7 +717,7 @@ def test_the_digests_need_no_formatter(desk: Desk, monkeypatch: pytest.MonkeyPat
         desk.db.rollback()
         piece = desk.db.get_one(Piece, piece_id)
         subjects, library = subject_store.every(desk.db), store.for_formatter(desk.db)
-        return digests(piece, part_of(piece, A), subjects, library, set())
+        return digests(piece, part_of(piece, A), subjects, library, set(), read_layout(desk.db))
 
     assert now() == (release.text_digest, release.names_digest)
     assert [len(one) for one in now()] == [32, 32]

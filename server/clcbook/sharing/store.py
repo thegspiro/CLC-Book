@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, defer
 
 from clcbook.auth.transactions import log
 from clcbook.errors import ApiError
-from clcbook.exports.book import chosen
+from clcbook.exports.book import chosen, read_layout
 from clcbook.models import Audience, Piece, Place, Share
 from clcbook.sharing import release
 from clcbook.sharing.release import NotThere, Release
@@ -212,7 +212,7 @@ def listed(db: Session) -> list[Listed]:
         return []
     outline = _read_with_texts(db)
     records, library = subjects.every(db), sources.for_formatter(db)
-    refused = refusals(db, subjects.ends(db))
+    refused, layout = refusals(db, subjects.ends(db)), read_layout(db)
     result = []
     for share in outline.in_order(shares):
         spot = outline.spot(share)
@@ -224,7 +224,7 @@ def listed(db: Session) -> list[Listed]:
         if piece is None or part is None:  # nothing to compare it with, or to publish again
             result.append(Listed(share, spot, text_changed=False, names_changed=False))
             continue
-        said, names = release.digests(piece, part, records, library, refused)
+        said, names = release.digests(piece, part, records, library, refused, layout)
         result.append(
             Listed(
                 share,
@@ -299,7 +299,7 @@ def publish(
     part = release.part_of(piece, heading_id)  # the same text, so it is there
     records, library = subjects.every(db), sources.for_formatter(db)
     refused = refusals(db, subjects.ends(db))
-    now_made_of = release.digests(piece, part, records, library, refused)
+    now_made_of = release.digests(piece, part, records, library, refused, read_layout(db))
     if now_made_of != (made.text_digest, made.names_digest):
         raise _changed_since()
     if audience == Audience.PUBLIC:
