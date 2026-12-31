@@ -57,7 +57,7 @@ import {
 import { HeldWords } from "../writing/HeldWords";
 import { CiteDialog } from "../writing/notes/CiteDialog";
 import type { Cited } from "../writing/notes/CiteMenu";
-import { insertSourceNeeded } from "../writing/notes/commands";
+import { footnoteAt, insertSourceNeeded } from "../writing/notes/commands";
 import { NoteList } from "../writing/notes/NoteList";
 import { noteIn, NotePanel } from "../writing/notes/NotePanel";
 import { noteAt } from "../writing/notes/numbers";
@@ -654,7 +654,7 @@ function WritePiece({ id }: { id: number }) {
     openNote(next, !hasFinger);
   };
   /** Open while a source is chosen for a new footnote. */
-  const [cites, setCites] = useState(false);
+  const [cites, setCites] = useState<{ to: string | null } | null>(null);
   const newNote = useNewNote({
     ...{ editor, editable, text },
     isShown: sheet === "details" || (isShown("details") && !isFocus),
@@ -669,7 +669,8 @@ function WritePiece({ id }: { id: number }) {
     if (what === "needed") {
       insertSourceNeeded(editor);
       toText();
-    } else if (what === "source") setCites(true);
+    } else if (what === "source") setCites({ to: null });
+    else if (what === "more") setCites({ to: footnoteAt(editor.state)?.id ?? null });
     else {
       newNote.begin();
       if (!isShown("details") || isFocus) setSheet("details");
@@ -678,7 +679,7 @@ function WritePiece({ id }: { id: number }) {
   /** Closes what is over the page first, as that gives the focus back to where it was. */
   const backToText = () => {
     flushSync(() => {
-      setCites(false);
+      setCites(null);
       newNote.end();
       if (newNote.panel !== null) setSheet(null);
     });
@@ -1166,9 +1167,9 @@ function WritePiece({ id }: { id: number }) {
             </div>
           </Dialog>
         )}
-        {cites && editor !== null && (
+        {cites !== null && editor !== null && (
           <div className="contents" {...staying}>
-            <CiteDialog {...{ editor, editable, onClose: backToText }} />
+            <CiteDialog {...{ editor, editable, to: cites.to, onClose: backToText }} />
           </div>
         )}
         {photos.dialog !== false && (

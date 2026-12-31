@@ -8,10 +8,12 @@ import { useMe } from "../../session";
 import { Icon } from "../../ui/Icon";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { CITE_KEYS, PHOTO_KEYS } from "../views";
-import { insertFootnote } from "./commands";
+import { footnoteAt, insertFootnote } from "./commands";
 import { notesOf } from "./numbers";
+import { MOST_PARTS } from "./shape";
 
-export type Cited = "source" | "needed" | "words";
+/** "more": another source in the footnote that the cursor is at. */
+export type Cited = "source" | "more" | "needed" | "words";
 
 interface Props {
   editor: Editor | null;
@@ -34,9 +36,17 @@ export function CiteMenu({ editor, editable, tabIndex, onCite, onPhoto }: Props)
       untilEnterIsUp();
       onCite(what);
     };
+    const beside = footnoteAt(editor.state);
+    const its: MenuItem[] = [];
+    if (beside !== null && beside.parts.length < MOST_PARTS) {
+      const at = notesOf(doc).find(({ attrs }) => attrs.id === beside.id)?.number ?? number;
+      its.push({
+        ...{ label: `Add a source to footnote ${at}`, about: "Two or more in the same footnote" },
+        ...{ sign: <span className="cite-sign">{at}</span>, onSelect: choice("more") },
+      });
+    }
     // What was chosen in the text of a source or in a recording, perhaps in another window.
     const place = carried(user_key);
-    const its: MenuItem[] = [];
     if (place !== null) {
       const { source_id, locator, title } = place;
       const where = locatorWords(locator);

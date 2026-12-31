@@ -8,7 +8,9 @@ import { App } from "../App";
 import "../screens/Write"; // or it would be loaded while the clock of the tests stands still
 import { rivers, sourcesModel } from "../sources/sample";
 import { fakeServer, me, setWidth } from "../testing";
+import { changeNote, removeNote } from "../writing/notes/commands";
 import { allNotes } from "../writing/notes/numbers";
+import type { FootnoteAttrs } from "../writing/notes/shape";
 import { sample } from "../writing/sample";
 import { block, cited, footnote, line, needed, words } from "../writing/sampleText";
 import type { PieceText } from "../writing/types";
@@ -187,6 +189,178 @@ test("words that are selected stay, and it goes after them", async () => {
   fireEvent.click(dialog().getByRole("option", { name: /Rivers/ }));
   fireEvent.click(dialog().getByRole("button", { name: "Put the footnote in" }));
   expect(reads(editor)).toContain("Nobody expected[*] it");
+});
+
+const find = async (words: string, page = "") => {
+  typeIn(search(), words);
+  fireEvent.keyDown(search(), { key: "Enter" });
+  await settle();
+  if (page !== "") typeIn(dialog().getByRole("textbox", { name: "Page" }), page);
+};
+const sources = (editor: Editor) =>
+  (last(editor) as FootnoteAttrs).parts.map((part) =>
+    part.type === "source" ? part.locator?.value : null,
+  );
+
+test("more than one source goes into one footnote, as one step to undo", async () => {
+  const { editor } = await open();
+  await goAfter(editor, "last");
+  choose("Cite a source");
+  await settle();
+  expect(dialog().queryByRole("button", { name: "Put the footnote in" })).toBeNull();
+  await find("rivers", "3");
+  fireEvent.click(dialog().getByRole("button", { name: "Also cite another source" }));
+  await settle();
+  expect(document.activeElement).toBe(search());
+  expect(search()).toHaveProperty("value", "");
+  // Nothing is in the text before all of it is.
+  expect(reads(editor)).toBe(START);
+  await find("rivers", "8");
+  fireEvent.click(dialog().getByRole("button", { name: "Also cite another source" }));
+  await settle();
+  const chosen = () => dialog().queryAllByRole("listitem");
+  expect(chosen().map((one) => one.textContent)).toEqual([
+    expect.stringMatching(/, page 3Take out$/),
+    expect.stringMatching(/, page 8Take out$/),
+  ]);
+  fireEvent.click(dialog().getByRole("button", { name: /^Take out .*page 3$/ }));
+  expect(chosen()).toHaveLength(1);
+  expect(document.activeElement).toBe(search());
+  await find("rivers", "9");
+  fireEvent.click(dialog().getByRole("button", { name: "Put the footnote in" }));
+  await settle(200);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(reads(editor)).toBe(CITED);
+  expect(sources(editor)).toEqual(["8", "9"]);
+  act(() => {
+    editor.commands.undo();
+  });
+  expect(reads(editor)).toBe(START);
+});
+
+test("those that were chosen can go in without one more, and Cancel puts none in", async () => {
+  const { editor } = await open();
+  await goAfter(editor, "last");
+  const one = async () => {
+    choose("Cite a source");
+    await settle();
+    await find("rivers", "3");
+    fireEvent.click(dialog().getByRole("button", { name: "Also cite another source" }));
+    await settle();
+  };
+  await one();
+  fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+  expect(reads(editor)).toBe(START);
+  await one();
+  fireEvent.click(dialog().getByRole("button", { name: "Put the footnote in" }));
+  expect(reads(editor)).toBe(CITED);
+  expect(sources(editor)).toEqual(["3"]);
+});
+
+test("each that was chosen is among those used last, and is kept if the text goes", async () => {
+  const { editor, model } = await open();
+  await goAfter(editor, "last");
+  const title = model.now.sources
+    .filter(({ id, removed }) => id !== rivers.id && !removed)
+    .map(({ fields }) => (fields as { title?: string }).title ?? "")
+    .find((title) => title !== "");
+  if (title === undefined) throw new Error("no other source with a title");
+  choose("Cite a source");
+  await settle();
+  await find("rivers", "3");
+  fireEvent.click(dialog().getByRole("button", { name: "Also cite another source" }));
+  await settle();
+  // Also while a new source is made the keys stay in the dialog.
+  fireEvent.click(dialog().getByRole("button", { name: "Add a new source" }));
+  await settle();
+  fireEvent.click(dialog().getByRole("button", { name: /^Take out / }));
+  expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).not.toBe(screen.getByRole("dialog"));
+  fireEvent.click(dialog().getByRole("button", { name: "Back to your sources" }));
+  await settle();
+  await find("rivers", "3");
+  fireEvent.click(dialog().getByRole("button", { name: "Also cite another source" }));
+  await settle();
+  await find(title);
+  fireEvent.click(dialog().getByRole("button", { name: "Also cite another source" }));
+  await settle();
+  act(() => {
+    editor.setEditable(false);
+  });
+  fireEvent.click(dialog().getByRole("button", { name: "Put the footnote in" }));
+  expect(dialog().getByRole("alert").textContent).toContain("so the footnote was not put in");
+  expect(dialog().getAllByRole("listitem")).toHaveLength(2);
+  act(() => {
+    editor.setEditable(true);
+  });
+  escape();
+  choose("Cite a source");
+  await settle();
+  const all = dialog().getAllByRole("option");
+  expect(all[0]?.textContent).toContain(title);
+  expect(all[1]?.textContent).toContain("Rivers");
+});
+
+test("a footnote takes 20 sources, and no more are offered", async () => {
+  const { editor } = await open();
+  const id = last(editor)?.id as string;
+  const part = (last(editor) as FootnoteAttrs).parts[0];
+  if (part === undefined) throw new Error("no part");
+  const have = (count: number) => {
+    act(() => {
+      changeNote(editor, id, { parts: Array.from({ length: count }, () => part) });
+    });
+  };
+  const more = "Also cite another source";
+  have(18);
+  await goAfter(editor, "Sunday.");
+  choose("Add a source to footnote 1");
+  await settle();
+  await find("rivers", "45");
+  fireEvent.click(dialog().getByRole("button", { name: more }));
+  await settle();
+  await find("rivers", "46");
+  expect(dialog().queryByRole("button", { name: more })).toBeNull();
+  fireEvent.click(dialog().getByRole("button", { name: "Put it in the footnote" }));
+  await settle(200);
+  expect(sources(editor)).toHaveLength(20);
+  fireEvent.click(button("Cite"));
+  expect(screen.queryByRole("menuitem", { name: /^1?Add a source to/ })).toBeNull();
+});
+
+test("a footnote that has gone meanwhile gets nothing, and it is said", async () => {
+  const { editor } = await open();
+  await goAfter(editor, "Sunday.");
+  choose("Add a source to footnote 1");
+  await settle();
+  await find("rivers", "45");
+  act(() => {
+    removeNote(editor, last(editor)?.id as string);
+  });
+  fireEvent.click(dialog().getByRole("button", { name: "Put it in the footnote" }));
+  expect(dialog().getByRole("alert").textContent).toContain("nothing was added");
+});
+
+test("beside a footnote Cite offers to add to it, and elsewhere it does not", async () => {
+  const { editor } = await open();
+  const offers = () => {
+    fireEvent.click(button("Cite"));
+    const all = screen.getAllByRole("menuitem").map((one) => one.textContent);
+    fireEvent.keyDown(screen.getAllByRole("menuitem")[0] ?? window, { key: "Escape" });
+    return all.filter((one) => one.includes("Add a source to"));
+  };
+  await goAfter(editor, "winter.");
+  expect(offers()).toEqual([]);
+  await goAfter(editor, "Sunday.");
+  expect(offers()).toEqual([expect.stringMatching(/^1Add a source to footnote 1/)]);
+  choose("Add a source to footnote 1");
+  await settle();
+  expect(screen.getByRole("dialog", { name: "Add to footnote 1" })).toBeTruthy();
+  await find("rivers", "45");
+  fireEvent.click(dialog().getByRole("button", { name: "Put it in the footnote" }));
+  await settle(200);
+  expect(reads(editor)).toBe(START);
+  expect(sources(editor)).toEqual(["12", "45"]);
 });
 
 test("Escape at every step leaves the text as it was, and the keys in it", async () => {

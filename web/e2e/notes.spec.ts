@@ -503,7 +503,7 @@ test("a link to a claim that is gone says so", async ({ page }) => {
 test("the kind of place moves with its source", async ({ page }) => {
   await open(page);
   await note(page, "Footnote 1").click();
-  await details(page).getByRole("button", { name: "Add a source" }).click();
+  await details(page).getByRole("button", { name: "Add another source" }).click();
   await page.getByRole("option", { name: /Lantern/ }).click();
   await page.getByRole("button", { name: "Put it in the footnote" }).click();
   const kinds = details(page).getByRole("combobox", { name: "Kind of place" });
@@ -576,6 +576,51 @@ test("a source is cited with the keyboard alone, and the letters go on after it"
   await saved(page);
   await page.reload();
   await expect(lines(page).first()).toHaveText(`1. ${HALL}, 12.`);
+});
+
+test("two sources go into one new footnote, and a third one is added from the text", async ({
+  page,
+}) => {
+  await openPlain(page);
+  await goBefore(page, "They met");
+  await cite(page, "Cite a source");
+  const dialog = page.getByRole("dialog");
+  await page.keyboard.type("harb");
+  await expect(found(page)).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("textbox", { name: "Page" }).fill("12");
+  await dialog.getByRole("button", { name: "Also cite another source" }).click();
+  await expect(page.getByRole("combobox", { name: "Find a source" })).toBeFocused();
+  await expect(dialog.getByRole("listitem")).toHaveText([/^A Hall of Our Own, page 12/]);
+  expect(await axeViolations(page)).toEqual([]);
+  expect(await overflow(page)).toBe(0);
+  if (folder !== "") await page.screenshot({ path: `${folder}/several-find.png` });
+  await page.keyboard.type("lantern");
+  await expect(found(page)).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  if (folder !== "") await page.screenshot({ path: `${folder}/several-place.png` });
+  await dialog.getByRole("button", { name: "Put the footnote in" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(lines(page)).toHaveText([/^1\. .*, 12; .*Lantern/]);
+  await expect(details(page).getByRole("group", { name: "Part 2" })).toBeVisible();
+
+  // The cursor is right after it now, so Cite offers to add to it.
+  if (folder !== "") {
+    await page.getByRole("button", { name: "Cite", exact: true }).click();
+    await page.screenshot({ path: `${folder}/several-menu.png` });
+    await page.keyboard.press("Escape");
+  }
+  await cite(page, "Add a source to footnote 1");
+  await expect(page.getByRole("dialog", { name: "Add to footnote 1" })).toBeVisible();
+  await expect(found(page).first()).toBeVisible();
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("textbox", { name: "Page" }).fill("99");
+  await dialog.getByRole("button", { name: "Put it in the footnote" }).click();
+  await expect(lines(page)).toHaveCount(1);
+  await expect(lines(page).first()).toHaveText(/99\.$/);
+  await saved(page);
+  await page.reload();
+  await expect(lines(page).first()).toHaveText(/, 12; .*99\.$/);
 });
 
 test("the line drops while a new source is made from Cite: nothing is lost or made twice", async ({

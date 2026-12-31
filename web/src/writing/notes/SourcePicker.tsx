@@ -59,12 +59,16 @@ interface Props {
   done?: string;
   onDone: (picked: Picked) => void;
   onCancel: () => void;
+  /** Takes the one that was chosen, and then another one is looked for. */
+  onMore?: ((picked: Picked) => void) | undefined;
+  /** With those that were taken before it can end without one more. */
+  onEnough?: (() => void) | undefined;
   /** Why it could not be done with the one that was chosen. */
   problem?: string | null;
 }
 
 export function SourcePicker(props: Props) {
-  const { locator = null, done, onDone, onCancel, problem = null } = props;
+  const { locator = null, done, onDone, onCancel, onMore, onEnough, problem = null } = props;
   const { user_key } = useMe();
   const { sources, error, busy, reload } = useSources();
   const id = useId();
@@ -121,12 +125,15 @@ export function SourcePicker(props: Props) {
     event.preventDefault();
     setMarked(shown[(to + shown.length) % shown.length]?.id ?? null);
   };
-  const end = (chosen: Source, locator: Locator | null) => {
+  const take = (chosen: Source) => {
     remember(
       USED,
       user_key,
-      [chosen.id, ...used.filter((one) => one !== chosen.id)].slice(0, LAST),
+      [chosen.id, ...usedLast(user_key).filter((one) => one !== chosen.id)].slice(0, LAST),
     );
+  };
+  const end = (chosen: Source, locator: Locator | null) => {
+    take(chosen);
     onDone({ source_id: chosen.id, locator });
   };
   const pick = (source: Source | undefined) => {
@@ -261,7 +268,17 @@ export function SourcePicker(props: Props) {
               </Button>
             )}
             <Button onClick={onCancel}>Cancel</Button>
+            {onEnough !== undefined && (
+              <Button kind="main" onClick={onEnough}>
+                {done}
+              </Button>
+            )}
           </div>
+          {onEnough !== undefined && problem !== null && (
+            <p role="alert" className="field-error">
+              {problem}
+            </p>
+          )}
         </>
       ) : (
         <>
@@ -281,6 +298,22 @@ export function SourcePicker(props: Props) {
             <p role="alert" className="field-error">
               {problem}
             </p>
+          )}
+          {onMore !== undefined && (
+            <div className="source-picker-another">
+              <Button
+                onClick={() => {
+                  take(chosen);
+                  onMore({ source_id: chosen.id, locator: place });
+                  setPicked(null);
+                  setPlace(null);
+                  setWords("");
+                  setMarked(null);
+                }}
+              >
+                Also cite another source
+              </Button>
+            </div>
           )}
           <div className="actions source-picker-more">
             <Button

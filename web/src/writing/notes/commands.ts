@@ -20,7 +20,7 @@ import { MARK_NOTE_LENGTH, noteOf } from "../notes";
 import { inVisit } from "../visits";
 import { clipboard, type NoteStorage } from "./clipboard";
 import { cleanParts, type FootnoteAttrs, type NeededAttrs, type Part } from "./shape";
-import { allNotes, isNote, names } from "./numbers";
+import { allNotes, isNote, names, noteAt } from "./numbers";
 
 /**
  * A step of its own to undo, and not one with the typing before or after it. Or one with all else
@@ -119,6 +119,27 @@ export function insertSourceNeeded(editor: Editor): string {
 
 const find = (editor: Editor, id: string) =>
   allNotes(editor.state.doc).find(({ node }) => node.attrs.id === id);
+
+/**
+ * The footnote that the cursor is at, on either side of it, or that is selected. In "word|.¹" the
+ * cursor is at it too, as a note for this place stands after the punctuation.
+ */
+export function footnoteAt(state: EditorState): FootnoteAttrs | null {
+  const at = noteAt(state);
+  if (at?.kind === "footnote") return at.attrs;
+  const { $head, empty } = state.selection;
+  if (!empty || !$head.parent.isTextblock) return null;
+  const node =
+    $head.nodeAfter?.isText === false ? $head.nodeAfter : afterPunctuation($head).nodeAfter;
+  return node?.type.name === "footnote" ? (node.attrs as FootnoteAttrs) : null;
+}
+
+/** Adds to the end of a footnote. False as with changeNote. */
+export function addParts(editor: Editor, id: string, parts: readonly Part[]): boolean {
+  const now = find(editor, id)?.node;
+  if (now?.type.name !== "footnote") return false;
+  return changeNote(editor, id, { parts: [...(now.attrs as FootnoteAttrs).parts, ...parts] });
+}
 
 /**
  * Changes some of what a note has. A source that is needed becomes a footnote when it is given

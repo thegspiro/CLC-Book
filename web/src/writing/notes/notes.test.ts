@@ -10,7 +10,14 @@ import { isWhole, stopHere, toggleMark } from "../marking";
 import { countWords } from "../reading";
 import { block, cited, footnote, heading, line, needed, said, words } from "../sampleText";
 import { takeFor } from "../taken";
-import { changeNote, insertFootnote, insertSourceNeeded, removeNote } from "./commands";
+import {
+  addParts,
+  changeNote,
+  footnoteAt,
+  insertFootnote,
+  insertSourceNeeded,
+  removeNote,
+} from "./commands";
 import { allNotes, noteAt, notesOf } from "./numbers";
 import type { FootnoteAttrs, NeededAttrs, Part } from "./shape";
 
@@ -513,4 +520,47 @@ test("each is named for a screen reader, with its number as it is now", () => {
   // A place to come back to beside it is still gone past.
   stopHere(editor);
   expect((notes()[1] as FootnoteAttrs).unsure).toBe(false);
+});
+
+test("the cursor is at a footnote on either side of it, and before its full stop", () => {
+  start(line(words("It ended."), footnote("aaaaaaaaaaaa", cited(7, "1")), words(" Then more.")));
+  const id = () => footnoteAt(editor.state)?.id ?? null;
+  const end = at("It ended.", true);
+  select(end);
+  expect(id()).toBe("aaaaaaaaaaaa");
+  select(end + 1);
+  expect(id()).toBe("aaaaaaaaaaaa");
+  select(end - 1);
+  expect(id()).toBe("aaaaaaaaaaaa");
+  editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, end)));
+  expect(id()).toBe("aaaaaaaaaaaa");
+  // In the middle of the words, or with words selected, it is another place.
+  select(end - 3);
+  expect(id()).toBeNull();
+  select(end - 3, end);
+  expect(id()).toBeNull();
+  select(end + 4);
+  expect(id()).toBeNull();
+  // Between a source that is needed and a footnote.
+  start(line(words("It ended."), needed("bbbbbbbbbbbb"), footnote("aaaaaaaaaaaa", cited(7, "1"))));
+  select(at("It ended.", true) + 1);
+  expect(id()).toBe("aaaaaaaaaaaa");
+});
+
+test("a source is added after the others, and only where a footnote has room for it", () => {
+  start(line(words("It ended."), footnote("aaaaaaaaaaaa", cited(7, "1")), needed("bbbbbbbbbbbb")));
+  select(at("It"));
+  editor.view.dispatch(editor.state.tr.insertText("Then "));
+  expect(addParts(editor, "aaaaaaaaaaaa", page("2"))).toBe(true);
+  const parts = () => (notes()[0] as FootnoteAttrs).parts;
+  expect(parts()).toMatchObject([{ locator: { value: "1" } }, { locator: { value: "2" } }]);
+  editor.commands.undo();
+  expect(parts()).toHaveLength(1);
+  expect(reads()).toContain("Then It ended."); // what was typed before it is a step of its own
+  expect(addParts(editor, "bbbbbbbbbbbb", page("2"))).toBe(false);
+  expect(addParts(editor, "cccccccccccc", page("2"))).toBe(false);
+  const many = Array.from({ length: 19 }, (_, index) => page(`${index}`)).flat();
+  expect(addParts(editor, "aaaaaaaaaaaa", many)).toBe(true);
+  expect(addParts(editor, "aaaaaaaaaaaa", page("2"))).toBe(false);
+  expect(parts()).toHaveLength(20);
 });

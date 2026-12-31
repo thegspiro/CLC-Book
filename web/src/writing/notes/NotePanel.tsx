@@ -20,7 +20,13 @@ import { NeededPanel } from "./NeededPanel";
 import { NoteWords, type Words } from "./NoteWords";
 import { allNotes, notesOf } from "./numbers";
 import { PlaceField } from "./PlaceField";
-import { BESIDE_LENGTH, type FootnoteAttrs, type NeededAttrs, type Part } from "./shape";
+import {
+  BESIDE_LENGTH,
+  MOST_PARTS,
+  type FootnoteAttrs,
+  type NeededAttrs,
+  type Part,
+} from "./shape";
 import { aboutSource, SourcePicker } from "./SourcePicker";
 import type { Notes } from "./useNotes";
 
@@ -53,8 +59,6 @@ interface Props {
   /** Back to the text. */
   onLeave: () => void;
 }
-
-const MOST_PARTS = 20;
 
 const FIELDS = "input, textarea, [role=textbox]";
 /** The field the cursor was in when the details of a note went, for those that take their place. */
@@ -126,16 +130,11 @@ export function NotePanel(props: Props) {
   };
 
   const parts = note.footnote?.parts ?? [];
+  const more = parts.some(({ type }) => type === "source") ? "Add another source" : "Add a source";
   const chosen = choosing === null ? undefined : parts[choosing];
   const chooser = choosing !== null && (
     <Dialog
-      title={
-        note.needed !== null
-          ? "Choose source"
-          : chosen === undefined
-            ? "Add a source"
-            : "Change source"
-      }
+      title={note.needed !== null ? "Choose source" : chosen === undefined ? more : "Change source"}
       onClose={() => {
         setChoosing(null);
       }}
@@ -307,15 +306,13 @@ export function NotePanel(props: Props) {
           <div className="note-actions">
             {hasRoom && (
               <>
-                <button
-                  type="button"
-                  className="tool tool-words"
+                <Button
                   onClick={() => {
                     setChoosing(parts.length);
                   }}
                 >
-                  Add a source
-                </button>
+                  {more}
+                </Button>
                 <button
                   type="button"
                   className="tool tool-words"
