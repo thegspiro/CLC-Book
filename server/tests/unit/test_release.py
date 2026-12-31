@@ -167,6 +167,14 @@ def test_a_source_that_names_them_counts_too() -> None:
     assert names_digest(not_cited, HALE, library=library) == nobody
 
 
+def test_a_source_that_has_only_a_part_of_the_last_name_counts_too() -> None:
+    fields = {"title": "Letters", "author": [{"family": "Dyke", "given": "A."}]}
+    library = "18", [{"id": 3, "kind": "book", "fields": fields, "always_listed": False}]
+    part = made(p("So", footnote(source(3))))
+    given = someone(THOMAS, "van Dyke, Ann", "Marsh, Eve")
+    assert names_digest(part, given, library=library) != names_digest(part, library=library)
+
+
 def test_who_is_not_named_does_not_count() -> None:
     part = made(p("Then Avery came."), h(1, A), p("Nobody."), heading_id=A)
     assert names_digest(part, HALE) == names_digest(part)
