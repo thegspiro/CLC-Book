@@ -240,13 +240,13 @@ test("the part is published again while a guest writes", async ({
   await button(reader, "Send").click();
   await expect(button(reader, "Your comment on “fifth”")).toBeFocused();
 
-  // A comment that was sent stays, also once its words are gone. There is another “the”.
+  // A comment that was sent stays, also once its words are gone.
   await publishAgain(page, stack.database, "In spring they moved.");
   await reader.reload();
-  await expect(list(reader).getByText("These words are no longer in the text.")).toHaveCount(1);
-  await expect(reader.locator("mark")).toHaveCount(1);
+  await expect(list(reader).getByText("These words are no longer in the text.")).toHaveCount(2);
+  await expect(reader.locator("mark")).toHaveCount(0);
   expect((await comments(page)).map((one) => [one.said, one.is_gone])).toEqual([
-    ["Which one?", false],
+    ["Which one?", true],
     ["Four or five?", true],
   ]);
   await leave();
@@ -366,5 +366,106 @@ test("with a finger, on a phone, and after an answer that was lost", async ({
   await expect(reader.getByRole("dialog").getByText("With a fork?")).toBeVisible();
   await button(reader, "Close").last().tap();
   expect(await overflow(reader)).toBeLessThanOrEqual(0);
+  await leave();
+});
+
+test("a key that was used, another tab, and a guest who leaves", async ({
+  page,
+  browser,
+  setupUrl,
+  stack,
+}) => {
+  test.setTimeout(60_000);
+  await setUp(page, setupUrl);
+  await writeNames(page, stack.database);
+  const slug = await publish(page, HALL, null, "guests");
+  await addPassword(page, "Reading group", password);
+  const address = `${stack.origin}/read/${slug}`;
+  const viewport = { width: 320, height: 700 };
+  const { page: reader, leave } = await guest(browser, address, { viewport });
+  await button(reader, "Comment on the whole page").click();
+  await said(reader).fill("The same in both.");
+  await reader.getByLabel("Your name").fill("Ann");
+
+  // Another tab opens the same draft, and sends it with other words.
+  const tab = await reader.context().newPage();
+  await tab.goto(address);
+  await button(tab, "Go on writing").click();
+  await said(tab).fill("The same in both, and more.");
+  await button(reader, "Send").click();
+  await expect(bar(reader)).toContainText("Your comment was sent.");
+  await button(tab, "Send").click();
+  await expect(bar(tab)).toContainText("Your comment was sent.");
+  expect((await comments(page)).map((one) => one.said).sort()).toEqual([
+    "The same in both, and more.",
+    "The same in both.",
+  ]);
+
+  // The next guest on this device finds nothing of this one.
+  await reader.reload();
+  await expect(list(reader).getByRole("listitem")).toHaveCount(2);
+  await button(reader, "Comment on the whole page").click();
+  await said(reader).fill("Half of it");
+  await button(reader, "Leave").click();
+  const dialog = reader.getByRole("dialog");
+  await expect(dialog).toContainText("Your comment is not sent yet, and this device");
+  await expect(dialog.getByRole("button", { name: "Stay" })).toBeFocused();
+  await isFine(reader, "leave");
+  await dialog.getByRole("button", { name: "Leave" }).click();
+  for (const one of [reader, tab]) {
+    await expect(heading(one, "This part is for guests")).toBeVisible();
+    await expect(one.locator("body")).not.toContainText(/comment|same in both|Half|Ann/i);
+  }
+  await enter(reader, password);
+  await button(reader, "Comment on the whole page").click();
+  await expect(said(reader)).toHaveValue("");
+  await expect(reader.getByLabel("Your name")).toHaveValue("");
+  await expect(list(reader)).toHaveCount(0);
+  await leave();
+});
+
+test("the part becomes public while a guest writes, in a browser that keeps nothing", async ({
+  page,
+  browser,
+  setupUrl,
+  stack,
+}) => {
+  test.setTimeout(60_000);
+  await setUp(page, setupUrl);
+  await writeNames(page, stack.database);
+  const slug = await publish(page, HALL, null, "guests");
+  await addPassword(page, "Reading group", password);
+  const viewport = { width: 320, height: 700 };
+  const { page: reader, leave } = await guest(browser, `${stack.origin}/read/${slug}`, {
+    viewport,
+  });
+  await reader.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+  });
+  await expect(button(reader, "Comment on the whole page")).toBeVisible();
+  await select(reader, "looked at four houses");
+  await button(reader, "Comment on these words").click();
+  await said(reader).fill("I was not done yet.");
+  await reader.getByLabel("Your name").fill("Ann");
+  await expect(form(reader)).toContainText("This browser cannot keep your comment.");
+  await isFine(reader, "not kept");
+
+  await sql(
+    `USE ${stack.database}; UPDATE pieces SET text = JSON_SET(text, '$.content[3].content[0].text', 'In spring they moved.'), revision = revision + 1 WHERE id = ${HALL};`,
+  );
+  await publish(page, HALL, null, "guests");
+  await reader.route(`**/api/read/${slug}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...((await response.json()) as object), audience: "public" },
+    });
+  });
+  await button(reader, "Send").click();
+  await expect(reader.getByText(/^Comments can no longer be sent for this page/)).toBeVisible();
+  await expect(reader.getByText("I was not done yet.")).toBeVisible();
+  await isFine(reader, "public now");
   await leave();
 });

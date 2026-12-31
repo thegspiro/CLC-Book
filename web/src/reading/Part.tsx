@@ -6,6 +6,7 @@ import { ButtonLink } from "../ui/Button";
 import { Title } from "../ui/Title";
 import { Blocks } from "./Blocks";
 import { Comments } from "./comments/Comments";
+import { UnsentText } from "./comments/UnsentText";
 import { PartList } from "./Contents";
 import { Enter } from "./Enter";
 import type { Release, SharedPart } from "./types";
@@ -97,7 +98,10 @@ export function Part({ slug, book, parts, entered, refused, problem }: Props) {
         {audience === "guests" ? (
           <Comments {...{ slug, release, reload, closed }} />
         ) : (
-          <Blocks blocks={blocks} idPrefix="part" />
+          <>
+            <Blocks blocks={blocks} idPrefix="part" />
+            <UnsentText slug={slug} />
+          </>
         )}
       </article>
       {others.length > 0 && (

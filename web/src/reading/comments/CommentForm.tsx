@@ -13,6 +13,8 @@ interface Props {
   /** The words it is about are no longer in the text. */
   isGone: boolean;
   busy: boolean;
+  /** The browser keeps what is typed. */
+  isKept: boolean;
   /** The code of why it was not sent. */
   error: string | null;
   /** Goes up each time that the reader asks for the form, which then takes the focus. */
@@ -25,7 +27,8 @@ interface Props {
 }
 
 export function CommentForm(props: Props) {
-  const { draft, knownName, isGone, busy, error, asked, change, send, cancel, onFocus } = props;
+  const { draft, knownName, isGone, busy, isKept, error, asked, change, send, cancel, onFocus } =
+    props;
   const { about, said } = draft;
   const name = draft.name ?? knownName;
   const id = useId();
@@ -41,7 +44,7 @@ export function CommentForm(props: Props) {
   }, [asked]);
   useLayoutEffect(() => {
     if (isGone || error !== null)
-      form.current?.querySelector(".notice")?.scrollIntoView({ block: "nearest" });
+      form.current?.querySelector(".notice-error")?.scrollIntoView({ block: "nearest" });
   }, [isGone, error]);
 
   const submit = () => {
@@ -120,6 +123,13 @@ export function CommentForm(props: Props) {
         }}
       />
       <p>Only the author sees this.</p>
+      {!isKept && (
+        <Notice tone="attention">
+          <p role="alert">
+            This browser cannot keep your comment. Copy it before you close or reload the page.
+          </p>
+        </Notice>
+      )}
       {error !== null && !isGone && (
         <Notice tone="error">
           <p>{commentMessage(error)}</p>

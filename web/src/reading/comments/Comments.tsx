@@ -20,7 +20,8 @@ import { CommentBar } from "./CommentBar";
 import { CommentForm } from "./CommentForm";
 import { CommentText } from "./CommentText";
 import { ownComments, sendComment, type Own, type OwnComment } from "./comments";
-import { forgetDraft, useDraft } from "./drafts";
+import { hasText, noteCommented, onLeftElsewhere, useDraft } from "./drafts";
+import { UnsentText } from "./UnsentText";
 import { extent, find, plain, type About } from "./places";
 import { useSelection } from "./useSelection";
 
@@ -58,6 +59,7 @@ export function Comments({ slug, release, reload, closed }: Props) {
       return;
     }
     // One that was sent while this was on its way is not in it.
+    if (found.name !== "") noteCommented();
     const missing = sent.current.filter((one) => !found.comments.some(({ id }) => id === one.id));
     const comments = [...found.comments, ...missing];
     setOwn({ ...found, name: missing.at(-1)?.name ?? found.name, comments });
@@ -87,10 +89,20 @@ export function Comments({ slug, release, reload, closed }: Props) {
     };
   }, [slug, release, attempt]);
 
+  const left = useEffectEvent(closed);
+  useEffect(
+    () =>
+      onLeftElsewhere(() => {
+        left();
+      }),
+    [],
+  );
+
   if (own === undefined || own === null)
     return (
       <>
         <Blocks blocks={blocks} idPrefix="part" />
+        {own === null && <UnsentText slug={slug} />}
         {own === undefined && failed !== null && (
           <Notice tone="attention">
             <p>Your comments could not be opened. {commentMessage(failed)}</p>
@@ -135,12 +147,12 @@ function Commented(props: {
   const root = useRef<HTMLDivElement>(null);
   const wholePage = useRef<HTMLDivElement>(null);
   const { chosen, endSelection } = useSelection(root, text);
-  const { draft, change, renew } = useDraft(slug);
+  const { draft, isKept, change, renewKey, sent } = useDraft(slug);
   const { busy, error, run, clear } = useAction();
   const [asked, setAsked] = useState(0);
   const [news, setNews] = useState("");
   // It was begun before this page was opened, and the reader has not been back at it.
-  const [isLeftOver, setLeftOver] = useState(draft.isOpen && draft.said.trim() !== "");
+  const [isLeftOver, setLeftOver] = useState(hasText(draft));
   const [shown, setShown] = useState<string | null>(null);
   const from = useRef<Way>(null);
   const back = useRef<{ way: Way } | null>(null);
@@ -175,9 +187,7 @@ function Commented(props: {
 
   const cancel = () => {
     clear();
-    setNews(
-      draft.said.trim() === "" ? "" : "Not sent. What you typed is there when you comment again.",
-    );
+    setNews(!hasText(draft) ? "" : "Not sent. What you typed is there when you comment again.");
     back.current = { way: from.current };
     change({ isOpen: false });
   };
@@ -185,13 +195,19 @@ function Commented(props: {
   const send = (name: string, said: string, aboutWords: boolean) =>
     void run(async () => {
       const about = aboutWords ? draft.about : null;
+      // An earlier try may have arrived, whatever becomes of this one.
+      const { mayHaveArrived } = draft;
+      const written = { name, said, about };
       const { key } = change({ mayHaveArrived: true });
       let made: OwnComment;
       try {
-        made = await sendComment(slug, { key, name, said, about });
+        made = await sendComment(slug, { key, ...written }).catch((cause: unknown) => {
+          if (codeOf(cause) !== "key_used") throw cause;
+          return sendComment(slug, { key: renewKey().key, ...written });
+        });
       } catch (cause) {
         const isRefused = cause instanceof ApiError && cause.status >= 400 && cause.status < 500;
-        if (isRefused) change({ mayHaveArrived: false });
+        if (isRefused) change({ mayHaveArrived });
         const code = codeOf(cause);
         if (code === "guest_password") {
           closed();
@@ -201,8 +217,7 @@ function Commented(props: {
         if (code === "words_gone") await reload();
         throw cause;
       }
-      forgetDraft(slug, key);
-      renew();
+      sent();
       back.current = { way: { to: "comment", id: made.id } };
       added(made);
       setNews("Your comment was sent.");
@@ -224,7 +239,7 @@ function Commented(props: {
     if (to !== null) marks.push({ from: stands, to });
   }
 
-  const isWriting = draft.isOpen && draft.said.trim() !== "";
+  const isWriting = draft.isOpen && hasText(draft);
   let bar: Parameters<typeof CommentBar>[0] = { says: "", selected: null };
   if (chosen === "too long")
     bar = {
@@ -259,8 +274,12 @@ function Commented(props: {
       action: {
         name: "Go on writing",
         go: () => {
+          change({ isOpen: true });
           setAsked(asked + 1);
         },
+      },
+      onClose: () => {
+        setLeftOver(false);
       },
     };
 
@@ -274,7 +293,7 @@ function Commented(props: {
       <div className="comment-end" ref={wholePage}>
         {draft.isOpen ? (
           <CommentForm
-            {...{ draft, isGone, busy, error, asked, change, send, cancel }}
+            {...{ draft, isGone, busy, isKept, error, asked, change, send, cancel }}
             knownName={own.name}
             onFocus={() => {
               setLeftOver(false);

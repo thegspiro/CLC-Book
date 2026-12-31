@@ -150,9 +150,10 @@ export const messages = {
   name_missing: "Type your name first.",
   comment_missing: "Type your comment first.",
   words_gone: "This page was published again just now. Press Send once more.",
+  key_used: "This was not sent, as another comment got in its way. Press Send again.",
   guests_only: "Comments can no longer be sent for this page. What you typed is still here.",
   too_many_comments:
-    "No more comments can be sent for now. What you typed is kept on this device. Try again tomorrow.",
+    "No more comments can be sent for now. What you typed is still here. Try again tomorrow.",
   // Publishing parts of the book, and the passwords for guests.
   names_left:
     "Something that could give a real name away is left. Fix each place, or tick “This is fine” beside it.",
@@ -312,7 +313,7 @@ export function commentMessage(code: string): string {
   if (isUnanswered(code))
     return "No answer came, so it is not known whether your comment arrived. What you typed is still here. Press Send again in a moment. It does not arrive twice.";
   if (code === "invalid_request" || code === "bad_request" || code === "method_not_allowed")
-    return "The server could not accept this comment. What you typed is kept on this device. Reload the page and try again.";
+    return "The server could not accept this comment. What you typed is still here. Copy it, then reload the page and try again.";
   return messageFor(code);
 }
 

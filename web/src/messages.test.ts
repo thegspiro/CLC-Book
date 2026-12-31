@@ -86,6 +86,7 @@ const codes = [
   "name_missing",
   "comment_missing",
   "words_gone",
+  "key_used",
   "guests_only",
   "too_many_comments",
   "names_left",
