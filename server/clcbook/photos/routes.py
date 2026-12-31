@@ -70,7 +70,7 @@ class PhotoOut(_ContentOut):
     width: int | None  # not known until it was read
     height: int | None
     state: str
-    problem: str | None  # why it cannot be shown, if it is faulty
+    problem: str | None  # why it cannot be shown, or not yet
     removed: bool
     updated_at: datetime
 
@@ -117,9 +117,6 @@ def list_photos(db: DbSession, user: Writer) -> PhotosOut:
 
 @router.post("")
 def add_photo(body: NewPhoto, db: DbSession, user: Writer) -> AddedOut:
-    photo = store.with_key(db, body.key)
-    if photo is not None:
-        return AddedOut(photo=_view(db, photo), was_there=False)
     file = take(db, body.upload_id, user, PURPOSE.name)
     photo, was_there = store.add(db, body.key, file, user.id, datetime.now(UTC))
     return AddedOut(photo=_view(db, photo), was_there=was_there)
@@ -157,6 +154,11 @@ def remove_photo(photo_id: PathId, request: Request, db: DbSession, user: Writer
 def put_photo_back(photo_id: PathId, request: Request, db: DbSession, user: Writer) -> PhotoOut:
     now, ip = datetime.now(UTC), client_ip(request)
     return _view(db, store.set_removed(db, photo_id, False, user.id, ip, now))
+
+
+@router.post("/{photo_id:int}/try-again")
+def try_photo_again(photo_id: PathId, db: DbSession, user: Writer) -> PhotoOut:
+    return _view(db, store.try_again(db, photo_id, user.id, datetime.now(UTC)))
 
 
 @router.get("/{photo_id:int}/file/{size}", response_class=FileResponse)

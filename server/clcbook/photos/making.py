@@ -9,8 +9,10 @@ that size: everything is done to a part of it at a time, and what is large is ma
 """
 
 import errno
+import hashlib
 import json
 import os
+import re
 import resource
 import sys
 from collections.abc import Callable
@@ -21,7 +23,7 @@ from pathlib import Path
 
 from PIL import Image, ImageCms, ImageFile
 
-from clcbook.photos import reading
+from clcbook.photos import cut_short, reading
 from clcbook.photos.reading import PhotoError
 
 SMALL, LARGE = 400, 1600
@@ -30,6 +32,7 @@ MOST_MEMORY = 1_300_000_000
 # How much larger than its copy a picture is before the last and best step.
 _GAP = 1.5
 _ROWS = 256  # at a time
+_SUM = re.compile(r"[0-9a-f]{64}")
 _TURNS = {
     2: Image.Transpose.FLIP_LEFT_RIGHT,
     3: Image.Transpose.ROTATE_180,
@@ -58,10 +61,23 @@ def printable(source: Path, target: Path, longest: int) -> Path:
     return target
 
 
+def part_of(target: Path, process: int) -> Path:
+    """Where this process writes it. Two may be at the same copy, if a worker was away so long that
+    another took its job."""
+    return target.with_name(f"{target.name}.{process}.part")
+
+
 def _copy(source: Path, longest: int) -> Image.Image:
     with reading.opened(source) as image:
         try:
-            return _upright(image, longest)
+            try:
+                return _upright(image, longest)
+            except OSError as error:
+                content = b"" if "truncated" not in str(error) else source.read_bytes()
+                if image.format != "JPEG" or not cut_short.lacks_only_its_end(content):
+                    raise
+                with cut_short.opened(content) as same, cut_short.as_it_is():
+                    return _upright(same, longest)
         except MemoryError:
             raise PhotoError("photo_too_large") from None
         except OSError as error:
@@ -168,8 +184,7 @@ def _true(image: Image.Image, profile: object) -> Image.Image:
 def _write(image: Image.Image, target: Path, **options: int) -> None:
     image.info.clear()  # or a comment would be written along
     target.parent.mkdir(parents=True, exist_ok=True)
-    # The same name each time, so that what a process which was ended left is written over.
-    part = target.with_name(f"{target.name}.part")
+    part = part_of(target, os.getpid())
     try:
         with part.open("wb") as file:
             image.save(file, "JPEG", optimize=True, progressive=True, **options)
@@ -192,6 +207,18 @@ def _work(source: Path, small: Path, large: Path) -> dict[str, object]:
     return asdict(found)
 
 
+def _is_as_sent(source: Path) -> bool:
+    """False if the drive has changed it, or a restore has not brought back all of it yet. The name
+    of a kept file says what is in it."""
+    if not _SUM.fullmatch(source.stem):
+        return True
+    try:
+        with source.open("rb") as file:
+            return hashlib.file_digest(file, "sha256").hexdigest() == source.stem
+    except OSError:
+        return False
+
+
 def main(source: str, small: str, large: str, out: str) -> None:
     # What the photo needs beyond that ends this process alone, and not another on the machine.
     resource.setrlimit(resource.RLIMIT_DATA, (MOST_MEMORY, MOST_MEMORY))
@@ -201,6 +228,8 @@ def main(source: str, small: str, large: str, out: str) -> None:
         # Only its type: its words can quote what is in the file.
         cause = type(error.__cause__).__name__ if error.__cause__ else ""
         answer = {"problem": error.code, "why": cause}
+        if error.code == "photo_damaged" and not _is_as_sent(Path(source)):
+            answer = {"problem": "photo_unreadable", "why": "not what was sent"}
     except MemoryError:
         answer = {"problem": "photo_too_large", "why": "MemoryError"}
     except OSError as error:

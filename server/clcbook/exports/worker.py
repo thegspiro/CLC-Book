@@ -28,6 +28,7 @@ from clcbook.exports.typesetting import end_group
 from clcbook.locks import WORKER_LOCK
 from clcbook.models import Layout
 from clcbook.photos import PHOTOS
+from clcbook.photos import store as photos
 from clcbook.startup import schema_problem_on
 from clcbook.transfer import WORD_IMPORT
 from clcbook.uploads import store as uploads
@@ -42,6 +43,8 @@ KEEP_SECONDS = 15.0
 ANSWER_SECONDS = 10.0
 # How often it gives up the large files that nobody went on with.
 CLEAR_UPLOADS_SECONDS = 3600.0
+# How often it looks for photos that were put off, and may be tried again.
+LOOK_FOR_PHOTOS_SECONDS = 20.0
 # How soon it notices that a process has ended, or that it was told to stop.
 _POLL_SECONDS = 0.5
 # MySQL's numbers for what may go well the next time: it is shutting down, a lock was not had in
@@ -400,6 +403,12 @@ def _clear_uploads(database: _Database, data_dir: Path) -> bool:
     return True
 
 
+def _look_for_photos(database: _Database) -> None:
+    with suppress(_NotNow, SQLAlchemyError), database.session() as db:
+        photos.ask_for_those_put_off(db, datetime.now(UTC))
+        db.commit()
+
+
 def work(settings: Settings, handlers: Handlers, stop: threading.Event, alive: Path) -> None:
     """Does the jobs until told to stop."""
     database = _Database(settings, stop, alive)
@@ -407,9 +416,14 @@ def work(settings: Settings, handlers: Handlers, stop: threading.Event, alive: P
     # As long as something of a running job is there, it is looked at again, so that it also goes
     # when that job is given up or deleted.
     may_be_left = True
-    clear_uploads_at = time.monotonic()
+    clear_uploads_at = look_for_photos_at = time.monotonic()
     while not stop.is_set():
         database.touch()
+        # Also while there is other work: that may go on for days.
+        if time.monotonic() >= look_for_photos_at:
+            _look_for_photos(database)
+            look_for_photos_at = time.monotonic() + LOOK_FOR_PHOTOS_SECONDS
+            database.touch()
         taken = _take(database, stop, settings.data_dir)
         if taken is None:
             may_be_left = may_be_left and _clear_leftovers(database, settings.data_dir)

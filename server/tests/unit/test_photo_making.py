@@ -1,7 +1,9 @@
 """The copies of a photo: upright, in true colors, and without anything of the original's data."""
 
+import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -225,6 +227,30 @@ def test_a_damaged_file_leaves_nothing(kind: str, tmp_path: Path) -> None:
     assert not target.exists() and not list(tmp_path.glob("made/*"))
 
 
+@pytest.mark.parametrize("is_progressive", [False, True])
+@pytest.mark.parametrize("missing", [1, 2, 3, 20, 100])
+def test_a_jpeg_that_lacks_only_its_last_bytes_is_shown(
+    is_progressive: bool, missing: int, made: Any
+) -> None:
+    for picture in (drawn(900, 600), Image.effect_noise((900, 600), 60).convert("RGB")):
+        whole = saved(picture, progressive=is_progressive)
+        image = made(whole[:-missing], 600)
+        assert image.size == (600, 400)
+        for y in (0.1, 0.9):
+            wanted = made(whole, 600).getpixel((60, int(400 * y)))
+            near(image, 0.1, y, wanted, 12)
+
+
+@pytest.mark.parametrize("is_progressive", [False, True])
+@pytest.mark.parametrize("part", [0.1, 0.3, 0.5, 0.8])
+def test_one_that_is_cut_in_the_middle_is_damaged(
+    is_progressive: bool, part: float, made: Any
+) -> None:
+    whole = saved(drawn(900, 600), progressive=is_progressive, exif=exif({ARTIST: "Ann"}))
+    with pytest.raises(PhotoError, match="photo_damaged"):
+        made(whole[: int(len(whole) * part)])
+
+
 def test_a_copy_that_is_there_already_is_replaced_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -243,6 +269,18 @@ def test_a_copy_that_is_there_already_is_replaced_whole(
     making.make(source, target, 60)
     assert Image.open(io.BytesIO(target.read_bytes())).size == (60, 40)
     assert {path.name for path in tmp_path.iterdir()} == {"source", "one.jpg"}
+
+
+def test_two_that_make_the_same_copy_do_not_write_into_one_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target = tmp_path / "source", tmp_path / "one.jpg"
+    source.write_bytes(saved(drawn()))
+    other = target.with_name("one.jpg.1.part")
+    other.write_bytes(b"what another process is writing")
+    making.make(source, target, 60)
+    assert other.read_bytes() == b"what another process is writing"
+    assert making.part_of(target, os.getpid()) != making.part_of(target, 1) == other
 
 
 def test_one_for_print_is_as_sharp_as_it_is_and_no_sharper(tmp_path: Path) -> None:
@@ -291,10 +329,28 @@ def test_the_process_says_why_it_cannot(tmp_path: Path) -> None:
     source.write_bytes(saved(drawn(900, 900))[:5000])
     answer = run(source, *rest)
     assert answer["problem"] == "photo_damaged"
+    # The same under the name of a whole file: then the drive has lost the rest, or it is not
+    # brought back yet.
+    kept = tmp_path / f"{'ab' * 32}.jpg"
+    kept.write_bytes(source.read_bytes())
+    assert run(kept, *rest) == {"problem": "photo_unreadable", "why": "not what was sent"}
+    kept = kept.rename(tmp_path / f"{hashlib.sha256(kept.read_bytes()).hexdigest()}.jpg")
+    assert run(kept, *rest)["problem"] == "photo_damaged"
+    kept.unlink()
     # A thin one, of few bytes, that would unfold to more pixels than are allowed.
     source.write_bytes(saved(Image.new("1", (100_001, 2_000)), "PNG"))
     assert run(source, *rest)["problem"] == "photo_too_large"
     assert not list(tmp_path.glob("*.jpg"))
+
+
+def test_words_without_end_are_no_reason_to_refuse_the_picture(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    words = b"boat " * 20_000_000
+    source.write_bytes(saved(drawn(), "TIFF", tiffinfo={DESCRIPTION: words}))
+    answer = run(source, tmp_path / "small.jpg", tmp_path / "large.jpg", tmp_path / "out")
+    assert answer["width"] == 120
+    caption = answer["caption"][0]["text"]
+    assert 1900 < len(caption) <= 2000 and set(caption.split()) == {"boat"}
 
 
 @pytest.mark.parametrize("mode", ["RGBA", "P", "CMYK"])
