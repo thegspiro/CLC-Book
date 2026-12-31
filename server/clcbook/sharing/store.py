@@ -211,7 +211,7 @@ def listed(db: Session) -> list[Listed]:
     if not (shares := _shared(db, Audience.GUESTS, Audience.PUBLIC)):
         return []
     outline = _read_with_texts(db)
-    records, library = subjects.every(db), sources.for_formatter(db)
+    people, library = release.people_of(subjects.every(db)), sources.for_formatter(db)
     refused, layout = refusals(db, subjects.ends(db)), read_layout(db)
     result = []
     for share in outline.in_order(shares):
@@ -224,7 +224,7 @@ def listed(db: Session) -> list[Listed]:
         if piece is None or part is None:  # nothing to compare it with, or to publish again
             result.append(Listed(share, spot, text_changed=False, names_changed=False))
             continue
-        said, names = release.digests(piece, part, records, library, refused, layout)
+        said, names = release.digests(piece, part, people, library, refused, layout)
         result.append(
             Listed(
                 share,

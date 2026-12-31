@@ -11,11 +11,11 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import date
 from itertools import takewhile
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -26,8 +26,14 @@ from clcbook.exports.book import Entry, Library, read_layout, to_blocks, to_book
 from clcbook.exports.printed import printed_strings
 from clcbook.exports.typesetting import TypesettingError, put_into_words
 from clcbook.models import Audience, BookLayout, Piece, Place, Share, Source, Subject
-from clcbook.sharing.harmless import Harmless
-from clcbook.sharing.names import Addresses, Others, holders, in_names_of_sources, is_told_of
+from clcbook.sharing.names import (
+    Holder,
+    People,
+    holders,
+    holding_stand_ins,
+    in_names_of_sources,
+    is_told_of,
+)
 from clcbook.sharing.plain import is_in, last_names, plain
 from clcbook.sharing.unseen import (
     as_record,
@@ -101,12 +107,13 @@ class Problem:
     """What has to be fixed, or ticked as fine, before anything is published."""
 
     key: str  # the same for as long as it is about the same words
-    kind: str  # a stand_ins.Kind, "name_in_another", or "holds_guests_section"
+    kind: str  # a stand_ins.Kind, or one of those here
     name: str  # whose real name it is, the record that has one in its own, or the section's title
     words: str  # with some around them
     subject_id: int | None
     source_id: int | None
     heading_id: str | None
+    other: str | None = None  # for "name_under_another_tag": the record that the tag is for
     is_beside: bool = False  # about no place in the text, and so the same for every part
 
 
@@ -210,10 +217,15 @@ def _digest(value: object) -> bytes:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).digest()
 
 
+def people_of(subjects: Iterable[Subject]) -> People:
+    """Without the characters that nobody sees."""
+    return People(seen_subject(one) for one in subjects)
+
+
 def digests(
     piece: Piece,
     part: Piece,
-    subjects: Iterable[Subject],
+    subjects: Iterable[Subject] | People,
     library: Library,
     refused: set[tuple[int, str]],
     layout: BookLayout,
@@ -224,10 +236,11 @@ def digests(
     The second is another once somebody who is named there gets a published name, also if nobody
     ever tagged them, and once a tag, or a no in Find mentions, has another name printed for the
     same words. `piece` is what the part was taken from, `refused` is what somebody said no to,
-    and `layout` has the title page.
+    and `layout` has the title page. For several parts give it the same people_of() each time.
     """
-    subjects, layout = [seen_subject(one) for one in subjects], seen_layout(layout)
-    refused = still_refused(part.title, _text(part), subjects, refused)
+    people = subjects if isinstance(subjects, People) else people_of(subjects)
+    layout = seen_layout(layout)
+    refused = still_refused(part.title, _text(part), people.all, refused)
     part, _ = _as_seen(part)
     edition, used = library[0], _cited_sources(part, library)
     blocks = _said(part)
@@ -242,17 +255,16 @@ def digests(
         ]
     )
     title_page = _title_page(layout)
-    named = _named(part, subjects, used, title_page)
-    people = [[one.id, forms(one), names_said(one)] for one in named]
-    changed, _ = _with_published_names(piece, part, subjects, refused)
-    lines = [*_every_line(part, []), *title_page]
-    others = [
-        [one.subject.id, one.subject.kind, names_said(one.subject), one.of]
-        for one in holders(subjects, lines, used, _tagged(piece, changed, subjects))
-    ]
+    named = _named(part, people, used, title_page)
+    said_of = [[one.id, forms(one), names_said(one)] for one in named]
+    changed = _with_published_names(piece, part, people, refused)
+    lines, tagged = [*_every_line(part, []), *title_page], _tagged(part, people)
+    found = holders(people, lines, used, tagged)
+    found += holding_stand_ins(people, tagged | {one.id for one in named})
+    others = [[one.subject.id, one.subject.kind, names_said(one.subject), one.of] for one in found]
     # Only where a name was changed, or this would be another with each word that is.
-    renamed = [new for old, new in zip(blocks, _said(changed), strict=True) if old != new]
-    return said, _digest([people, others, renamed])
+    renamed = [new for old, new in zip(blocks, _said(changed.part), strict=True) if old != new]
+    return said, _digest([said_of, others, renamed])
 
 
 def _said(part: Piece) -> list[Block]:
@@ -270,50 +282,27 @@ def _title_page(layout: BookLayout) -> list[str]:
     return [layout.title, layout.subtitle, layout.author]
 
 
-def _tagged(piece: Piece, part: Piece, subjects: Iterable[Subject]) -> dict[int, list[str]]:
-    """Each record that it has a tag for, with the words at the tags that are on a name. Give it
-    the part with published names, as what was changed there is settled. A name under a tag that
-    is about a passage is told by itself."""
-    ends = subject_store.follow({one.id: one.merged_into for one in subjects if one.merged_into})
-    found: dict[int, list[str]] = {
-        ends.get(tag.subject_id, tag.subject_id): [] for tag in tags(_text(part))
-    }
-    here = [
-        (line, tags_in(line)) for line in lines({"title": part.title}, _text(part))
-        if can_have_tags(line)
-    ]  # fmt: skip
-    on_lines = Counter(tag_id for _, those in here for tag_id in those)
-    going_on = _going_on(piece, part)
-    for line, those in here:
-        for tag_id, tag in those.items():
-            if tag.is_name and on_lines[tag_id] == 1 and tag_id not in going_on:
-                words = line.words[tag.spots[0][0] : tag.spots[-1][1]]
-                found[ends.get(tag.subject_id, tag.subject_id)].append(words)
-    return found
+def _tagged(part: Piece, people: People) -> set[int]:
+    """Each record that it has a tag for."""
+    return {people.end(tag.subject_id) for tag in tags(_text(part))}
 
 
 def _named(
-    part: Piece,
-    subjects: Iterable[Subject],
-    sources: Iterable[store.Json],
-    title_page: Iterable[str] = (),
+    part: Piece, people: People, sources: Iterable[store.Json], title_page: Iterable[str] = ()
 ) -> list[Subject]:
     """Whoever has a published name and is named anywhere in it, tagged or not, in a source that
     it cites, or on the title page."""
     sources, title_page = list(sources), list(title_page)
-    known = {one.id: one for one in subjects if has_one(one)}
-    names = Names({one.id: names_said(one) for one in known.values()}, {})
     found = {
         subject_id
         for words in [*_every_line(part, sources), *title_page]
-        for subject_ids, _ in names.places(words)
+        for subject_ids, _ in people.names.places(words)
         for subject_id in subject_ids
     }
-    addresses = Addresses(known.values())
     for words in [*_every_line(part, []), *title_page]:
-        found |= {subject_id for _, _, subject_id in addresses.places(words)}
-    found |= {one.subject_id for one in in_names_of_sources(known.values(), sources, set())}
-    return [known[subject_id] for subject_id in sorted(found)]
+        found |= {subject_id for _, _, subject_id in people.addresses.places(words)}
+    found |= {one.subject_id for one in in_names_of_sources(people, sources, set())}
+    return [people.hidden[subject_id] for subject_id in sorted(found)]
 
 
 def _every_line(part: Piece, sources: Iterable[store.Json]) -> Iterator[str]:
@@ -408,73 +397,146 @@ def _on_its_own(text: Doc) -> tuple[str, Doc]:
 # --- the names
 
 
-def _with_published_names(
-    piece: Piece, part: Piece, subjects: list[Subject], refused: set[tuple[int, str]]
-) -> tuple[Piece, list[stand_ins.Left]]:
-    """The part with published names, and where in it a real one is left.
+@dataclass(frozen=True)
+class _Named:
+    """The part with published names, and what it was made from."""
 
-    A tag on more than one paragraph is about a passage, and one on a short line says whose name
+    part: Piece
+    longer: Piece  # with one more line for the tags that go on outside of it
+    going_on: list[str]  # these tags
+    left: list[stand_ins.Left]
+
+
+@dataclass(frozen=True)
+class _Under(stand_ins.Left):
+    """A real name in words that a tag gives to another record."""
+
+    other_id: int = 0
+
+
+UNDER = cast(stand_ins.Kind, "name_under_another_tag")
+
+
+def _with_published_names(
+    piece: Piece, part: Piece, people: People, refused: set[tuple[int, str]]
+) -> _Named:
+    """A tag on more than one paragraph is about a passage, and one on a short line says whose name
     that is. So a tag that goes on outside of the part has to be on one more line here too, or a
     name of somebody else in it would be taken for settled.
     """
     text = _text(part)
     inside = {attrs["id"]: attrs for _, attrs in tag_marks(text["content"])}
-    going_on = [{"type": TAG, "attrs": inside[one]} for one in _going_on(piece, part)]
-    more = [{"type": "text", "text": " ", "marks": going_on}] if going_on else []
+    going_on = _going_on(piece, part)
+    on_it = [{"type": TAG, "attrs": inside[one]} for one in going_on]
+    more = [{"type": "text", "text": " ", "marks": on_it}] if on_it else []
     line = {"type": "paragraph", "content": more}
     longer = _copy(part, part.title, {"type": "doc", "content": [*text["content"], line]})
-    refused = refused | _harmless_in(longer, subjects)
-    changed = stand_ins.change([Entry(longer, None)], subjects, refused)
+    refused = refused | _harmless_in(longer, people)
+    changed = stand_ins.change([Entry(longer, None)], people.all, refused)
     made = _text(changed.entries[0].piece)
     found = _copy(part, part.title, {"type": "doc", "content": made["content"][:-1]})
     # What it tells of the index is about subheadings, which no reader of this gets.
-    left = [one for one in changed.left if not one.is_in_index]
-    left += [*_left_of_tagged_names(longer, subjects), *_in_addresses(found, subjects)]
-    return found, left
+    return _Named(found, longer, going_on, [one for one in changed.left if not one.is_in_index])
 
 
-def _harmless_in(part: Piece, subjects: list[Subject]) -> set[tuple[int, str]]:
+def _all_left(named: _Named, people: People) -> list[stand_ins.Left]:
+    """Where in the part a real name is left."""
+    under = list(_under_other_tags(named, people))
+    # The same word needs no second question.
+    told = {(at, one.other_id, word) for at, words, one in under for word in words.split()}
+    return [
+        *named.left,
+        *(one for _, _, one in under),
+        *_left_of_tagged_names(named.longer, people, told),
+        *_in_addresses(named.part, people),
+    ]
+
+
+def _under_other_tags(named: _Named, people: People) -> Iterator[tuple[int, str, _Under]]:
+    """A name of somebody in words that are tagged as the name of another record, as in "Thomas's
+    wife" for Ruth. The tag settles who is meant, but readers see it all the same. Each comes with
+    the number of its line and its plain words. Not if the other one is called so too."""
+    every = list(enumerate(lines({"title": named.part.title}, _text(named.part))))
+    here = {at: tags_in(line) for at, line in every if can_have_tags(line)}
+    on_lines = Counter(tag_id for those in here.values() for tag_id in those)
+    for at, line in every:
+        names = [
+            tag
+            for tag_id, tag in here.get(at, {}).items()
+            if tag.is_name and on_lines[tag_id] == 1 and tag_id not in named.going_on
+        ]
+        if not names:
+            continue
+        spots = [
+            (start, end, one)
+            for ids, places in people.every_name.places(line.words)
+            for start, end in places
+            for one in ids
+        ]
+        for start, end, one in sorted(spots):
+            # As in stand_ins.py, the shorter tag says whose it is.
+            on = sorted(
+                (_length(tag), people.end(tag.subject_id) != one, people.end(tag.subject_id))
+                for tag in names
+                if tag.is_on(start, end)
+            )
+            if one not in people.hidden or not on or on[0][2] == one:
+                continue
+            words, other = line.words[start:end], on[0][2]
+            is_in_longer = any(
+                whose != one and first <= start and end <= last and last - first > end - start
+                for first, last, whose in spots
+            )
+            if (
+                is_in_longer
+                or people.is_called(other, words)
+                or people.harmless.is_so(one, line.words, start, end)
+            ):
+                continue
+            near = stand_ins._around(line.words, start, end)
+            yield at, plain(words), _Under(UNDER, one, near, 0, line.section_id, other_id=other)
+
+
+def _harmless_in(part: Piece, people: People) -> set[tuple[int, str]]:
     """Where a name is another word, as what somebody said no to in Find mentions. A tag on it
     still goes before that."""
-    harmless = Harmless(subjects)
-    names = Names({one.id: names_said(one) for one in subjects if has_one(one)}, {})
     return {
         (one, Mention(0, start, end, ids, line).key)
         for line in lines({"title": part.title}, _text(part))
-        for ids, spots in names.places(line.words)
+        for ids, spots in people.names.places(line.words)
         for start, end in spots
         for one in ids
-        if harmless.is_so(one, line.words, start, end)
+        if people.harmless.is_so(one, line.words, start, end)
     }
 
 
-def _is_name_in(words: str, subject: Subject, harmless: Harmless) -> bool:
+def _is_name_in(words: str, subject: Subject, people: People) -> bool:
     """Whether it is one anywhere in these words, and not another word each time."""
     names = Names({subject.id: names_said(subject)}, {})
     return any(
-        not harmless.is_so(subject.id, words, start, end)
+        not people.harmless.is_so(subject.id, words, start, end)
         for _, spots in names.places(words)
         for start, end in spots
     )
 
 
-def _in_addresses(part: Piece, subjects: list[Subject]) -> Iterator[stand_ins.Left]:
+def _in_addresses(part: Piece, people: People) -> Iterator[stand_ins.Left]:
     """Whose last name is in an address in the part with published names. No tag changes one in
     small letters."""
     said = [(line.words, line.section_id) for line in lines({"title": part.title}, _text(part))]
     said += [(words, None) for words in _locators(_text(part))]
     for words, section_id in said:
-        for one in _addresses_in(words, subjects):
+        for one in _addresses_in(words, people):
             yield replace(one, piece=0, section_id=section_id)
 
 
-def _addresses_in(words: str, subjects: list[Subject]) -> Iterator[stand_ins.Left]:
+def _addresses_in(words: str, people: People) -> Iterator[stand_ins.Left]:
     """Not where a name stands with its capitals as a word of its own, as in "www.Avery.org": that
     was told, changed, or settled like any other."""
-    places = list(Addresses(subjects).places(words))
+    places = list(people.addresses.places(words))
     if not places:
         return
-    known = {one.id: one for one in subjects if has_one(one)}
+    known = people.hidden
     names = Names({one: names_said(known[one]) for _, _, one in places}, {})
     settled = [
         (start, end, one)
@@ -491,34 +553,37 @@ def _addresses_in(words: str, subjects: list[Subject]) -> Iterator[stand_ins.Lef
             yield stand_ins.Left("name_out_of_reach", subject_id, near)
 
 
-def _left_of_tagged_names(part: Piece, subjects: list[Subject]) -> Iterator[stand_ins.Left]:
+def _left_of_tagged_names(
+    part: Piece, people: People, is_told: set[tuple[int, int, str]]
+) -> Iterator[stand_ins.Left]:
     """Where a tag is on the name of somebody with a published one, and nothing stands in for a
     part of it, as for "Tommy" in "Tommy Avery". That is each word with a capital that is none of
-    the ways to say their name, no title, and no common word. Rather one too many is told."""
-    known = {one.id: one for one in subjects if has_one(one)}
-    ends = subject_store.follow({one.id: one.merged_into for one in subjects if one.merged_into})
-    names = Names({one.id: names_said(one) for one in known.values()}, {})
-    tagged = [
-        (line, tags_in(line)) for line in lines({"title": part.title}, _text(part))
-        if can_have_tags(line)
-    ]  # fmt: skip
-    on_lines = Counter(tag_id for _, here in tagged for tag_id in here)
-    for line, here in tagged:
+    the ways to say their name, no title, and no common word. Rather one too many is told. `is_told`
+    has the words that were told as the name of somebody else, by line and by whose tag it is."""
+    every_line = [
+        (line, tags_in(line) if can_have_tags(line) else {})
+        for line in lines({"title": part.title}, _text(part))
+    ]
+    on_lines = Counter(tag_id for _, here in every_line for tag_id in here)
+    for at, (line, here) in enumerate(every_line):
         # A tag on more than one line, or on many words, is about a passage.
         every = [tag for tag_id, tag in here.items() if on_lines[tag_id] == 1 and tag.is_name]
         told: set[tuple[int, int]] = set()
         for tag in every:
-            owner = ends.get(tag.subject_id, tag.subject_id)
-            if owner not in known:
+            owner = people.end(tag.subject_id)
+            if owner not in people.hidden:
                 continue
             # What changes, or is told already where a name of theirs has nothing in its place.
             theirs = [
-                spot for ids, spots in names.places(line.words) if owner in ids for spot in spots
+                spot
+                for ids, spots in people.names.places(line.words)
+                if owner in ids
+                for spot in spots
             ]
             # As in stand_ins.py, of a tag within a tag the shorter one says whose name it is.
             others = [
                 one for one in every
-                if ends.get(one.subject_id, one.subject_id) != owner and _length(one) < _length(tag)
+                if people.end(one.subject_id) != owner and _length(one) < _length(tag)
             ]  # fmt: skip
             for word in _WORD.finditer(line.words):
                 start, end = word.span()
@@ -529,6 +594,7 @@ def _left_of_tagged_names(part: Piece, subjects: list[Subject]) -> Iterator[stan
                     and word[0][0].isupper()
                     and len(word[0]) > 1
                     and plain(word[0]) not in _NO_NAMES
+                    and (at, owner, plain(word[0])) not in is_told
                 ):
                     if (owner, start) not in told:
                         told.add((owner, start))
@@ -563,15 +629,21 @@ def _count_tags(text: Doc) -> Counter[str]:
     return Counter(attrs["id"] for _, attrs in tag_marks(text["content"]))
 
 
-def _in_order(left: Iterable[stand_ins.Left], every_line: Iterable[str]) -> list[stand_ins.Left]:
-    """As they stand in these lines, and after that by source and by person. The names of one line
+def _in_order(
+    left: Iterable[stand_ins.Left], every_line: Iterable[tuple[str, ...]]
+) -> list[stand_ins.Left]:
+    """As they stand in these lines, and after that by source and by person. Each line is given as
+    it is, and can also be given with published names, as some are told so. The names of one line
     are found in no order, and what the author looked at has to be the same as what he publishes."""
     said = list(every_line)
 
     def place(one: stand_ins.Left) -> tuple[int, int, bool, int, str, int]:
         at = (len(said), 0)
         if one.source_id is None:
-            found = ((n, line.find(one.words)) for n, line in enumerate(said) if one.words in line)
+            found = (
+                (n, line.find(one.words))
+                for n, ways in enumerate(said) for line in ways if one.words in line
+            )  # fmt: skip
             at = next(found, at)
         return (*at, one.source_id is None, one.source_id or 0, one.kind, one.subject_id)
 
@@ -594,6 +666,7 @@ class _Problems:
         words: str,
         *,
         source: store.Json | None = None,
+        other: str | None = None,
         is_beside: bool = False,
         **where: Any,
     ) -> None:
@@ -607,7 +680,9 @@ class _Problems:
             words if source is None else [source["kind"], source["fields"]],
         ]
         places = {"subject_id": None, "source_id": None, "heading_id": None} | where
-        self._found.append((said, Problem("", kind, name, words, **places, is_beside=is_beside)))
+        self._found.append(
+            (said, Problem("", kind, name, words, **places, other=other, is_beside=is_beside))
+        )
 
     def found(self) -> list[Problem]:
         """Where several say the same, the key of each has which one it is and how many there are.
@@ -661,59 +736,74 @@ def _all_problems(
     part: Piece,
     heading_id: str,
     audience: Audience,
-    left: list[stand_ins.Left],
-    subjects: list[Subject],
-    tagged: Mapping[int, list[str]],
+    named: _Named,
+    people: People,
     used: list[store.Json],
     layout: BookLayout,
 ) -> list[Problem]:
-    """What is left in the part, given as `left`, what is beside it, and the sections for guests
-    in it. `tagged` are the records that it has tags for, with what readers see there, and
-    `used` are the sources that it cites."""
-    by_source = {one["id"]: one for one in used}
+    """What is left in the part, given as `named` too, what is beside it, and the sections for
+    guests in it. `used` are the sources that it cites."""
+    by_id, by_source = people.by_id, {one["id"]: one for one in used}
     # Readers see the title and the author of the book beside it.
     title_page = _title_page(layout)
-    # Whoever has the same last name is told by holders(), related or not.
-    by_id = {one.id: one for one in subjects}
-    others, harmless = Others(subjects), Harmless(subjects)
 
     def is_told(one: stand_ins.Left) -> bool:
         subject = by_id[one.subject_id]
         if one.source_id is not None:
-            return is_told_of(by_source[one.source_id], subject, others, harmless)
+            return is_told_of(by_source[one.source_id], subject, people)
         return one.kind != "name_out_of_reach" or any(
-            one.words in words and _is_name_in(words, subject, harmless) for words in title_page
+            one.words in words and _is_name_in(words, subject, people) for words in title_page
         )
 
-    every = stand_ins.beside([], subjects, [], map(as_record, used), title_page)
+    # Whoever has the same last name is told by holders(), related or not.
+    every = stand_ins.beside([], people.all, [], map(as_record, used), title_page)
     beside = [one for one in every if is_told(one)]
-    beside += [one for words in title_page for one in _addresses_in(words, subjects)]
+    beside += [one for words in title_page for one in _addresses_in(words, people)]
     told = {(one.source_id, one.subject_id) for one in beside if one.source_id is not None}
-    beside += in_names_of_sources(subjects, used, set(told))
-    in_it = tagged.keys() | {one.id for one in _named(part, subjects, used)}
+    beside += in_names_of_sources(people, used, set(told))
+    tagged = _tagged(part, people)
+    in_it = tagged | {one.id for one in _named(part, people, used)}
     problems = _Problems(audience)
-    in_text = [(one, False) for one in _in_order(left, _every_line(part, []))]
-    for one, is_beside in [*in_text, *((one, True) for one in _in_order(beside, title_page))]:
+    both = zip(_every_line(part, []), _every_line(named.part, []), strict=True)
+    in_text = [(one, False) for one in _in_order(_all_left(named, people), both)]
+    after = _in_order(beside, ((words,) for words in title_page))
+    for one, is_beside in [*in_text, *((one, True) for one in after)]:
         # That one is told of the whole book, also of people who are not in this part.
-        if one.kind != "stand_in_taken" or one.subject_id in in_it:
-            problems.add(
-                *(one.kind, one.subject_id, spoken(by_id[one.subject_id].name), one.words),
-                subject_id=one.subject_id,
-                source=by_source[one.source_id] if one.source_id is not None else None,
-                is_beside=is_beside,
-                source_id=one.source_id,
-                heading_id=one.section_id,
-            )
+        if one.kind == "stand_in_taken" and one.subject_id not in in_it:
+            continue
+        about, other = str(one.subject_id), None
+        if isinstance(one, _Under):
+            about = f"{one.subject_id} {one.other_id}"
+            other = _called(by_id[one.other_id]) if one.other_id in by_id else None
+        problems.add(
+            *(one.kind, about, _called(by_id[one.subject_id]), one.words),
+            subject_id=one.subject_id,
+            source=by_source[one.source_id] if one.source_id is not None else None,
+            other=other,
+            is_beside=is_beside,
+            source_id=one.source_id,
+            heading_id=one.section_id,
+        )
+
+    def tell(kind: str, holder: Holder) -> None:
+        one = holder.subject
+        about, name = str(one.id), _called(one)
+        problems.add(kind, about, name, holder.words, is_beside=True, subject_id=one.id)
+
     lines = [*_every_line(part, []), *title_page]
-    for holder in holders(subjects, lines, used, tagged):
-        one_is = holder.subject
-        kind = "relative_unchanged" if one_is.kind == "person" else "name_in_another"
-        name = spoken(one_is.name) if one_is.kind == "person" else one_is.name
-        problems.add(kind, one_is.id, name, holder.words, is_beside=True, subject_id=one_is.id)
+    for holder in holders(people, lines, used, tagged):
+        is_person = holder.subject.kind == "person"
+        tell("relative_unchanged" if is_person else "name_in_another", holder)
+    for holder in holding_stand_ins(people, in_it):
+        tell("real_name_in_stand_in", holder)
     if audience == Audience.PUBLIC:
         for section_id, name in guests_sections(db, part, heading_id):
             problems.add("holds_guests_section", section_id, name, name, heading_id=section_id)
     return problems.found()
+
+
+def _called(subject: Subject) -> str:
+    return spoken(subject.name) if subject.kind == "person" else subject.name
 
 
 def _finished_blocks(db: Session, part: Piece, library: Library) -> tuple[list[Block], int]:
@@ -736,28 +826,26 @@ def make(db: Session, piece_id: int, heading_id: str, audience: Audience) -> Rel
     as_it_is = part_of(piece, heading_id)
     records, library, layout = subject_store.every(db), store.for_formatter(db), read_layout(db)
     refused = refusals(db, subject_store.ends(db))
-    made_of = digests(piece, as_it_is, records, library, refused, layout)
+    people = people_of(records)
+    made_of = digests(piece, as_it_is, people, library, refused, layout)
 
-    subjects, layout = [seen_subject(one) for one in records], seen_layout(layout)
-    refused = still_refused(as_it_is.title, _text(as_it_is), subjects, refused)
+    layout = seen_layout(layout)
+    refused = still_refused(as_it_is.title, _text(as_it_is), people.all, refused)
     part, left_out = _as_seen(as_it_is)
     used = _cited_sources(part, library)
-    named, left = _with_published_names(piece, part, subjects, refused)
-    title, text = title_of(named.title)[0], _text(named)
+    named = _with_published_names(piece, part, people, refused)
+    title, text = title_of(named.part.title)[0], _text(named.part)
     if heading_id:
         title, text = _on_its_own(text)
     blocks, more_left_out = _finished_blocks(db, _copy(part, title, text), (library[0], used))
 
-    by_id = {one.id: one for one in subjects}
-    tagged = _tagged(piece, named, subjects)
+    by_id, tagged = people.by_id, _tagged(part, people)
     rows = select(Source.id).where(Source.removed_at.is_(None))
     return Release(
         title=title,
         book=_book(layout),
         blocks=blocks,
-        problems=_all_problems(
-            db, part, heading_id, audience, left, subjects, tagged, used, layout
-        ),
+        problems=_all_problems(db, part, heading_id, audience, named, people, used, layout),
         warnings=_warnings(
             part,
             _cited_ids(part) - set(db.scalars(rows)),
@@ -767,7 +855,7 @@ def make(db: Session, piece_id: int, heading_id: str, audience: Audience) -> Rel
         real_names=sorted(
             {
                 spoken(by_id[one].name)
-                for one in tagged.keys() & by_id.keys()
+                for one in tagged & by_id.keys()
                 if by_id[one].kind == "person" and not has_one(by_id[one])
             }
         ),

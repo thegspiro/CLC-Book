@@ -1,5 +1,6 @@
 """Publishing parts of the book and taking them down, through HTTP. Nobody is real."""
 
+from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -25,6 +26,8 @@ from clcbook.models import (
     Subject,
 )
 from clcbook.sharing import release, store
+from clcbook.sharing.harmless import Harmless
+from clcbook.sharing.names import Addresses
 from clcbook.sharing.store import readable
 from clcbook.sources import formatter
 from clcbook.writing.find import lines
@@ -472,6 +475,39 @@ def test_what_is_about_no_place_is_asked_once(author: Author) -> None:
     author.put(Subject, tom, others=[{"name": "Tommy", "points": False}])
     author.put(Source, book, fields={"title": "More Letters of Thomas Avery"})
     assert [kind for kind, fine in asked(second).items() if not fine] == ["source_names_person"]
+
+
+def test_a_name_under_another_tag_is_asked_at_each_place(author: Author) -> None:
+    """Fine for "the Avery farm" says nothing of "Thomas Avery's farm" in another chapter."""
+    author.desk.person("Avery, Thomas", "Hale, Bertram")
+    farm = author.desk.person("Old Farm", kind="place")
+    on = tag(ids("1"), farm)
+    first = author.chapter("One", p("At ", words_of("the Avery farm", on), "."))
+    second = author.chapter("Two", p("At ", words_of("Thomas Avery\u2019s farm", on), "."))
+    author.publish(first)
+    [problem] = author.look(second)["problems"]
+    assert (problem["kind"], problem["other"], problem["fine"]) == (
+        *("name_under_another_tag", "Old Farm"),
+        False,
+    )
+    assert author.look(first)["problems"][0]["fine"]
+
+
+def test_the_list_looks_at_the_people_once(author: Author, monkeypatch: pytest.MonkeyPatch) -> None:
+    author.desk.person("Avery, Thomas", "Hale, Bertram")
+    for name in ("One", "Two", "Three"):
+        author.publish(author.chapter(name, p("Avery came. See averyhouse.net.")))
+    made: list[str] = []
+    for one in (Addresses, Harmless):
+        init = one.__init__
+
+        def counted(self: Any, *given: Any, _init: Any = init, **more: Any) -> None:
+            made.append(type(self).__name__)
+            _init(self, *given, **more)
+
+        monkeypatch.setattr(one, "__init__", counted)
+    assert len(author.parts()) == 3
+    assert Counter(made) == {"Addresses": 1, "Harmless": 1}
 
 
 def test_a_title_of_a_chapter_is_no_title_page(author: Author) -> None:

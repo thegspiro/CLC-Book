@@ -56,6 +56,7 @@ class ProblemOut(BaseModel):
     subject_id: int | None
     source_id: int | None
     heading_id: str | None
+    other: str | None
     fine: bool
 
 
@@ -184,6 +185,7 @@ def preview(body: PreviewBody, db: DbSession, user: Admin) -> PreviewOut:
                 subject_id=one.subject_id,
                 source_id=one.source_id,
                 heading_id=one.heading_id,
+                other=one.other,
                 fine=one.key in fine,
             )
             for one in made.problems

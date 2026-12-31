@@ -10,7 +10,7 @@ from clcbook.models import MentionRefusal, Piece, Subject, User
 from clcbook.writing.mentions import Names, look
 from tests.integration.conftest import NOW
 from tests.integration.test_release import Desk, said
-from tests.unit.test_document import A, footnote, h, p, source, tag, text
+from tests.unit.test_document import A, footnote, h, p, source, tag, text, words
 from tests.unit.test_index import ids
 
 
@@ -100,7 +100,7 @@ def test_words_that_are_tagged_for_somebody_else(desk: Desk, tom: int) -> None:
     """The tag settles whose name it is, but readers see it all the same."""
     mill = desk.person("The Mill", kind="place")
     on = tag(ids("1"), mill)
-    assert told(desk, p("At ", text("Avery Mill", on), ".")) == [("name_in_another", "The Mill")]
+    assert told(desk, p("At ", text("Avery Mill", on), ".")) == UNDER
     both = [text("the ", on), text("Avery", on, tag(ids("2"), tom)), text(" mill", on)]
     assert told(desk, p("At ", *both, ".")) == []
 
@@ -133,6 +133,7 @@ def test_they_are_the_same_each_time(desk: Desk, tom: int) -> None:
 HIM = "Thomas Avery"
 UNREACHED = [("name_out_of_reach", HIM)]
 IN_SOURCE = [("source_names_person", HIM)]
+UNDER = [("name_under_another_tag", HIM)]
 
 
 @pytest.mark.parametrize(
@@ -311,13 +312,14 @@ def names_told(desk: Desk, *lines: str, **more: Any) -> list[str]:
 @pytest.mark.parametrize(
     "line",
     [
-        *("We read John 3:16.", "It is in Mark 4.", "John 14 and Mark 4 were read.", "See 1 John."),
+        *("We read John 3:16.", "Our verses were in Mark 4.", "The Bible lay open at John 14."),
         *("The Gospel of John is long.", "They read the Gospel according to Mark aloud."),
         *("The Gospels of Mark and John differ.", "The Book of Mark was read."),
         *("So the apostle Paul said.", "The Apostle Paul went on.", "He left St. John for later."),
         *("The apostles Paul and John were there.", "The church of Saint Paul stood there."),
-        *("They read First John together.", "Then Second John.", "See 1 John 4:8 and 2 John."),
-        *("Then II John was read.", "He taught Mark\u2019s Gospel.", "It is in I John 4."),
+        *("They read First John.", "He knew Second John, too.", "See 1 John 4:8 and 2 John 1."),
+        *("Then II John 1 was read.", "He taught Mark\u2019s Gospel.", "It is in I John 4."),
+        *("We heard the apostles Peter, Paul, and John.", "In St. John it is written."),
         # What follows, or "the", makes it another thing.
         *("The Young People came.", "Young People sang.", "The Young People\u2019s hour."),
         *("The Church came.", "In the Church\u2019s name.", "We lived on Church Street."),
@@ -338,6 +340,28 @@ def test_what_is_no_name_of_somebody_in_the_list(desk: Desk, line: str) -> None:
         ("John 1921 was his mark.", ["John Carter"]),
         ("We saw John, 14, there.", ["John Carter"]),
         ("First John came in.", ["John Carter"]),
+        ("They read First John together.", ["John Carter"]),
+        ("They were John 12, Mark 10, and Paul 8.", ["John Carter", "Mark Young", "Paul Stone"]),
+        ("It is in Mark 4.", ["Mark Young"]),
+        ("After World War II John served.", ["John Carter"]),
+        ("On May 3 John was ordained.", ["John Carter"]),
+        ("On May 3 John 12 others came.", ["John Carter"]),
+        ("At age 3 John moved.", ["John Carter"]),
+        ("Then see 1 John.", ["John Carter"]),
+        ("We met John 10:30 a.m. there.", ["John Carter"]),
+        ("The apostles taught, and John came.", ["John Carter"]),
+        ("The apostles Peter and Paul, and John came.", ["John Carter"]),
+        ("The Apostles Creed and John came.", ["John Carter"]),
+        ("He brought the gospel to John.", ["John Carter"]),
+        ("They lived on Main St. John came.", ["John Carter"]),
+        ("John\u2019s gospel tent burned.", ["John Carter"]),
+        ("John\u2019s Gospel Hall burned.", ["John Carter"]),
+        ("It stood behind the Stone barn.", ["Paul Stone"]),
+        ("The Stone wedding was in May.", ["Paul Stone"]),
+        ("It was at the Stone.", ["Paul Stone"]),
+        ("The Young barn burned.", ["Mark Young"]),
+        ("Then the Young men came.", ["Mark Young"]),
+        ("They built the Stone wall.", ["Paul Stone"]),
         ("The book of John was lost.", ["John Carter"]),
         ("The letters of Paul were lost.", ["Paul Stone"]),
         ("The apostle Paul Stone said.", ["Paul Stone"]),
@@ -397,7 +421,14 @@ def test_places_with_such_a_word_in_their_name(desk: Desk) -> None:
         thing = desk.person(name, kind="thing", thing="other")
         on = tag(ids("1"), thing)
         assert told(desk, p("Then ", text(name, on), " and the ", text("Church", on), ".")) == []
-    for name in ("Grace Church Fund", "Stone Hall", "The Stones\u2019 Farm", "Carter Street"):
+    for name in (
+        "Grace Church Fund",
+        "Stone Hall",
+        "Old Stone Barn",
+        "The Stone",
+        "The Stones\u2019 Farm",
+        "Carter Street",
+    ):
         desk.person(name, kind="thing", thing="other")
         assert told(desk, p(f"Then {name}.")) == [("name_in_another", name)], name
 
@@ -450,8 +481,150 @@ def test_a_chapter_with_names_that_are_also_in_the_bible(desk: Desk) -> None:
     assert 280 <= sum(len(each.split()) for each in CHAPTER) <= 340
     release = desk.make(desk.chapter(*(p(each) for each in CHAPTER), title="The Rented Hall"))
     assert Counter(one.name for one in release.problems) == {
-        "John Carter": 4,  # John Carter, the Carters, John, Carter
+        "John Carter": 6,  # John Carter, the Carters, John, First John or, Carter, John 14 and
         "Paul Stone": 5,  # Paul Stone, the letters of Paul, Stone, the Stones, Paul
         "Mark Young": 2,  # Mark Young, Young
         "Grace Church": 2,  # Grace Church, Grace
     }
+
+
+@pytest.mark.parametrize(
+    ("line", "name"),
+    [
+        ("We left the Hill property.", "Hill"),
+        ("It was near the King store.", "King"),
+        ("He passed the West farm.", "West"),
+        ("See hillfarm.example.org.", "Hill"),
+    ],
+)
+def test_the_last_name_of_a_family_that_is_a_common_word(desk: Desk, line: str, name: str) -> None:
+    for each, published in (("Hill", "Marsh"), ("King", "Lind"), ("West", "Dell")):
+        desk.person(f"{each}, Ann", f"{published}, Ida")
+    assert [one for _, one in told(desk, p(line))] == [f"Ann {name}"]
+
+
+# --- what a source is called
+
+
+@pytest.mark.parametrize(
+    ("title", "is_told"),
+    [
+        ("Songs of Tommy", True),
+        ("Thomas James Remembers", True),
+        ("Thomas Remembers", False),
+        # The formatter gives these their capitals.
+        ("the story of thomas avery", True),
+        ("the story of thomas james avery", True),
+        ("songs of tommy", True),
+        ("thomas james remembers", True),
+        ("the story of thomas", False),
+        ("the avery of the valley", False),
+    ],
+)
+def test_a_title_with_a_name_in_it(desk: Desk, title: str, is_told: bool) -> None:
+    other = {"name": "Tommy", "points": False, "published": "Bertie"}
+    desk.person("Avery, Thomas James", "Hale, Bertram", other)
+    line = p("So", footnote(source(desk.source(title))))
+    assert told(desk, line) == [("source_names_person", "Thomas James Avery")] * is_told
+
+
+def test_a_letter_with_a_first_name_in_small_letters(desk: Desk, tom: int) -> None:
+    letter = desk.source("a note to thomas", kind="letter")
+    assert told(desk, p("So", footnote(source(letter)))) == IN_SOURCE
+
+
+def test_other_first_names_that_are_books_of_the_bible(desk: Desk) -> None:
+    desk.person("Carter, John", "Hale, Bertram", {"name": "Mark", "points": False})
+    for title in ("The Gospel of Mark", "the gospel of mark"):
+        assert told(desk, p("So", footnote(source(desk.source(title))))) == []
+
+
+# --- a name in words that are tagged for somebody else
+
+
+@pytest.fixture
+def ruth(desk: Desk) -> int:
+    return desk.person("Berg, Ruth")
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["Thomas\u2019s wife", "Thomas Avery\u2019s wife", "the Avery farm", "Mrs. Thomas Avery"],
+)
+def test_a_name_in_words_that_are_tagged_for_another(
+    desk: Desk, tom: int, ruth: int, words: str
+) -> None:
+    farm = desk.person("Old Farm", kind="place")
+    for who, name in ((ruth, "Ruth Berg"), (farm, "Old Farm"), (999_999, None)):
+        line = p("Then ", text(words, tag(ids("1"), who)), " was there.")
+        [problem] = desk.make(desk.chapter(h(1, A, "One"), line)).problems
+        assert (problem.kind, problem.name, problem.other) == (
+            *("name_under_another_tag", HIM),
+            name,
+        )
+        assert (problem.subject_id, problem.heading_id) == (tom, A)
+        assert problem.words == f"Then {words} was there."
+
+
+def test_each_place_under_another_tag_is_told_in_its_order(desk: Desk, tom: int, ruth: int) -> None:
+    on, more = tag(ids("1"), ruth), tag(ids("2"), ruth)
+    lines = (
+        p("One ", text("Thomas\u2019s wife", on)),
+        p("Two Avery came."),
+        p("So", footnote(words("three ", text("Avery\u2019s wife", more)))),
+    )
+    found = desk.make(desk.chapter(*lines)).problems
+    assert [one.kind for one in found] == [UNDER[0][0], "name_untagged", UNDER[0][0]]
+    assert len({one.key for one in found}) == 3 and not any(one.is_beside for one in found)
+
+
+def test_what_is_the_name_of_the_other_one_too(desk: Desk, tom: int) -> None:
+    thomas = desk.person("Berg, Thomas")
+    sister = desk.person("Avery, Ruth")
+    assert told(desk, p(text("Thomas", tag(ids("1"), thomas)), " came.")) == []
+    # That is told of her already, once for the whole book.
+    line = p(text("The Averys", tag(ids("1"), sister)), " came.")
+    assert told(desk, line) == [("relative_unchanged", "Ruth Avery")]
+    # But not for a record that is no longer in the list.
+    desk.db.get_one(Subject, sister).removed_at = NOW
+    desk.db.commit()
+    assert told(desk, line) == UNDER
+
+
+def test_a_name_under_the_tag_of_somebody_who_is_hidden_too(desk: Desk, tom: int) -> None:
+    ann = desk.person("Berg, Ann", "Marsh, Eve")
+    on = tag(ids("1"), ann)
+    assert told(desk, p(text("Thomas\u2019s Ann", on), " came.")) == UNDER
+    # What is left of a name that both have.
+    eve = desk.person("Avery, Eve", "Lind, Ida")
+    release = desk.make(desk.chapter(p(text("Thomas Avery", tag(ids("1"), eve)), " came.")))
+    assert said(release.blocks) == "Thomas Lind came.|"
+    assert [(one.kind, one.name) for one in release.problems] == UNDER
+
+
+# --- a stand-in with a real name in it
+
+
+def test_a_stand_in_with_the_last_name_of_somebody_who_is_hidden(desk: Desk, tom: int) -> None:
+    eve = desk.person("Avery, Eve", "Avery, Edith")
+    release = desk.make(desk.chapter(p(text("Eve", tag(ids("1"), eve)), " came.")))
+    [problem] = release.problems
+    assert (problem.kind, problem.name, problem.words, problem.subject_id) == (
+        *("real_name_in_stand_in", "Eve Avery", "Avery, Thomas", eve),
+    )
+    assert problem.is_beside
+    assert told(desk, p("Nobody came.")) == []
+
+
+def test_a_stand_in_for_another_name_counts_and_the_own_last_name_does_not(desk: Desk) -> None:
+    other = {"name": "Evie", "points": False, "published": "Edie Lee"}
+    eve = desk.person("Avery, Eve", "Avery, Edith", other)
+    line = p(text("Eve", tag(ids("1"), eve)), " came.")
+    assert told(desk, line) == []
+    lee = desk.person("Lee, Ann")
+    before = desk.make(desk.chapter(line)).names_digest
+    desk.db.get_one(Subject, lee).published = "Marsh, Ida"
+    desk.db.commit()
+    release = desk.make(desk.chapter(line))
+    assert [one.kind for one in release.problems] == ["real_name_in_stand_in"]
+    assert release.names_digest != before
