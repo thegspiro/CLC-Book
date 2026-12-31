@@ -12,7 +12,7 @@ import {
   toggleQuote,
 } from "./commands";
 import { deleteNote } from "./notes/commands";
-import { belowPhoto, deletePhoto } from "./photos/commands";
+import { belowPhoto, deletePhoto, pastPhotos } from "./photos/commands";
 
 /**
  * Words turn into nothing else while they are typed: "1. " stays "1. ", and quotes stay straight.
@@ -53,6 +53,8 @@ export const Keys = Extension.create({
         ]),
       ),
       "Shift-Delete": run(pastStop(1)),
+      [isApple ? "Cmd-ArrowUp" : "Ctrl-Home"]: run(pastPhotos(-1)),
+      [isApple ? "Cmd-ArrowDown" : "Ctrl-End"]: run(pastPhotos(1)),
       // A Mac has letters for them too.
       ...(isApple && { "Ctrl-h": beside(-1), "Ctrl-d": beside(1) }),
     };

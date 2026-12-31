@@ -1,6 +1,7 @@
 /** What can be done with the photos of a text, and what the keys do at one. */
 
 import type { Editor } from "@tiptap/core";
+import { GapCursor } from "@tiptap/pm/gapcursor";
 import { closeHistory } from "@tiptap/pm/history";
 import type { Node, Slice } from "@tiptap/pm/model";
 import {
@@ -44,13 +45,17 @@ export function captionOf(words: Caption): Caption | null {
   return length > CAPTION_LENGTH ? null : clean;
 }
 
-function find({ doc }: EditorState, id: string): { node: Node; pos: number } | null {
+function find({ doc }: Pick<EditorState, "doc">, id: string): { node: Node; pos: number } | null {
   let found: { node: Node; pos: number } | null = null;
   doc.forEach((node, pos) => {
     if (isPhotoNode(node) && node.attrs.id === id) found = { node, pos };
   });
   return found;
 }
+
+/** Where the photo with this id of its place stands, or null if it is not there. */
+export const photoAt = (state: Pick<EditorState, "doc">, id: string): number | null =>
+  find(state, id)?.pos ?? null;
 
 const select = (tr: Transaction, pos: number) =>
   tr.setSelection(NodeSelection.create(tr.doc, pos)).scrollIntoView();
@@ -120,6 +125,19 @@ export function movePhoto(editor: Editor, id: string, by: 1 | -1): boolean {
 }
 
 // --- keys
+
+/**
+ * To the very beginning or end of the text, where a photo stands there. The browser knows only of
+ * lines, and would stop on the other side of it.
+ */
+export const pastPhotos =
+  (by: 1 | -1): Command =>
+  ({ doc, tr }, dispatch) => {
+    if (!isPhotoNode(by === -1 ? doc.firstChild : doc.lastChild)) return false;
+    const $end = doc.resolve(by === -1 ? 0 : doc.content.size);
+    dispatch?.(tr.setSelection(new GapCursor($end)).scrollIntoView());
+    return true;
+  };
 
 /** The photo that is selected goes, and the cursor to the words after it. */
 function takeOut(tr: Transaction): Transaction {
