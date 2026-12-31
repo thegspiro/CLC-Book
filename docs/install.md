@@ -641,7 +641,7 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 Until you share something, a visitor without an account finds the page **Sign in**, and a page for readers with nothing on it. Once you publish a chapter or a section on the page **Sharing**, or add a guest password there, this is what others can reach, and nothing else of the book:
 
 - **The pages for readers,** whose addresses begin with `https://clcbook.gabrieljspiro.com/read`. The first one lists what is public, and takes a guest password.
-- **What these pages ask the server for,** under `/api/read`. That is the title and the author of the book, and the copies you published. Your own text, your notes and the records of people are never sent there. Guests can also send comments there on what they read. Each guest gets only their own comments, and your replies to them.
+- **What these pages ask the server for,** under `/api/read`. That is the title and the author of the book, and the copies you published. Your own text, your notes and the records of people are never sent there. Your photos are not sent there yet either: a chapter with photos is published without them, and the page **Sharing** says so before. Guests can also send comments there on what they read. Each guest gets only their own comments, and your replies to them.
 
 Know this before you publish:
 
