@@ -100,9 +100,10 @@ class Problem:
 
 @dataclass(frozen=True)
 class Release:
-    """Only the title and the blocks are for readers."""
+    """Only the title, the blocks, and what is said of the book are for readers."""
 
     title: str
+    book: dict[str, str]  # its title and author
     blocks: list[Block]
     problems: list[Problem]
     warnings: list[str]  # codes, most with a count: "come_back:2"
@@ -196,11 +197,11 @@ def digests(
 ) -> tuple[bytes, bytes]:
     """Of what readers get from the text, and of the published names in it.
 
-    The first is another once the words, a cited source, or the edition is. The second is another
-    once somebody who is named there gets a published name, also if nobody ever tagged them, and
-    once a tag, or a no in Find mentions, has another name printed for the same words. `piece` is
-    what the part was taken from, and `refused` is what somebody said no to. `layout` has the
-    title page.
+    The first is another once the words, a cited source, the edition, or the title of the book is.
+    The second is another once somebody who is named there gets a published name, also if nobody
+    ever tagged them, and once a tag, or a no in Find mentions, has another name printed for the
+    same words. `piece` is what the part was taken from, `refused` is what somebody said no to,
+    and `layout` has the title page.
     """
     edition, sources = library
     subjects = list(subjects)
@@ -210,6 +211,7 @@ def digests(
     blocks = _said(part)
     said = _digest(
         [
+            _book(layout),
             part.title,
             blocks,
             [note["parts"] for note in footnotes(_text(part))],
@@ -234,6 +236,11 @@ def digests(
 def _said(part: Piece) -> list[Block]:
     """Its blocks without tags and ids, and the footnotes as they were typed."""
     return _Cleaning().blocks(to_blocks(_text(part)))
+
+
+def _book(layout: BookLayout) -> dict[str, str]:
+    """What readers are told of the book."""
+    return {"title": layout.title, "author": layout.author}
 
 
 def _title_page(layout: BookLayout) -> list[str]:
@@ -636,6 +643,7 @@ def make(db: Session, piece_id: int, heading_id: str, audience: Audience) -> Rel
     text_digest, names_digest = digests(piece, part, subjects, library, refused, layout)
     return Release(
         title=title,
+        book=_book(layout),
         blocks=blocks,
         problems=_all_problems(db, part, heading_id, audience, left, subjects, tagged, layout),
         warnings=_warnings(

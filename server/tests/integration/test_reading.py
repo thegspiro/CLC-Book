@@ -22,7 +22,7 @@ from clcbook.app import create_app
 from clcbook.auth.guard import COOKIE
 from clcbook.auth.tokens import hash_token
 from clcbook.config import Settings
-from clcbook.models import AuditEntry, GuestDevice, GuestPassword, LoginSession, Role
+from clcbook.models import AuditEntry, BookLayout, GuestDevice, GuestPassword, LoginSession, Role
 from clcbook.sharing.passwords import WORDS
 from clcbook.sharing.reading import GUEST_COOKIE
 from tests.factories import ORIGIN
@@ -62,6 +62,9 @@ class Owner(Author):
         self.db.rollback()
         self.db.execute(statement)
         self.db.commit()
+
+    def title_page(self, **values: str) -> None:
+        self.run(update(BookLayout).values(**values))
 
     def devices(self) -> list[GuestDevice]:
         self.db.rollback()
@@ -155,6 +158,32 @@ def test_the_front_page(author: Owner, reader: Reader) -> None:
     assert [one["title"] for one in shelf["parts"]] == ["First", "Rain", "Sun", "Second", "Loose"]
     assert [one["audience"] for one in shelf["parts"]].count("guests") == 1
     assert (shelf["is_guest"], shelf["asks"]) == (True, True)
+
+
+def test_the_title_of_the_book_is_as_it_was_published(author: Owner, reader: Reader) -> None:
+    def book() -> tuple[str, str]:
+        shelf = reader.shelf()
+        return shelf["title"], shelf["author"]
+
+    author.desk.book(title="By the River", author="An Author")
+    first, second = (author.chapter(name, p(name)) for name in ("First", "Second"))
+    assert book() == ("", "")  # nothing is published yet
+    author.publish(first)
+    assert book() == ("By the River", "An Author")
+    author.title_page(title="The Averys", author="Somebody")
+    assert book() == ("By the River", "An Author")
+    # It was ticked for guests alone.
+    author.add_password()
+    author.publish(second, audience="guests")
+    assert book() == ("By the River", "An Author")
+    reader.enters()
+    assert book() == ("The Averys", "Somebody")
+    author.title_page(title="Rivers", author="An Author")
+    author.publish(first)
+    assert book() == ("Rivers", "An Author")
+    for part in author.parts():
+        author.call("POST", f"/{part['id']}/take-down")
+    assert book() == ("", "")
 
 
 def test_a_part(author: Owner, reader: Reader) -> None:

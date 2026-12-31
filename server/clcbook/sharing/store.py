@@ -253,7 +253,7 @@ def digest(made: Release, audience: Audience) -> str:
     """Of all that the author looked at before publishing. The words around a problem are not in
     it, as they can be others for the same source each time."""
     keys = sorted(problem.key for problem in made.problems)
-    seen = [made.title, made.blocks, keys, audience.value]
+    seen = [made.title, made.book, made.blocks, keys, audience.value]
     return hashlib.sha256(json.dumps(seen, sort_keys=True).encode()).hexdigest()
 
 
@@ -313,7 +313,7 @@ def publish(
     share.piece_id = piece_id
     share.audience = audience
     share.title = made.title
-    share.body = {"blocks": made.blocks}
+    share.body = {"blocks": made.blocks, "book": made.book}
     share.fine = keys
     share.text_digest, share.names_digest = now_made_of
     share.published_at, share.published_by = now, user_id

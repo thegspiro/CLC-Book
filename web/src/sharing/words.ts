@@ -37,7 +37,7 @@ export function sinceThen({ names_changed, text_changed }: Shared): string | nul
   if (names_changed)
     return "A published name in it has changed since, or is new. Readers still see what was there before. Publish it again.";
   if (text_changed)
-    return "You have changed the text since. Readers get that only when you publish it again.";
+    return "You have changed the text since, or the title of the book. Readers get that only when you publish it again.";
   return null;
 }
 

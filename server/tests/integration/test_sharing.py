@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, select, text, update
 from sqlalchemy.orm import Session
 
 from clcbook.app import create_app
@@ -15,6 +15,7 @@ from clcbook.config import Settings
 from clcbook.models import (
     Audience,
     AuditEntry,
+    BookLayout,
     MentionRefusal,
     Piece,
     Place,
@@ -220,7 +221,10 @@ def test_publishing_and_taking_down(author: Author) -> None:
         "is_there": "yes",
     }
     assert len(made["slug"]) == 22
-    assert author.share(made["id"]).body == {"blocks": seen["blocks"]}
+    assert author.share(made["id"]).body == {
+        "blocks": seen["blocks"],
+        "book": {"title": "", "author": ""},
+    }
     assert author.is_readable(made["id"])
 
     # For others, under the same link.
@@ -404,6 +408,36 @@ def test_a_published_name_that_came_later(author: Author) -> None:
     assert changed()[named["id"]] == (False, False)
     author.write(other["piece_id"], p("Somebody came."))
     assert changed() == {named["id"]: (False, False), other["id"]: (True, False)}
+
+
+def test_another_title_of_the_book(author: Author) -> None:
+    author.desk.book(title="By the River", subtitle="Some Years", author="An Author")
+    piece_id = author.chapter("One", p("Nobody came."))
+    order = author.order(piece_id)
+
+    def put(**values: str) -> None:
+        author.db.rollback()
+        author.db.execute(update(BookLayout).values(**values))
+        author.db.commit()
+
+    def changed() -> tuple[bool, bool]:
+        return author.part()["text_changed"], author.part()["names_changed"]
+
+    # He looked at the part with the title that was there then.
+    put(title="Rivers")
+    author.refuse("changed_since", "POST", "/publish", order)
+    author.publish(piece_id)
+    assert changed() == (False, False)
+    for values in ({"title": "Ponds"}, {"author": "Somebody"}):
+        put(**values)
+        assert changed() == (True, False)
+        author.publish(piece_id)
+        assert changed() == (False, False)
+    # Readers are not told the subtitle, and a name that comes later is no other text.
+    put(subtitle="The Years of Thomas Avery")
+    assert changed() == (False, False)
+    author.desk.person("Avery, Thomas", "Hale, Bertram")
+    assert changed() == (False, True)
 
 
 def test_the_list_needs_no_formatter(author: Author, monkeypatch: pytest.MonkeyPatch) -> None:

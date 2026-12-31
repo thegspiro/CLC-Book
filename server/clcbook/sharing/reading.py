@@ -20,13 +20,13 @@ from clcbook.auth.routes import client_ip
 from clcbook.auth.sessions import find_session
 from clcbook.db import DbSession
 from clcbook.errors import ApiError
-from clcbook.exports.book import read_layout
 from clcbook.models import Audience, Share
 from clcbook.sharing import passwords, store
 
 router = APIRouter(prefix="/api/read")
 
 GUEST_COOKIE = "__Host-clc_guest"
+_NO_BOOK = {"title": "", "author": ""}
 # As they are made. Anything else is not sent to MySQL, which cannot compare it with one.
 _SLUG = re.compile(r"[A-Za-z0-9_-]{22}")
 
@@ -44,8 +44,8 @@ class ReadPart(BaseModel):
 
 
 class ShelfOut(BaseModel):
-    """`title` and `author` are the book's. `parts` is what this reader may open, and `asks` says
-    whether there is a password that works."""
+    """`title` and `author` are the book's, or "" if there is nothing to open. `parts` is what this
+    reader may open, and `asks` says whether there is a password that works."""
 
     title: str
     author: str
@@ -81,17 +81,30 @@ def _is_guest(request: Request, response: Response, db: Session) -> bool:
     return bool(session) and find_session(db, session or "", now) is not None
 
 
+def _book_of(shares: list[Share]) -> dict[str, str]:
+    """The title and the author of the book as they were published last, among what this reader
+    may open. As they are now, nobody may have looked at them yet."""
+    published = [
+        (share.published_at, share.id, share.body)
+        for share in shares
+        if share.published_at is not None and share.body is not None
+    ]
+    newest = max(published, key=lambda one: one[:2], default=None)
+    return _NO_BOOK if newest is None else newest[2].get("book", _NO_BOOK)
+
+
 @router.get("", dependencies=[public()])
 def get_shelf(request: Request, response: Response, db: DbSession) -> ShelfOut:
     is_guest = _is_guest(request, response, db)
-    layout = read_layout(db)
     audiences = (Audience.PUBLIC, Audience.GUESTS) if is_guest else (Audience.PUBLIC,)
+    shares = store.readable_parts(db, *audiences)
+    book = _book_of(shares)
     return ShelfOut(
-        title=layout.title,
-        author=layout.author,
+        title=book["title"],
+        author=book["author"],
         parts=[
             ReadPart(slug=share.slug, title=share.title, audience=share.audience)
-            for share in store.readable_parts(db, *audiences)
+            for share in shares
         ],
         is_guest=is_guest,
         asks=passwords.works(db),
