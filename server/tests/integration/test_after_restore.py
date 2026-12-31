@@ -36,7 +36,7 @@ SUBJECT_TABLES = ("subjects", "subject_versions", "subject_links")
 WRITING_TABLES = ("pieces", "piece_versions", "outline_steps")
 TABLES = (*WRITING_TABLES, *SOURCE_TABLES, *SUBJECT_TABLES)
 # Those whose ids a page that is still open may name.
-COUNTED = (*TABLES, "jobs", "exports", "imports", "uploads")
+COUNTED = (*TABLES, "jobs", "exports", "imports", "uploads", "source_files")
 LEAP = 1_000_000  # as in restore.sh
 
 

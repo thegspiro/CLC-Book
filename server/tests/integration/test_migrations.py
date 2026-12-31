@@ -42,6 +42,7 @@ SUBJECT_TABLES = ("subjects", "subject_versions")
 MENTION_TABLES = ("mention_refusals",)
 LINK_TABLES = ("subject_links",)
 UPLOAD_TABLES = ("uploads",)
+ATTACHED_TABLES = ("source_files", "source_parts")
 EXPECTED_TABLES = (
     ACCOUNT_TABLES
     | set(WRITING_TABLES)
@@ -52,6 +53,7 @@ EXPECTED_TABLES = (
     | set(MENTION_TABLES)
     | set(LINK_TABLES)
     | set(UPLOAD_TABLES)
+    | set(ATTACHED_TABLES)
 )
 
 
@@ -140,7 +142,7 @@ def test_every_time_keeps_microseconds(alembic: Alembic, engine: Engine) -> None
                 "WHERE table_schema = DATABASE() AND data_type = 'datetime'"
             )
         ).all()
-    assert precisions == [6] * 43
+    assert precisions == [6] * 47
 
 
 def test_downgrade_refuses_to_discard_accounts(

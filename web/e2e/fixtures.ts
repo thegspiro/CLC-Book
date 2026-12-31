@@ -196,7 +196,8 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
               await startServer(); // if the test before ended without it
               startWorker();
               const tables = [
-                ...["uploads", "import_answers", "imports", "exports", "jobs", "book_layout"],
+                ...["source_parts", "source_files", "uploads"],
+                ...["import_answers", "imports", "exports", "jobs", "book_layout"],
                 // What went into another piece or part goes with it.
                 ...["outline_steps", "piece_versions", "pieces"],
                 ...["source_versions", "sources", "citation_settings"],
@@ -204,7 +205,11 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
                 ...["audit_log", "challenges", "login_sessions", "setup_links"],
                 ...["recovery_codes", "passkeys", "users"],
               ];
-              await sql(`USE ${database}; ${tables.map((t) => `DELETE FROM ${t};`).join(" ")}`);
+              // A transcript names its recording, which is in the same table.
+              const apart = "UPDATE source_files SET recording_id = NULL;";
+              await sql(
+                `USE ${database}; ${apart} ${tables.map((t) => `DELETE FROM ${t};`).join(" ")}`,
+              );
               return setupLink();
             },
           });

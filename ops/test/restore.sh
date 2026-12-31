@@ -183,7 +183,7 @@ no_page_goes_on() {
             fail "the numbers of the $table: $saves_with, and not $number"
     done
     for table in pieces piece_versions outline_steps sources source_versions subjects \
-        subject_versions subject_links uploads users; do
+        subject_versions subject_links uploads source_files users; do
         [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
     done
 }
@@ -197,11 +197,13 @@ ids_go_on() { # TABLE...
 texts() {
     for column in pieces.text piece_versions.text outline_steps.undo \
         sources.fields source_versions.fields subjects.others subject_versions.others \
-        subject_links.words uploads.file_name; do
+        subject_links.words source_files.sought uploads.file_name; do
         echo "$column"
         sql "SELECT id, HEX(CAST(\`${column#*.}\` AS CHAR CHARACTER SET utf8mb4))
             FROM ${column%.*} ORDER BY id"
     done
+    sql "SELECT file_id, n, HEX(CAST(words AS CHAR CHARACTER SET utf8mb4)),
+        HEX(CAST(was AS CHAR CHARACTER SET utf8mb4)) FROM source_parts ORDER BY file_id, n"
 }
 # The names and contents of every file in a folder.
 files() {
@@ -342,6 +344,17 @@ sql "SET NAMES utf8mb4;
         WHERE id = 2;
     INSERT INTO subject_links (from_id, to_id, kind, words) VALUES (2, 1, 'other', 'νονά 😀');
     INSERT INTO mention_refusals VALUES (1, REPEAT('a', 64), NOW(6), 1)"
+# A transcript, before the recording it belongs to, with a line that was corrected.
+sql "SET NAMES utf8mb4;
+    INSERT INTO source_files (id, made_key, source_id, kind, file_name, extension, sha256, bytes,
+        first_page, has_pages, created_at, created_by) SELECT 2, 'cccccccccccc', MIN(id),
+        'recording', 'Ἀθηνᾶ.mp3', 'mp3', REPEAT('b', 32), 9, 1, 0, NOW(6), 1 FROM sources;
+    INSERT INTO source_files (id, made_key, source_id, recording_id, kind, file_name, extension,
+        sha256, bytes, first_page, has_pages, read_at, sought, created_at, created_by)
+        SELECT 1, 'dddddddddddd', MIN(id), 2, 'transcript', 'Ἀθηνᾶ.srt', 'srt', REPEAT('c', 32), 9,
+        1, 0, NOW(6), 'λογος 😀', NOW(6), 1 FROM sources;
+    INSERT INTO source_parts (file_id, n, begins, starts_ms, ends_ms, words, was, updated_at,
+        updated_by) VALUES (1, 0, 0, 1000, 2000, 'λόγος 😀', 'שָׁלוֹם 😀', NOW(6), 1)"
 # A large file that something uses.
 sql "SET NAMES utf8mb4;
     INSERT INTO uploads (\`key\`, purpose, file_name, bytes, sha256, extension, created_at,
@@ -673,8 +686,9 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
-    DROP TABLE uploads, mention_refusals, subject_links, subject_versions, subjects, import_answers,
-        imports, exports, jobs, book_layout, citation_settings, source_versions, sources;
+    DROP TABLE source_parts, source_files, uploads, mention_refusals, subject_links, subject_versions,
+        subjects, import_answers, imports, exports, jobs,
+        book_layout, citation_settings, source_versions, sources;
     UPDATE alembic_version SET version_num = '0002'"
 # A day long past here and in 12: on the day of $good, this backup would take its place.
 clock "2001-02-03 12:00"
@@ -687,7 +701,7 @@ dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after"
 [ "$(sql 'SELECT COUNT(*) FROM sources')" = 0 ] || fail "the tables made since"
 ids_go_on sources source_versions jobs exports imports subjects subject_versions \
-    subject_links uploads
+    subject_links uploads source_files
 [ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
     "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
 [ "$(sql "SELECT \`undo\`->'\$.went' FROM outline_steps WHERE id = 99")" = "[]" ] || fail "the step"
@@ -698,9 +712,10 @@ up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From before there were any texts. A page of those that were written since is still open.
-sql "DROP TABLE uploads, mention_refusals, subject_links, subject_versions, subjects, import_answers,
-        imports, exports, jobs, book_layout, citation_settings, source_versions, sources,
-        outline_steps, piece_versions, pieces;
+sql "DROP TABLE source_parts, source_files, uploads, mention_refusals, subject_links, subject_versions,
+        subjects, import_answers, imports, exports, jobs,
+        book_layout, citation_settings, source_versions, sources, outline_steps, piece_versions,
+        pieces;
     UPDATE alembic_version SET version_num = '0001'"
 must_back_up
 dc stop api >/dev/null 2>&1
@@ -708,15 +723,17 @@ must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0001"
 ids_go_on pieces piece_versions outline_steps sources source_versions jobs exports imports \
-    subjects subject_versions subject_links uploads
+    subjects subject_versions subject_links uploads source_files
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
-sql "DELETE FROM source_versions; DELETE FROM sources;
-    DROP TABLE uploads, mention_refusals, subject_links, subject_versions, subjects, import_answers,
-        imports, exports, jobs, book_layout, citation_settings, source_versions;
+sql "UPDATE source_files SET recording_id = NULL; DELETE FROM source_files;
+    DELETE FROM source_versions; DELETE FROM sources;
+    DROP TABLE source_parts, source_files, uploads, mention_refusals, subject_links, subject_versions,
+        subjects, import_answers, imports, exports, jobs,
+        book_layout, citation_settings, source_versions;
     UPDATE alembic_version SET version_num = '0003'"
 must_back_up
 dc stop api >/dev/null 2>&1
@@ -724,7 +741,7 @@ must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0003"
 ids_go_on sources source_versions jobs exports imports subjects subject_versions \
-    subject_links uploads
+    subject_links uploads source_files
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
@@ -1177,7 +1194,7 @@ go_on_writing
 sql "DROP TABLE outline_steps, piece_versions, pieces"
 restored_anew
 go_on_writing
-sql "DROP TABLE source_versions, sources"
+sql "DROP TABLE source_parts, source_files, source_versions, sources"
 restored_anew
 go_on_writing
 sql "DROP TABLE mention_refusals, subject_links, subject_versions, subjects"
@@ -1273,9 +1290,10 @@ refused "$good" "highest-number is a folder"
 as_root 'rmdir /t/backup/highest-number'
 # A backup from before there were any texts, on a new server whose clock is at its beginning.
 # Nothing there tells of a high number, but the update has to see that this was a restore.
-sql "DROP TABLE uploads, mention_refusals, subject_links, subject_versions, subjects, import_answers,
-        imports, exports, jobs, book_layout, citation_settings, source_versions, sources,
-        outline_steps, piece_versions, pieces;
+sql "DROP TABLE source_parts, source_files, uploads, mention_refusals, subject_links, subject_versions,
+        subjects, import_answers, imports, exports, jobs,
+        book_layout, citation_settings, source_versions, sources, outline_steps, piece_versions,
+        pieces;
     UPDATE alembic_version SET version_num = '0001'"
 clock "2026-04-12 12:00 UTC"
 must_back_up
@@ -1290,7 +1308,7 @@ number=$(next_id users)
 [ "$number" -ge 1000000 ] || fail "the next user: $number"
 dc run --rm -T migrate >"$tmp/migrate.out" 2>&1 || fail "migrate: $(cat "$tmp/migrate.out")"
 for table in pieces piece_versions outline_steps sources source_versions jobs exports imports \
-    subjects subject_versions subject_links uploads; do
+    subjects subject_versions subject_links uploads source_files; do
     [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
 done
 rm "$tmp/say/mysql-now"

@@ -12,6 +12,7 @@ from tests.integration.conftest import NOW, Alembic
 from tests.integration.test_exports_migration import write_a_book
 from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
+    ATTACHED_TABLES,
     EXPECTED_TABLES,
     LINK_TABLES,
     MENTION_TABLES,
@@ -23,7 +24,7 @@ from tests.integration.test_migrations import (
 from tests.integration.test_subjects_migration import CONTENT, subject
 
 THIS, BEFORE = "0010", "0009"
-EARLIER_TABLES = EXPECTED_TABLES - {*MENTION_TABLES, *LINK_TABLES, *UPLOAD_TABLES}
+EARLIER_TABLES = EXPECTED_TABLES - {*MENTION_TABLES, *LINK_TABLES, *UPLOAD_TABLES, *ATTACHED_TABLES}
 
 
 @pytest.fixture
