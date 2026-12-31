@@ -6956,8 +6956,10 @@ dialog:has(> .subject-sides) {
   .save-state + .account {
     flex: none;
   }
+}
 
-  /* A long name would take the way out to a second line. */
+/* A long name would take the way out to a second line. */
+@media (width < 64rem) {
   .menu ~ .account .account-name {
     display: none;
   }
@@ -7845,6 +7847,15 @@ button.attached-time:focus-visible,
   overflow-wrap: anywhere;
 }
 
+.share-around {
+  display: flex;
+  gap: 0.625rem;
+}
+
+.share-around .icon {
+  margin-top: 0.1875rem;
+}
+
 .share-names {
   font-weight: 600;
 }
@@ -7870,6 +7881,7 @@ button.attached-time:focus-visible,
 }
 
 .share-fold {
+  text-align: start; /* its words can take two lines on a phone */
   margin-bottom: 0.375rem;
   font-size: 1rem;
   color: var(--mut);

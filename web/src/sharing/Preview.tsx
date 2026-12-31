@@ -1,11 +1,9 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { useAction } from "../action";
-import { apiFor } from "../api";
-import { isUnanswered, sharingMessage } from "../messages";
+import { sharingMessage } from "../messages";
 import { Blocks } from "../reading/Blocks";
 import type { Audience } from "../reading/types";
-import { codeOf, useMe } from "../session";
+import { useMe } from "../session";
 import { Button, ButtonLink } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Notice } from "../ui/Notice";
@@ -15,10 +13,18 @@ import { findHeading, findPiece, isPart, numbered, titled } from "../writing/tre
 import { WaitingWords } from "../writing/UnsentWords";
 import { Problems } from "./Problems";
 import { useTicks } from "./ticks";
-import type { PreviewData, SharingData } from "./types";
+import type { PreviewData } from "./types";
+import { useSharing } from "./SharingProvider";
 import { usePreview } from "./usePreview";
-import { useSharing } from "./useSharing";
-import { NOTHING_WRITTEN, readers, settings, warningWords, whyNot } from "./words";
+import {
+  isUnsure,
+  NOTHING_WRITTEN,
+  readers,
+  settings,
+  warningWords,
+  whyNot,
+  whyUnsure,
+} from "./words";
 
 interface Props {
   piece_id: number;
@@ -26,19 +32,32 @@ interface Props {
   heading_id: string | null;
 }
 
+/** Something was another by the time the button was pressed. */
+const hasChanged = (code: string) => code === "changed_since" || code === "names_left";
+
 /** One part as readers will get it, what to look at first, and the button that publishes it. */
 export function Preview({ piece_id, heading_id }: Props) {
   const { user_key } = useMe();
   const { outline } = useOutline();
-  const { sharing } = useSharing();
+  const { sharing, publish: send } = useSharing();
   const [search, setSearch] = useSearchParams();
   const audience: Audience = search.get("for") === "public" ? "public" : "guests";
   const { preview, error, isMaking, again } = usePreview(piece_id, heading_id, audience);
   const { isFine, tick, forget } = useTicks(`${user_key} ${piece_id} ${heading_id ?? ""}`);
-  const publishing = useAction();
+  const [isPublishing, setPublishing] = useState(false);
+  /** Why it was not published, and for whom it was to be. */
+  const [failed, setFailed] = useState<{ code: string; audience: Audience } | null>(null);
+  /** Something was fine for guests, which does not say that it is for anyone. */
+  const [wasFine, setWasFine] = useState(false);
   const navigate = useNavigate();
-  /** Something was another by the time the button was pressed. */
-  const [hasChanged, setChanged] = useState(false);
+  /** Once this is left, the result is told elsewhere, and leads nobody away from there. */
+  const isHere = useRef(false);
+  useEffect(() => {
+    isHere.current = true;
+    return () => {
+      isHere.current = false;
+    };
+  }, []);
   const id = useId();
 
   const piece = outline === null ? null : (findPiece(outline, piece_id)?.entry ?? null);
@@ -57,26 +76,29 @@ export function Preview({ piece_id, heading_id }: Props) {
   const why = whyNot({ isMaking, isEmpty, left });
   const hasPassword = sharing?.passwords.some(({ canceled_at }) => canceled_at === null) ?? true;
 
-  const publish = ({ digest }: PreviewData) =>
-    void publishing.run(async () => {
-      setChanged(false);
-      const body = { piece_id, heading_id, audience, digest, fine: problems.map(({ key }) => key) };
-      let now: SharingData;
-      try {
-        now = await apiFor(user_key).post<SharingData>("/sharing/publish", body);
-      } catch (cause) {
-        const code = codeOf(cause);
-        // What is there now has to be looked at first. The ticks go by their keys, so they stay.
-        if (code !== "changed_since" && code !== "names_left") throw cause;
-        setChanged(true);
-        again();
-        return;
-      }
+  const publish = async ({ digest }: PreviewData) => {
+    if (isPublishing) return;
+    setPublishing(true);
+    setFailed(null);
+    const fine = problems.map(({ key }) => key);
+    const code = await send({ piece_id, heading_id, audience, digest, fine }, name, isHere);
+    setPublishing(false);
+    if (code === null) {
       forget();
-      const own = now.parts.filter((part) => part.heading_id === heading_id);
-      const published = own.find((part) => part.piece_id === piece_id) ?? own[0];
-      void navigate("/sharing", { state: { published: published?.id } });
-    });
+      if (isHere.current) void navigate("/sharing");
+      return;
+    }
+    setFailed({ code, audience });
+    // What is there now has to be looked at first. The ticks go by their keys, so they stay.
+    if (hasChanged(code)) again();
+  };
+  // What was said of the other readers is not about these.
+  const wrong = failed?.audience === audience ? failed.code : null;
+  const wasForGuests = sharing?.parts.some(
+    (one) =>
+      one.piece_id === piece_id && one.heading_id === heading_id && one.audience === "guests",
+  );
+  const asksAgain = audience === "public" && left > 0 && (wasFine || wasForGuests === true);
 
   return (
     <div className="export share-preview">
@@ -109,7 +131,8 @@ export function Preview({ piece_id, heading_id }: Props) {
                       checked={audience === one}
                       aria-describedby={`${id}-${one}`}
                       onChange={() => {
-                        publishing.clear();
+                        setFailed(null);
+                        if (audience === "guests") setWasFine(problems.some(isFine));
                         setSearch({ for: one }, { replace: true });
                       }}
                     />
@@ -117,7 +140,6 @@ export function Preview({ piece_id, heading_id }: Props) {
                   </label>
                   <p id={`${id}-${one}`} className="quiet tick-about">
                     {settings[one].about}
-                    {one === "public" && ". Search engines are asked not to list it."}
                   </p>
                 </div>
               ))}
@@ -137,6 +159,11 @@ export function Preview({ piece_id, heading_id }: Props) {
                   Readers see published names in place of real ones. That hides a name, not a
                   person: whoever knows the story may still tell who is meant.
                 </p>
+                {asksAgain && (
+                  <p>
+                    What was fine for guests is asked again, because anyone will be able to read it.
+                  </p>
+                )}
                 <Problems
                   {...{ problems, isFine, tick }}
                   at={{ piece_id, title: piece?.title ?? "" }}
@@ -153,10 +180,10 @@ export function Preview({ piece_id, heading_id }: Props) {
             <div className="share-publish">
               <Button
                 kind="main"
-                busy={why !== null || publishing.busy}
+                busy={why !== null || isPublishing}
                 aria-describedby={why === null ? undefined : `${id}-why`}
                 onClick={() => {
-                  if (preview !== null) publish(preview);
+                  if (preview !== null) void publish(preview);
                 }}
               >
                 Publish for {readers[audience]}
@@ -168,7 +195,7 @@ export function Preview({ piece_id, heading_id }: Props) {
                 {why}
               </p>
             )}
-            {hasChanged && (
+            {wrong !== null && hasChanged(wrong) && (
               <Notice tone="error">
                 <p>
                   Something in it was changed after this preview was made, so nothing was published.
@@ -177,12 +204,12 @@ export function Preview({ piece_id, heading_id }: Props) {
                 </p>
               </Notice>
             )}
-            {publishing.error !== null && (
+            {wrong !== null && !hasChanged(wrong) && (
               <Notice tone="error">
                 <p>
-                  {isUnanswered(publishing.error)
-                    ? "No answer came, so it is not known whether it was published. Look on the Sharing screen before you try again."
-                    : `Nothing was published. ${sharingMessage(publishing.error)}`}
+                  {isUnsure(wrong)
+                    ? `${whyUnsure(wrong)}, so it is not known whether it was published. Look on the Sharing screen before you try again.`
+                    : `Nothing was published. ${sharingMessage(wrong)}`}
                 </p>
               </Notice>
             )}

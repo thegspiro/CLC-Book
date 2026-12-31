@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { problem } from "./sample";
-import { aboutProblem, sinceThen, usedWords, warningWords } from "./words";
+import { aboutProblem, inAround, settings, sinceThen, usedWords, warningWords } from "./words";
 import { password, shared } from "./sample";
 
 const kinds = [
@@ -72,4 +72,23 @@ test("how much a password was used", () => {
   expect(
     usedWords(password(1, { entered: 1204, devices: 9, last_used_at: "2026-12-20T12:00:00Z" })),
   ).toBe("Entered 1,204 times, on about 9 devices. Last used December 20, 2026.");
+});
+
+test("who can read a section in the part around it", () => {
+  const by = "chapter";
+  expect(inAround({ audience: "public", by, isSure: true })).toBe(
+    "Anyone can read it in the chapter, which is public.",
+  );
+  expect(inAround({ audience: "guests", by: "section", isSure: true })).toBe(
+    "Guests can read it in the section it belongs to, which is for guests.",
+  );
+  expect(inAround({ audience: "public", by, isSure: false })).toBe(
+    "Anyone may be able to read it in the chapter, which is public, and has changed since it was published.",
+  );
+});
+
+test("a public part is said to be on the list for readers", () => {
+  expect(settings.public.about).toBe(
+    "Anyone, without a password. It is listed on the book’s reading page. Search engines are asked not to list it.",
+  );
 });

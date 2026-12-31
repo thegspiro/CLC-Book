@@ -14,7 +14,7 @@ export function Passwords(props: {
   busy: boolean;
   /** Fetches the list with the new one. */
   added: () => void;
-  cancel: (password: GuestPassword) => Promise<void>;
+  cancel: (password: GuestPassword) => Promise<unknown>;
 }) {
   const { passwords, busy, added, cancel } = props;
   const [asking, setAsking] = useState<GuestPassword | null>(null);

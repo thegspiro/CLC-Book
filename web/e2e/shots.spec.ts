@@ -800,9 +800,8 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await page.goto("/sharing");
       await expect(page.getByText(/still has an old name/)).toBeVisible();
       await shot("list");
-      await button(/private sections? ?in 3|private sections? ?in 2/)
-        .first()
-        .click();
+      // Its chapter is for guests, and has other words since.
+      await button(/^2 sections that may be open with the chapter/).click();
       await button("Private: who can read The roof").click();
       await shot("setting", false);
       await page.keyboard.press("Escape");

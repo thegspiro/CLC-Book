@@ -4,11 +4,28 @@ import { Icon } from "../ui/Icon";
 import { Menu } from "../ui/Menu";
 import { titled } from "../writing/tree";
 import type { OutlineData } from "../writing/types";
-import { counted } from "../writing/words";
 import { Copy } from "./Copy";
-import { arrange, itemOfShared, previewPath, type Chapter, type Group, type Line } from "./parts";
+import {
+  arrange,
+  aroundOf,
+  itemOfShared,
+  previewPath,
+  type Around,
+  type Chapter,
+  type Group,
+  type Line,
+} from "./parts";
 import type { Shared } from "./types";
-import { addressFor, day, settings, sinceThen, whereItIs, type Setting } from "./words";
+import {
+  addressFor,
+  day,
+  foldWords,
+  inAround,
+  settings,
+  sinceThen,
+  whereItIs,
+  type Setting,
+} from "./words";
 
 /** `name` is what it is called on this screen. `key` is that of its line, if it has one. */
 export type TakeDown = (one: Shared, name: string, key: string | null) => void;
@@ -17,7 +34,8 @@ interface Props {
   /** Null while it is being opened, or if it cannot be. */
   outline: OutlineData | null;
   shared: readonly Shared[];
-  busy: boolean;
+  /** Those that are being taken down. */
+  closing: ReadonlySet<number>;
   takeDown: TakeDown;
 }
 
@@ -25,9 +43,13 @@ interface Props {
 export const settingId = (key: string) => `setting-${key}`;
 
 /** The outline with a setting for each chapter and section, and below it what is shared but not in it. */
-export function PartList({ outline, shared, busy, takeDown }: Props) {
+export function PartList({ outline, shared, closing, takeDown }: Props) {
   const { groups, others } = arrange(outline, shared);
   const id = useId();
+  const around = (one: Shared) => {
+    const item = itemOfShared(one);
+    return item && aroundOf(outline, shared, item, one.audience);
+  };
   return (
     <>
       {outline !== null && (
@@ -35,7 +57,7 @@ export function PartList({ outline, shared, busy, takeDown }: Props) {
           <h2 id={id}>Chapters and sections</h2>
           {groups.length === 0 && <p>There are no chapters yet. Add one in the outline.</p>}
           {groups.map((group, at) => (
-            <GroupOf key={at} {...{ group, busy, takeDown }} />
+            <GroupOf key={at} {...{ group, closing, takeDown }} />
           ))}
         </section>
       )}
@@ -46,7 +68,13 @@ export function PartList({ outline, shared, busy, takeDown }: Props) {
           </h2>
           <ul className="share-list">
             {others.map((one) => (
-              <Other key={one.id} {...{ one, busy, takeDown }} isKnown={outline !== null} />
+              <Other
+                key={one.id}
+                {...{ one, takeDown }}
+                busy={closing.has(one.id)}
+                around={around(one)}
+                isKnown={outline !== null}
+              />
             ))}
           </ul>
         </section>
@@ -55,15 +83,15 @@ export function PartList({ outline, shared, busy, takeDown }: Props) {
   );
 }
 
-function GroupOf(props: { group: Group; busy: boolean; takeDown: TakeDown }) {
-  const { group, busy, takeDown } = props;
+function GroupOf(props: { group: Group; closing: ReadonlySet<number>; takeDown: TakeDown }) {
+  const { group, closing, takeDown } = props;
   const id = useId();
   return (
     <div className="share-group">
       <h3 id={id}>{group.name}</h3>
       <ul className="share-list" aria-labelledby={id}>
         {group.chapters.map((chapter) => (
-          <ChapterOf key={chapter.key} {...{ chapter, busy, takeDown }} />
+          <ChapterOf key={chapter.key} {...{ chapter, closing, takeDown }} />
         ))}
       </ul>
     </div>
@@ -71,16 +99,16 @@ function GroupOf(props: { group: Group; busy: boolean; takeDown: TakeDown }) {
 }
 
 /** Its private sections are folded away. What is shared is always seen. */
-function ChapterOf(props: { chapter: Chapter; busy: boolean; takeDown: TakeDown }) {
-  const { chapter, busy, takeDown } = props;
+function ChapterOf(props: { chapter: Chapter; closing: ReadonlySet<number>; takeDown: TakeDown }) {
+  const { chapter, closing, takeDown } = props;
   const [isOpen, setOpen] = useState(false);
   const id = useId();
-  const hidden = chapter.sections.filter(({ shared }) => shared === null).length;
+  const hidden = chapter.sections.filter(({ shared }) => shared === null);
   const seen = isOpen ? chapter.sections : chapter.sections.filter(({ shared }) => shared !== null);
   return (
     <li>
-      <LineOf {...{ line: chapter, busy, takeDown }} />
-      {hidden > 0 && (
+      <LineOf {...{ line: chapter, closing, takeDown }} />
+      {hidden.length > 0 && (
         <button
           type="button"
           className="below-open share-fold"
@@ -91,7 +119,7 @@ function ChapterOf(props: { chapter: Chapter; busy: boolean; takeDown: TakeDown 
           }}
         >
           <Icon name={isOpen ? "down" : "right"} />
-          {counted(hidden, "private section")}
+          {foldWords(hidden.length, hidden[0]?.around ?? null)}
           <span className="sr-only">{` in ${chapter.title}`}</span>
         </button>
       )}
@@ -99,7 +127,7 @@ function ChapterOf(props: { chapter: Chapter; busy: boolean; takeDown: TakeDown 
         <ul id={id} className="share-sections">
           {seen.map((line) => (
             <li key={line.key}>
-              <LineOf {...{ line, busy, takeDown }} />
+              <LineOf {...{ line, closing, takeDown }} />
             </li>
           ))}
         </ul>
@@ -108,8 +136,10 @@ function ChapterOf(props: { chapter: Chapter; busy: boolean; takeDown: TakeDown 
   );
 }
 
-function LineOf({ line, busy, takeDown }: { line: Line; busy: boolean; takeDown: TakeDown }) {
-  const { key, item, title, shared } = line;
+function LineOf(props: { line: Line; closing: ReadonlySet<number>; takeDown: TakeDown }) {
+  const { line, closing, takeDown } = props;
+  const { key, item, title, shared, around } = line;
+  const busy = shared !== null && closing.has(shared.id);
   const navigate = useNavigate();
   const now: Setting = shared?.audience ?? "private";
   const choose = (next: Setting) => {
@@ -127,7 +157,8 @@ function LineOf({ line, busy, takeDown }: { line: Line; busy: boolean; takeDown:
           items={() => [
             (Object.keys(settings) as Setting[]).map((one) => ({
               label: settings[one].name,
-              about: settings[one].about,
+              about:
+                one === "private" && around !== null ? "No page of its own" : settings[one].about,
               checked: one === now,
               onSelect: () => {
                 choose(one);
@@ -139,6 +170,7 @@ function LineOf({ line, busy, takeDown }: { line: Line; busy: boolean; takeDown:
           <Icon name="down" />
         </Menu>
       </span>
+      {around !== null && <InAround around={around} />}
       {shared !== null && (
         <OpenPart
           {...{ shared, title, busy }}
@@ -150,6 +182,14 @@ function LineOf({ line, busy, takeDown }: { line: Line; busy: boolean; takeDown:
     </div>
   );
 }
+
+/** Its own setting says less than it seems to. */
+const InAround = ({ around }: { around: Around }) => (
+  <p className="share-about share-around">
+    <Icon name="info" />
+    <span>{inAround(around)}</span>
+  </p>
+);
 
 /** Of what readers can open: since when, what they do not have yet, and what can be done. */
 function OpenPart(props: { shared: Shared; title: string; busy: boolean; onTakeDown: () => void }) {
@@ -186,8 +226,14 @@ function OpenPart(props: { shared: Shared; title: string; busy: boolean; onTakeD
 }
 
 /** One without a line of its own. Of what is gone nothing is left to do but to forget it. */
-function Other(props: { one: Shared; isKnown: boolean; busy: boolean; takeDown: TakeDown }) {
-  const { one, isKnown, busy, takeDown } = props;
+function Other(props: {
+  one: Shared;
+  around: Around | null;
+  isKnown: boolean;
+  busy: boolean;
+  takeDown: TakeDown;
+}) {
+  const { one, around, isKnown, busy, takeDown } = props;
   const title = titled(one.title);
   const down = () => {
     takeDown(one, title, null);
@@ -200,6 +246,7 @@ function Other(props: { one: Shared; isKnown: boolean; busy: boolean; takeDown: 
         {one.is_there === "yes" ? (
           <>
             {isKnown && <p className="share-about">{whereItIs(one)}</p>}
+            {around !== null && <InAround around={around} />}
             <OpenPart shared={one} {...{ title, busy }} onTakeDown={down} />
           </>
         ) : (

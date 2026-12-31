@@ -1,10 +1,12 @@
 /** What the Sharing screen says, in words. */
 
 import { excerptOf } from "../exports/words";
+import { isUnanswered, sharingMessage } from "../messages";
 import type { Audience } from "../reading/types";
 import { addressOf } from "../writing/tree";
 import { count, counted } from "../writing/words";
-import { previewPath } from "./parts";
+import { previewPath, type Around } from "./parts";
+import type { Asked } from "./SharingProvider";
 import type { GuestPassword, Problem, Shared, Warning } from "./types";
 
 export type Setting = "private" | Audience;
@@ -12,7 +14,11 @@ export type Setting = "private" | Audience;
 export const settings: Record<Setting, { name: string; about: string }> = {
   private: { name: "Private", about: "Only people with an account" },
   guests: { name: "Guests", about: "Anyone with a guest password" },
-  public: { name: "Public", about: "Anyone who has the link" },
+  public: {
+    name: "Public",
+    about:
+      "Anyone, without a password. It is listed on the book’s reading page. Search engines are asked not to list it.",
+  },
 };
 /** As in "Publish for guests". */
 export const readers: Record<Audience, string> = { guests: "guests", public: "anyone" };
@@ -33,6 +39,65 @@ export function sinceThen({ names_changed, text_changed }: Shared): string | nul
   if (text_changed)
     return "You have changed the text since. Readers get that only when you publish it again.";
   return null;
+}
+
+const places = { chapter: "the chapter", section: "the section it belongs to" };
+const open = { public: "public", guests: "for guests" };
+
+/** Who can read a section although it is private, or for guests only. */
+export function inAround({ audience, by, isSure }: Around): string {
+  const who = audience === "public" ? "Anyone" : "Guests";
+  const where = `${places[by]}, which is ${open[audience]}`;
+  return isSure
+    ? `${who} can read it in ${where}.`
+    : `${who} may be able to read it in ${where}, and has changed since it was published.`;
+}
+
+/** Of the sections without a page of their own, of which the chapter can be published. */
+export function foldWords(n: number, around: Around | null): string {
+  if (around === null) return counted(n, "private section");
+  const are = around.isSure ? (n === 1 ? "is" : "are") : "may be";
+  return `${counted(n, "section")} that ${are} open with the chapter`;
+}
+
+/** What taking it down has done, and what it has not. */
+export function downWords(name: string, isGone: boolean, around: Around | null): string {
+  if (isGone) return `“${name}” is off the list.`;
+  if (around === null)
+    return `“${name}” is private now. Its link no longer opens it. If you publish it again, the link is the same.`;
+  const who = around.audience === "public" ? "anyone" : "guests";
+  const still = around.isSure ? "can still" : "may still be able to";
+  const other = around.by === "chapter" ? "the chapter" : "that section";
+  return `The link of “${name}” no longer opens it, but ${who} ${still} read it in ${places[around.by]}, which is ${open[around.audience]}. To close it there too, take down ${other}, or take this out of the text and publish ${other} again.`;
+}
+
+/** The server may have done it before it failed. */
+export const isUnsure = (code: string) => isUnanswered(code) || code === "server_error";
+export const whyUnsure = (code: string) =>
+  isUnanswered(code) ? "No answer came" : "Something went wrong on the server";
+
+/** Of what was asked for and not done, or not for certain. It can be read on any screen. */
+export function failedWords({ work, error }: Asked): string {
+  const code = error ?? "server_error";
+  const name = `“${work.name}”`;
+  if (work.kind === "take down") {
+    if (work.one.is_there === "gone")
+      return `${name} may still be on the list. ${sharingMessage(code)}`;
+    return isUnanswered(code)
+      ? `No answer came, so ${name} may still be open to readers. Try again.`
+      : `${name} may still be open to readers. ${sharingMessage(code)}`;
+  }
+  if (work.kind === "cancel")
+    return code === "not_found"
+      ? `The password ${name} is not there any more.`
+      : `The password ${name} may still work. ${sharingMessage(code)}`;
+  if (isUnsure(code))
+    return `${whyUnsure(code)}, so it is not known whether ${name} was published. The list of what is shared says how it is now.`;
+  if (code === "changed_since" || code === "names_left")
+    return `${name} was not published, because something in it was changed after the preview was made. Look at it again.`;
+  if (code === "not_found")
+    return `${name} was not published. It is no longer in the book, or it is in the trash.`;
+  return `${name} was not published. ${sharingMessage(code)}`;
 }
 
 /** Why it is not in the outline. */

@@ -28,6 +28,7 @@ import { SignInAgain, WordsOfSomeoneElse } from "./screens/SignInAgain";
 import { WrongAddress } from "./screens/WrongAddress";
 import { codeOf, SessionProvider, useSession, type Me } from "./session";
 import { SourcesProvider } from "./sources/SourcesProvider";
+import { SharingProvider } from "./sharing/SharingProvider";
 import { SubjectsProvider } from "./subjects/SubjectsProvider";
 import { Layout } from "./ui/Layout";
 import { NewerSite } from "./ui/NewerSite";
@@ -322,10 +323,14 @@ function Pages() {
   }
 }
 
-/** No reviewer is told that there are any. */
+/** No reviewer is told that there are any. And only an admin shares parts of the book. */
 function Attachments({ role, children }: { role: Me["role"]; children: ReactNode }) {
   if (!may(role, "work in a chapter")) return children;
-  return <AttachedProvider>{children}</AttachedProvider>;
+  return (
+    <AttachedProvider>
+      {role === "admin" ? <SharingProvider>{children}</SharingProvider> : children}
+    </AttachedProvider>
+  );
 }
 
 function Loading() {

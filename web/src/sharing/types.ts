@@ -54,6 +54,16 @@ export interface Problem {
   fine: boolean;
 }
 
+/** What is sent to publish a part: which one, for whom, and what was looked at. */
+export interface Release {
+  piece_id: number;
+  heading_id: string | null;
+  audience: Audience;
+  digest: string;
+  /** The keys of what was ticked. */
+  fine: string[];
+}
+
 export interface Warning {
   code: string;
   count: number;

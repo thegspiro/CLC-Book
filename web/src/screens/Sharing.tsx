@@ -1,89 +1,60 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { useAction } from "../action";
-import { apiFor } from "../api";
-import { isUnanswered, sharingMessage } from "../messages";
-import { codeOf, useMe } from "../session";
+import { useLayoutEffect, useRef } from "react";
+import { Link, useParams } from "react-router";
+import { sharingMessage } from "../messages";
 import { Copy } from "../sharing/Copy";
-import { itemOfShared, previewPath } from "../sharing/parts";
+import { aroundOf, itemOfShared, previewPath } from "../sharing/parts";
 import { PartList, settingId, type TakeDown } from "../sharing/PartList";
 import { Passwords } from "../sharing/Passwords";
 import { Preview } from "../sharing/Preview";
-import type { GuestPassword, Shared, SharingData } from "../sharing/types";
-import { useSharing } from "../sharing/useSharing";
-import { addressFor, readers } from "../sharing/words";
+import { useSharing } from "../sharing/SharingProvider";
+import type { Shared } from "../sharing/types";
+import { addressFor, downWords, failedWords, readers } from "../sharing/words";
 import { Button } from "../ui/Button";
 import { Float } from "../ui/Float";
 import { Layout } from "../ui/Layout";
 import { Notice } from "../ui/Notice";
 import { Title } from "../ui/Title";
-import { useOnce } from "../useOnce";
 import { useOutline } from "../writing/outline";
 import { titled } from "../writing/tree";
 import { NotFound } from "./NotFound";
 
 /** /sharing */
 export function Sharing() {
-  const { user_key } = useMe();
   const { outline, error: outlineError, reload } = useOutline();
-  const { sharing, error, load, show } = useSharing();
-  const navigate = useNavigate();
-  const { state } = useLocation() as { state: { published?: number } | null };
-  const [published] = useState(() => state?.published);
-  // Said once, and not again when someone comes back to this page.
-  useOnce(() => {
-    if (published !== undefined) void navigate("/sharing", { replace: true, state: null });
-  });
-  const closing = useAction();
-  const [news, setNews] = useState<string | null>(null);
-  /** Which kind of thing failed last, for the words. */
-  const [failed, setFailed] = useState<"part" | "password">("part");
-  // The button that was pressed goes away with what it stood beside.
-  const wanted = useRef<string | null>(null);
+  const { sharing, error, load, running, done, failed, clear, ...change } = useSharing();
+  // The button that was pressed goes away with what it stood beside. Whoever has gone on to
+  // another one meanwhile stays there.
+  const pressed = useRef<{ id: number; key: string | null } | null>(null);
   useLayoutEffect(() => {
-    if (wanted.current === null) return;
-    const line = document.getElementById(settingId(wanted.current));
+    const { id, key } = pressed.current ?? {};
+    if (id === undefined || sharing?.parts.some((one) => one.id === id)) return;
+    pressed.current = null;
+    if (document.activeElement !== document.body) return;
+    const line = document.getElementById(settingId(key ?? ""));
     (line?.querySelector("button") ?? document.querySelector("h1"))?.focus();
-    wanted.current = null;
   }, [sharing]);
-
-  const takeDown: TakeDown = (one, name, key) =>
-    void closing.run(async () => {
-      setNews(null);
-      setFailed("part");
-      let now: SharingData;
-      try {
-        now = await apiFor(user_key).post<SharingData>(`/sharing/${one.id}/take-down`);
-      } catch (cause) {
-        if (codeOf(cause) === "not_found") await load(); // somebody else was quicker
-        throw cause;
-      }
-      wanted.current = key ?? "";
-      show(now);
-      setNews(
-        one.is_there === "gone"
-          ? `“${name}” is off the list.`
-          : `“${name}” is private now. Its link no longer opens it. If you publish it again, the link is the same.`,
-      );
-    });
-  const cancel = (password: GuestPassword) =>
-    closing.run(async () => {
-      setNews(null);
-      setFailed("password");
-      await apiFor(user_key).post(`/sharing/passwords/${password.id}/cancel`);
-      setNews(`“${password.label}” is canceled, and opens nothing any more.`);
-      await load();
-    });
+  const takeDown: TakeDown = (one, name, key) => {
+    if (closing.has(one.id)) return;
+    pressed.current = { id: one.id, key };
+    void change.takeDown(one, name);
+  };
 
   const parts = sharing?.parts ?? [];
-  const justNow = parts.find(({ id }) => id === published);
+  const closing = new Set(
+    running.flatMap(({ work }) => (work.kind === "take down" ? work.one.id : [])),
+  );
+  const publishing = running.filter(({ work }) => work.kind === "publish");
+  const justNow = parts.filter(({ id }) => done.some(({ part_id }) => part_id === id));
   const named = parts.filter((one) => one.names_changed && one.is_there === "yes");
-  const problem =
-    closing.error === null
-      ? null
-      : isUnanswered(closing.error)
-        ? `No answer came, so ${failed === "part" ? "it may still be open to readers" : "the password may still work"}. Try again.`
-        : sharingMessage(closing.error);
+  const news = done.flatMap(({ work, error: code }) => {
+    if (work.kind === "publish") return [];
+    if (work.kind === "cancel") return `“${work.name}” is canceled, and opens nothing any more.`;
+    if (code === "not_found") return `“${work.name}” was gone already, so its link opens nothing.`;
+    const item = itemOfShared(work.one);
+    const around = item && aroundOf(outline, parts, item, null);
+    return downWords(work.name, work.one.is_there === "gone", around);
+  });
+  const told = [...failed.map(failedWords), ...news].join(" ");
   const failure = error !== null && sharing === null ? error : null;
   return (
     <Layout menu account>
@@ -95,7 +66,12 @@ export function Sharing() {
             private until you publish again.
           </p>
         </div>
-        {justNow !== undefined && news === null && <JustPublished shared={justNow} />}
+        {publishing.map(({ id, work }) => (
+          <p key={id} role="status">
+            “{work.name}” is still being published.
+          </p>
+        ))}
+        {news.length === 0 && justNow.map((one) => <JustPublished key={one.id} shared={one} />)}
         {failure !== null && (
           <Notice tone="error">
             <p>What is shared could not be looked up. {sharingMessage(failure)}</p>
@@ -121,27 +97,20 @@ export function Sharing() {
           </p>
         )}
         {sharing !== null && (outline !== null || outlineError !== null) && (
-          <PartList {...{ outline, takeDown }} shared={parts} busy={closing.busy} />
+          <PartList {...{ outline, takeDown, closing }} shared={parts} />
         )}
         {sharing !== null && (
           <Passwords
             passwords={sharing.passwords}
-            busy={closing.busy}
+            busy={running.some(({ work }) => work.kind === "cancel")}
             added={() => void load()}
-            cancel={cancel}
+            cancel={change.cancel}
           />
         )}
       </div>
-      <Float error={problem} news={news}>
+      <Float error={failed.length > 0 ? told : null} news={news.length > 0 ? told : null}>
         <div className="actions">
-          <Button
-            onClick={() => {
-              closing.clear();
-              setNews(null);
-            }}
-          >
-            Close
-          </Button>
+          <Button onClick={clear}>Close</Button>
         </div>
       </Float>
     </Layout>

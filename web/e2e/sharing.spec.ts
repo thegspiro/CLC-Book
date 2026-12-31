@@ -138,9 +138,10 @@ for (const [width, height] of [
     await button(page, "Close").click();
 
     // A section for anyone, and then nothing at all
-    await button(page, /private section/)
-      .first()
-      .click();
+    await button(page, /^1 section that is open with the chapter/).click();
+    await expect(
+      page.getByText("Guests can read it in the chapter, which is for guests."),
+    ).toBeVisible();
     await button(page, "Private: who can read Finding a home").click();
     await page.getByRole("menuitemradio", { name: /^Public/ }).click();
     await button(page, "Publish for anyone").click();
@@ -150,7 +151,9 @@ for (const [width, height] of [
     await expect(guest.getByText(/In fall they moved/)).toBeVisible();
     const open = guest.url();
     await page.getByRole("button", { name: /^Take down ?Finding a home/ }).click();
-    await expect(page.getByText(/^“Finding a home” is private now/)).toBeVisible();
+    await expect(
+      page.getByText(/^The link of “Finding a home” no longer opens it, but guests can still/),
+    ).toBeVisible();
     await isFine(page, "taken down");
     await guest.goto(open);
     await expect(heading(guest, "This page is not here")).toBeVisible();
@@ -178,6 +181,9 @@ test("the list says what readers do not have yet, and what is gone", async ({
   await expect(page.getByText("1 shared part still has an old name")).toBeVisible();
   await isFine(page, "old names");
 
+  // Its own setting is for guests only, but the chapter around it is for anyone.
+  await expect(page.getByText("Anyone can read it in the chapter, which is public.")).toBeVisible();
+
   // What was ticked is ticked.
   await page.getByRole("link", { name: /^Publish again/ }).click();
   await expect(page.locator(".share-paper")).toContainText("Bert had borrowed");
@@ -195,6 +201,61 @@ test("the list says what readers do not have yet, and what is gone", async ({
   await below.getByRole("button", { name: /^Take off the list/ }).click();
   await expect(below).toHaveCount(0);
   await expect(page.getByText("“Finding a home” is off the list.")).toBeVisible();
+});
+
+test("what was left while it went on is told later, and leads nobody away", async ({
+  page,
+  setupUrl,
+  stack,
+}) => {
+  await setUp(page, setupUrl);
+  await writeNames(page, stack.database);
+  await publish(page, HALL, null, "guests");
+  let go: () => void = () => undefined;
+  const slow = () => new Promise<void>((done) => (go = done));
+
+  // A part is published, and another screen is opened.
+  let waits = slow();
+  await page.route("**/api/sharing/publish", async (route) => {
+    await waits;
+    await route.continue();
+  });
+  await page.goto(`/sharing/${HALL}/${HOME}?for=public`);
+  await button(page, "Publish for anyone").click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Viewing" })).toBeVisible();
+  const answered = page.waitForResponse("**/api/sharing/publish");
+  go();
+  await answered;
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/settings$/);
+  await page.getByRole("link", { name: "Sharing", exact: true }).click();
+  await expect(page.getByText("“Finding a home” is published for anyone.")).toBeVisible();
+
+  // Two are taken down at once. One of them fails after the screen was left.
+  waits = slow();
+  const asked: string[] = [];
+  await page.route("**/api/sharing/*/take-down", async (route) => {
+    asked.push(route.request().url());
+    const isFirst = asked.length === 1;
+    await waits;
+    if (isFirst) await route.fulfill({ status: 503, json: { error: "unavailable" } });
+    else await route.continue();
+  });
+  await button(page, /^Take down ?1\. A rented hall/).click();
+  await expect.poll(() => asked).toHaveLength(1);
+  await button(page, /^Take down ?Finding a home/).click();
+  await expect.poll(() => asked).toHaveLength(2);
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Viewing" })).toBeVisible();
+  go();
+  await expect(page.getByRole("alert")).toContainText("“1. A rented hall” may still be open");
+  expect(await axeViolations(page)).toEqual([]);
+  await page.getByRole("link", { name: "Open Sharing" }).click();
+  await expect(page.getByRole("alert")).toContainText("“1. A rented hall” may still be open");
+  await expect(button(page, "Guests: who can read 1. A rented hall")).toBeVisible();
+  await expect(button(page, /^Take down ?Finding a home/)).toHaveCount(0);
+  await isFine(page, "one still open");
 });
 
 test("passwords that will not do are said at their field", async ({ page, setupUrl }) => {

@@ -112,7 +112,9 @@ test("a shared part has its link, what changed since, and the way to close it", 
   await section.findByText("Copied.");
   expect(copied).toEqual([`${location.origin}/read/slug-2`]);
 
-  fireEvent.click(button(/^Take down ?1\. A rented hall$/));
+  const down = button(/^Take down ?1\. A rented hall$/);
+  down.focus();
+  fireEvent.click(down);
   await screen.findByText(/^“1. A rented hall” is private now/);
   expect(document.activeElement).toBe(button("Private: who can read 1. A rented hall"));
   expect(server.names["POST /sharing/1/take-down"]).toBe("a");
@@ -179,6 +181,158 @@ test("a list that cannot be opened can be tried again", async () => {
   await setting("Private: who can read 1. A rented hall");
 });
 
+/** Answers when the test says so. */
+function later() {
+  let give: (answer: object) => void = () => undefined;
+  const answer = new Promise<object>((done) => (give = done));
+  const settle = (now: object) =>
+    act(async () => {
+      give(now);
+      await new Promise((done) => setTimeout(done));
+    });
+  return { answer: () => answer, settle };
+}
+
+test("a private section says that the chapter around it is open", async () => {
+  open("/sharing", { "GET /sharing": { parts: [shared(1, 11)], passwords: [] } });
+  await setting("Public: who can read 1. A rented hall");
+  expect(screen.queryByRole("button", { name: /^2 private sections/ })).toBeNull();
+  fireEvent.click(button(/^2 sections that are open with the chapter/));
+  const line = lineOf(await setting("Private: who can read Finding a home"));
+  expect(line.getByText("Anyone can read it in the chapter, which is public.")).toBeTruthy();
+  fireEvent.click(button("Private: who can read Finding a home"));
+  expect(screen.getByRole("menuitemradio", { name: /^Private/ }).textContent).not.toMatch(
+    /Only people with an account/,
+  );
+});
+
+test("if the chapter has changed since, a section only may be open", async () => {
+  const parts = [shared(1, 11, { text_changed: true })];
+  open("/sharing", { "GET /sharing": { parts, passwords: [] } });
+  fireEvent.click(await setting(/^2 sections that may be open with the chapter/));
+  expect(screen.getAllByText(/^Anyone may be able to read it in the chapter/)).toHaveLength(2);
+});
+
+test("a section that is taken down is not called private while its chapter is open", async () => {
+  const inside = shared(2, 11, { heading_id: home, audience: "guests", title: "Finding a home" });
+  open("/sharing", {
+    "GET /sharing": { parts: [shared(1, 11), inside], passwords: [] },
+    "POST /sharing/2/take-down": { parts: [shared(1, 11)], passwords: [] },
+  });
+  const line = lineOf(await setting("Guests: who can read Finding a home"));
+  expect(line.getByText(/^Anyone can read it in the chapter/)).toBeTruthy();
+  fireEvent.click(line.getByRole("button", { name: /^Take down/ }));
+  const said = await screen.findByText(/^The link of “Finding a home” no longer opens it/);
+  expect(said.textContent).toMatch(
+    /anyone can still read it in the chapter.*take down the chapter/,
+  );
+  expect(screen.queryByText(/is private now/)).toBeNull();
+});
+
+test("two parts can be taken down at the same time, whichever answer comes first", async () => {
+  const [one, two] = [shared(1, 11), shared(2, 13, { title: "The new building" })];
+  const [first, second] = [later(), later()];
+  const server = open("/sharing", {
+    "GET /sharing": { parts: [one, two], passwords: [] },
+    "POST /sharing/1/take-down": first.answer,
+    "POST /sharing/2/take-down": second.answer,
+  });
+  fireEvent.click(await setting(/^Take down ?1\. A rented hall$/));
+  fireEvent.click(button(/^Take down ?3\. /));
+  expect(server.count("POST /sharing/2/take-down")).toBe(1);
+  server.routes["GET /sharing"] = { parts: [], passwords: [] };
+  // The server did the second one first, so its answer still has the other one.
+  await second.settle({ parts: [one], passwords: [] });
+  await first.settle({ parts: [], passwords: [] });
+  await setting("Private: who can read 1. A rented hall");
+  await setting(/^Private: who can read 3\. /);
+  expect(screen.getByText(/A rented hall.*private now.*private now/)).toBeTruthy();
+});
+
+test("an old answer does not open again what was taken down since", async () => {
+  const [one, two] = [shared(1, 11), shared(2, 13, { title: "The new building" })];
+  const [first, second] = [later(), later()];
+  const server = open("/sharing", {
+    "GET /sharing": { parts: [one, two], passwords: [] },
+    "POST /sharing/1/take-down": first.answer,
+    "POST /sharing/2/take-down": second.answer,
+  });
+  fireEvent.click(await setting(/^Take down ?1\. A rented hall$/));
+  fireEvent.click(button(/^Take down ?3\. /));
+  server.routes["GET /sharing"] = refused("unavailable", 503);
+  await second.settle({ parts: [], passwords: [] });
+  await first.settle({ parts: [two], passwords: [] });
+  expect(button(/^Private: who can read 3\. /)).toBeTruthy();
+});
+
+test("a part that could not be taken down is told on whatever screen is open by then", async () => {
+  const closing = later();
+  open("/sharing", {
+    "GET /sharing": { parts: [shared(1, 11)], passwords: [] },
+    "POST /sharing/1/take-down": closing.answer,
+  });
+  fireEvent.click(await setting(/^Take down ?1\. A rented hall$/));
+  fireEvent.click(link("Settings"));
+  await heading("Viewing");
+  await closing.settle(refused("server_error", 500));
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /“1\. A rented hall” may still be open/,
+  );
+  fireEvent.click(link("Open Sharing"));
+  await heading("Sharing");
+  expect((await screen.findByRole("alert")).textContent).toMatch(/may still be open/);
+  fireEvent.click(button("Close"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a part that is not there any more is not looked for on the same screen", async () => {
+  const server = open("/sharing", {
+    "GET /sharing": { parts: [shared(1, 11)], passwords: [] },
+    "POST /sharing/1/take-down": refused("not_found", 404),
+  });
+  const down = await setting(/^Take down ?1\. A rented hall$/);
+  server.routes["GET /sharing"] = { parts: [], passwords: [] };
+  fireEvent.click(down);
+  await screen.findByText(/^“1\. A rented hall” was gone already/);
+  await setting("Private: who can read 1. A rented hall");
+  expect(screen.queryByText(/Look at the Sharing screen/)).toBeNull();
+});
+
+test("a part whose answer was lost is not called open once the list says otherwise", async () => {
+  const server = open("/sharing", {
+    "GET /sharing": { parts: [shared(1, 11)], passwords: [] },
+    "POST /sharing/1/take-down": refused("unavailable", 503),
+  });
+  const down = await setting(/^Take down ?1\. A rented hall$/);
+  server.routes["GET /sharing"] = { parts: [], passwords: [] };
+  fireEvent.click(down);
+  await screen.findByText(/^“1\. A rented hall” is private now/);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("what is told of a lost publish does not wait for the list", async () => {
+  const list = later();
+  const server = open(path, { [ask]: preview(), [publish]: refused("server_error", 500) });
+  await screen.findByText("Bert brought the piano.");
+  server.routes["GET /sharing"] = list.answer;
+  fireEvent.click(toPublish());
+  expect((await screen.findByRole("alert")).textContent).toMatch(/not known whether/);
+});
+
+test("a password that could not be canceled is told on whatever screen is open by then", async () => {
+  const canceling = later();
+  open("/sharing", {
+    "GET /sharing": { parts: [], passwords: [password(5)] },
+    "POST /sharing/passwords/5/cancel": canceling.answer,
+  });
+  fireEvent.click(await setting("Cancel Reading group"));
+  fireEvent.click(button("Cancel the password"));
+  fireEvent.click(link("Settings"));
+  await heading("Viewing");
+  await canceling.settle(refused("unavailable", 503));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/“Reading group” may still work/);
+});
+
 // --- the preview
 
 const ask = "POST /sharing/preview";
@@ -240,6 +394,57 @@ test("nothing is published until each problem is ticked", async () => {
   expect(location.pathname).toBe("/sharing");
 });
 
+test("nobody is pulled back to Sharing by what is published after they left", async () => {
+  const publishing = later();
+  const server = open(path, { [ask]: preview(), [publish]: publishing.answer });
+  await screen.findByText("Bert brought the piano.");
+  fireEvent.click(toPublish());
+  fireEvent.click(link("Settings"));
+  await heading("Viewing");
+  const now = { parts: [shared(9, 11, { audience: "guests" })], passwords: [] };
+  server.routes["GET /sharing"] = now;
+  await publishing.settle(now);
+  expect(location.pathname).toBe("/settings");
+  fireEvent.click(link("Sharing"));
+  await screen.findByText("“A rented hall” is published for guests.");
+  // Said once.
+  fireEvent.click(link("Settings"));
+  fireEvent.click(link("Sharing"));
+  await setting("Guests: who can read 1. A rented hall");
+  expect(screen.queryByText(/is published for guests/)).toBeNull();
+});
+
+test("the list follows what is still being published", async () => {
+  const publishing = later();
+  const server = open(path, { [ask]: preview(), [publish]: publishing.answer });
+  await screen.findByText("Bert brought the piano.");
+  fireEvent.click(toPublish());
+  fireEvent.click(link("Back to Sharing"));
+  await setting("Private: who can read 1. A rented hall");
+  expect(screen.getByText("“1. A rented hall” is still being published.")).toBeTruthy();
+  const now = { parts: [shared(9, 11, { audience: "guests" })], passwords: [] };
+  server.routes["GET /sharing"] = now;
+  await publishing.settle(now);
+  await setting("Guests: who can read 1. A rented hall");
+  expect(screen.getByText("“A rented hall” is published for guests.")).toBeTruthy();
+  expect(screen.queryByText(/still being published/)).toBeNull();
+});
+
+test.each([
+  ["changed_since", 409, /“1\. A rented hall” was not published.*changed after the preview/],
+  ["server_error", 500, /not known whether “1\. A rented hall” was published/],
+  ["not_found", 404, /“1\. A rented hall” was not published.*no longer in the book/],
+])("%s is told after the preview was left", async (code, status, words) => {
+  const publishing = later();
+  open(path, { [ask]: preview(), [publish]: publishing.answer });
+  await screen.findByText("Bert brought the piano.");
+  fireEvent.click(toPublish());
+  fireEvent.click(link("Settings"));
+  await heading("Viewing");
+  await publishing.settle(refused(code, status));
+  expect((await screen.findByRole("alert")).textContent).toMatch(words);
+});
+
 test("what was ticked before is ticked, and can be taken back", async () => {
   open(path, { [ask]: preview({ problems: [problem("k1", "name_untagged", { fine: true })] }) });
   const box = await screen.findByRole<HTMLInputElement>("checkbox", { name: /^This is fine/ });
@@ -283,6 +488,27 @@ test("if it changed since, it is shown anew, and the ticks that still hold stay"
     false,
   ]);
   expect(isOff()).toBe(true);
+});
+
+test("for the other readers all is looked at anew", async () => {
+  const forWhom = (body: unknown) => (body as { audience: string }).audience;
+  open(path, {
+    [ask]: (body: unknown) => preview({ problems: [problem(forWhom(body), "stand_in_missing")] }),
+    [publish]: refused("changed_since"),
+  });
+  const box = () => screen.findByRole<HTMLInputElement>("checkbox", { name: /^This is fine/ });
+  fireEvent.click(await box());
+  fireEvent.click(toPublish());
+  await screen.findByText(/nothing was published/);
+  fireEvent.click(screen.getByRole("radio", { name: /^Public/ }));
+  expect(screen.queryByText(/nothing was published/)).toBeNull();
+  await screen.findByText(/^What was fine for guests is asked again/);
+  expect((await box()).checked).toBe(false);
+  fireEvent.click(screen.getByRole("radio", { name: /^Guests/ }));
+  await waitFor(async () => {
+    expect((await box()).checked).toBe(true);
+  });
+  expect(screen.queryByText(/is asked again/)).toBeNull();
 });
 
 test("for anyone is another preview", async () => {
