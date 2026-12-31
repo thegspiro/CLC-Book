@@ -24,7 +24,7 @@ Words in capitals, such as `SERVER-IP`, stand for something of your own. Put you
 7. [Sign in for the first time](#7-sign-in-for-the-first-time)
 8. [Check the first backup, and keep a copy elsewhere](#8-check-the-first-backup-and-keep-a-copy-elsewhere)
 
-Afterwards: [putting the book on your home screen](#put-the-book-on-your-home-screen), [updating](#updating), [what to know when you write](#what-to-know-when-you-write), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
+Afterwards: [putting the book on your home screen](#put-the-book-on-your-home-screen), [updating](#updating), [what to know when you write](#what-to-know-when-you-write), [what sharing opens to the internet](#what-sharing-opens-to-the-internet), [going back to the previous version](#going-back-to-the-previous-version), [changing the address](#if-the-address-must-change), and [what is good to know](#good-to-know).
 
 **If this server takes the place of an old one that had the book on it,** do steps 1 and 2 here, then follow [Part 2 of the restore guide](restore.md#part-2-on-a-new-server) instead of the rest.
 
@@ -341,7 +341,7 @@ If your tunnel is set up with a file on the server instead, [this page](https://
 
 Older guides also name Auto Minify. Cloudflare [gave that up in 2024](https://developers.cloudflare.com/fundamentals/api/reference/deprecations/), so there is nothing to turn off. If you use Cloudflare's Web Analytics, it tries to add a script too. The book blocks it, which does no harm.
 
-**4. Leave Cloudflare Access off for this address.** It is a second sign-in, in front of the book's own. The book does not need it. If you do put it there, choose a long session: once that session has ended, the open page cannot save or load anything until you reload it.
+**4. Leave Cloudflare Access off for this address.** It is a second sign-in, in front of the book's own. The book does not need it. If you do put it there, choose a long session: once that session has ended, the open page cannot save or load anything until you reload it. It also shuts out everybody who reads what you share, unless you [leave their pages open](#cloudflare-access-and-your-readers).
 
 **5. Look at it.** Open `https://clcbook.gabrieljspiro.com`.
 
@@ -635,6 +635,45 @@ A browser does not keep them for ever:
 If the page says `Keep this window open`, this browser cannot keep your words at all. Then do not close it until it says `All changes saved`.
 
 **If it says `This is open on` and the name of a device,** the chapter is still open there. You can only write in it in one place at a time. Press **Continue here** to go on where you are. If you then type on the other device, it says so, and shows **Continue here** too. What you typed there too late is not lost: it is kept with the **Earlier versions** of that chapter, which you find under **Details** beside the text.
+
+## What sharing opens to the internet
+
+Until you share something, a visitor without an account finds the page **Sign in**, and a page for readers with nothing on it. Once you publish a chapter or a section on the page **Sharing**, or add a guest password there, this is what others can reach, and nothing else of the book:
+
+- **The pages for readers,** whose addresses begin with `https://clcbook.gabrieljspiro.com/read`. The first one lists what is public, and takes a guest password.
+- **What these pages ask the server for,** under `/api/read`. That is the title and the author of the book, and the copies you published. Your own text, your notes and the records of people are never sent there.
+
+Know this before you publish:
+
+- **Anybody who has the link can read a public part,** and can pass the link on. What is for guests opens for anybody who has a password that you have not canceled.
+- **Search engines are asked not to list these pages.** The large ones keep to that, but nothing forces them to.
+- **You can take a part down at any time,** and it closes at once. But somebody may have saved it before.
+- **Only published names are hidden.** Look at what [the page says about names](#published-names), and read the part yourself before you publish it.
+
+**The book knows visitors by the address that Cloudflare names,** in a line called `CF-Connecting-IP` that it adds to each request. You have nothing to set for that. By this address the book slows down whoever tries many guest passwords, as it does for signing in. So let nothing on the way take that line out: all visitors would then count as one, and one who guesses would make everybody wait. It is also one more reason to [never open port 1972](#6-connect-the-cloudflare-tunnel).
+
+### Cloudflare Access and your readers
+
+If you have not turned on Cloudflare Access for the book's address, there is nothing to do here. If you have, your readers see Cloudflare's sign-in in place of the page, also with the right link or password. Either turn Access off for this address, or leave open only what readers need:
+
+1. In Cloudflare's dashboard, where your Access applications are, add another application for the same address, `clcbook.gabrieljspiro.com`. Leave the one you have as it is.
+2. Give the new one these paths, each as an address of its own. If it takes no more of them, make one more application in the same way for the rest.
+
+   | Path | What it is |
+   | --- | --- |
+   | `read` | the pages for readers |
+   | `api/read` | what they are filled with |
+   | `api/site` | the first thing every page asks: at which address the book is |
+   | `assets` | the program of the pages, and their letters |
+   | `favicon.svg`, `apple-touch-icon.png`, `manifest.json` | the small pictures, and the name of the site for a home screen |
+
+3. Give it one policy: the action **Bypass**, and under **Include**, **Everyone**.
+
+Cloudflare takes the rule with the more exact path, so everything else stays behind Access. ([Its page about paths](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/), and [the one about Bypass](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/).) Never give a Bypass to `api` alone or to the whole address: that would take Access away from all of the book. Nothing that you wrote is in the files under `assets`.
+
+Then look at it in a private window, where you are not signed in. Open `https://clcbook.gabrieljspiro.com/read`.
+
+You should see: the page for readers, not Cloudflare's. Then open `https://clcbook.gabrieljspiro.com` in the same window. There you should see Cloudflare's sign-in.
 
 ## Good to know
 
