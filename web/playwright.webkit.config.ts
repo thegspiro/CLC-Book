@@ -28,6 +28,7 @@ export default defineConfig<object, { passkeys: boolean }>({
       "index-marks",
       "attached",
       "comments",
+      "photo-in-text",
     ],
   ].map((name) => `${name}.spec.ts`),
   globalSetup: "./e2e/mysql.ts",
