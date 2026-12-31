@@ -211,9 +211,9 @@ test("no answer is explained, and can be tried again", async () => {
   await heading("River Town");
 });
 
-/** An answer that comes only when it is let go. */
+/** An answer that comes only when it is let go, which waits until somebody has asked for it. */
 function held(answer: object) {
-  let release: () => void = () => undefined;
+  let release: (() => void) | null = null;
   const handler = () =>
     new Promise<object>((resolve) => {
       release = () => {
@@ -222,11 +222,15 @@ function held(answer: object) {
     });
   return {
     handler,
-    release: () =>
-      act(async () => {
-        release();
+    release: async () => {
+      await waitFor(() => {
+        expect(release).not.toBeNull();
+      });
+      await act(async () => {
+        release?.();
         await new Promise((resolve) => setTimeout(resolve));
-      }),
+      });
+    },
   };
 }
 
