@@ -4,6 +4,7 @@ Every person, place, and photo here is invented, and the pictures are drawn by t
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -350,6 +351,27 @@ def test_the_process_makes_what_it_can_and_never_writes_to_the_original(tmp_path
     assert photos.shape_of(work, f"/{PHOTOS}/good.pdf") == (150, 100)  # upright, and smaller
     assert not list(work.rglob("*.jpg")) and not list(work.rglob("*.part"))
     assert before == [(path.read_bytes(), path.stat().st_mtime_ns) for path in (good, torn)]
+
+
+def test_a_photo_on_which_the_process_hangs_is_unread_and_no_other(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "endless.jpg")  # nobody writes into it, so reading it never ends
+    (tmp_path / "good.jpg").write_bytes(photo_file(drawn(60, 40)))
+    (tmp_path / "late.jpg").write_bytes(photo_file(drawn(60, 40)))
+    wanted: dict[str, Json] = {
+        f"/{PHOTOS}/{name}": {"file": str(tmp_path / f"{name[:-4]}.jpg"), "longest": 30}
+        for name in ("good.pdf", "endless.pdf", "late.jpg")  # as for a PDF, and for Word
+    }
+    code = (
+        "import sys, pathlib; from clcbook.exports import photos;"
+        "photos.MOST_SECONDS_FOR_ONE = 1; sys.exit(photos.main(pathlib.Path(sys.argv[1])))"
+    )
+
+    def run(folder: Path) -> int:
+        return subprocess.run(
+            [sys.executable, "-c", code, folder], check=False, timeout=9
+        ).returncode
+
+    assert prepare(tmp_path, wanted, run) == {f"/{PHOTOS}/endless.pdf"}
 
 
 def test_the_server_and_the_worker_open_no_picture() -> None:
