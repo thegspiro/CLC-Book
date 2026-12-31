@@ -2,11 +2,12 @@
 is real."""
 
 import json
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import uuid1, uuid4
 
 import httpx
 import pytest
@@ -17,7 +18,8 @@ from sqlalchemy.orm import Session
 from clcbook.app import create_app
 from clcbook.auth.tokens import hash_token
 from clcbook.config import Settings
-from clcbook.models import Audience, Comment, CommentReply, Role, Share
+from clcbook.models import Audience, Comment, CommentReply, GuestDevice, Role, Share
+from clcbook.sharing import comments
 from clcbook.sharing.comments import MOST_A_DAY, MOST_WAITING
 from clcbook.sharing.places import plain, to_units
 from clcbook.sharing.reading import GUEST_COOKIE, WRITER_COOKIE
@@ -32,7 +34,7 @@ RAIN = "\U0001f327"
 GUEST_KEYS = {
     *("id", "place", "is_gone", "words", "name", "said", "written_at", "replies"),
 }
-NO_COMMENTS = {"name": "", "comments": []}
+NO_COMMENTS = {"name": "", "comments": [], "can_write": False}
 
 
 @pytest.fixture
@@ -65,6 +67,11 @@ class Commented(Owner):
     def take_down(self, slug: str) -> None:
         (part,) = [one for one in self.parts() if one["slug"] == slug]
         self.call("POST", f"/{part['id']}/take-down")
+
+    def number(self, key: str) -> int:
+        """What the author's page calls the comment that a guest knows by its key."""
+        self.db.rollback()
+        return self.db.scalars(select(Comment.id).where(Comment.key == key)).one()
 
     def count(self) -> int:
         self.db.rollback()
@@ -153,13 +160,15 @@ def guest(app: FastAPI, author: Commented) -> Guest:
 
 def test_a_comment_on_words(author: Commented, guest: Guest, mill: tuple[int, str]) -> None:
     piece_id, slug = mill
-    assert guest.answered(slug).json() == NO_COMMENTS
-    about = guest.about(slug, "river", 1)
+    assert guest.answered(slug).json() == NO_COMMENTS | {"can_write": True}
+    about, key = guest.about(slug, "river", 1), str(uuid4())
     before = datetime.now(UTC)
-    made = guest.writes(slug, about, name="  Ann Lee ", said=" It did.\r\n\r\nTwice.\tYes. ")
+    made = guest.writes(
+        slug, about, key=key, name="  Ann Lee ", said=" It did.\r\n\r\nTwice.\tYes. "
+    )
     assert before <= datetime.fromisoformat(made["written_at"]) <= datetime.now(UTC)
-    assert made | {"id": 0, "written_at": ""} == {
-        "id": 0,
+    assert made | {"written_at": ""} == {
+        "id": key,
         "place": 20,
         "is_gone": False,
         "words": "river",
@@ -168,10 +177,16 @@ def test_a_comment_on_words(author: Commented, guest: Guest, mill: tuple[int, st
         "written_at": "",
         "replies": [],
     }
-    assert guest.answered(slug).json() == {"name": "Ann Lee", "comments": [made]}
+    assert guest.answered(slug).json() == {
+        "name": "Ann Lee",
+        "comments": [made],
+        "can_write": True,
+    }
     listed = author.comment()
     assert listed == {
         **made,
+        "id": author.number(key),
+        "is_whole": False,
         "part": {
             "id": author.part()["id"],
             "piece_id": piece_id,
@@ -210,6 +225,8 @@ def test_what_is_no_comment(author: Commented, guest: Guest, mill: tuple[int, st
         {"said": "a\0b"},
         {"key": "x" * 36},
         {"key": str(uuid4()).upper()},
+        {"key": str(uuid1())},
+        {"key": "00000000-0000-0000-0000-000000000000"},
         {"more": 1},
         {"words": "river"},
         {"before": "The "},
@@ -240,7 +257,7 @@ def test_half_an_emoji_beside_the_words(author: Commented, guest: Guest) -> None
         headers={"Content-Type": "application/json"},
     )
     assert (answer.status_code, answer.json()["place"]) == (200, 3)
-    assert (author.comment()["before"], author.comment()["after"]) == (" ", " ")
+    assert (author.comment()["before"], author.comment()["after"]) == (f"{RAIN} ", f" {RAIN}")
 
 
 def test_places_are_in_the_units_of_a_browser(author: Commented, guest: Guest) -> None:
@@ -299,7 +316,7 @@ def test_two_devices_never_see_each_others_comments(
     about = guest.about(slug, "river")
     mine = guest.writes(slug, about, said="Mine.")
     theirs = other.writes(slug, about, said="Theirs.")
-    author.answer(mine["id"], "To you.")
+    author.answer(author.number(mine["id"]), "To you.")
     assert [one["said"] for one in guest.own(slug)] == ["Mine."]
     assert other.own(slug) == [theirs]
     assert "To you." not in other.answered(slug).text
@@ -321,16 +338,20 @@ def test_no_more_than_this_is_in_any_answer(
     author: Commented, guest: Guest, mill: tuple[int, str]
 ) -> None:
     slug, key = mill[1], str(uuid4())
-    sent = guest.send(slug, guest.about(slug, "river"), key=key)
-    author.answer(sent.json()["id"], key=key)
+    sent, reply_key = guest.send(slug, guest.about(slug, "river"), key=key), str(uuid4())
+    author.answer(author.number(key), key=reply_key)
     found = guest.answered(slug)
     assert keys(sent.json()) == GUEST_KEYS
-    assert set(found.json()) == {"name", "comments"}
+    assert set(found.json()) == {"name", "comments", "can_write"}
     assert keys(found.json()["comments"]) == GUEST_KEYS
     assert set(found.json()["comments"][0]["replies"][0]) == {"id", "said", "written_at"}
-    for secret in (key, "Test admin", guest.writer or "-", "before", "part_title"):
+    # A number would tell how many others there are.
+    assert sent.json()["id"] == found.json()["comments"][0]["id"] == key
+    assert found.json()["comments"][0]["replies"][0]["id"] == reply_key
+    for secret in ("Test admin", guest.writer or "-", "before", "part_title"):
         assert secret not in sent.text + found.text
-    assert key not in json.dumps(author.comments())
+    for own in (key, reply_key, guest.writer or "-"):
+        assert own not in json.dumps(author.comments())
 
 
 # --- what may be read, and by whom
@@ -435,6 +456,15 @@ def test_published_again_while_a_guest_writes(
     guest.writes(slug)  # about the whole part, which is always there
 
 
+def test_what_stands_beside_the_words_is_from_the_copy(author: Commented, guest: Guest) -> None:
+    """Also where the words were sent with other spaces."""
+    slug = author.slug(author.chapter("One", p("a  b."), p("It  rained  hard.")), audience="guests")
+    guest.writes(slug, {"words": "It rained", "before": "?", "after": "?", "place": 90})
+    found = author.comment()
+    assert (found["before"], found["after"], found["place"]) == ("a  b.\n", "  hard.", 6)
+    assert found["words"] == "It rained"
+
+
 # --- sent twice
 
 
@@ -459,12 +489,20 @@ def test_a_lost_answer_to_the_first_comment(
 ) -> None:
     """The cookie that came with it is lost too."""
     slug, key = mill[1], str(uuid4())
-    made = guest.writes(slug, key=key)
+    made, token = guest.writes(slug, key=key), guest.writer
     guest.http.cookies.delete(WRITER_COOKIE)
     assert guest.own(slug) == []
     assert guest.writes(slug, key=key) == made
+    assert guest.writer == token
     assert guest.own(slug) == [made]
-    assert author.count() == 1
+    # Or another was sent before it was tried again.
+    guest.http.cookies.delete(WRITER_COOKIE)
+    other = guest.writes(slug)
+    assert guest.writer != token
+    assert guest.own(slug) == [other]
+    assert guest.writes(slug, key=key) == made
+    assert guest.own(slug) == [made, other]
+    assert author.count() == 2
 
 
 @pytest.mark.parametrize("is_known", [False, True])
@@ -487,7 +525,10 @@ def test_two_presses_at_once(
             holder.rollback()
         answers = [each.result(timeout=30) for each in both]
     assert [one.status_code for one in answers] == [200, 200]
-    assert answers[0].json()["id"] == answers[1].json()["id"]
+    assert answers[0].json() == answers[1].json()
+    # Whichever comes last, the device is the one that wrote it.
+    assert len({one.cookies[WRITER_COOKIE] for one in answers}) == 1
+    assert guest.own(slug)[-1:] == [answers[0].json()]
     assert author.count() == 1 + is_known
 
 
@@ -502,6 +543,30 @@ def test_taken_down_while_a_comment_is_sent(
         other.execute(update(Share).values(audience=Audience.PRIVATE, body=None))
         other.commit()
         assert sending.result(timeout=30).status_code == 404
+    assert author.count() == 0
+
+
+@pytest.mark.parametrize("what", ["canceled", "left"])
+def test_a_password_that_ends_while_a_comment_is_sent(
+    author: Commented,
+    guest: Guest,
+    mill: tuple[int, str],
+    engine: Engine,
+    root_engine: Engine,
+    what: str,
+) -> None:
+    slug = mill[1]
+    with ThreadPoolExecutor(1) as pool, Session(engine) as other:
+        other.execute(text("SELECT version_num FROM alembic_version FOR UPDATE")).all()
+        sending = pool.submit(guest.send, slug)
+        wait_for_lock_waits(root_engine, 1)
+        if what == "canceled":
+            author.cancel(1)
+        else:
+            author.run(delete(GuestDevice))
+        other.commit()
+        answer = sending.result(timeout=30)
+    assert (answer.status_code, answer.json()) == (401, {"error": "guest_password"})
     assert author.count() == 0
 
 
@@ -536,13 +601,45 @@ def test_the_most_from_one_device_in_a_day(
     guest.writes(slug)
 
 
-def test_the_most_that_wait(author: Commented, guest: Guest, mill: tuple[int, str]) -> None:
-    slug = mill[1]
-    fill(author, MOST_WAITING)
+def test_the_most_that_wait(
+    app: FastAPI, author: Commented, guest: Guest, mill: tuple[int, str]
+) -> None:
+    """From one password: whoever has it cannot stop those who have another."""
+    slug, password_id = mill[1], 1
+    fill(author, MOST_WAITING, password_id=password_id)
+    author.add_password(OTHER)
+    Guest(app, OTHER).writes(slug)
     guest.refuses(429, "too_many_comments", slug)
-    author.deal_with(author.comments()[0]["id"])
+    author.deal_with(author.comments()[-1]["id"])  # not the one of the other password
     guest.writes(slug)
     guest.refuses(429, "too_many_comments", slug)
+    # The author ends it with a new password, on the same device too.
+    author.cancel(password_id)
+    author.add_password("willow bridge candle hill")
+    guest.enters("willow bridge candle hill")
+    guest.writes(slug)
+
+
+def test_many_comments_whose_sides_are_made_up(author: Commented, guest: Guest) -> None:
+    """What a guest says stood beside the words is not what each later search goes by."""
+    lines = [f"The river rose on day {n}, and then the old mill stood still." for n in range(1700)]
+    assert len(" ".join(lines).split()) > 20_000
+    slug = author.slug(author.chapter("Long", *map(p, lines)), audience="guests")
+    whole = "\n".join(lines)
+    at = whole.index("e", 60_000)
+    made_up = {"words": "e", "before": "x" * 59 + "h", "after": "y" * 60, "place": at}
+    place = guest.writes(slug, made_up)["place"]
+    assert whole[place - 1 : place + 1] == "he"
+    author.db.rollback()
+    kept = author.db.scalars(select(Comment)).one()
+    assert (kept.place, kept.before) == (place, whole[place - 60 : place])
+    assert kept.after == whole[place + 1 : place + 61]
+    names = ("share_id", "words", "before", "after", "place")
+    fill(author, MOST_WAITING - 1, **{name: getattr(kept, name) for name in names})
+    author.db.rollback()
+    started = time.process_time()
+    assert {one.placed.place for one in comments.every(author.db)} == {place}
+    assert time.process_time() - started < 2
 
 
 # --- the author
@@ -586,7 +683,14 @@ def test_the_order_of_the_list(app: FastAPI, author: Commented, guest: Guest) ->
     ]
     assert found[6]["part"]["heading_id"] == A
     # What is private has no copy to look in, which is not the same as gone.
-    assert (found[8]["place"], found[8]["is_gone"]) == (None, False)
+    ways = {
+        (one["place"] is not None, one["is_whole"], one["is_gone"]): one["said"] for one in found
+    }
+    assert ways == {
+        (False, True, False): "9",  # about the whole part, also if that is not there
+        (True, False, False): "7",
+        (False, False, False): "8",
+    }
     assert "".join(one["said"] for one in author.comments(second)) == "4567"
     assert author.comments(9_999) == []
     assert {part["slug"]: part["open_comments"] for part in author.parts()} == {
@@ -627,7 +731,7 @@ def test_the_author_keeps_every_comment(author: Commented, guest: Guest, what: s
     assert (found["place"], found["is_gone"]) == (made["place"] if has_copy else None, False)
     if what == "moved":
         assert guest.own(slug) == [made]
-        assert [one["id"] for one in author.comments(other)] == [made["id"]]
+        assert [one["said"] for one in author.comments(other)] == [made["said"]]
         assert author.comments(piece_id) == []
 
 
@@ -644,25 +748,36 @@ def test_a_private_part_whose_chapter_is_deleted_goes_without_its_comments(
     assert (author.comment()["part"], author.comment()["part_title"]) == (None, "The Mill")
 
 
+def without_ids(replies: list[Json]) -> list[Json]:
+    return [{name: reply[name] for name in ("said", "written_at")} for reply in replies]
+
+
 def test_replies(app: FastAPI, author: Commented, guest: Guest, mill: tuple[int, str]) -> None:
     slug, key = mill[1], str(uuid4())
     made = guest.writes(slug)
-    path = f"/comments/{made['id']}/replies"
-    changed = author.answer(made["id"], " Thank\r\nyou. ", key)
-    assert author.answer(made["id"], "Another.", key) == changed == author.comment()
+    number = author.number(made["id"])
+    path = f"/comments/{number}/replies"
+    changed = author.answer(number, " Thank\r\nyou. ", key)
+    assert author.answer(number, "Another.", key) == changed == author.comment()
     (first,) = changed["replies"]
     assert (set(first), first["said"]) == ({"id", "said", "written_at"}, "Thank\nyou.")
-    both = author.answer(made["id"], "And more.")["replies"]
+    both = author.answer(number, "And more.")["replies"]
     assert [one["said"] for one in both] == ["Thank\nyou.", "And more."]
-    assert guest.own(slug) == [made | {"replies": both}]
-    other = Guest(app).writes(slug)
-    for wrong in (f"/comments/{other['id']}/replies/{first['id']}", f"{path}/999"):
+    assert without_ids(guest.own(slug)[0]["replies"]) == without_ids(both)
+    other = author.number(Guest(app).writes(slug)["id"])
+    for wrong in (f"/comments/{other}/replies/{first['id']}", f"{path}/999"):
         author.refuse("not_found", "DELETE", wrong)
     assert author.call("DELETE", f"{path}/{first['id']}")["replies"] == both[1:]
-    assert guest.own(slug)[0]["replies"] == both[1:]
+    assert without_ids(guest.own(slug)[0]["replies"]) == without_ids(both[1:])
     good = {"key": str(uuid4()), "said": "Good."}
     assert author.call("POST", path, good | {"said": " \n"}, 422) == {"error": "comment_missing"}
-    for bad in ({"said": "x" * 4001}, {"said": "a\0"}, {"key": "x"}, {"more": 1}):
+    for bad in (
+        {"said": "x" * 4001},
+        {"said": "a\0"},
+        {"key": "x"},
+        {"key": str(uuid1())},
+        {"more": 1},
+    ):
         author.refuse("invalid_request", "POST", path, good | bad)
     author.refuse("not_found", "POST", "/comments/999/replies", good)
     author.db.rollback()
@@ -671,25 +786,28 @@ def test_replies(app: FastAPI, author: Commented, guest: Guest, mill: tuple[int,
 
 def test_dealt_with(author: Commented, guest: Guest, mill: tuple[int, str]) -> None:
     made = guest.writes(mill[1])
+    number = author.number(made["id"])
     assert author.part()["open_comments"] == 1
-    at = author.deal_with(made["id"])["dealt_with_at"]
+    at = author.deal_with(number)["dealt_with_at"]
     assert at is not None
-    assert author.deal_with(made["id"])["dealt_with_at"] == at
+    assert author.deal_with(number)["dealt_with_at"] == at
     assert author.part()["open_comments"] == 0
     assert guest.own(mill[1]) == [made]  # the guest is not told
-    assert author.deal_with(made["id"], False)["dealt_with_at"] is None
+    assert author.deal_with(number, False)["dealt_with_at"] is None
     assert author.part()["open_comments"] == 1
     author.refuse("not_found", "POST", "/comments/999/dealt-with", {"dealt_with": True})
-    path = f"/comments/{made['id']}/dealt-with"
+    path = f"/comments/{number}/dealt-with"
     author.refuse("invalid_request", "POST", path, {"dealt_with": None})
 
 
 def test_deleting(author: Commented, guest: Guest, mill: tuple[int, str]) -> None:
     slug, key = mill[1], str(uuid4())
-    made, other = guest.writes(slug, key=key), guest.writes(slug)
-    author.answer(made["id"])
-    author.call("DELETE", f"/comments/{made['id']}", status=204)
-    author.refuse("not_found", "DELETE", f"/comments/{made['id']}")
+    guest.writes(slug, key=key)
+    other = guest.writes(slug)
+    number = author.number(key)
+    author.answer(number)
+    author.call("DELETE", f"/comments/{number}", status=204)
+    author.refuse("not_found", "DELETE", f"/comments/{number}")
     assert guest.own(slug) == [other]
     author.db.rollback()
     assert author.db.scalar(select(func.count()).select_from(CommentReply)) == 0
@@ -705,7 +823,8 @@ def test_what_the_list_can_be_asked_for(author: Commented) -> None:
 def test_only_admins_have_to_do_with_comments(
     app: FastAPI, db: Session, guest: Guest, mill: tuple[int, str], role: Role
 ) -> None:
-    made, other = guest.writes(mill[1])["id"], Commented(app, db, role)
+    key, other = guest.writes(mill[1])["id"], Commented(app, db, role)
+    made = other.number(key)
     for method, path, body in (
         ("GET", "", None),
         ("POST", f"/{made}/replies", {"key": str(uuid4()), "said": "Good."}),
@@ -726,9 +845,9 @@ def test_a_restored_backup_has_the_comments(
     author: Commented, guest: Guest, mill: tuple[int, str]
 ) -> None:
     piece_id, slug = mill
-    made = guest.writes(slug, guest.about(slug, "rose"))
-    author.answer(made["id"])
-    before = author.comment()
+    guest.writes(slug, guest.about(slug, "rose"))
+    author.answer(author.comment()["id"])
+    before, own = author.comment(), guest.own(slug)
     backup = back_up(author.db)
     author.run(delete(Comment))
     restore(author.db, backup)
@@ -739,6 +858,6 @@ def test_a_restored_backup_has_the_comments(
     author.publish(piece_id, audience="guests")
     guest.enters(OTHER)
     assert author.comment() == before
-    assert guest.own(slug) == [made | {"replies": before["replies"]}]
+    assert guest.own(slug) == own
     # Nothing new gets the number of a comment that a page may still show.
-    assert guest.writes(slug)["id"] > made["id"] + 1000
+    assert author.number(guest.writes(slug)["id"]) > before["id"] + 1000

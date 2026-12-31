@@ -37,9 +37,9 @@ interface Props {
 type Known = Own | null | undefined;
 
 /** Where the reader goes back to from the form. */
-type Way = { to: "comment"; id: number } | { to: "line"; line: HTMLElement; top: number } | null;
+type Way = { to: "comment"; id: string } | { to: "line"; line: HTMLElement; top: number } | null;
 
-const buttonId = (id: number) => `comment-${id}`;
+const buttonId = (id: string) => `comment-${id}`;
 
 /** The text of a part for guests, on whose words they comment. */
 export function Comments({ slug, release, reload, closed }: Props) {
@@ -60,7 +60,7 @@ export function Comments({ slug, release, reload, closed }: Props) {
     // One that was sent while this was on its way is not in it.
     const missing = sent.current.filter((one) => !found.comments.some(({ id }) => id === one.id));
     const comments = [...found.comments, ...missing];
-    setOwn({ name: missing.at(-1)?.name ?? found.name, comments });
+    setOwn({ ...found, name: missing.at(-1)?.name ?? found.name, comments });
     // Their places are those in the part as it is now. Once for each copy, or it would never end.
     if (!comments.every((one) => standsIn(text, one)) && newest.current !== release.published_at) {
       newest.current = release.published_at;
@@ -111,7 +111,7 @@ export function Comments({ slug, release, reload, closed }: Props) {
       added={(made) => {
         sent.current.push(made);
         const others = own.comments.filter(({ id }) => id !== made.id);
-        setOwn({ name: made.name, comments: [...others, made] });
+        setOwn({ ...own, name: made.name, comments: [...others, made] });
       }}
     />
   );
@@ -141,7 +141,7 @@ function Commented(props: {
   const [news, setNews] = useState("");
   // It was begun before this page was opened, and the reader has not been back at it.
   const [isLeftOver, setLeftOver] = useState(draft.isOpen && draft.said.trim() !== "");
-  const [shown, setShown] = useState<number | null>(null);
+  const [shown, setShown] = useState<string | null>(null);
   const from = useRef<Way>(null);
   const back = useRef<{ way: Way } | null>(null);
 

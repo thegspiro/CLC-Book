@@ -18,7 +18,7 @@ const release = (lines: string[], audience = "guests", published_at = "2026-03-0
 const LINES = ["The river rose. The river fell.", "The river froze."];
 const TEXT = LINES.join("\n");
 const comment = (more: Partial<OwnComment> = {}): OwnComment => ({
-  ...{ id: 7, place: 4, is_gone: false, words: "river", name: "Ann", said: "Which one?" },
+  ...{ id: "seven", place: 4, is_gone: false, words: "river", name: "Ann", said: "Which one?" },
   ...{ written_at: "2026-03-02T09:00:00Z", replies: [] },
   ...more,
 });
@@ -35,7 +35,7 @@ interface Body {
 
 /** A server that keeps each comment once, as the real one does. */
 function guests(given: Partial<Own> = {}, { signedIn = false } = {}) {
-  const own: Own = { name: "", comments: [], ...given };
+  const own: Own = { name: "", comments: [], can_write: !signedIn, ...given };
   const keys = new Map<string, OwnComment>();
   const bodies: Body[] = [];
   const take = (body: unknown) => {
@@ -43,7 +43,7 @@ function guests(given: Partial<Own> = {}, { signedIn = false } = {}) {
     if (signedIn) return refused("guests_only", 403);
     if (name === "") return refused("name_missing", 422);
     bodies.push(body as Body);
-    const made = keys.get(key) ?? comment({ id: 20 + keys.size, name, said, words, place });
+    const made = keys.get(key) ?? comment({ id: key, name, said, words, place });
     if (!keys.has(key)) own.comments = [...own.comments, made];
     keys.set(key, made);
     own.name = name;
@@ -428,13 +428,13 @@ test("what is kept in another form is left alone", async () => {
 });
 
 test("own comments are marked, and open with their replies", async () => {
-  const reply = { id: 1, said: "The Mill River.", written_at: "2026-03-03T09:00:00Z" };
+  const reply = { id: "one", said: "The Mill River.", written_at: "2026-03-03T09:00:00Z" };
   guests({
     name: "Ann",
     comments: [
       comment({ replies: [reply] }),
-      comment({ id: 8, words: "barn", place: null, is_gone: true, said: "Whose barn?" }),
-      comment({ id: 9, words: "", place: null, said: "Good." }),
+      comment({ id: "eight", words: "barn", place: null, is_gone: true, said: "Whose barn?" }),
+      comment({ id: "nine", words: "", place: null, said: "Good." }),
     ],
   });
   await open();
@@ -479,7 +479,7 @@ test("nothing of this is there for whoever is signed in, or on a public part", a
   const server = guests({}, { signedIn: true });
   const { unmount } = await open();
   await waitFor(() => {
-    expect(server.count(POST)).toBe(1);
+    expect(server.count(GET_OWN)).toBe(1);
   });
   await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
   const isBare = () => {
@@ -487,6 +487,7 @@ test("nothing of this is there for whoever is signed in, or on a public part", a
     expect(document.querySelector(".comment-bar")).toBeNull();
   };
   isBare();
+  expect(server.count(POST)).toBe(0); // it is not found out by trying
   unmount();
   server.calls.length = 0;
   server.routes[GET] = release(LINES, "public");

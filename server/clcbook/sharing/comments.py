@@ -6,6 +6,7 @@ get. So nothing here has to change when a part is published again.
 A device is known by a cookie of its own, which opens nothing. Only its hash is kept.
 """
 
+import hashlib
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -15,24 +16,28 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, defer
 
 from clcbook.auth.passkeys import clean_label
-from clcbook.auth.tokens import hash_token, new_token
+from clcbook.auth.tokens import hash_token
 from clcbook.auth.transactions import changed_rows
 from clcbook.errors import ApiError
 from clcbook.models import Comment, CommentReply, Share
 from clcbook.sharing import store
-from clcbook.sharing.places import find, plain
+from clcbook.sharing.places import find, plain, stand, to_units
 
 NAME_LENGTH = 80
 SAID_LENGTH = 4000  # of a comment and of a reply
 WORDS_LENGTH = 1000
 SIDE_LENGTH = 60
 MOST_A_DAY = 100  # from one device
-MOST_WAITING = 2000  # not dealt with, from all
+# Not dealt with, from all who are in with one password. So whoever sends too many stops only those,
+# and the author can end it with a new password.
+MOST_WAITING = 2000
+_TOKEN_OF = "clc_writer:"
 
 
 @dataclass(frozen=True)
 class About:
-    """The words that a comment is about, where the guest saw them."""
+    """The words that a comment is about, where the guest saw them. What stood beside them helps to
+    find them once, and is not kept: see write()."""
 
     words: str
     before: str
@@ -121,6 +126,7 @@ def of_device(db: Session, share: Share, token: str | None) -> tuple[str, list[P
 def write(
     db: Session,
     share: Share,
+    password_id: int,
     token: str | None,
     key: str,
     name: str,
@@ -135,31 +141,49 @@ def write(
     """
     # A token that nobody gave out is not taken over.
     if not token or not _is_known(db, hash_token(token)):
-        token, _ = new_token()
+        token = _token_of(key)
     writer_hash, text = hash_token(token), _text(share)
     comment = _sent_before(db, key, writer_hash)
     if comment is None:
-        _check_limits(db, writer_hash, now)
+        _check_limits(db, writer_hash, password_id, now)
+        before, after, place = _beside(text, about) if about else ("", "", None)
         comment = Comment(
             share_id=share.id,
             part_title=share.title,
+            password_id=password_id,
             writer_hash=writer_hash,
             key=key,
             name=name,
             words=about.words if about else "",
-            before=about.before if about else "",
-            after=about.after if about else "",
-            place=about.place if about else None,
+            before=before,
+            after=after,
+            place=place,
             said=said,
             written_at=now,
         )
-        if _place(comment, text)[1]:
-            raise ApiError(409, "words_gone")
         db.add(comment)
         db.flush()
-    elif comment.share_id != share.id:  # a key is for one comment
+        return token, Placed(comment, place, False, [])
+    if comment.share_id != share.id:  # a key is for one comment
         raise ApiError(422, "invalid_request")
     return token, _with_places(db, [comment], text)[0]
+
+
+def _token_of(key: str) -> str:
+    """For a device that has no token yet. Both answers to a comment that was sent twice then bring
+    the same. It is as hard to guess as the key, which has 122 random bits."""
+    return hashlib.sha256((_TOKEN_OF + key).encode()).hexdigest()
+
+
+def _beside(text: str | None, about: About) -> tuple[str, str, int]:
+    """What the copy has on each side of the words, and their place. What the guest says of the
+    sides can be made up so that every later search takes long. ApiError if the words are gone."""
+    found = stand(text or "", about.words, about.before, about.after, about.place)
+    if text is None or found is None:
+        raise ApiError(409, "words_gone")
+    begin, end = found
+    before = text[max(begin - SIDE_LENGTH, 0) : begin]
+    return before, text[end : end + SIDE_LENGTH], to_units(text, begin)
 
 
 def _is_known(db: Session, writer_hash: bytes) -> bool:
@@ -170,9 +194,9 @@ def _is_known(db: Session, writer_hash: bytes) -> bool:
 def _sent_before(db: Session, key: str, writer_hash: bytes) -> Comment | None:
     """The comment with this key, which is this device's from now on.
 
-    If the answer to its first comment was lost, so was the cookie that came with it, and the
-    device sends the same again as if it were another. Only the browser that made the key has it,
-    as no answer tells of it.
+    If the answer to its first comment was lost, so was the cookie that came with it. The device
+    can get another with the next comment before it sends the first again. Only this browser has
+    the key, as no other gets it in an answer.
     """
     is_own = Comment.writer_hash == writer_hash
     asked = select(Comment).where(Comment.key == key).order_by(is_own.desc(), Comment.id)
@@ -183,12 +207,12 @@ def _sent_before(db: Session, key: str, writer_hash: bytes) -> Comment | None:
     return found
 
 
-def _check_limits(db: Session, writer_hash: bytes, now: datetime) -> None:
+def _check_limits(db: Session, writer_hash: bytes, password_id: int, now: datetime) -> None:
     count = select(func.count()).select_from(Comment)
     today = count.where(
         Comment.writer_hash == writer_hash, Comment.written_at > now - timedelta(days=1)
     )
-    waiting = count.where(Comment.dealt_with_at.is_(None))
+    waiting = count.where(Comment.password_id == password_id, Comment.dealt_with_at.is_(None))
     if (db.scalar(today) or 0) >= MOST_A_DAY or (db.scalar(waiting) or 0) >= MOST_WAITING:
         raise ApiError(429, "too_many_comments")
 

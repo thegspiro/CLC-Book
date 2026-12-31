@@ -74,8 +74,11 @@ def _whole(text: Any) -> Any:
 
 # What stands on one side of the words.
 Side = Annotated[str, BeforeValidator(_whole), Field(max_length=SIDE_LENGTH)]
-# As crypto.randomUUID() makes them.
-Key = Annotated[str, Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")]
+# As crypto.randomUUID() makes them: version 4, which is random. The token of a device can be made
+# of it, so it has to be hard to guess.
+Key = Annotated[
+    str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+]
 
 
 class CommentBody(BaseModel):
@@ -108,47 +111,51 @@ class CommentBody(BaseModel):
         return About(self.words, self.before, self.after, self.place)
 
 
-class ReplyOut(BaseModel):
-    id: int
+class ReadReply(BaseModel):
+    """`id` is its key, as a number would tell how many there are."""
+
+    id: str
     said: str
     written_at: datetime
 
 
 class CommentOut(BaseModel):
-    """`place` is null for the whole part, and if the words are gone: then `is_gone`."""
+    """`id` is its key, as in ReadReply. `place` is null for the whole part, and if the words are
+    gone: then `is_gone`."""
 
-    id: int
+    id: str
     place: int | None
     is_gone: bool
     words: str
     name: str
     said: str
     written_at: datetime
-    replies: list[ReplyOut]
+    replies: list[ReadReply]
 
 
 class CommentsOut(BaseModel):
-    """`name` is the one that this device gave last, or ""."""
+    """`name` is the one that this device gave last, or "". `can_write`: they are in with a guest
+    password, and the part is for guests."""
 
     name: str
     comments: list[CommentOut]
-
-
-def replies_out(placed: Placed) -> list[ReplyOut]:
-    return [ReplyOut(id=one.id, said=one.said, written_at=one.written_at) for one in placed.replies]
+    can_write: bool
 
 
 def _comment_out(placed: Placed) -> CommentOut:
     one = placed.comment
     return CommentOut(
-        id=one.id,
+        id=one.key,
         place=placed.place,
         is_gone=placed.is_gone,
         words=one.words,
         name=one.name,
         said=one.said,
         written_at=one.written_at,
-        replies=replies_out(placed),
+        replies=[
+            ReadReply(id=reply.key, said=reply.said, written_at=reply.written_at)
+            for reply in placed.replies
+        ],
     )
 
 
@@ -250,10 +257,10 @@ def _writes_here(slug: str, request: Request, response: Response, db: Session) -
 @router.get("/{slug}/comments", dependencies=[public()])
 def get_comments(slug: str, request: Request, response: Response, db: DbSession) -> CommentsOut:
     if not _writes_here(slug, request, response, db):
-        return CommentsOut(name="", comments=[])
+        return CommentsOut(name="", comments=[], can_write=False)
     share = _part(slug, db)  # as it is after that
     name, found = comments.of_device(db, share, request.cookies.get(WRITER_COOKIE))
-    return CommentsOut(name=name, comments=[_comment_out(one) for one in found])
+    return CommentsOut(name=name, comments=[_comment_out(one) for one in found], can_write=True)
 
 
 @router.post("/{slug}/comments", dependencies=[public()])
@@ -269,15 +276,20 @@ def add_comment(
     share = _part(slug, db)  # it can have been taken down, or published again, until now
     if share.audience != Audience.GUESTS:
         raise guests_only
+    now = datetime.now(UTC)
+    password_id = passwords.in_with(db, request.cookies.get(GUEST_COOKIE, ""), now)
+    if password_id is None:  # canceled until now
+        raise ApiError(401, "guest_password")
     token, made = comments.write(
         db,
         share,
+        password_id,
         request.cookies.get(WRITER_COOKIE),
         body.key,
         name,
         said,
         body.about(),
-        datetime.now(UTC),
+        now,
     )
     _set_cookie(response, WRITER_COOKIE, token)
     return _comment_out(made)

@@ -102,25 +102,28 @@ def find(text: str, words: str, before: str, after: str, place: int) -> int | No
     `place` may be beyond its end or in the middle of a character. If nothing matches as it is,
     all runs of white space count as one space.
     """
+    found = stand(text, words, before, after, place)
+    return None if found is None else to_units(text, found[0])
+
+
+def stand(text: str, words: str, before: str, after: str, place: int) -> tuple[int, int] | None:
+    """The same, with where they begin and end in the text itself, and not in units."""
     if not words:
         return None
-
-    def given(index: int) -> int:
-        return to_units(text, index)
-
-    found = _best(text, words, before, after, place, given)
+    found = _best(text, words, before, after, place, lambda index: to_units(text, index))
     if found is not None:
-        return given(found)
+        return found, found + len(words)
 
     follow, taken = _taken_out(text)
 
-    def as_given(index: int) -> int:
+    def given(index: int) -> int:
+        """Where a character of the evened text stands in the text."""
         runs = bisect_right(follow, index)
-        return given(index + (taken[runs - 1] if runs else 0))
+        return index + (taken[runs - 1] if runs else 0)
 
-    around = (_evened(before), _evened(after))
-    found = _best(_evened(text), _evened(words), *around, place, as_given)
-    return None if found is None else as_given(found)
+    even, around = _evened(words), (_evened(before), _evened(after))
+    found = _best(_evened(text), even, *around, place, lambda index: to_units(text, given(index)))
+    return None if found is None else (given(found), given(found + len(even)))
 
 
 def _best(
@@ -128,6 +131,10 @@ def _best(
 ) -> int | None:
     if words not in text:
         return None
+    # Most often nothing around them has changed, and then no other place can be better.
+    unchanged = [at + len(before) for at in _every(text, before + words + after)]
+    if unchanged:
+        return _nearest(unchanged, place, units)
     # The best place agrees in no fewer characters than the longest agreement on one side alone,
     # so on one of its sides it has at least half of those. Few places do, and only they are
     # looked at one by one.
@@ -136,6 +143,10 @@ def _best(
         _most(len(after), lambda count: words + after[:count] in text),
     )
     in_order = _agreeing(text, words, before, after, longest) if longest else _every(text, words)
+    return _nearest(in_order, place, units)
+
+
+def _nearest(in_order: list[int], place: int, units: Callable[[int], int]) -> int:
     next_one = bisect_left(in_order, place, key=units)
     return min(in_order[max(next_one - 1, 0) : next_one + 1], key=lambda at: abs(units(at) - place))
 

@@ -17,7 +17,7 @@ from clcbook.errors import ApiError
 from clcbook.models import Audience
 from clcbook.sharing import comments, passwords, release, store
 from clcbook.sharing.comments import Listed
-from clcbook.sharing.reading import Key, ReplyOut, replies_out
+from clcbook.sharing.reading import Key
 from clcbook.sharing.release import NotThere
 from clcbook.writing.routes import Admin, HeadingId, PathId, PieceId
 
@@ -79,7 +79,8 @@ class PreviewOut(BaseModel):
 class PartOut(BaseModel):
     """`piece_id` is where a section is now, or null if its chapter was deleted for good. Readers
     get it only while `is_there` is "yes". It is "gone" without a piece, or if its heading is in
-    no text. `open_comments` is how many are not dealt with."""
+    no text. `open_comments` is how many are not dealt with. A private part is not listed: what was
+    written about it is in GuestCommentsOut alone."""
 
     id: int
     slug: str
@@ -134,15 +135,27 @@ class AboutPart(BaseModel):
     title: str
 
 
+class ReplyOut(BaseModel):
+    id: int
+    said: str
+    written_at: datetime
+
+
 class GuestCommentOut(BaseModel):
     """`part` is null once it is off the list for good, and `part_title` is its title when this was
-    written. `place` is null for the whole part, where there are no words, and if they are gone:
-    then `is_gone`. It is null too while the part is private, as there is no copy to look in."""
+    written. One of these is so:
+
+    - `is_whole`: it is about the whole part, and has no words.
+    - `place` is a number: its words stand there in the copy that readers get.
+    - `is_gone`: its words are nowhere in that copy.
+    - None of the three: the part is private now, or null, so there is no copy to look in.
+    """
 
     id: int
     part: AboutPart | None
     part_title: str
     place: int | None
+    is_whole: bool
     is_gone: bool
     words: str
     before: str
@@ -311,6 +324,7 @@ def _comment(one: Listed) -> GuestCommentOut:
         ),
         part_title=comment.part_title,
         place=one.placed.place,
+        is_whole=comment.place is None,
         is_gone=one.placed.is_gone,
         words=comment.words,
         before=comment.before,
@@ -319,7 +333,10 @@ def _comment(one: Listed) -> GuestCommentOut:
         said=comment.said,
         written_at=comment.written_at,
         dealt_with_at=comment.dealt_with_at,
-        replies=replies_out(one.placed),
+        replies=[
+            ReplyOut(id=reply.id, said=reply.said, written_at=reply.written_at)
+            for reply in one.placed.replies
+        ],
     )
 
 

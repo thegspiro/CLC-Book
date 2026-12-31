@@ -392,11 +392,11 @@ sql "SET NAMES utf8mb4;
         VALUES (RANDOM_BYTES(32), 1, NOW(6), NOW(6), NOW(6) + INTERVAL 30 DAY)"
 # What a guest wrote about it, with an answer, and a comment on a part that is no longer there.
 sql "SET NAMES utf8mb4;
-    INSERT INTO comments (id, share_id, part_title, writer_hash, \`key\`, name, words, \`before\`,
-        after, place, said, written_at) VALUES
-        (1, 1, 'Ἐν ἀρχῇ 😀', RANDOM_BYTES(32), UUID(), 'Ἀθηνᾶ 😀', 'λόγος', 'ὁ ', ' ἦν 😀', 3,
+    INSERT INTO comments (id, share_id, password_id, part_title, writer_hash, \`key\`, name, words,
+        \`before\`, after, place, said, written_at) VALUES
+        (1, 1, 1, 'Ἐν ἀρχῇ 😀', RANDOM_BYTES(32), UUID(), 'Ἀθηνᾶ 😀', 'λόγος', 'ὁ ', ' ἦν 😀', 3,
             CONCAT('שָׁלוֹם 😀', CHAR(10), '<b>'), NOW(6)),
-        (2, NULL, 'Ἐν ἀρχῇ 😀', RANDOM_BYTES(32), UUID(), 'Tom', '', '', '', NULL, 'νονά', NOW(6));
+        (2, NULL, NULL, 'Ἐν ἀρχῇ 😀', RANDOM_BYTES(32), UUID(), 'Tom', '', '', '', NULL, 'νονά', NOW(6));
     INSERT INTO comment_replies (id, comment_id, \`key\`, said, written_by, written_at) VALUES
         (1, 1, UUID(), 'εὐχαριστῶ 😀', 1, NOW(6))"
 person pdf 2 || fail "no PDF is made"

@@ -40,6 +40,7 @@ def _comments() -> None:
         _id(),
         sa.Column("share_id", sa.BigInteger, autoincrement=False, nullable=True),
         sa.Column("part_title", sa.String(300), nullable=False),
+        sa.Column("password_id", sa.BigInteger, autoincrement=False, nullable=True),
         sa.Column("writer_hash", mysql.BINARY(32), nullable=False),
         sa.Column("key", mysql.CHAR(36), nullable=False),
         sa.Column("name", sa.String(80), nullable=False),
@@ -55,6 +56,12 @@ def _comments() -> None:
         sa.UniqueConstraint("key", "writer_hash", name="uq_comments_key"),
         sa.ForeignKeyConstraint(
             ["share_id"], ["shares.id"], name="fk_comments_share_id_shares", ondelete="SET NULL"
+        ),
+        sa.ForeignKeyConstraint(
+            ["password_id"],
+            ["guest_passwords.id"],
+            name="fk_comments_password_id_guest_passwords",
+            ondelete="SET NULL",
         ),
         **_OPTIONS,
     )

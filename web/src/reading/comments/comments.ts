@@ -1,16 +1,17 @@
 /** What a guest wrote about a part on this device, and what the author answered. */
 
-import { api, ApiError } from "../../api";
+import { api } from "../../api";
 import type { About } from "./places";
 
 export interface Reply {
-  id: number;
+  id: string;
   said: string;
   written_at: string;
 }
 
 export interface OwnComment {
-  id: number;
+  /** The key that it was sent with. */
+  id: string;
   /** Where its words stand now. Null for one about the whole page, and if they are gone. */
   place: number | null;
   is_gone: boolean;
@@ -25,6 +26,8 @@ export interface Own {
   /** The name that was given last, or "". */
   name: string;
   comments: OwnComment[];
+  /** Whoever is signed in reads the part too, but only guests comment. */
+  can_write: boolean;
 }
 
 interface Written {
@@ -41,27 +44,7 @@ const addressOf = (slug: string) => `/read/${encodeURIComponent(slug)}/comments`
 /** Null for whoever may read but not comment here. */
 export async function ownComments(slug: string, signal: AbortSignal): Promise<Own | null> {
   const own = await api.get<Own>(addressOf(slug), { signal });
-  // Only a guest gets either.
-  if (own.name !== "" || own.comments.length > 0) return own;
-  return (await mayWrite(slug)) ? own : null;
-}
-
-/**
- * Whoever is signed in is answered as a guest who has not written yet, and only sending tells the
- * two apart. A comment without a name is never kept: a guest is told so, and others that they may
- * not write.
- */
-async function mayWrite(slug: string): Promise<boolean> {
-  try {
-    await sendComment(slug, { key: crypto.randomUUID(), name: "", said: "", about: null });
-  } catch (error) {
-    if (!(error instanceof ApiError)) throw error;
-    if (error.code === "guests_only") return false;
-    // Slowed down, which whoever opens many pages can be: sending says it if it is not so.
-    if (error.code === "name_missing" || error.status === 429) return true;
-    throw error;
-  }
-  return true;
+  return own.can_write ? own : null;
 }
 
 export function sendComment(slug: string, written: Written): Promise<OwnComment> {

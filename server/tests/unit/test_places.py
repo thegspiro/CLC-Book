@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from clcbook.sharing.places import find, from_units, plain, to_units
+from clcbook.sharing.places import find, from_units, plain, stand, to_units
 
 CASES = json.loads(
     (Path(__file__).parents[3] / "shared" / "reading" / "places.json").read_text("utf-8")
@@ -36,6 +36,14 @@ def test_a_place_that_is_found_is_that_of_the_words() -> None:
             at = from_units(case["text"], case["found"])
             stands = case["text"][at:]
             assert "".join(stands.split()).startswith("".join(case["words"].split()))
+
+
+def test_where_words_begin_and_end() -> None:
+    text = f"{RAIN} It\n rained  hard."
+    assert stand(text, "It rained", "", "", 0) == (2, 12)
+    assert stand(text, "It rained ", "", "", 0) == (2, 14)
+    assert stand(text, "hard.", "", "", 0) == (14, 19)
+    assert stand(text, "It snowed", "", "", 0) is None
 
 
 def test_places_in_the_units_of_a_browser() -> None:

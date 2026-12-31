@@ -177,19 +177,20 @@ def test_a_key_is_there_once_for_a_device_and_for_a_comment(db: Session) -> None
 
 
 def test_what_goes_with_a_part_a_comment_and_a_user(db: Session, admin: User) -> None:
-    part = share(chapter(db))
-    db.add(part)
+    part, readers = share(chapter(db)), password()
+    db.add_all([part, readers])
     db.flush()
-    one = comment(share_id=part.id)
+    one = comment(share_id=part.id, password_id=readers.id)
     db.add(one)
     db.flush()
     db.add(reply(one, written_by=admin.id))
     db.commit()
     db.delete(admin)
+    db.delete(readers)
     db.delete(db.get_one(Share, part.id))
     db.commit()
-    kept = "SELECT share_id, part_title, dealt_with_at FROM comments"
-    assert db.execute(text(kept)).all() == [(None, "The Mill", None)]
+    kept = "SELECT share_id, password_id, part_title, dealt_with_at FROM comments"
+    assert db.execute(text(kept)).all() == [(None, None, "The Mill", None)]
     assert db.execute(text("SELECT written_by, said FROM comment_replies")).all() == [
         (None, "Thank you.")
     ]
