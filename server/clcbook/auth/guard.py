@@ -23,15 +23,15 @@ COOKIE = "__Host-clc_session"
 # For whom a page believes to act: the user_key of /api/me. The browser sends the cookie of whoever
 # signed in last, and a page may still be open that shows someone else.
 USER_KEY = "X-User-Key"
-_COOKIE_FLAGS: dict[str, Any] = {"path": "/", "secure": True, "httponly": True, "samesite": "lax"}
+COOKIE_FLAGS: dict[str, Any] = {"path": "/", "secure": True, "httponly": True, "samesite": "lax"}
 
 
 def set_session_cookie(response: Response, token: str, life: timedelta = SESSION_LIFE) -> None:
-    response.set_cookie(COOKIE, token, max_age=int(life.total_seconds()), **_COOKIE_FLAGS)
+    response.set_cookie(COOKIE, token, max_age=int(life.total_seconds()), **COOKIE_FLAGS)
 
 
 def clear_session_cookie(response: Response) -> None:
-    response.delete_cookie(COOKIE, **_COOKIE_FLAGS)
+    response.delete_cookie(COOKIE, **COOKIE_FLAGS)
 
 
 def user_key(user: User) -> str:

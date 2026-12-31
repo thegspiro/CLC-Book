@@ -158,6 +158,26 @@ export const messages = {
     "Sources cannot be read from this kind of file. In Zotero, open the File menu, choose Export Library, and under Format choose CSL JSON. Then choose the new file here.",
   nothing_in_file:
     "There is nothing in this file. In Zotero, see whether your library has sources in it, then export it again and choose the new file here.",
+  // For readers without an account.
+  guest_password: "Type the password you were given to read it.",
+  bad_guest_password:
+    "That password does not open anything here. Check each word and try again, or ask the person who gave it to you.",
+  // What guests write about it.
+  name_missing: "Type your name first.",
+  comment_missing: "Type your comment first.",
+  words_gone: "This page was published again just now. Press Send once more.",
+  key_used: "This was not sent, as another comment got in its way. Press Send again.",
+  guests_only: "Comments can no longer be sent for this page. What you typed is still here.",
+  too_many_comments:
+    "No more comments can be sent for now. What you typed is still here. Try again tomorrow.",
+  // Publishing parts of the book, and the passwords for guests.
+  names_left:
+    "Something that could give a real name away is left. Fix each place, or tick “This is fine” beside it.",
+  nothing_written: "Nothing is written here yet, so there is nothing to publish.",
+  password_too_short: "Make it longer: at least 12 characters, not counting extra spaces.",
+  password_taken: "You have this password already. Choose another one.",
+  too_many_passwords:
+    "You have 20 passwords that work, which is the most. Cancel one of them first.",
   // Made by the web server in front of it.
   slow_down: "There were too many tries. Wait a minute, then try again.",
   // Made in the browser, or by something between it and the server.
@@ -310,7 +330,7 @@ export function photoMessage(code: string): string {
   if (code === "not_found")
     return "This photo is not in the library. Reload the page to see what is there now.";
   if (code === "no_room")
-    return "There is no room left on the server’s drive, so photos cannot be prepared. Make room there, or ask the person who runs the server. The originals are safe.";
+    return "There is no room left on the server’s drive, so photos cannot be prepared. Make room there, or ask the person who runs the server. Then it goes on by itself. The originals are safe.";
   return messageFor(code);
 }
 
@@ -319,6 +339,12 @@ export function folderMessage(code: string): string {
   switch (code) {
     case "no_room":
       return "There is no room left on the server’s drive, so it stopped. What was taken in is safe. Make room there, then try again.";
+    case "no_room_for_it":
+      return "It is larger than the room that is left on the server’s drive. The others go on without it. Make room there, then take it in.";
+    case "folder_gone":
+      return "The folder for photos is not there any more, or it is empty, so it stopped. What was taken in is safe. If it is on another drive, see whether that is there, then try again.";
+    case "ends_early":
+      return "It was taken in, but it ends too early, as when a copy was broken off. If you have the whole file, copy it into the folder again under the same name.";
     case "still_copied":
       return "It was still being copied, or it is gone. If it is there, it is taken in the next time.";
     case "not_allowed_to_read":
@@ -337,4 +363,24 @@ export function folderMessage(code: string): string {
     default:
       return messageFor(code);
   }
+}
+
+/** The same for a guest who comments. */
+export function commentMessage(code: string): string {
+  if (code === "not_found")
+    return "This page was taken down, so your comment was not sent. What you typed is still here, and you can copy it.";
+  if (isUnanswered(code))
+    return "No answer came, so it is not known whether your comment arrived. What you typed is still here. Press Send again in a moment. It does not arrive twice.";
+  if (code === "invalid_request" || code === "bad_request" || code === "method_not_allowed")
+    return "The server could not accept this comment. What you typed is still here. Copy it, then reload the page and try again.";
+  return messageFor(code);
+}
+
+/** The same for the screen on which parts of the book are published. */
+export function sharingMessage(code: string): string {
+  if (code === "not_found")
+    return "This is no longer in the book, or it is in the trash. Look at the Sharing screen for what is there now.";
+  if (code === "invalid_label")
+    return "Say who it is for in 1 to 80 characters, with no tabs or line breaks.";
+  return messageFor(code);
 }

@@ -9,6 +9,7 @@ const pages = [
   ...["/settings", "/outline", "/find", "/sources", "one source", "/people", "one person"],
   ...["/photos", "one photo", "/photos/captions"],
   ...["/people/mentions", "/export", "/write/3"],
+  ...["/sharing", "/sharing/3?for=public"],
 ];
 for (const name of [...pages, "/write/3/versions"])
   test(`${name} made narrow has no sideways scrolling`, async ({ page, setupUrl, stack }) => {

@@ -104,6 +104,14 @@ class Layout(StrEnum):
     READING = "reading"  # the PDF with the photos
 
 
+class Audience(StrEnum):
+    """Who may read a part of the book, besides the people with accounts."""
+
+    PRIVATE = "private"  # nobody
+    GUESTS = "guests"  # anyone with a guest password
+    PUBLIC = "public"
+
+
 def _values(enum: type[StrEnum]) -> list[str]:
     return [member.value for member in enum]
 
@@ -629,6 +637,119 @@ class Upload(Base):
     given_up_at: Mapped[datetime | None]
 
 
+class Share(Base):
+    """A chapter, or a section of one, that was published, and the copy that its readers get.
+    Readers are answered from this row alone, never from the pieces."""
+
+    __tablename__ = "shares"
+    __table_args__ = (UniqueConstraint("piece_id", "heading_id"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Its link. In other capitals it is another one.
+    slug: Mapped[str] = mapped_column(
+        mysql.VARCHAR(22, charset="ascii", collation="ascii_bin"), unique=True
+    )
+    # The chapter it was in when it was last published or taken down. A section can be in another
+    # since, so it is looked for by its heading too, and stays when this one is deleted for good.
+    piece_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("pieces.id", ondelete="SET NULL")
+    )
+    # Of the section, or "" for the whole chapter.
+    heading_id: Mapped[str] = mapped_column(String(12), server_default=text("''"))
+    audience: Mapped[Audience] = mapped_column(Enum(Audience, values_callable=_values))
+    title: Mapped[str] = mapped_column(String(300), server_default=text("''"))
+    # The copy. Null exactly when it is private.
+    body: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    fine: Mapped[list[str]] = mapped_column(JSON, default=list)  # what was ticked as fine
+    # What the copy was made of, so that it can be told what has changed since.
+    text_digest: Mapped[bytes | None] = mapped_column(mysql.BINARY(32))
+    names_digest: Mapped[bytes | None] = mapped_column(mysql.BINARY(32))
+    published_at: Mapped[datetime | None]
+    published_by: Mapped[int | None] = _user_or_null()
+
+
+class GuestPassword(Base):
+    """A password that opens every part that is for guests. Only a scrambled form is kept."""
+
+    __tablename__ = "guest_passwords"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    label: Mapped[str] = mapped_column(String(80))
+    salt: Mapped[bytes] = mapped_column(mysql.BINARY(16))
+    hash: Mapped[bytes] = mapped_column(mysql.BINARY(32), index=True)
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+    canceled_at: Mapped[datetime | None]
+    entered: Mapped[int] = mapped_column(default=0, server_default="0")
+    devices: Mapped[int] = mapped_column(default=0, server_default="0")
+    last_used_at: Mapped[datetime | None]
+
+
+class GuestDevice(Base):
+    """A device that stays in, on the strength of one password."""
+
+    __tablename__ = "guest_devices"
+    __table_args__ = _TABLE
+
+    token_hash: Mapped[bytes] = mapped_column(mysql.BINARY(32), primary_key=True)
+    password_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("guest_passwords.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime]
+    last_seen_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+
+
+class Comment(Base):
+    """What a guest wrote about words of a part, or about all of it. It is kept until the author
+    deletes it, whatever becomes of the part."""
+
+    __tablename__ = "comments"
+    __table_args__ = (UniqueConstraint("key", "writer_hash"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    share_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("shares.id", ondelete="SET NULL")
+    )
+    part_title: Mapped[str] = mapped_column(String(300))  # when it was written
+    # That the guest was in with. How many can wait is counted for each.
+    password_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("guest_passwords.id", ondelete="SET NULL")
+    )
+    # Of the device's own cookie, which opens nothing.
+    writer_hash: Mapped[bytes] = mapped_column(mysql.BINARY(32), index=True)
+    # Made by the browser, so that what was sent twice is kept once. The guest knows the comment by
+    # it, as the id would tell how many there are.
+    key: Mapped[str] = mapped_column(mysql.CHAR(36))
+    name: Mapped[str] = mapped_column(String(80))
+    # As they were sent, and what the copy had on each side. All are "" for the whole part.
+    words: Mapped[str] = mapped_column(Text)
+    before: Mapped[str] = mapped_column(String(60))
+    after: Mapped[str] = mapped_column(String(60))
+    # Where they stood then, in the units of sharing/places.py. Null for the whole part.
+    place: Mapped[int | None]
+    said: Mapped[str] = mapped_column(Text)
+    written_at: Mapped[datetime]
+    dealt_with_at: Mapped[datetime | None]
+
+
+class CommentReply(Base):
+    """What the author answered. The guest is not told who wrote it."""
+
+    __tablename__ = "comment_replies"
+    __table_args__ = (UniqueConstraint("comment_id", "key"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    comment_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("comments.id", ondelete="CASCADE")
+    )
+    key: Mapped[str] = mapped_column(mysql.CHAR(36))
+    said: Mapped[str] = mapped_column(Text)
+    written_by: Mapped[int | None] = _user_or_null()
+    written_at: Mapped[datetime]
+
+
 class Photo(Base):
     """A photo of the library. Nothing deletes one for good. Its original is a file of the upload
     storage, and its smaller copies stand in DATA_DIR/made/: see photos/store.py."""
@@ -755,6 +876,10 @@ class FolderFile(Base):
     problem: Mapped[str | None] = mapped_column(String(40))
     photo_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("photos.id", ondelete="CASCADE")
+    )
+    # That of an earlier file with this name, which was damaged.
+    damaged_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("photos.id", ondelete="SET NULL")
     )
     # The run that last came by it.
     run_id: Mapped[int] = mapped_column(

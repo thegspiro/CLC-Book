@@ -13,15 +13,22 @@ from tests.integration.test_exports_migration import write_a_book
 from tests.integration.test_migrating_sources import source, stops_after
 from tests.integration.test_migrations import (
     ATTACHED_TABLES,
+    COMMENT_TABLES,
     EXPECTED_TABLES,
     PHOTO_TABLES,
+    SHARING_TABLES,
     schema_differences,
     tables,
     version_number,
 )
 
 THIS, BEFORE = "0014", "0013"
-EARLIER_TABLES = EXPECTED_TABLES - {*ATTACHED_TABLES, *PHOTO_TABLES}
+EARLIER_TABLES = EXPECTED_TABLES - {
+    *ATTACHED_TABLES,
+    *SHARING_TABLES,
+    *COMMENT_TABLES,
+    *PHOTO_TABLES,
+}
 
 
 @pytest.fixture

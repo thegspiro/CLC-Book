@@ -276,7 +276,7 @@ test("two thousand photos are there within a second on a slow phone", async ({
 
 for (const [width, height] of sizes)
   test(`photos from a folder on the server, at ${width}`, async ({ page, setupUrl, stack }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     const incoming = join(stack.data, "incoming");
     await rm(incoming, { recursive: true, force: true });
     const isFine = looking(page, width, "folder-");
@@ -319,6 +319,32 @@ for (const [width, height] of sizes)
     await open.click();
     await expect(dialog.getByText(/The last time, 9 photos were taken in/)).toBeVisible();
     await isFine("afterwards");
+
+    // A copy that was broken off, and then the whole file.
+    const takeIn = async (name: string, content: Buffer) => {
+      await lay(name, content);
+      await dialog.getByRole("button", { name: "Look again" }).click();
+      await expect(dialog.getByText(/2 of them are not in the library yet/)).toBeVisible();
+      await dialog.getByRole("button", { name: "Take them in" }).click();
+      await expect(line.getByText(/^1 photo was taken in/)).toBeVisible({ timeout: 30_000 });
+    };
+    const whole = drawn(30);
+    await takeIn("pier.png", whole.subarray(0, Math.round(whole.length / 2)));
+    await expect(line.getByText(/1 file ends too early/)).toBeVisible();
+    await expect(line.getByText(/copy it into the folder again/)).toBeVisible();
+    await expect(page.getByText(/Its file is damaged/)).toBeVisible({ timeout: 40_000 });
+    await isFine("early");
+    await line.getByRole("button", { name: "Close" }).click();
+    await open.click();
+    await takeIn("pier.png", whole);
+    await expect(line.getByText(/is whole now/)).toBeVisible();
+    await expect(page.locator(".photo-wall img")).toHaveCount(10, { timeout: 40_000 });
+    await isFine("whole");
+    await line.getByRole("button", { name: "Remove the damaged one" }).click();
+    await expect(page.getByText("The damaged photo was removed.")).toBeVisible();
+    await expect(line.getByText(/is whole now/)).toBeHidden();
+    await expect(page.getByText(/Its file is damaged/)).toBeHidden();
+    await open.click();
     await dialog.getByRole("button", { name: "Close" }).click();
     await expect(open).toBeFocused();
   });
