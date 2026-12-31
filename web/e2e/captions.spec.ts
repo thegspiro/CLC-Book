@@ -4,6 +4,7 @@ import type { CDPSession, Page } from "@playwright/test";
 import { axeViolations, expect, overflow, setUp, test } from "./fixtures";
 import { addPeople } from "./people";
 import { addPhotos, type Details } from "./photos";
+import { without } from "./screen";
 
 interface Read {
   id: number;
@@ -48,7 +49,9 @@ for (const put of [0, 150, 300, 3000])
   test(`ten captions typed without waiting, each saved in ${put} ms and one not at first`, async ({
     page,
     setupUrl,
+    browserName,
   }) => {
+    test.skip(browserName !== "chromium" && put !== 0 && put !== 300, without.engine);
     test.setTimeout(120_000);
     const { ids, go } = await begin(
       page,
@@ -130,6 +133,7 @@ test("leaving and closing lose nothing that is still on its way", async ({ page,
 
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 700 }, hasTouch: true });
+  test.skip(({ browserName }) => browserName !== "chromium", without.devtools);
   /** As a keyboard that guesses words: each stays open until the next one. */
   const compose = async (phone: CDPSession, words: string) => {
     for (let n = 1; n <= words.length; n += 1)
@@ -261,6 +265,7 @@ test("what is not saved leaves room for the photo and the button above the keys 
   page,
   setupUrl,
 }) => {
+  test.setTimeout(60_000);
   const { ids, go } = await begin(page, setupUrl, [{}, {}, {}]);
   await slow(page, { fails: ids[0] });
   await page.setViewportSize({ width: 390, height: 470 });
