@@ -23,7 +23,8 @@ POOL_RECYCLE_SECONDS = 3600
 # thread for long and give their connection back before.
 AT_ONCE = 36
 # And how many of these for routes that are open to anybody. The other places, and about half of the
-# connections, are left to who writes.
+# connections, are left to the routes of who writes. A stranger who calls one of those takes a place
+# there too, but only until the cookie is looked up.
 OPEN_AT_ONCE = 8
 # As long as SQLAlchemy lets a thread wait for a connection. Then the answer is 503.
 TURN_SECONDS = 30.0
