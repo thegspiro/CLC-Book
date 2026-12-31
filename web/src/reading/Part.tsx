@@ -1,10 +1,11 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { messages } from "../messages";
 import { codeOf } from "../session";
 import { ButtonLink } from "../ui/Button";
 import { Title } from "../ui/Title";
 import { Blocks } from "./Blocks";
+import { Comments } from "./comments/Comments";
 import { PartList } from "./Contents";
 import { Enter } from "./Enter";
 import type { Release, SharedPart } from "./types";
@@ -29,9 +30,11 @@ type State = { is: "opening" } | { is: "open"; release: Release } | { is: "refus
 export function Part({ slug, book, parts, entered, refused, problem }: Props) {
   const [state, setState] = useState<State>({ is: "opening" });
   const tellRefused = useEffectEvent(refused);
+  const running = useRef<AbortSignal>(null); // for as long as this part is shown
   useEffect(() => {
     const stop = new AbortController();
     const { signal } = stop;
+    running.current = signal;
     api.get<Release>(`/read/${encodeURIComponent(slug)}`, { signal }).then(
       (release) => {
         if (!signal.aborted) setState({ is: "open", release });
@@ -48,6 +51,23 @@ export function Part({ slug, book, parts, entered, refused, problem }: Props) {
     };
   }, [slug]);
 
+  const closed = () => {
+    if (running.current?.aborted) return;
+    setState({ is: "refused", code: "guest_password" });
+    refused();
+  };
+  /** What is there stays until the answer is. */
+  const reload = async () => {
+    const signal = running.current;
+    try {
+      const release = await api.get<Release>(`/read/${encodeURIComponent(slug)}`);
+      if (!signal?.aborted) setState({ is: "open", release });
+    } catch (error) {
+      if (codeOf(error) !== "guest_password") throw error;
+      closed();
+    }
+  };
+
   if (state.is === "opening") return <Opening book={book} what="page" />;
   if (state.is === "refused") {
     if (state.code === "guest_password")
@@ -63,7 +83,8 @@ export function Part({ slug, book, parts, entered, refused, problem }: Props) {
     if (state.code === "not_found") return <NotHere book={book} />;
     return problem(state.code);
   }
-  const { title, blocks } = state.release;
+  const { release } = state;
+  const { title, blocks, audience } = release;
   const others = parts.filter((part) => part.slug !== slug);
   return (
     <div className="reader">
@@ -73,7 +94,11 @@ export function Part({ slug, book, parts, entered, refused, problem }: Props) {
             {title}
           </Title>
         </header>
-        <Blocks blocks={blocks} idPrefix="part" />
+        {audience === "guests" ? (
+          <Comments {...{ slug, release, reload, closed }} />
+        ) : (
+          <Blocks blocks={blocks} idPrefix="part" />
+        )}
       </article>
       {others.length > 0 && (
         <nav className="reader-others" aria-labelledby="other-parts">

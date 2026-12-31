@@ -146,6 +146,13 @@ export const messages = {
   guest_password: "Type the password you were given to read it.",
   bad_guest_password:
     "That password does not open anything here. Check each word and try again, or ask the person who gave it to you.",
+  // What guests write about it.
+  name_missing: "Type your name first.",
+  comment_missing: "Type your comment first.",
+  words_gone: "This page was published again just now. Press Send once more.",
+  guests_only: "Comments can no longer be sent for this page. What you typed is still here.",
+  too_many_comments:
+    "No more comments can be sent for now. What you typed is kept on this device. Try again tomorrow.",
   // Publishing parts of the book, and the passwords for guests.
   names_left:
     "Something that could give a real name away is left. Fix each place, or tick “This is fine” beside it.",
@@ -295,6 +302,17 @@ export function uploadMessage(code: string): string {
   if (code === "other_file") return "This file was changed while it was being sent. Send it again.";
   if (code === "server_error")
     return "Something went wrong on the server with this file. The others are sent all the same. Try this one again in a few minutes.";
+  return messageFor(code);
+}
+
+/** The same for a guest who comments. */
+export function commentMessage(code: string): string {
+  if (code === "not_found")
+    return "This page was taken down, so your comment was not sent. What you typed is still here, and you can copy it.";
+  if (isUnanswered(code))
+    return "No answer came, so it is not known whether your comment arrived. What you typed is still here. Press Send again in a moment. It does not arrive twice.";
+  if (code === "invalid_request" || code === "bad_request" || code === "method_not_allowed")
+    return "The server could not accept this comment. What you typed is kept on this device. Reload the page and try again.";
   return messageFor(code);
 }
 

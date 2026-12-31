@@ -44,6 +44,7 @@ function guarded(isIn = false) {
     "GET /read": () => (guest.isIn ? inside : outside),
     "GET /read/the-mill": millText,
     "GET /read/the-flood": () => (guest.isIn ? floodText : refused),
+    "GET /read/the-flood/comments": { name: "Ann", comments: [] },
     "POST /read/enter": (body) => {
       if ((body as { password: string }).password !== "maple river")
         return { error: "bad_guest_password", status: 400 };
