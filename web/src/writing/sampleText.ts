@@ -29,6 +29,12 @@ export const needed = (id: string, note = "") => ({
   attrs: { id: id.padEnd(12, "0"), note },
 });
 
+/** Where a photo stands. Without a caption of its own it has that of the library. */
+export const photo = (photo_id: number, id: string, more: object = {}) => ({
+  type: "photo",
+  attrs: { id: id.padEnd(12, "0"), photo_id, size: "text", caption: null, ...more },
+});
+
 /** Every kind of text there is. */
 export const everyKind = block(
   "doc",
@@ -76,6 +82,10 @@ export const everyKind = block(
     block("listItem", line(words("Tea"))),
   ),
   { type: "sceneBreak" },
+  photo(12, "hall", {
+    size: "half",
+    caption: [words("The "), words("old", "italic"), words(" hall")],
+  }),
   line(
     words("The second winter was harder. The roof let in the rain,"),
     { type: "hardBreak" },

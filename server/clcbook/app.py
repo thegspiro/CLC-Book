@@ -1,5 +1,6 @@
 """The web application, and the checks that run in front of every route."""
 
+import asyncio
 import logging
 import re
 from http import HTTPStatus
@@ -24,6 +25,8 @@ from clcbook.db import make_engine
 from clcbook.errors import ApiError
 from clcbook.exports import routes as exports
 from clcbook.exports.pictures import Pictures
+from clcbook.photos import in_texts, many
+from clcbook.photos import routes as photos
 from clcbook.sharing import reading
 from clcbook.sharing import routes as sharing
 from clcbook.sources import routes as sources
@@ -68,7 +71,6 @@ class Site(BaseModel):
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
-    "Cache-Control": "no-store",
     "Referrer-Policy": "same-origin",
     "X-Robots-Tag": "noindex, nofollow",
 }
@@ -103,7 +105,10 @@ class SecurityHeaders:
             nonlocal started
             if message["type"] == "http.response.start":
                 started = True
-                MutableHeaders(scope=message).update(SECURITY_HEADERS)
+                headers = MutableHeaders(scope=message)
+                headers.update(SECURITY_HEADERS)
+                # Only a route whose answer never changes says anything else.
+                headers.setdefault("Cache-Control", "no-store")
             await send(message)
 
         try:
@@ -212,6 +217,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.engine = make_engine(settings)  # connects on first use
     app.state.pictures = Pictures()
     app.state.drawing = attached.Drawing()
+    app.state.photo_turns = asyncio.Semaphore(photos.AT_ONCE)
     app.add_exception_handler(HTTPException, _http_error)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, _invalid_request)  # type: ignore[arg-type]
     app.add_exception_handler(ApiError, _api_error)  # type: ignore[arg-type]
@@ -241,6 +247,9 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(exports.router)
     app.include_router(transfer.router)
     app.include_router(uploads.router)
+    app.include_router(photos.router)
+    app.include_router(many.router)
+    app.include_router(in_texts.router)
     app.include_router(sharing.router)
     app.include_router(reading.router)
     check_guards(app)

@@ -1,9 +1,17 @@
 import { readFileSync } from "node:fs";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
-import { TextSelection } from "@tiptap/pm/state";
+import { GapCursor } from "@tiptap/pm/gapcursor";
+import { AllSelection, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { afterEach, expect, test } from "vitest";
-import { addSceneBreak, setHeading, toggleHeading, toggleList, toggleQuote } from "./commands";
+import {
+  addSceneBreak,
+  setHeading,
+  toggleHeading,
+  toggleList,
+  toggleQuote,
+  typeIn,
+} from "./commands";
 import { canShow } from "./canShow";
 import { makeEditor } from "./makeEditor";
 import { noteOf } from "./notes";
@@ -11,6 +19,7 @@ import { allNotes } from "./notes/numbers";
 import { countWords, headingsOf } from "./reading";
 import { schema } from "./schema";
 import * as sample from "./sampleText";
+import type { PhotoAttrs } from "./photos/shape";
 import type { TagAttrs } from "./tags/shape";
 import type { Heading } from "./types";
 
@@ -29,7 +38,8 @@ interface Refused {
 const read = (name: string) =>
   JSON.parse(readFileSync(`../shared/writing/${name}.json`, "utf8")) as (Case | Refused)[];
 const ofTags = read("tag-cases");
-const all = [...read("cases"), ...ofTags];
+const ofPhotos = read("photo-cases");
+const all = [...read("cases"), ...ofTags, ...ofPhotos];
 const cases = all.filter((one): one is Case => !("refused" in one));
 const refused = all.filter((one): one is Refused => "refused" in one);
 
@@ -77,6 +87,10 @@ const press = (key: string, more: KeyboardEventInit = {}) => {
 const content = () => editor.getJSON().content;
 /** What stands where, without what headings have beside their words. */
 const shape = () => editor.state.doc.toString().replaceAll(/^doc\(|\)$/g, "");
+const photos = () =>
+  editor.state.doc.children
+    .filter(({ type }) => type.name === "photo")
+    .map(({ attrs }) => attrs as PhotoAttrs);
 const ids = () => headingsOf(editor.state.doc).flatMap((one) => [one, ...one.topics]);
 
 test.each(cases)("goes through the editor as it was: $name", ({ text, words, sections }) => {
@@ -100,7 +114,7 @@ test.each(refused.filter((one) => one.refused === "shape"))("is not shown: $name
 });
 
 const twice = refused.filter((one) => one.refused === "ids");
-test.each(twice.filter((one) => !ofTags.includes(one)))(
+test.each(twice.filter((one) => !ofTags.includes(one) && !ofPhotos.includes(one)))(
   "gets two ids with the first change: $name",
   ({ text }) => {
     editor = makeEditor({ element: document.body, text });
@@ -127,6 +141,20 @@ test.each(twice.filter((one) => ofTags.includes(one)))(
     expect(without(now)).toEqual(without(before));
     expect(new Set(now.map(({ id }) => id)).size).toBe(2);
     for (const { id } of now) expect(id).toMatch(/^[a-z0-9]{12}$/);
+  },
+);
+
+test.each(twice.filter((one) => ofPhotos.includes(one)))(
+  "gets two ids with the first change: $name",
+  ({ text }) => {
+    editor = makeEditor({ element: document.body, text });
+    const before = photos();
+    editor.view.dispatch(editor.state.tr.insertText("a", 2));
+    const now = photos();
+    expect(now.map(({ photo_id }) => photo_id)).toEqual(before.map(({ photo_id }) => photo_id));
+    expect(now[0]?.id).toBe(before[0]?.id);
+    expect(now[1]?.id).toMatch(/^[a-z0-9]{12}$/);
+    expect(now[1]?.id).not.toBe(now[0]?.id);
   },
 );
 
@@ -373,6 +401,117 @@ test("a note never ends in half a character, and has none in it", () => {
   expect(noteOf("ab\ud83d\ude00", 3)).toBe("ab\ud83d\ude00");
   expect(noteOf("ab\ud83d\ude00", 2)).toBe("ab");
   expect(noteOf("a\ud83db\0c\ud83d\ude00", 9)).toBe("abc\ud83d\ude00");
+});
+
+// --- photos
+
+test("a photo is shown as a figure with its own caption, or as a photo", () => {
+  open(
+    sample.photo(1, "one", { caption: [words("The "), words("old", "italic"), words(" hall")] }),
+    {
+      ...sample.photo(2, "two"),
+    },
+  );
+  const all = Array.from(editor.view.dom.querySelectorAll("figure > figcaption"));
+  expect(all.map(({ innerHTML }) => innerHTML)).toEqual(["The <em>old</em> hall", "Photo"]);
+});
+
+test("a photo that is cut and pasted stays the same one, and a copy gets its own id", () => {
+  const own = sample.photo(1, "one", { size: "half", caption: [words("<The> & “hall”", "bold")] });
+  open(p("a"), own, p("b"));
+  editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 3)));
+  const html = editor.view.serializeForClipboard(editor.state.selection.content()).dom.innerHTML;
+  editor.commands.deleteSelection();
+  expect(photos()).toEqual([]);
+  // Safari writes how it looks beside each, and then it is read like that of any other page.
+  for (const from of [html, html.replaceAll("<figure", '<figure style="color: red"')]) {
+    open(p("a"), p("b"));
+    select(5, 5);
+    editor.view.pasteHTML(from);
+    expect(photos()).toEqual([own.attrs]);
+    select(1, 1); // what was pasted is selected, and would be replaced
+    editor.view.pasteHTML(from);
+    const [second, first] = photos();
+    expect(first).toEqual(own.attrs);
+    expect(second).toEqual({ ...own.attrs, id: second?.id });
+    expect(second?.id).not.toBe(first?.id);
+  }
+});
+
+test("a photo that is dragged further up keeps its id, and so does the one it was copied from", () => {
+  open(p("a"), sample.photo(1, "one"));
+  const { tr, doc } = editor.state;
+  const node = doc.child(1);
+  editor.view.dispatch(tr.delete(3, 4).insert(0, node));
+  expect(photos().map(({ id }) => id)).toEqual(["one000000000"]);
+  // A copy that is put before it is the one that gets another.
+  editor.view.dispatch(editor.state.tr.insert(0, node));
+  const [copy, first] = photos();
+  expect(first?.id).toBe("one000000000");
+  expect(copy?.id).not.toBe(first?.id);
+  editor.commands.undo();
+  expect(photos().map(({ id }) => id)).toEqual(["one000000000"]);
+});
+
+test("a page that names a photo in another way brings only its words", () => {
+  open(p());
+  for (const given of ["", "{}", '{"id":"x","photo_id":1,"size":"text","caption":null}']) {
+    editor.view.pasteHTML(
+      `<figure data-photo='${given}'><figcaption>The hall</figcaption></figure>`,
+    );
+    expect(photos()).toEqual([]);
+  }
+  expect(editor.state.doc.textContent).toBe("The hall".repeat(3));
+});
+
+test("a photo comes to stand after a list or quote that it is pasted into, and not in it", () => {
+  open(block("bulletList", block("listItem", p("one")), block("listItem", p("two"))));
+  at("two");
+  editor.view.dispatch(
+    editor.state.tr.replaceSelectionWith(editor.schema.nodeFromJSON(sample.photo(1, "one"))),
+  );
+  expect(photos()).toHaveLength(1);
+  expect(() => {
+    editor.state.doc.check();
+  }).not.toThrow();
+});
+
+test("the cursor gets behind a photo at the end, and what is typed there is a paragraph", () => {
+  open(p("a"), sample.photo(1, "one"));
+  editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 3)));
+  press("ArrowRight");
+  expect(editor.state.selection).toBeInstanceOf(GapCursor);
+  expect(editor.state.selection.head).toBe(4);
+  editor.view.dispatch(editor.state.tr.insertText("b"));
+  expect(shape()).toBe('paragraph("a"), photo, paragraph("b")');
+});
+
+test("in a chapter of only a photo the cursor is behind it, so that no letter takes its place", () => {
+  open(sample.photo(1, "one"), sample.photo(2, "two"));
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  editor.view.dom.focus();
+  expect(editor.state.selection).toBeInstanceOf(GapCursor);
+  editor.view.dispatch(editor.state.tr.insertText("a"));
+  expect(shape()).toBe('photo, photo, paragraph("a")');
+  open(sample.photo(1, "one"));
+  typeIn(editor, "one\ntwo");
+  expect(shape()).toBe('photo, paragraph("one"), paragraph("two")');
+});
+
+test("plain words from a text with a photo say that there is one", () => {
+  const own = { caption: [words("The "), words("hall", "bold")] };
+  open(p("a"), sample.photo(1, "one", own), sample.photo(2, "two"), p("b"));
+  const plain = () => {
+    editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
+    return editor.view.serializeForClipboard(editor.state.selection.content()).text;
+  };
+  expect(plain()).toBe("a\n\n[Photo: The hall]\n\n[Photo]\n\nb");
+  // With a footnote, another way is taken to them.
+  open(
+    sample.line(words("a"), sample.footnote("n", sample.said(words("x")))),
+    sample.photo(1, "one", own),
+  );
+  expect(plain()).toBe("a[1]\n\n[Photo: The hall]\n\n[1] x");
 });
 
 test("undo stays right when it empties a text of which all was selected", () => {

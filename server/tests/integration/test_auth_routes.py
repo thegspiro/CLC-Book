@@ -212,6 +212,8 @@ def test_signed_out_cookie_stops_working(signed_in: TestClient, app: FastAPI, db
     response = signed_in.post("/api/auth/sign-out")
     assert response.status_code == 204
     assert "Max-Age=0" in response.headers["set-cookie"]
+    # The photos that the browser kept. Not "storage", which has words that were not sent yet.
+    assert response.headers["clear-site-data"] == '"cache"'
     assert COOKIE not in signed_in.cookies
     assert_refused(with_token(app, old).get("/api/me"), 401, "not_signed_in")
     assert signed_in.post("/api/auth/sign-out").status_code == 204
@@ -468,7 +470,7 @@ def test_a_request_in_the_name_of_someone_else_is_refused_everywhere(
         assert isinstance(route.original_route, APIRoute)
         if is_public(route.dependant):
             continue
-        path = re.sub(r"\{\w+\}", "1", route.path or "")
+        path = re.sub(r"\{\w+(:int)?\}", "1", route.path or "")
         for method in route.original_route.methods or ():
             for other in ("c29tZW9uZQ", "", mine + "x"):
                 response = signed_in.request(method, path, json={}, headers={"X-User-Key": other})

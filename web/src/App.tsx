@@ -14,6 +14,7 @@ import { Outdated } from "./screens/Outdated";
 import { Outline } from "./screens/Outline";
 import { People } from "./screens/People";
 import { AddPerson, PersonPage } from "./screens/Person";
+import { Photos } from "./screens/Photos";
 import { Problem } from "./screens/Problem";
 import { RecoveryCode } from "./screens/RecoveryCode";
 import { AddSource, SourcePage } from "./screens/Source";
@@ -27,6 +28,7 @@ import { Setup } from "./screens/Setup";
 import { SignIn } from "./screens/SignIn";
 import { SignInAgain, WordsOfSomeoneElse } from "./screens/SignInAgain";
 import { WrongAddress } from "./screens/WrongAddress";
+import { PhotosProvider } from "./photos/PhotosProvider";
 import { codeOf, SessionProvider, useSession, type Me } from "./session";
 import { SourcesProvider } from "./sources/SourcesProvider";
 import { SharingProvider } from "./sharing/SharingProvider";
@@ -59,6 +61,12 @@ const Import = lazy(() =>
 );
 const IndexMarks = lazy(() =>
   import("./screens/IndexMarks").then(({ IndexMarks }) => ({ default: IndexMarks }), outdated),
+);
+const Captions = lazy(() =>
+  import("./screens/Captions").then(({ Captions }) => ({ default: Captions }), outdated),
+);
+const PhotoPage = lazy(() =>
+  import("./screens/Photo").then(({ PhotoPage }) => ({ default: PhotoPage }), outdated),
 );
 const Zotero = lazy(() =>
   import("./screens/Zotero").then(({ Zotero }) => ({ default: Zotero }), outdated),
@@ -190,7 +198,7 @@ function Pages() {
             <DesksProvider>
               <SourcesProvider>
                 <SubjectsProvider>
-                  <Attachments role={state.me.role}>
+                  <ForWriters role={state.me.role}>
                     <Routes>
                       <Route path="/" element={<LastPiece />} />
                       <Route path="/outline" element={<Outline />} />
@@ -252,6 +260,27 @@ function Pages() {
                             />
                           )}
                           <Route path=":subjectId" element={<PersonPage />} />
+                        </Route>
+                      )}
+                      {may(state.me.role, "work in a chapter") && (
+                        <Route path="/photos">
+                          <Route index element={<Photos />} />
+                          <Route
+                            path="captions"
+                            element={
+                              <Suspense fallback={<Loading />}>
+                                <Captions />
+                              </Suspense>
+                            }
+                          />
+                          <Route
+                            path=":photoId"
+                            element={
+                              <Suspense fallback={<Loading />}>
+                                <PhotoPage />
+                              </Suspense>
+                            }
+                          />
                         </Route>
                       )}
                       {may(state.me.role, "work in a chapter") && (
@@ -323,7 +352,7 @@ function Pages() {
                       </Route>
                       <Route path="*" element={<NotFound />} />
                     </Routes>
-                  </Attachments>
+                  </ForWriters>
                 </SubjectsProvider>
               </SourcesProvider>
               <SignInAgain />
@@ -335,18 +364,23 @@ function Pages() {
   }
 }
 
-/** No reviewer is told that there are any. And only an admin shares parts of the book. */
-function Attachments({ role, children }: { role: Me["role"]; children: ReactNode }) {
+/**
+ * The files of sources and the photos. No reviewer is told that there are any. And only an admin
+ * shares parts of the book.
+ */
+function ForWriters({ role, children }: { role: Me["role"]; children: ReactNode }) {
   if (!may(role, "work in a chapter")) return children;
   return (
     <AttachedProvider>
-      {role === "admin" ? (
-        <SharingProvider>
-          <CommentsProvider>{children}</CommentsProvider>
-        </SharingProvider>
-      ) : (
-        children
-      )}
+      <PhotosProvider>
+        {role === "admin" ? (
+          <SharingProvider>
+            <CommentsProvider>{children}</CommentsProvider>
+          </SharingProvider>
+        ) : (
+          children
+        )}
+      </PhotosProvider>
     </AttachedProvider>
   );
 }

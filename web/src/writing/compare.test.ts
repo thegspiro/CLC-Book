@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { align, compare, rowsOf, type Comparison } from "./compare";
 import { byName, wordsOf, type Told } from "./notes/words";
-import { block, cited, footnote, heading, line, needed, said, words } from "./sampleText";
+import { block, cited, footnote, heading, line, needed, photo, said, words } from "./sampleText";
 
 const p = (text: string) => line(words(text));
 const doc = (...content: object[]) => block("doc", ...content);
@@ -25,6 +25,77 @@ const told = ({ blocks }: Comparison) =>
     ];
     return [`${sign}${sign === "~" ? parts : one.line.text}`, ...one.notes.map(plain)].join(" | ");
   });
+
+const caption = (text: string) => ({ caption: [words(text)] });
+
+test("a photo that was added or taken out is named, and its caption is no word that counts", () => {
+  const [plain, own] = [photo(1, "one"), photo(2, "two", caption("The old hall"))];
+  const found = compare(doc(p("a"), plain), doc(own, p("a")));
+  expect(found.blocks.map(({ is, line }) => [is, line.kind, line.photo?.photo_id])).toEqual([
+    ["added", "photo", 2],
+    ["same", "paragraph", undefined],
+    ["removed", "photo", 1],
+  ]);
+  expect(found.blocks[0]?.line.photo).toEqual(own.attrs);
+  expect(found).toMatchObject({ added: 0, removed: 0, changes: 2, isOther: false });
+});
+
+test("a photo with another caption or size says which", () => {
+  const changed = (old: object, now: object) =>
+    compare(doc(p("a"), photo(1, "one", old)), doc(p("a"), photo(1, "one", now))).blocks[1];
+  const notes = (old: object, now: object) => changed(old, now)?.notes;
+  expect(changed({}, {})).toMatchObject({ is: "same", notes: [] });
+  expect(changed({}, { size: "page" })?.is).toBe("changed");
+  expect(notes({}, { size: "page" })).toEqual([
+    "It was as wide as the text, and is on a page of its own now.",
+  ]);
+  expect(notes(caption("The hall"), { ...caption("The old hall"), size: "half" })).toEqual([
+    "It was as wide as the text, and is half as wide as the text now.",
+    "The caption was “The hall”, and is “The old hall” now.",
+  ]);
+  expect(notes({}, caption("The hall"))).toEqual([
+    "The caption was that of the library, and is “The hall” now.",
+  ]);
+  expect(notes(caption("The hall"), {})).toEqual([
+    "The caption was “The hall”, and is that of the library now.",
+  ]);
+  expect(notes(caption("The hall"), { caption: [] })).toEqual([
+    "The caption was “The hall”, and is gone now.",
+  ]);
+  expect(notes({ caption: [] }, {})).toEqual([
+    "The caption is that of the library now. There was none.",
+  ]);
+  expect(notes(caption("The hall"), { caption: [words("The hall", "italic")] })).toEqual([
+    "The formatting of the caption changed.",
+  ]);
+});
+
+test("a photo that stands elsewhere now was moved, also when its place has another id", () => {
+  const rest = [p("One paragraph."), p("Another of them.")];
+  const found = compare(
+    doc(photo(1, "one"), ...rest),
+    doc(...rest, photo(1, "two", { size: "half" })),
+  );
+  expect(told(found)).toEqual([
+    "< | It is further down now.",
+    "=One paragraph.",
+    "=Another of them.",
+    "> | It was further up. | It was as wide as the text, and is half as wide as the text now.",
+  ]);
+  expect(found).toMatchObject({ added: 0, removed: 0 });
+});
+
+test("a photo goes along with its section, and one that was exchanged is two changes in one", () => {
+  const [one, two] = [
+    [heading(1, "One", "one"), photo(1, "a")],
+    [heading(1, "The second one", "two"), photo(2, "b"), p("Eleven people came that day.")],
+  ];
+  const found = compare(doc(...one, ...two), doc(...two, ...one));
+  expect(found.blocks.filter(({ line }) => line.photo).every(({ is }) => is === "same")).toBe(true);
+  const other = compare(doc(photo(1, "a"), p("x")), doc(photo(2, "a"), p("x")));
+  expect(other.blocks.map(({ is }) => is)).toEqual(["removed", "added", "same"]);
+  expect(other.changes).toBe(1);
+});
 
 test("two texts that are the same", () => {
   const text = doc(heading(1, "One", "one"), p("They met."));

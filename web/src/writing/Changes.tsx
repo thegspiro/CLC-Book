@@ -13,6 +13,7 @@ import {
   type Row,
   type Run,
 } from "./compare";
+import { captionRuns, sizes, type PhotoAttrs } from "./photos/shape";
 import { titled } from "./tree";
 import { isIn } from "./typedAhead";
 import { count, counted } from "./words";
@@ -66,6 +67,21 @@ function paragraphsOf(parts: readonly Part[]) {
   return found;
 }
 
+/** By its caption, as it may be a photo that is no longer there. */
+function PhotoName({ photo }: { photo: PhotoAttrs | null }) {
+  if (photo === null) return "Photo";
+  const { size, caption } = photo;
+  const name = size === "text" ? "Photo" : `Photo, ${sizes[size]}`;
+  if (caption === null) return `${name}, with the caption of the library`;
+  if (caption.length === 0) return `${name}, without a caption`;
+  return (
+    <>
+      {`${name}: `}
+      <Words runs={captionRuns(caption)} />
+    </>
+  );
+}
+
 function LineWords({ line, children }: { line: Line; children: ReactNode }) {
   const { kind, sign, within } = line;
   const place = `line line-${kind} within-${within.length}${within.includes("quote") ? " line-quote" : ""}`;
@@ -74,6 +90,12 @@ function LineWords({ line, children }: { line: Line; children: ReactNode }) {
       <p className={place}>
         <span aria-hidden="true">{"*\u2003*\u2003*"}</span>
         <span className="sr-only">Scene break</span>
+      </p>
+    );
+  if (kind === "photo")
+    return (
+      <p className={place} dir="auto">
+        <PhotoName photo={line.photo} />
       </p>
     );
   const words = (
@@ -101,9 +123,13 @@ function LineWords({ line, children }: { line: Line; children: ReactNode }) {
   );
 }
 
-const names = { paragraph: "paragraph", section: "section heading", topic: "topic heading" };
+const names = {
+  ...{ paragraph: "paragraph", section: "section heading", topic: "topic heading" },
+  ...{ scene: "scene break", photo: "photo" },
+};
 function labelOf({ is, line: { kind, text } }: Block): string {
-  const what = kind === "scene" ? "scene break" : text.trim() === "" ? "empty line" : names[kind];
+  const what =
+    kind === "scene" || kind === "photo" || text.trim() !== "" ? names[kind] : "empty line";
   return {
     ...{ added: `Added ${what}`, removed: `Removed ${what}` },
     ...{ moved: `Moved here`, left: `Moved from here` },
@@ -154,10 +180,10 @@ function BlockView({ block }: { block: Block }) {
         ))
       ) : is === "left" ? (
         <p className="diff-note" dir="auto">
-          {beginning(line.text)}
+          {line.kind === "photo" ? <PhotoName photo={line.photo} /> : beginning(line.text)}
         </p>
       ) : (
-        (line.text.trim() !== "" || line.kind === "scene") && (
+        (line.text.trim() !== "" || line.kind === "scene" || line.kind === "photo") && (
           <LineWords line={line}>
             <Words runs={line.runs} />
           </LineWords>
@@ -178,7 +204,8 @@ const Blocks = ({ blocks }: { blocks: readonly Block[] }) =>
 function Fold({ row }: { row: Extract<Row, { is: "fold" }> }) {
   const [open, setOpen] = useState(false);
   const { blocks, paragraphs, to, isAround } = row;
-  const what = paragraphs === 0 ? "Headings" : counted(paragraphs, "paragraph");
+  const others = blocks.some(({ line }) => line.kind === "photo") ? "Photos" : "Headings";
+  const what = paragraphs === 0 ? others : counted(paragraphs, "paragraph");
   const words = isAround ? `${what} around it in the chapter` : `${what} with no change`;
   return (
     <>

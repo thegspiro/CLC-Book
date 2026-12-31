@@ -756,7 +756,7 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       });
       await areThere(2); // the first of the other two looks
       await shot("look-problem");
-      await page.getByRole("link", { name: "Settings" }).click();
+      await page.getByRole("link", { name: "Sources" }).click();
       await shot("look-leave", false);
     });
 
@@ -778,7 +778,7 @@ for (const scheme of ["Light", "Dark", "High contrast"])
       await page.goto("/sharing");
       await expect(page.getByText(/There are no chapters yet/)).toBeVisible();
       await shot("empty");
-      if (width < 576) {
+      if (width < 768) {
         await button("Account").click();
         await shot("account", false);
         await page.keyboard.press("Escape");

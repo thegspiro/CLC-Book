@@ -168,7 +168,10 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft exte
       same: isSame(contentOf(form, one), saved.content),
     });
   };
-  const toTop = () => box.current?.querySelector("select")?.focus();
+  const toTop = () => {
+    const first = box.current?.querySelector("select");
+    (first ?? box.current?.querySelector<HTMLElement>("[contenteditable]"))?.focus();
+  };
   const throwAway = (words: string) => {
     if (typed !== null) setThrown({ typed, words });
     clear();
@@ -259,7 +262,7 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft exte
     if (wrong === null) return;
     const place = box.current?.querySelector<HTMLElement>(`[data-field="${wrong.field}"]`);
     const isField = place?.matches("input, textarea, button");
-    (isField ? place : place?.querySelector<HTMLElement>("input"))?.focus();
+    (isField ? place : place?.querySelector<HTMLElement>("input, [contenteditable]"))?.focus();
   }, [wrong]);
 
   const submit = () => {
@@ -305,6 +308,11 @@ export function useEditor<One extends Saved & Content, Content, Form, Draft exte
     /** Where to go, as something is wrong there. A new one each time. */
     wrong,
     ...{ isChanged, isBehind },
+    /** What is typed and not saved, also what this render does not know of yet. */
+    now: () => {
+      const { typed } = latest.current;
+      return typed === null || typed.same ? null : typed;
+    },
     isNew: one === null,
     /** Whether the browser keeps all that is typed in this window. */
     isKept: isKept && !store.isOnlyHere(user_key),

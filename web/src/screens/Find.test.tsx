@@ -61,7 +61,10 @@ const rows = () => [...document.querySelectorAll("[data-place]")].map((row) => r
 
 test("the field has the focus, and nothing is asked before two letters", async () => {
   const server = await open();
-  expect(document.activeElement).toBe(screen.getByRole("searchbox"));
+  // The heading takes it first, and the field a moment after it is there.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole("searchbox"));
+  });
   type("h");
   expect(screen.getByText("Type one more letter to begin.")).toBeTruthy();
   await act(() => new Promise((resolve) => setTimeout(resolve, 350)));

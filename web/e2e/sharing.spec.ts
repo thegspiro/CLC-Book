@@ -44,7 +44,7 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
 
     // On a phone the bar has no room for it.
-    if (width < 576) {
+    if (width < 768) {
       await button(page, "Account").click();
       await page.getByRole("menuitem", { name: "Sharing" }).click();
     } else await page.getByRole("link", { name: "Sharing", exact: true }).click();

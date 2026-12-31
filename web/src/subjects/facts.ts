@@ -75,7 +75,7 @@ export const typedFact = ({ from, to, ...fact }: Fact): TypedFact => ({
 });
 
 /** As in the form of a source, a date that nobody has touched stays exactly as it is. */
-function dateOf(typed: string, before: SourceDate | null | undefined): SourceDate | null {
+export function dateOf(typed: string, before: SourceDate | null | undefined): SourceDate | null {
   const words = tidy(typed);
   const isAsBefore = before && !("literal" in before) && dateWords(before) === words;
   return isAsBefore ? before : parseDate(words);

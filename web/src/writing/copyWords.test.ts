@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { DOMParser } from "@tiptap/pm/model";
-import { block, cited, everyKind, footnote, line, needed, said, words } from "./sampleText";
+import { block, cited, everyKind, footnote, line, needed, photo, said, words } from "./sampleText";
 import { asHtml, copyWords, plainWords } from "./copyWords";
 import { NOTED } from "./notes";
 import { cleanHtml } from "./paste";
@@ -50,6 +50,20 @@ test("a footnote is its number in brackets, and the notes are lines below", () =
   expect(page.querySelector("sup")?.nextSibling?.textContent).toBe(" two");
 });
 
+test("a photo is said in words, and pasted here it is the photo again", () => {
+  const own = photo(1, "one", {
+    size: "page",
+    caption: [words("The <old> "), words("hall", "bold")],
+  });
+  const text = block("doc", own, line(words("One")), photo(2, "two"));
+  expect(plainWords(text)).toBe("[Photo: The <old> hall]\n\nOne\n\n[Photo]");
+  const page = document.createElement("div");
+  page.innerHTML = cleanHtml(asHtml(text) ?? "");
+  expect(DOMParser.fromSchema(schema).parse(page).toJSON()).toEqual(text);
+  // A chapter with only a photo is not empty, so nothing may be written over it.
+  expect(plainWords(block("doc", photo(1, "one"))).trim()).not.toBe("");
+});
+
 test("also those of a footnote that this page does not know, which is not in the HTML", () => {
   const strange = { type: "map", content: [{ type: "text", text: "a place" }] };
   const text = block("doc", line(words("One"), footnote("a", strange)));
@@ -61,10 +75,10 @@ test("with the headings, lists, and the like, and without what is private", () =
   const html = asHtml(everyKind) ?? "";
   const page = document.createElement("div");
   page.innerHTML = html;
-  expect(page.querySelectorAll("h2, h3, blockquote, ul, ol, hr, br, strong, em")).toHaveLength(12);
+  expect(page.querySelectorAll("h2, h3, blockquote, ul, ol, hr, br, strong, em")).toHaveLength(13);
   expect(page.querySelectorAll("li")).toHaveLength(5);
   // Only for this page, so that a footnote can be pasted whole.
-  const own = / data-(footnote|note-line|source-needed|id|noted)="[^"]*"/g;
+  const own = / data-(footnote|photo|note-line|source-needed|id|noted)="[^"]*"/g;
   expect(html).not.toContain("Ask who");
   expect(html.replaceAll(own, "")).not.toContain("data-");
   expect(asHtml({ type: "doc", content: [{ type: "text", text: "<b>&" }] })).toBe("&lt;b&gt;&amp;");

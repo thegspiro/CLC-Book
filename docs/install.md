@@ -474,7 +474,7 @@ You should see: `Total reclaimed space`, or `Total`, and a number.
 docker compose logs migrate
 ```
 
-You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports`, `Imports`, `Full downloads`, `People and places`, `Find mentions`, `Family`, `Published names`, `Large files` and `Texts and recordings`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs, the Word files and the file of everything, and reads the Word files that you bring in. At the end of the whole book is the bibliography. It lists the sources that your footnotes cite, and those that you marked to be listed always. After it comes the index, as soon as something in the text is tagged. In a Word file, [Word makes it](#the-index-in-word). Then read [what to know when you write](#what-to-know-when-you-write).
+You should see: one line for each change that your version did not have yet. They end in `Writing`, `Hidden pieces`, `Sources`, `Exports`, `Word exports`, `Imports`, `Full downloads`, `People and places`, `Find mentions`, `Family`, `Published names`, `Large files`, `Texts and recordings`, `Sharing`, `Comments` and `Photos`, in this order. After the last one, step 3 also shows a new line, `worker`: that is the part that makes the PDFs, the Word files and the file of everything, and reads the Word files that you bring in. At the end of the whole book is the bibliography. It lists the sources that your footnotes cite, and those that you marked to be listed always. After it comes the index, as soon as something in the text is tagged. In a Word file, [Word makes it](#the-index-in-word). Then read [what to know when you write](#what-to-know-when-you-write).
 
 If you want to stop after step 2, that is no harm: the book goes on running as it was. Do step 3 when you are ready.
 
@@ -636,6 +636,14 @@ If the page says `Keep this window open`, this browser cannot keep your words at
 
 **If it says `This is open on` and the name of a device,** the chapter is still open there. You can only write in it in one place at a time. Press **Continue here** to go on where you are. If you then type on the other device, it says so, and shows **Continue here** too. What you typed there too late is not lost: it is kept with the **Earlier versions** of that chapter, which you find under **Details** beside the text.
 
+**Your photos** are on the page **Photos**. Press **Add photos** and choose as many as you like at once, or drag them onto the page, also a whole folder. Keep the page open until all of them are sent. If they are on the server already, an admin can take them in with **From the server**: see [many photos at once](#photos-from-a-folder).
+
+- **Which photos:** those of an iPhone (HEIC) and of any other phone, and JPEG, PNG, TIFF, WebP, AVIF, GIF and BMP. Raw files from a camera are not taken: save them as JPEG or TIFF first. One photo can have up to 500 MB.
+- **The originals are kept exactly as you sent them.** What you see in the book are smaller copies. On the page of each photo you can download the original.
+- **Captions:** **Write captions** shows the photos that have none, one after another, with the cursor in the field. What you write is saved while you go on with the next.
+- **The same for many:** press **Select**, choose the photos, press **Fill in**, and write once what they have in common, such as the year or whom the photo is from.
+- **Remove** only hides a photo. It is kept with all you wrote about it: choose **Removed** under **Show**, open it, and press **Put back**.
+
 ## What sharing opens to the internet
 
 Until you share something, a visitor without an account finds the page **Sign in**, and a page for readers with nothing on it. Once you publish a chapter or a section on the page **Sharing**, or add a guest password there, this is what others can reach, and nothing else of the book:
@@ -693,6 +701,7 @@ You should see: the page for readers, not Cloudflare's. Then open `https://clcbo
 - **Using a setup link always makes a new recovery code,** and the printed one from before stops working.
 - **Attempts to sign in that were refused are kept for 90 days,** with the address they came from. Then they are deleted.
 - You stay signed in for 30 days after you last used the book.
+- **On a computer that others use, sign out when you are done.** That also has the browser forget the photos that it kept for itself. An old browser may not do so, and neither does any browser if you were signed out in another way, as after those 30 days. On such a computer, open the book in a private window, which keeps nothing once it is closed.
 
 ### Where the large files are
 
@@ -701,6 +710,7 @@ The book gets its places for photos, scans and recordings one after another, wit
 - **`kept` has every file as it was sent.** Each name there is a long row of letters and numbers, made from what is in the file. So the same photo sent twice takes up its room once. The book never changes or deletes one of these files, and you should not either. The nightly backup saves them all.
 - **A file that is still being sent is in `kept` too,** in the hidden folder `.clcbook-partial`. It is not in the backup. If the connection breaks, sending goes on from there. What nobody has gone on with for seven days is deleted by itself.
 - **`made` has what the book can make again** from the files in `kept`, such as smaller copies of photos. It is not in the backup, and a restore does not bring it back.
+- **`incoming` is for you to put photos into,** if you have many: see [below](#photos-from-a-folder). It is not in the backup either. The photos are, once the book has taken them in.
 
 **If a page says that there is no room left on the server's drive,** nothing is lost: what is in the book stays, and no half file is left among the kept ones. A new file is not even begun if less than 100 MB would then be left on the drive. See how full it is:
 
@@ -716,8 +726,46 @@ You should see: a line for each drive. The number under `Avail` is the room that
 
 Do not delete anything in `kept`, `imports` or `pictures` to make room. After that, send the file again, or press the button to try again if the page still shows it.
 
+<a id="photos-from-a-folder"></a>
+
+### Many photos at once, from a folder on the server
+
+You can add photos on the page **Photos** in your browser, also a whole folder of them. If you have thousands, or if they are on the server already, this way is faster, and no window has to stay open.
+
+The folder is `incoming`, inside the folder for uploaded files. On Unraid that is `/mnt/cache/appdata/clc-book/uploads/incoming`, unless you chose another place. The book makes it when it starts.
+
+**1. Copy your photos into it.** Folders inside it are fine: the name of the folder is kept with the name of each photo, and you can find photos by it. Copy them, and do not move the only ones you have. In a terminal on the server, begin with [the two lines for each time](#each-time). Write the folder with your photos after `FROM=`, in place of `/mnt/user/pictures/family`:
+
+```sh
+FROM=/mnt/user/pictures/family
+D=$(sh ops/setting.sh DATA_PATH) && sudo cp -r --preserve=timestamps "$FROM/." "$D/incoming/" &&
+sudo chown -R --reference="$D" "$D/incoming" && echo copied
+```
+
+You should see: `copied`, after some minutes if there are many. The second part of the command gives the copies to the user that the book runs as, or it could not read them.
+
+If your photos are on another computer, copy them into any shared folder of the server first, and use the name of that folder after `FROM=`. On Unraid, a share with the name `pictures` is at `/mnt/user/pictures`. A program that shows the server's files, with buttons to copy them, works as well. If the book then says that it may not read some, run the command above from `D=` on, without the part with `cp`:
+
+```sh
+D=$(sh ops/setting.sh DATA_PATH) && sudo chown -R --reference="$D" "$D/incoming" && echo done
+```
+
+**2. Take them in.** In the book, as an admin, open **Photos** and choose **From the server**. It says how many photos stand in the folder, how much room they need, and whether that is there. Press **Take them in**. You can close the page. It goes on by itself, also after the server was started anew. PDFs and other files that somebody asks for come first.
+
+**3. Look at the end what it says.** It names each file that could not be taken in, and why. A file that was still being copied is taken in the next time. A file that was written less than a minute ago is waited for. If a file ends too early, as when a copy was broken off, it is taken in and named. Copy the whole file into the folder under the same name and press the button again, and the list has a button to remove the damaged photo. Press the button again whenever you have put more into the folder: only what is new is read.
+
+**4. Then you can empty the folder.** The book has its own copies in `kept`, and never changes what is in `incoming`. Until you empty it, the photos take up their room twice. Look at some of them in the book first.
+
+```sh
+D=$(sh ops/setting.sh DATA_PATH) && sudo find "$D/incoming" -mindepth 1 -delete && echo empty
+```
+
+What is passed over: files that are no photos, links to other places, and files and folders whose name begins with a dot. A photo that is in the library already is not added twice, even if its file has another name.
+
+**About the room.** The photos need their own size on the drive of `DATA_PATH`, and about a twentieth more for the smaller copies. The next backup needs the same size again on the other drive. So 2,000 photos of 10 MB take 20 GB on each. The book leaves 100 MB free, and room for the smaller copies of all that it took in, because its database may be on the same drive. A photo that is too large for what is left is passed over and named. If next to nothing is left, the book stops there and says so. What was taken in by then is safe. Make room, and press the button again. Smaller copies that could not be made for want of room are made by themselves, some minutes after there is room.
+
 ### How much memory it takes
 
 We measured it on a test machine with an almost empty book. Running and at rest, the whole book took about 650 MB, of which the database took 460 MB. While a new version was being built beside the running book, the whole machine, with its own system and the test programs, stayed just under 2 GB. Making a PDF takes more for a moment: for a book of 150,000 words, on 500 pages, about 750 MB on top, for some seconds. With 1,000 tags for people, places, and things in such a book, it was up to about 950 MB, for about ten seconds. A single, very long chapter can take several GB for a moment.
 
-So a machine with 1 GB is too small. One with 2 GB would be tight, above all during an update or while a long PDF is made. With 4 GB there is room to spare. On Unraid, that is what it adds to everything else you run. Many pictures and long recordings need room on the drive, not more memory. Reading a scanned page takes a few hundred MB for some seconds, but never at the same time as a PDF is made. Showing the pages of a PDF beside their words takes about as much, for at most two pages at once.
+So a machine with 1 GB is too small. One with 2 GB would be tight, above all during an update or while a long PDF is made. With 4 GB there is room to spare. On Unraid, that is what it adds to everything else you run. Many pictures and long recordings need room on the drive, not more memory. Reading a scanned page takes a few hundred MB for some seconds, but never at the same time as a PDF is made. Showing the pages of a PDF beside their words takes about as much, for at most two pages at once. A single, very large photo can take up to 1.3 GB for a moment, while its smaller copies are made. Photos are done one after another, so many of them take no more than one.

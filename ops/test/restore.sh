@@ -150,7 +150,8 @@ contents() {
         WHERE table_schema = DATABASE() ORDER BY 1"); do
         case $table in login_sessions | challenges | setup_links | guest_devices) continue ;; esac
         sum=$(sql "CHECKSUM TABLE $table")
-        if [ "$table" = pieces ] || [ "$table" = sources ] || [ "$table" = subjects ]; then
+        if [ "$table" = pieces ] || [ "$table" = sources ] || [ "$table" = subjects ] ||
+            [ "$table" = photos ]; then
             columns=$(sql "SET SESSION group_concat_max_len = 10000;
                 SELECT GROUP_CONCAT('QUOTE(\`', column_name, '\`)' ORDER BY ordinal_position)
                 FROM information_schema.columns WHERE table_schema = DATABASE()
@@ -194,14 +195,14 @@ no_page_goes_on() {
         OR editor_id IS NOT NULL OR editor_saved")" = 0 ] || fail "a piece is still open"
     number=$(sql "SELECT DISTINCT revision FROM pieces")
     [ "$number" -gt "$1" ] || fail "the numbers: $number, after $1"
-    for table in sources subjects; do
+    for table in sources subjects photos; do
         saves_with=$(sql "SELECT DISTINCT revision FROM $table")
         [ "$saves_with" = "$number" ] ||
             fail "the numbers of the $table: $saves_with, and not $number"
     done
     for table in pieces piece_versions outline_steps sources source_versions subjects \
-        subject_versions subject_links uploads source_files shares guest_passwords comments \
-        comment_replies users; do
+        subject_versions subject_links uploads source_files photos photo_versions \
+        shares guest_passwords comments comment_replies users; do
         [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
     done
 }
@@ -215,7 +216,8 @@ ids_go_on() { # TABLE...
 texts() {
     for column in pieces.text piece_versions.text outline_steps.undo \
         sources.fields source_versions.fields subjects.others subject_versions.others \
-        subject_links.words source_files.sought uploads.file_name shares.title \
+        subject_links.words source_files.sought uploads.file_name photos.caption \
+        photos.note photo_versions.caption shares.title \
         guest_passwords.label comments.part_title comments.name comments.words comments.before \
         comments.after comments.said comment_replies.said; do
         echo "$column"
@@ -380,6 +382,16 @@ sql "SET NAMES utf8mb4;
     INSERT INTO uploads (\`key\`, purpose, file_name, bytes, sha256, extension, created_at,
         created_by, done_at, taken_at) VALUES ('aaaaaaaaaaaa', 'photo', 'façade 😀.jpg', 13,
         UNHEX('$photo'), 'jpg', NOW(6), 1, NOW(6), NOW(6))"
+# The photo that uses it, which has an earlier version, and in which one of the records is.
+sql "SET NAMES utf8mb4;
+    INSERT INTO photos (id, made_key, sha256, extension, bytes, file_name, width, height, state,
+        revision, caption, credit, permission, note, created_at, updated_at, updated_by) VALUES
+        (1, 'aaaaaaaaaaaa', UNHEX('$photo'), 'jpg', 13, 'façade 😀.jpg', 40, 30, 'ready', 2,
+        JSON_ARRAY(JSON_OBJECT('type', 'text', 'text', 'Ἡ πρόσοψις 😀 \\ \' \" &')), 'Ann Doe', '',
+        CONCAT('a note 😀', CHAR(13, 10), 'λόγος'), NOW(6), NOW(6), 1);
+    INSERT INTO photo_people VALUES (1, 2, 0);
+    INSERT INTO photo_versions (photo_id, revision, caption, credit, permission, note, people,
+        created_at) SELECT id, 1, caption, '', '', '', JSON_ARRAY(2), created_at FROM photos"
 # A published part, and a guest password that a device stays in with.
 sql "SET NAMES utf8mb4;
     INSERT INTO shares (id, slug, piece_id, audience, title, body, fine, text_digest,
@@ -604,7 +616,15 @@ must_restore "$good"
 [ ! -e "$data/made/one.jpg" ] || fail "what can be made again was brought back"
 [ "$(cat "$data/made/two.jpg")" = 'a new copy' ] || fail "what can be made again was changed"
 rm -r "$data/made" "$backups/files/made"
-ok "files that cannot be copied back are named, and the writing is restored all the same; zip files and made/ stay out"
+# And for the photos that somebody put into the folder for them, which may be gone by then.
+mkdir -p "$backups/files/incoming" "$data/incoming/1987"
+printf 'an old one' >"$backups/files/incoming/one.jpg"
+printf 'a new one' >"$data/incoming/1987/two.jpg"
+must_restore "$good"
+[ ! -e "$data/incoming/one.jpg" ] || fail "a photo that was not taken in was brought back"
+[ "$(cat "$data/incoming/1987/two.jpg")" = 'a new one' ] || fail "a photo that was not taken in was changed"
+rm -r "$data/incoming/1987" "$backups/files/incoming"
+ok "files that cannot be copied back are named, and the writing is restored all the same; zip files, made/ and incoming/ stay out"
 
 # 8, cut off while it loads: by Ctrl-C, which sends INT, and by a crash
 load_held() { [ -e "$tmp/say/held" ]; }
@@ -726,9 +746,11 @@ sql "SET @text = '{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}]}'
         \"pieces\": {\"11\": {\"before\": {\"title\": \"I\"}, \"after\": {\"title\": \"One\"}}},
         \"moved\": [], \"order\": [], \"texts\": {}, \"made\": {}, \"head\": null, \"by_ids\": null,
         \"where\": {\"11\": [\"body\", null, null]}}');
-    DROP TABLE comment_replies, comments, guest_devices, guest_passwords, shares, source_parts,
-        source_files, uploads, mention_refusals, subject_links, subject_versions, subjects,
-        import_answers, imports, exports, jobs,
+    DROP TABLE comment_replies, comments, photo_folder_files, photo_folder_runs,
+        photo_versions, photo_people, photos,
+        guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
+        mention_refusals, subject_links, subject_versions,
+        subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions, sources;
     UPDATE alembic_version SET version_num = '0002'"
 # A day long past here and in 12: on the day of $good, this backup would take its place.
@@ -742,8 +764,8 @@ dc logs --no-color migrate | grep -q "Ran migration 0003" || fail "the migration
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after"
 [ "$(sql 'SELECT COUNT(*) FROM sources')" = 0 ] || fail "the tables made since"
 ids_go_on sources source_versions jobs exports imports subjects subject_versions \
-    subject_links uploads source_files shares guest_passwords comments \
-    comment_replies
+    subject_links uploads source_files photos photo_versions \
+    shares guest_passwords comments comment_replies
 [ "$(sql "SELECT came_from->>'\$.joined', came_from->>'\$.heading' FROM pieces WHERE id = 13")" = \
     "11	aaaaaaaaaaaa" ] || fail "the draft is not listed with the chapter"
 [ "$(sql "SELECT \`undo\`->'\$.went' FROM outline_steps WHERE id = 99")" = "[]" ] || fail "the step"
@@ -754,9 +776,11 @@ up api web
 contents | diff "$tmp/book" - >&2 || fail "the database is not the same"
 as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From before there were any texts. A page of those that were written since is still open.
-sql "DROP TABLE comment_replies, comments, guest_devices, guest_passwords, shares, source_parts,
-        source_files, uploads, mention_refusals, subject_links, subject_versions, subjects,
-        import_answers, imports, exports, jobs,
+sql "DROP TABLE comment_replies, comments, photo_folder_files, photo_folder_runs,
+        photo_versions, photo_people, photos,
+        guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
+        mention_refusals, subject_links, subject_versions,
+        subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions, sources, outline_steps, piece_versions,
         pieces;
     UPDATE alembic_version SET version_num = '0001'"
@@ -766,8 +790,8 @@ must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0001"
 ids_go_on pieces piece_versions outline_steps sources source_versions jobs exports imports \
-    subjects subject_versions subject_links uploads source_files shares guest_passwords comments \
-    comment_replies
+    subjects subject_versions subject_links uploads source_files photos photo_versions \
+    shares guest_passwords comments comment_replies
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
@@ -775,9 +799,11 @@ as_root 'rm /t/backup/daily/db-2001-02-03.sql.gz'
 # From an update that was cut off after the first table of migration 0004.
 sql "UPDATE source_files SET recording_id = NULL; DELETE FROM source_files;
     DELETE FROM source_versions; DELETE FROM sources;
-    DROP TABLE comment_replies, comments, guest_devices, guest_passwords, shares, source_parts,
-        source_files, uploads, mention_refusals, subject_links, subject_versions, subjects,
-        import_answers, imports, exports, jobs,
+    DROP TABLE comment_replies, comments, photo_folder_files, photo_folder_runs,
+        photo_versions, photo_people, photos,
+        guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
+        mention_refusals, subject_links, subject_versions,
+        subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions;
     UPDATE alembic_version SET version_num = '0003'"
 must_back_up
@@ -786,8 +812,8 @@ must_restore db-2001-02-03.sql.gz
 up api web
 [ "$(sql 'SELECT version_num FROM alembic_version')" = "$head" ] || fail "the version after 0003"
 ids_go_on sources source_versions jobs exports imports subjects subject_versions \
-    subject_links uploads source_files shares guest_passwords comments \
-    comment_replies
+    subject_links uploads source_files photos photo_versions \
+    shares guest_passwords comments comment_replies
 dc stop api >/dev/null 2>&1
 must_restore "$good"
 up api web
@@ -1015,18 +1041,20 @@ status_is true null
 rm "$data/other.zip"
 # Nor is what can be made again, or a large file of which only a part is here. A folder of the same
 # name that is elsewhere is.
-mkdir -p "$data/made/small" "$data/kept/.clcbook-partial" "$data/photos/made"
+mkdir -p "$data/incoming/1987" "$data/made/small" "$data/kept/.clcbook-partial" "$data/photos/made"
 printf 'a small copy' >"$data/made/small/one.jpg"
+printf 'not taken in' >"$data/incoming/1987/one.jpg"
 printf 'half a phot' >"$data/kept/.clcbook-partial/7"
 printf 'a photo' >"$data/photos/made/one.jpg"
 printf 'a large photo' >"$data/kept/$photo.jpg"
 must_back_up
 status_is true null
 [ ! -e "$backups/files/made" ] || fail "what can be made again was saved"
+[ ! -e "$backups/files/incoming" ] || fail "a photo that was not taken in yet was saved"
 [ ! -e "$backups/files/kept/.clcbook-partial" ] || fail "a part of a file was saved"
 cmp "$data/kept/$photo.jpg" "$backups/files/kept/$photo.jpg" || fail "a large file is not backed up"
 cmp "$data/photos/made/one.jpg" "$backups/files/photos/made/one.jpg" || fail "a photo is not backed up"
-rm -r "$data/made" "$data/kept" "$data/photos"
+rm -r "$data/made" "$data/incoming/1987" "$data/kept" "$data/photos"
 up worker
 person delete-pdfs || fail "the PDF cannot be deleted"
 [ "$(cd "$data" && find . -type f)" = "./$note" ] || fail "not only the note: $(files "$data")"
@@ -1243,7 +1271,9 @@ go_on_writing
 sql "DROP TABLE source_parts, source_files, source_versions, sources"
 restored_anew
 go_on_writing
-sql "DROP TABLE mention_refusals, subject_links, subject_versions, subjects"
+sql "DROP TABLE photo_folder_files, photo_folder_runs, photo_versions, photo_people, photos,
+    mention_refusals, subject_links,
+    subject_versions, subjects"
 restored_anew
 ok "a second restore gives new numbers and ids, also if the clock stands still or goes back"
 
@@ -1336,9 +1366,11 @@ refused "$good" "highest-number is a folder"
 as_root 'rmdir /t/backup/highest-number'
 # A backup from before there were any texts, on a new server whose clock is at its beginning.
 # Nothing there tells of a high number, but the update has to see that this was a restore.
-sql "DROP TABLE comment_replies, comments, guest_devices, guest_passwords, shares, source_parts,
-        source_files, uploads, mention_refusals, subject_links, subject_versions, subjects,
-        import_answers, imports, exports, jobs,
+sql "DROP TABLE comment_replies, comments, photo_folder_files, photo_folder_runs,
+        photo_versions, photo_people, photos,
+        guest_devices, guest_passwords, shares, source_parts, source_files, uploads,
+        mention_refusals, subject_links, subject_versions,
+        subjects, import_answers, imports, exports, jobs,
         book_layout, citation_settings, source_versions, sources, outline_steps, piece_versions,
         pieces;
     UPDATE alembic_version SET version_num = '0001'"
@@ -1355,8 +1387,8 @@ number=$(next_id users)
 [ "$number" -ge 1000000 ] || fail "the next user: $number"
 dc run --rm -T migrate >"$tmp/migrate.out" 2>&1 || fail "migrate: $(cat "$tmp/migrate.out")"
 for table in pieces piece_versions outline_steps sources source_versions jobs exports imports \
-    subjects subject_versions subject_links uploads source_files shares guest_passwords comments \
-    comment_replies; do
+    subjects subject_versions subject_links uploads source_files photos photo_versions \
+    shares guest_passwords comments comment_replies; do
     [ "$(next_id "$table")" -ge "$number" ] || fail "the next id in $table: $(next_id "$table")"
 done
 rm "$tmp/say/mysql-now"

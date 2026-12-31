@@ -11,6 +11,7 @@ DATA_DIR/made/. Backups and restores leave that folder out: ops/backup/common.sh
 import hashlib
 import os
 import re
+import secrets
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +21,7 @@ from clcbook.exports.files import PARTIAL
 
 # So much at most is read to tell what kind of file it is.
 BEGINNING = 4096
+_COPY = "copy-"  # and never a number, which would be an upload
 _EXTENSION = re.compile(r"[a-z0-9]{1,10}")
 
 
@@ -137,6 +139,31 @@ def keep(data_dir: Path, upload_id: int, extension: str) -> bytes:
     _sync(kept.parent)
     _sync(data_dir)  # for the very first, whose folder is new
     return sha256
+
+
+def scratch(data_dir: Path, job_id: int) -> Path:
+    """For a copy of a file that is on the server already, for keep_copy(). Another worker may be
+    at the same job, if one was away for long, so each has a name of its own."""
+    folder = _partial(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{_COPY}{job_id}-{secrets.token_hex(4)}"
+
+
+def clear_scratch(data_dir: Path, others: set[int]) -> None:
+    """Removes what a worker that was ended left, but nothing of these jobs, which go on."""
+    for path in _partial(data_dir).glob(f"{_COPY}*"):
+        if path.name.split("-")[1] not in {str(job_id) for job_id in others}:
+            path.unlink(missing_ok=True)
+
+
+def keep_copy(data_dir: Path, path: Path, sha256: bytes, size: int, extension: str) -> None:
+    """The same as keep(), of a whole file of whose content this is the sum."""
+    kept = path_of(data_dir, sha256, extension)
+    if _is_whole(kept, size, sha256):
+        return
+    path.replace(kept)
+    _sync(kept.parent)
+    _sync(data_dir)
 
 
 def drop(data_dir: Path, upload_id: int) -> None:

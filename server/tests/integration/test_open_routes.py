@@ -43,7 +43,7 @@ OPEN = {
 }
 SLUG = "a" * 22
 # For the parameters that are no number.
-WORDS = {"slug": SLUG, "look": "open", "page_size": "6x9"}
+WORDS = {"slug": SLUG, "look": "open", "page_size": "6x9", "size": "small"}
 REFUSED = (401, {"error": "not_signed_in"})
 
 
@@ -98,7 +98,7 @@ def routes(app: FastAPI) -> set[tuple[str, str]]:
 
 
 def filled(path: str) -> str:
-    return re.sub(r"\{(\w+)\}", lambda name: WORDS.get(name[1], "1"), path)
+    return re.sub(r"\{(\w+)(?::int)?\}", lambda name: WORDS.get(name[1], "1"), path)
 
 
 def answering(client: TestClient, asked: set[tuple[str, str]]) -> list[str]:

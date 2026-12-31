@@ -1,4 +1,7 @@
-/** The words of a footnote, in one paragraph with only bold, italic, tags, and suggestions. */
+/**
+ * The words of a footnote, in one paragraph with only bold, italic, tags, and suggestions. A
+ * caption is written here too, with bold and italic alone.
+ */
 
 import { Editor, Extension, Node } from "@tiptap/core";
 import { UndoRedo } from "@tiptap/extensions";
@@ -43,7 +46,7 @@ function inOne(nodes: Fragment): Fragment {
   return Fragment.from(words);
 }
 
-const Keys = Extension.create<{ onTag: () => void }>({
+const Keys = Extension.create<{ onTag: () => void; onEnter: () => void }>({
   name: "noteKeys",
   addProseMirrorPlugins: () => [
     anew,
@@ -67,7 +70,10 @@ const Keys = Extension.create<{ onTag: () => void }>({
       "Mod-b": () => editor.commands.toggleMark("bold"),
       "Mod-i": () => editor.commands.toggleMark("italic"),
       // A footnote is one paragraph.
-      Enter: () => true,
+      Enter: () => {
+        options.onEnter();
+        return true;
+      },
       "Shift-Enter": () => true,
       "Mod-Enter": () => true,
     };
@@ -105,13 +111,23 @@ interface Props {
   editable: boolean;
   /** Empty, it is not there yet, or is gone again. Any other keeps the words that it had. */
   isNew?: boolean;
+  /** Only bold and italic, for words that have no tags and no suggestions. */
+  onlyLooks?: boolean;
+  /** The id of what else is said of it. */
+  about?: string | undefined;
+  onEnter?: () => void;
+  /**
+   * Given what tells the words as they are in the field, with a word that is still being composed,
+   * and null when the field goes.
+   */
+  onMade?: (field: { read: () => Words; isComposing: () => boolean } | null) => void;
   /** At every key. Each time the person comes to the field is another visit. */
   onChange: (words: Words, visit: number) => Stored;
 }
 
 /** For the words of another part, give it another key. */
 export function NoteWords(props: Props) {
-  const { label, value, editable } = props;
+  const { label, value, editable, onlyLooks = false, about } = props;
   const id = useId();
   const host = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -132,25 +148,31 @@ export function NoteWords(props: Props) {
   useLayoutEffect(() => {
     const element = host.current;
     if (element === null) return;
-    const { value, editable } = latest.current;
+    const { value, editable, onlyLooks = false } = latest.current;
     const visit = { is: 0, start: value };
     const onTag = () => {
-      if (latest.current.editable) setTagging(targetOf(made.state));
+      if (latest.current.editable && !onlyLooks) setTagging(targetOf(made.state));
     };
+    const onEnter = () => latest.current.onEnter?.();
     const made = new Editor({
       element,
       ...{
         content: docOf(value),
         extensions: [
-          ...[Doc, Paragraph, text, bold, italic, tag, suggestion],
-          Keys.configure({ onTag }),
+          ...[Doc, Paragraph, text, bold, italic],
+          ...(onlyLooks ? [] : [tag, suggestion]),
+          Keys.configure({ onTag, onEnter }),
           UndoRedo,
         ],
       },
       ...{ editable, injectCSS: false, enableInputRules: false, enablePasteRules: false },
       editorProps: {
-        attributes: { role: "textbox", class: "note-words-text", dir: "auto" },
-        ...inWords(),
+        attributes: {
+          ...{ role: "textbox", class: "note-words-text", dir: "auto" },
+          // What the key says on a phone.
+          ...(latest.current.onEnter && { enterkeyhint: "next" }),
+        },
+        ...(onlyLooks ? {} : inWords()),
         transformPastedHTML: cleanHtml,
         handlePaste: (view, _, slice) => {
           const tr = view.state.tr.replaceSelection(new Slice(inOne(slice.content), 0, 0));
@@ -160,6 +182,7 @@ export function NoteWords(props: Props) {
       },
     });
     startBeside(made);
+    const { onMade } = latest.current;
     const read = (): Words => (inOne(made.state.doc.content).toJSON() as Words | null) ?? [];
     /** With what is in the text, and the cursor where it was then. */
     let good = made.state;
@@ -174,7 +197,7 @@ export function NoteWords(props: Props) {
       }
       sent.clear();
       setKept(null);
-      show(made, latest.current.value);
+      show(made, latest.current.value, onlyLooks);
       good = made.state;
     };
     showLatest.current = matchText;
@@ -217,7 +240,19 @@ export function NoteWords(props: Props) {
       setKept(null);
     });
     setEditor(made);
+    onMade?.({
+      read: () => {
+        // ProseMirror reads what is composed a moment later, which its types keep to themselves.
+        const { domObserver } = made.view as unknown as {
+          domObserver: { forceFlush: (always: boolean) => void };
+        };
+        domObserver.forceFlush(true);
+        return read();
+      },
+      isComposing: () => made.view.composing,
+    });
     return () => {
+      onMade?.(null);
       setEditor(null);
       clearTimeout(timer);
       showLatest.current = null;
@@ -240,18 +275,23 @@ export function NoteWords(props: Props) {
     dom.setAttribute("aria-label", label);
     if (editable) dom.removeAttribute("aria-readonly");
     else dom.setAttribute("aria-readonly", "true");
-    if (kept === null) dom.removeAttribute("aria-describedby");
-    else dom.setAttribute("aria-describedby", id);
-  }, [editor, editable, label, kept, id]);
+    const by = kept === null ? about : id;
+    if (by === undefined) dom.removeAttribute("aria-describedby");
+    else dom.setAttribute("aria-describedby", by);
+  }, [editor, editable, label, kept, id, about]);
 
   return (
     <div className="note-words">
       {editable && (
         <Looks
           {...{ editor, label }}
-          onTag={() => {
-            if (editor !== null) setTagging(targetOf(editor.state));
-          }}
+          onTag={
+            onlyLooks
+              ? null
+              : () => {
+                  if (editor !== null) setTagging(targetOf(editor.state));
+                }
+          }
         />
       )}
       {tagging !== null && (
@@ -289,17 +329,20 @@ export function NoteWords(props: Props) {
  * That is no change of the person's, so it is none to undo here. Nor is anything before it, as
  * that would bring back in the field what is gone from the text.
  */
-function show(editor: Editor, words: Words): void {
+function show(editor: Editor, words: Words, isFromEnd = false): void {
   const { state, view, schema } = editor;
   const doc = schema.nodeFromJSON(docOf(words));
   if (doc.eq(state.doc)) return;
-  const at = Math.min(state.selection.head, doc.content.size);
+  const { head } = state.selection;
+  // What came may stand before what is being typed.
+  const from = isFromEnd ? doc.content.size - (state.doc.content.size - head) : head;
+  const at = Math.max(0, Math.min(from, doc.content.size));
   const selection = TextSelection.near(doc.resolve(at), -1);
   view.updateState(EditorState.create({ doc, selection, plugins: state.plugins }));
   startBeside(editor);
 }
 
-function Looks(props: { editor: Editor | null; label: string; onTag: () => void }) {
+function Looks(props: { editor: Editor | null; label: string; onTag: (() => void) | null }) {
   const { editor, label, onTag } = props;
   const is = useSyncExternalStore(
     (tell) => {
@@ -313,7 +356,7 @@ function Looks(props: { editor: Editor | null; label: string; onTag: () => void 
         ? ""
         : [
             ...looks.map(({ mark }) => (editor.isActive(mark) ? mark : "")),
-            canTag(editor.state) ? "canTag" : "",
+            onTag !== null && canTag(editor.state) ? "canTag" : "",
           ].join(" "),
   );
   return (
@@ -338,21 +381,23 @@ function Looks(props: { editor: Editor | null; label: string; onTag: () => void 
           {show}
         </button>
       ))}
-      <button
-        type="button"
-        className="tool tool-tag"
-        title={`Tag a person, place, or thing (${keysOf(TAG_KEYS)})`}
-        aria-keyshortcuts={forReaders(TAG_KEYS)}
-        aria-disabled={!is.split(" ").includes("canTag") || undefined}
-        onMouseDown={(event) => {
-          event.preventDefault();
-        }}
-        onClick={() => {
-          if (is.split(" ").includes("canTag")) onTag();
-        }}
-      >
-        Tag
-      </button>
+      {onTag !== null && (
+        <button
+          type="button"
+          className="tool tool-tag"
+          title={`Tag a person, place, or thing (${keysOf(TAG_KEYS)})`}
+          aria-keyshortcuts={forReaders(TAG_KEYS)}
+          aria-disabled={!is.split(" ").includes("canTag") || undefined}
+          onMouseDown={(event) => {
+            event.preventDefault();
+          }}
+          onClick={() => {
+            if (is.split(" ").includes("canTag")) onTag();
+          }}
+        >
+          Tag
+        </button>
+      )}
     </div>
   );
 }

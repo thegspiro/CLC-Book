@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { photoDrafts } from "./photos/drafts";
+import { useUnreadCaptions } from "./photos/PhotosProvider";
 import { useMe } from "./session";
 import { NotSaved } from "./ui/NotSaved";
 import { count } from "./writing/words";
@@ -11,6 +13,7 @@ import { subjectDrafts } from "./subjects/drafts";
 const forms = [
   { about: "sources", drafts: sourceDrafts, what: "What you typed for a source" },
   { about: "people", drafts: subjectDrafts, what: "What you typed under People and places" },
+  { about: "photos", drafts: photoDrafts, what: "What you typed about a photo" },
 ];
 const kept =
   "is not saved, so nobody else can see it. This browser keeps it, and it is here again when you come back.";
@@ -36,6 +39,7 @@ function aboutFile(fromZotero: FromZotero): { title: string; words: string } {
 export function useLeaving() {
   const { user_key } = useMe();
   const fromZotero = useFromZotero();
+  const hasUnread = useUnreadCaptions();
   const [asks, setAsks] = useState<{ about: string; words: string; go: () => void } | null>(null);
   const [asksAboutFile, setAsksAboutFile] = useState<(() => void) | null>(null);
   const askAboutFile = (go: () => void) => {
@@ -53,9 +57,12 @@ export function useLeaving() {
     const next = () => {
       askFrom(at + 1, go);
     };
-    if (drafts.draftsOf(user_key).length === 0) next();
-    else
-      setAsks({ about, words: `${what} ${drafts.isOnlyHere(user_key) ? lost : kept}`, go: next });
+    const isUnread = about === "photos" && hasUnread();
+    if (drafts.draftsOf(user_key).length === 0 && !isUnread) next();
+    else {
+      const becomes = isUnread || drafts.isOnlyHere(user_key) ? lost : kept;
+      setAsks({ about, words: `${what} ${becomes}`, go: next });
+    }
   };
   return {
     askAboutForms: (go: () => void) => {

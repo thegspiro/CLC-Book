@@ -91,6 +91,12 @@ class JobState(StrEnum):
     FAILED = "failed"
 
 
+class PhotoState(StrEnum):
+    WAITS = "waits"  # for its smaller copies
+    READY = "ready"
+    FAULTY = "faulty"  # it cannot be shown, and `problem` says why
+
+
 class Layout(StrEnum):
     DRAFT = "draft"
     WORD = "word"
@@ -741,3 +747,140 @@ class CommentReply(Base):
     said: Mapped[str] = mapped_column(Text)
     written_by: Mapped[int | None] = _user_or_null()
     written_at: Mapped[datetime]
+
+
+class Photo(Base):
+    """A photo of the library. Nothing deletes one for good. Its original is a file of the upload
+    storage, and its smaller copies stand in DATA_DIR/made/: see photos/store.py."""
+
+    __tablename__ = "photos"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Made by the browser, as that of a source.
+    made_key: Mapped[str] = mapped_column(String(12), unique=True)
+    sha256: Mapped[builtins.bytes] = mapped_column(mysql.BINARY(32), unique=True)
+    extension: Mapped[str] = mapped_column(String(10))
+    bytes: Mapped[int] = mapped_column(BigInteger)
+    file_name: Mapped[str] = mapped_column(String(255))  # as it was sent first
+    # Of the upright picture. They come once it was read.
+    width: Mapped[int | None]
+    height: Mapped[int | None]
+    state: Mapped[PhotoState] = mapped_column(Enum(PhotoState, values_callable=_values))
+    # Why it cannot be shown. If it waits, why it could not be done yet: then `tries` says how
+    # often that was, and `try_at` when it is tried again.
+    problem: Mapped[str | None] = mapped_column(String(40))
+    tries: Mapped[int] = mapped_column(default=0, server_default="0")
+    try_at: Mapped[datetime | None]
+    revision: Mapped[int]
+    caption: Mapped[list[dict[str, Any]]] = mapped_column(JSON)  # text nodes, as in a text
+    credit: Mapped[str] = mapped_column(String(300))
+    taken: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    # This and those in photo_people as they were chosen. Merged ones are followed when read.
+    place_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("subjects.id", ondelete="RESTRICT")
+    )
+    permission: Mapped[str] = mapped_column(String(1000))
+    note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+    # When and by whom what it says was written. Removing it and making its copies leave these.
+    updated_at: Mapped[datetime]
+    updated_by: Mapped[int | None] = _user_or_null()
+    removed_at: Mapped[datetime | None]
+
+
+class PhotoPerson(Base):
+    """Someone in a photo."""
+
+    __tablename__ = "photo_people"
+    __table_args__ = _TABLE
+
+    photo_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("photos.id", ondelete="CASCADE"), primary_key=True
+    )
+    subject_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("subjects.id", ondelete="RESTRICT"), primary_key=True
+    )
+    position: Mapped[int]
+
+
+class PhotoVersion(Base):
+    """An earlier state of what is written about a photo, with when and by whom it was written."""
+
+    __tablename__ = "photo_versions"
+    __table_args__ = (UniqueConstraint("photo_id", "revision"), _TABLE)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    photo_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("photos.id", ondelete="CASCADE"))
+    revision: Mapped[int]
+    caption: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    credit: Mapped[str] = mapped_column(String(300))
+    taken: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    place_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("subjects.id", ondelete="RESTRICT")
+    )
+    people: Mapped[list[int]] = mapped_column(JSON)
+    # Of the change of many at once that ended it, so that the same one is not made twice.
+    change_key: Mapped[str | None] = mapped_column(String(12))
+    permission: Mapped[str] = mapped_column(String(1000))
+    note: Mapped[str] = mapped_column(mysql.MEDIUMTEXT)
+    created_at: Mapped[datetime]
+    created_by: Mapped[int | None] = _user_or_null()
+
+
+class FolderRun(Base):
+    """One time that the photos in DATA_DIR/incoming/ were taken in: see photos/folder.py. How far
+    it is, is counted from the rows of FolderFile."""
+
+    __tablename__ = "photo_folder_runs"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # The one that does the next part of it.
+    job_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("jobs.id", ondelete="SET NULL")
+    )
+    # Of the photos that stood there. Not known until the worker has looked.
+    files: Mapped[int | None]
+    started_at: Mapped[datetime]
+    started_by: Mapped[int | None] = _user_or_null()
+    ended_at: Mapped[datetime | None]
+    stopped: Mapped[bool] = mapped_column(default=False)  # by someone, before its end
+
+
+class FolderResult(StrEnum):
+    """What became of a file in the folder. These values are stored."""
+
+    NEW = "new"
+    THERE = "there"
+    TROUBLE = "trouble"
+    OTHER = "other"  # no photo, which is passed over
+
+
+class FolderFile(Base):
+    """A file in DATA_DIR/incoming/ as it was when it was last looked into. As long as its size and
+    time are the same, it need not be read again."""
+
+    __tablename__ = "photo_folder_files"
+    __table_args__ = _TABLE
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # A name on the drive can be longer than an index takes, and need not be text.
+    path_sha256: Mapped[builtins.bytes] = mapped_column(mysql.BINARY(32), unique=True)
+    name: Mapped[str] = mapped_column(String(1000))  # only to be shown
+    bytes: Mapped[int] = mapped_column(BigInteger)
+    changed_ns: Mapped[int] = mapped_column(BigInteger)
+    result: Mapped[FolderResult] = mapped_column(Enum(FolderResult, values_callable=_values))
+    problem: Mapped[str | None] = mapped_column(String(40))
+    photo_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("photos.id", ondelete="CASCADE")
+    )
+    # That of an earlier file with this name, which was damaged.
+    damaged_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("photos.id", ondelete="SET NULL")
+    )
+    # The run that last came by it.
+    run_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("photo_folder_runs.id", ondelete="CASCADE")
+    )

@@ -172,7 +172,8 @@ services:
       start_interval: 3s
     stop_grace_period: 30s
 
-  # Makes the PDFs. It steps aside by itself for a restore: server/clcbook/exports/worker.py.
+  # Makes the PDFs, and the smaller copies of the photos. It steps aside by itself for a restore:
+  # server/clcbook/exports/worker.py.
   worker:
     <<: *server
     pull_policy: never  # built by api

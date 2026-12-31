@@ -44,15 +44,19 @@ function isNewWords(value: unknown): value is NewWords {
   );
 }
 
+/** Texts with no more than bold and italic, so long at most together. There may be none. */
+export const areWords = (value: unknown, most: number): value is NewWords[] =>
+  isList(value) &&
+  value.every(isNewWords) &&
+  value.reduce((sum, { text }) => sum + lengthOf(text), 0) <= most;
+
 export const isSuggestionAttrs = (value: unknown): value is SuggestionAttrs =>
   has(value, "id", "by", "was", "words") &&
   isId(value.id) &&
   isText(value.by, BY_LENGTH) &&
   isText(value.was, WORDS_LENGTH) &&
   value.was !== "" &&
-  isList(value.words) &&
-  value.words.every(isNewWords) &&
-  value.words.reduce((sum, { text }) => sum + lengthOf(text), 0) <= WORDS_LENGTH;
+  areWords(value.words, WORDS_LENGTH);
 
 const isSuggestion = (mark: unknown): mark is Things =>
   typeof mark === "object" && mark !== null && (mark as Things).type === SUGGESTION;

@@ -16,6 +16,7 @@ from tests.unit.test_document import (
     marked,
     needs,
     p,
+    photo,
     private,
     source,
     stop,
@@ -75,6 +76,18 @@ def test_a_note_that_only_cites_counts_for_something() -> None:
     assert missing(doc(p("x", *many)), doc(p("x", *reversed(many)))) == 0
     one, other = doc(p("x", footnote(source(3)))), doc(p("x", footnote(source(4))))
     assert 0 < missing(one, other) < 20
+
+
+def test_a_photo_and_its_own_caption_count_for_something() -> None:
+    """To choose a photo is work too, and a caption was typed."""
+    chosen, own = doc(p("x"), photo(3)), doc(p("x"), photo(3, caption=[text("The old hall")]))
+    assert 0 < missing(chosen, doc(p("x"))) < 20
+    assert 0 < missing(chosen, doc(p("x"), photo(4))) < 20
+    assert missing(own, chosen) == len(" The old hall")
+    assert missing(chosen, own) == 0
+    # Only moved, or in another size.
+    assert missing(own, doc(own["content"][1], p("x"))) == 0
+    assert missing(chosen, doc(p("x"), photo(3, size="half"))) == 0
 
 
 def test_what_is_chosen_in_a_note_counts_for_something() -> None:

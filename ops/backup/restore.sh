@@ -24,6 +24,7 @@ AFTER_RESTORE=/usr/local/share/clcbook/after-restore.sql
 AFTER_RESTORE_SOURCES=/usr/local/share/clcbook/after-restore-sources.sql
 AFTER_RESTORE_SUBJECTS=/usr/local/share/clcbook/after-restore-subjects.sql
 AFTER_RESTORE_SHARING=/usr/local/share/clcbook/after-restore-sharing.sql
+AFTER_RESTORE_PHOTOS=/usr/local/share/clcbook/after-restore-photos.sql
 RUN="docker compose run --rm restore"
 SAVED=before-restore
 # Holds one number: no restore of this book has given out a higher one. It is outside the
@@ -238,7 +239,7 @@ new_number() {
     ask "SELECT table_name FROM information_schema.columns WHERE table_schema = DATABASE()
         AND column_name = 'revision'
         AND table_name IN ('pieces', 'piece_versions', 'sources', 'source_versions',
-            'subjects', 'subject_versions')" || return 1
+            'subjects', 'subject_versions', 'photos', 'photo_versions')" || return 1
     revisions=0
     for table in $answer; do
         revisions="GREATEST($revisions, (SELECT COALESCE(MAX(revision), 0) FROM $table))"
@@ -449,6 +450,10 @@ for table in shares guest_passwords guest_devices; do
             give_up "$why"
     fi
 done
+# And for the photos.
+if has_line photo_versions "$work/now"; then
+    ask "SET @fresh = $fresh; $(cat "$AFTER_RESTORE_PHOTOS")" || give_up "$why"
+fi
 # MySQL itself sees to it that an id is above all that are there.
 ask "SELECT CONCAT('ALTER TABLE \`', REPLACE(table_name, '\`', '\`\`'),
             '\` AUTO_INCREMENT = $fresh;')

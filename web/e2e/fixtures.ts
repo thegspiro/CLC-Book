@@ -24,6 +24,8 @@ interface Stack {
   origin: string;
   /** The database, for sql(). */
   database: string;
+  /** The folder for uploaded files. */
+  data: string;
   /** Empties the database and returns a setup link for a new Test Admin. */
   newAdmin(): Promise<string>;
   /** Another link for the same person, as after losing every device. */
@@ -185,6 +187,7 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
           await use({
             origin,
             database,
+            data,
             ...{ setupLink, startServer, stopServer, startWorker, stopWorker },
             async newSession() {
               const file = fileURLToPath(new URL("session.py", import.meta.url));
@@ -198,11 +201,13 @@ export const test = base.extend<Fixtures, Options & { stack: Stack }>({
               const tables = [
                 ...["comment_replies", "comments"],
                 ...["guest_devices", "guest_passwords", "shares"],
+                ...["photo_folder_files", "photo_folder_runs"],
                 ...["source_parts", "source_files", "uploads"],
                 ...["import_answers", "imports", "exports", "jobs", "book_layout"],
                 // What went into another piece or part goes with it.
                 ...["outline_steps", "piece_versions", "pieces"],
                 ...["source_versions", "sources", "citation_settings"],
+                ...["photo_versions", "photo_people", "photos"],
                 ...["mention_refusals", "subject_links", "subject_versions", "subjects"],
                 ...["audit_log", "challenges", "login_sessions", "setup_links"],
                 ...["recovery_codes", "passkeys", "users"],
@@ -325,7 +330,17 @@ export async function setUpAndSignOut(page: Page, setupUrl: string): Promise<str
  * Prints what is too wide.
  */
 export async function overflow(page: Page): Promise<number> {
-  const { over, wide } = await page.evaluate(() => {
+  const first = await tooWide(page);
+  if (first.over <= 0) return first.over;
+  // The head takes its narrow form a moment after the window: only what stays too wide is a fault.
+  await page.waitForTimeout(300);
+  const { over, wide } = await tooWide(page);
+  if (over > 0) process.stdout.write(`${over} pixels too wide: ${wide.join("; ") || "nothing"}\n`);
+  return over;
+}
+
+function tooWide(page: Page): Promise<{ over: number; wide: string[] }> {
+  return page.evaluate(() => {
     const html = document.documentElement;
     const { width } = html.getBoundingClientRect();
     const all = [...document.querySelectorAll("*")].filter(
@@ -340,8 +355,6 @@ export async function overflow(page: Page): Promise<number> {
       }),
     };
   });
-  if (over > 0) process.stdout.write(`${over} pixels too wide: ${wide.join("; ") || "nothing"}\n`);
-  return over;
 }
 
 export async function axeViolations(page: Page): Promise<string[]> {

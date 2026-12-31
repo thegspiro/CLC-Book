@@ -5,6 +5,7 @@ import { api } from "../api";
 import { useSendingFiles } from "../attached/AttachedProvider";
 import { useBackups } from "../backups";
 import { messageFor } from "../messages";
+import { useSendingPhotos } from "../photos/PhotosProvider";
 import { useMe, useSession } from "../session";
 import { useLeaving } from "../useLeaving";
 import { useMedia } from "../useMedia";
@@ -66,8 +67,8 @@ export function Layout(props: Props) {
   );
 }
 
-/** A phone has no room for everything beside the links. What is left out is in the account menu. */
-const ROOMY = "(width >= 36rem)";
+/** A phone, or a narrow window, has no room for everything beside the links. What is left out is in the account menu. */
+const ROOMY = "(width >= 48rem)";
 
 function Areas() {
   const { pathname } = useLocation();
@@ -89,11 +90,12 @@ function Areas() {
               People<span className="menu-rest"> and places</span>
             </span>
           </NavLink>
+          <NavLink to="/photos">Photos</NavLink>
           <NavLink to="/export">Export</NavLink>
         </>
       )}
       {role === "admin" && isRoomy && <NavLink to="/sharing">Sharing</NavLink>}
-      <NavLink to="/settings">Settings</NavLink>
+      {isRoomy && <NavLink to="/settings">Settings</NavLink>}
     </nav>
   );
 }
@@ -161,9 +163,11 @@ function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean })
   const { askAboutForms, question } = useLeaving();
   const [asks, setAsks] = useState(false);
   const isSending = useSendingFiles();
+  const navigate = useNavigate();
+  const isSendingPhotos = useSendingPhotos();
   const [asksForFiles, setAsksForFiles] = useState(false);
   const askAndSignOut = () => {
-    if (isSending()) setAsksForFiles(true);
+    if (isSending() || isSendingPhotos()) setAsksForFiles(true);
     else askForWords();
   };
   const askForWords = () => {
@@ -191,6 +195,12 @@ function Account(props: { ask: Props["askBeforeSignOut"]; besideMenu: boolean })
                     },
                   ]
                 : [],
+              [
+                {
+                  label: "Settings",
+                  onSelect: () => void navigate("/settings"),
+                },
+              ],
               [
                 {
                   label: "Sign out",

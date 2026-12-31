@@ -16,6 +16,7 @@ import { markIcon, MarkLook } from "./markLook";
 import { HEADING_NOTE_LENGTH, MARK_NOTE_LENGTH, NOTED, noteOf } from "./notes";
 import { Notes } from "./notes/commands";
 import { Footnote, SourceNeeded } from "./notes/nodes";
+import { Photo } from "./photos/node";
 import { Repair } from "./repair";
 import { suggestion } from "./suggestions/suggestion";
 import { KEPT, subheading, TAG, type TagAttrs } from "./tags/shape";
@@ -270,7 +271,7 @@ const Stop = Node.create({
 const nodesAndMarks: Extensions = [
   ...[Doc, Text, Paragraph, Heading, Blockquote],
   ...[list("bulletList", "ul"), list("orderedList", "ol"), ListItem],
-  ...[SceneBreak, HardBreak, Stop, Footnote, SourceNeeded],
+  ...[SceneBreak, Photo, HardBreak, Stop, Footnote, SourceNeeded],
   ...[bold, italic],
   ...privateKinds.map(privateMark),
   tag,

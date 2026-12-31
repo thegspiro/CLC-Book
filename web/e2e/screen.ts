@@ -10,6 +10,7 @@ export const without = {
   devtools: "only Chromium can be told to do this, by its own developer tools",
   clipboard: "only Chromium lets a test read the clipboard",
   wheel: "WebKit has no mouse wheel on a tablet or phone",
+  engine: "this is about the server and the order of saving, which is the same in every browser",
   speed: "the limit is for Chromium, and is measured there",
 };
 
@@ -38,14 +39,23 @@ export async function toOutline(page: Page) {
   await show(page, "Chapters");
   await page.getByRole("link", { name: "Open outline" }).click();
 }
-/** The narrowest windows have it in a list behind a button, wherever the bar has its links. */
+/** Narrow windows have it in a list behind a button, wherever the bar has its links. */
 export async function pressSignOut(page: Page) {
-  if ((page.viewportSize()?.width ?? 1280) >= 576) {
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
     await page.locator(".bar").getByRole("button", { name: "Sign out" }).click();
     return;
   }
   await page.getByRole("button", { name: "Account" }).click();
   await page.getByRole("menuitem", { name: /^Sign out/ }).click();
+}
+/** Narrow windows have it in that list too. */
+export async function toSettings(page: Page) {
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await page.getByRole("link", { name: "Settings" }).click();
+    return;
+  }
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
 }
 /** From one version, which has a phone's whole page, first to the list of them. */
 export async function backFromVersion(page: Page) {

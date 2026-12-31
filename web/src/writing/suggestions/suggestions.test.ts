@@ -17,7 +17,7 @@ import { allNotes } from "../notes/numbers";
 import type { FootnoteAttrs } from "../notes/shape";
 import { cleanHtml } from "../paste";
 import { schema } from "../schema";
-import { block, footnote, heading, line, needed, said, words } from "../sampleText";
+import { block, footnote, heading, line, needed, photo, said, words } from "../sampleText";
 import { tagsOf } from "../tags/reading";
 import { takeFor } from "../taken";
 import type { Doc } from "../types";
@@ -582,6 +582,17 @@ test("of three marks on one new word the notes are in one, and none is there twi
 
 test("one id twice in the same line is for neither of them", () => {
   start(p(for_("teh", "the"), " and ", for_("teh", "the")));
+  expect(ids()).toEqual([]);
+});
+
+test("a photo between two suggestions stays as it is, and one on both sides of it is stale", () => {
+  const shown = photo(1, "one", { size: "page" });
+  start(p(for_("teh", "the")), shown, p(for_("adn", "and", "two")));
+  expect(acceptAll(editor)).toBe(2);
+  expect(reads()).toEqual(["the", "and"]);
+  expect(doc().child(1).toJSON()).toEqual(shown);
+  editor.destroy();
+  start(p(for_("teh", "the")), shown, p(for_("teh", "the")));
   expect(ids()).toEqual([]);
 });
 

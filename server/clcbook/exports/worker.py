@@ -27,6 +27,8 @@ from clcbook.exports import jobs, leftovers
 from clcbook.exports.typesetting import end_group
 from clcbook.locks import WORKER_LOCK
 from clcbook.models import Layout
+from clcbook.photos import PHOTO_FOLDER, PHOTOS
+from clcbook.photos import store as photos
 from clcbook.startup import schema_problem_on
 from clcbook.transfer import WORD_IMPORT
 from clcbook.uploads import store as uploads
@@ -41,6 +43,8 @@ KEEP_SECONDS = 15.0
 ANSWER_SECONDS = 10.0
 # How often it gives up the large files that nobody went on with.
 CLEAR_UPLOADS_SECONDS = 3600.0
+# How often it looks for photos that were put off, and may be tried again.
+LOOK_FOR_PHOTOS_SECONDS = 20.0
 # How soon it notices that a process has ended, or that it was told to stop.
 _POLL_SECONDS = 0.5
 # MySQL's numbers for what may go well the next time: it is shutting down, a lock was not had in
@@ -176,6 +180,14 @@ class Running:
             self._keep(db)
             yield db
 
+    @contextmanager
+    def writing(self) -> Iterator[Session]:
+        """What is written in it is stored at its end, before the job is done. For work that can go
+        on where it was, if it is cut off. Otherwise as reading()."""
+        with self.reading() as db:
+            yield db
+            db.commit()
+
     def wait(self, process: subprocess.Popen[bytes], seconds: float) -> int:
         """The process's exit code. It is killed if it takes longer than this, if the worker is
         told to stop, or if the job is no longer its own. Nothing that it started is left."""
@@ -289,6 +301,18 @@ def _word_import(running: Running) -> None:
     make(running)
 
 
+def _photos(running: Running) -> None:
+    from clcbook.photos.job import make
+
+    make(running)
+
+
+def _photo_folder(running: Running) -> None:
+    from clcbook.photos.folder import take_in
+
+    take_in(running)
+
+
 def _source_text(running: Running) -> None:
     from clcbook.attached.reading_job import read_text
 
@@ -308,6 +332,8 @@ HANDLERS: Handlers = {
     Layout.WORD.value: _word,
     Layout.EVERYTHING.value: _everything,
     WORD_IMPORT: _word_import,
+    PHOTOS: _photos,
+    PHOTO_FOLDER: _photo_folder,
     READ_TEXT: _source_text,
     READ_SCANS: _source_scans,
 }
@@ -384,6 +410,12 @@ def _clear_uploads(database: _Database, data_dir: Path) -> bool:
     return True
 
 
+def _look_for_photos(database: _Database) -> None:
+    with suppress(_NotNow, SQLAlchemyError), database.session() as db:
+        photos.ask_for_those_put_off(db, datetime.now(UTC))
+        db.commit()
+
+
 def work(settings: Settings, handlers: Handlers, stop: threading.Event, alive: Path) -> None:
     """Does the jobs until told to stop."""
     database = _Database(settings, stop, alive)
@@ -391,9 +423,14 @@ def work(settings: Settings, handlers: Handlers, stop: threading.Event, alive: P
     # As long as something of a running job is there, it is looked at again, so that it also goes
     # when that job is given up or deleted.
     may_be_left = True
-    clear_uploads_at = time.monotonic()
+    clear_uploads_at = look_for_photos_at = time.monotonic()
     while not stop.is_set():
         database.touch()
+        # Also while there is other work: that may go on for days.
+        if time.monotonic() >= look_for_photos_at:
+            _look_for_photos(database)
+            look_for_photos_at = time.monotonic() + LOOK_FOR_PHOTOS_SECONDS
+            database.touch()
         taken = _take(database, stop, settings.data_dir)
         if taken is None:
             may_be_left = may_be_left and _clear_leftovers(database, settings.data_dir)

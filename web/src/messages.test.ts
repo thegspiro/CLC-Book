@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { messages, messageFor, uploadMessage } from "./messages";
+import { folderMessage, messages, messageFor, photoMessage, uploadMessage } from "./messages";
 
 // Every code in the API reference, and those the app makes itself.
 const codes = [
@@ -81,6 +81,13 @@ const codes = [
   "empty_file",
   "wrong_kind",
   "in_use",
+  "bad_photo",
+  "photo_changed",
+  "photo_removed",
+  "photo_damaged",
+  "photo_too_large",
+  "photo_raw",
+  "photo_unreadable",
   "guest_password",
   "bad_guest_password",
   "name_missing",
@@ -123,4 +130,21 @@ test("a large file has words of its own, that do not speak of Word or of a list"
     expect(uploadMessage(code)).not.toMatch(/Word|this list|100 MB/);
   }
   expect(uploadMessage("offline")).toBe(messageFor("offline"));
+});
+
+test("the library of photos has words of its own", () => {
+  for (const code of ["not_ready", "file_gone", "not_found", "no_room"]) {
+    expect(photoMessage(code)).toMatch(/^[A-Z][^!_\u2013\u2014]*\.$/);
+    expect(photoMessage(code)).not.toBe(messageFor(code));
+  }
+  expect(photoMessage("photo_raw")).toBe(messageFor("photo_raw"));
+});
+
+test("so has the folder on the server", () => {
+  const stops = ["no_room", "folder_gone", "gave_up", "server_error"];
+  const files = ["still_copied", "not_allowed_to_read", "empty_file", "too_big", "wrong_kind"];
+  for (const code of [...stops, ...files, "photo_not_read", "no_room_for_it", "ends_early"]) {
+    expect(folderMessage(code)).toMatch(/^[A-Z][^!_\u2013\u2014]*\.$/);
+    expect(folderMessage(code)).not.toBe(messageFor(code));
+  }
 });

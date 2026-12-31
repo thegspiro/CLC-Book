@@ -17,6 +17,7 @@ from tests.integration.test_migrating_sources import stops_after
 from tests.integration.test_migrations import (
     COMMENT_TABLES,
     EXPECTED_TABLES,
+    PHOTO_TABLES,
     schema_differences,
     tables,
     version_number,
@@ -31,7 +32,7 @@ from tests.integration.test_subjects_migration import subject
     if script.path.endswith("_comments.py")
 )
 THIS, BEFORE = SCRIPT.revision, str(SCRIPT.down_revision)
-EARLIER_TABLES = EXPECTED_TABLES - set(COMMENT_TABLES)
+EARLIER_TABLES = EXPECTED_TABLES - {*COMMENT_TABLES, *PHOTO_TABLES}
 
 
 @pytest.fixture

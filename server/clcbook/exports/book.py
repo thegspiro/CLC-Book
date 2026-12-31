@@ -198,6 +198,8 @@ def _blocks(nodes: list[Node]) -> list[Block]:
                 blocks.append({"t": "list", "ordered": ordered, "items": items})
             case "sceneBreak":
                 blocks.append({"t": "break"})
+            case "photo":
+                pass  # no layout prints photos yet
             case other:
                 raise ValueError(f"no way to print a {other}")
     return blocks

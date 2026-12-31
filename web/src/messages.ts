@@ -137,6 +137,21 @@ export const messages = {
   empty_file: "There is nothing in this file. Look at it on your device, then choose another one.",
   wrong_kind: "This is not a kind of file that can be used here. Choose another one.",
   in_use: "This file is used in the book already, so it stays.",
+  bad_photo:
+    "The server could not accept something in this. Look over the date, the people, and the place, and whether one of the texts is very long, then try again.",
+  photo_changed:
+    "This photo was changed in another place, so it was not saved. Press Save again to choose which is right.",
+  photo_removed:
+    "This photo was removed, so it was not saved. What you typed is still here. Put the photo back first.",
+  // Why a photo is in the library and cannot be shown.
+  photo_damaged:
+    "This photo cannot be shown, because its file is damaged. If you have another copy of it, add that one.",
+  photo_too_large:
+    "This photo is too large to be shown here. Its original is kept. Perhaps the server only had too much else to do: then try again. If that does not help, make a smaller copy of it, and add that one.",
+  photo_raw:
+    "This is a raw file from a camera, which cannot be shown. Save it as a JPEG or a TIFF on your computer, and add that one.",
+  photo_unreadable:
+    "The server cannot read the original of this photo on its drive just now. It is tried again by itself. If it stays like this, see whether the drive is there, or add the same file again.",
   // Made here, of a file that was to be one from Zotero.
   not_zotero:
     "Sources cannot be read from this kind of file. In Zotero, open the File menu, choose Export Library, and under Format choose CSL JSON. Then choose the new file here.",
@@ -304,6 +319,49 @@ export function uploadMessage(code: string): string {
   if (code === "server_error")
     return "Something went wrong on the server with this file. The others are sent all the same. Try this one again in a few minutes.";
   return messageFor(code);
+}
+
+/** The same for the library of photos. */
+export function photoMessage(code: string): string {
+  if (code === "not_ready") return "This photo is still being prepared. Wait a moment.";
+  if (code === "file_gone")
+    return "The original of this photo is not on the server’s drive. Add the same file again, and it is back.";
+  if (code === "not_found")
+    return "This photo is not in the library. Reload the page to see what is there now.";
+  if (code === "no_room")
+    return "There is no room left on the server’s drive, so photos cannot be prepared. Make room there, or ask the person who runs the server. Then it goes on by itself. The originals are safe.";
+  return messageFor(code);
+}
+
+/** Of photos that stand in the folder on the server: why it stopped, or why one was left out. */
+export function folderMessage(code: string): string {
+  switch (code) {
+    case "no_room":
+      return "There is no room left on the server’s drive, so it stopped. What was taken in is safe. Make room there, then try again.";
+    case "no_room_for_it":
+      return "It is larger than the room that is left on the server’s drive. The others go on without it. Make room there, then take it in.";
+    case "folder_gone":
+      return "The folder for photos is not there any more, or it is empty, so it stopped. What was taken in is safe. If it is on another drive, see whether that is there, then try again.";
+    case "ends_early":
+      return "It was taken in, but it ends too early, as when a copy was broken off. If you have the whole file, copy it into the folder again under the same name.";
+    case "still_copied":
+      return "It was still being copied, or it is gone. If it is there, it is taken in the next time.";
+    case "not_allowed_to_read":
+      return "The book may not read it. The installation guide has a command that changes this.";
+    case "empty_file":
+      return "There is nothing in this file.";
+    case "too_big":
+      return "It is larger than 500 MB.";
+    case "wrong_kind":
+      return "It is no photo, or of a kind that cannot be used here.";
+    case "photo_not_read":
+      return "The server’s drive could not read it.";
+    case "gave_up":
+    case "server_error":
+      return "Something went wrong on the server, so it stopped. What was taken in is safe. Try again.";
+    default:
+      return messageFor(code);
+  }
 }
 
 /** The same for a guest who comments. */

@@ -434,6 +434,54 @@ if pdf_is failed; then fail "the bibliography failed: $(cat "$tmp/pdfs.body")"; 
 has_pdf 3
 ok "the bibliography is made alone, by the formatter in the worker, comes down and is kept"
 
+# 17b, as from an iPhone, since the image has to have what reads that. Only the image itself can draw
+# one here.
+dc exec -T worker python - >"$tmp/photo" <<'END' || fail "no photo can be drawn"
+import sys
+
+import pillow_heif
+from PIL import Image
+
+pillow_heif.register_heif_opener()
+Image.linear_gradient("L").resize((2000, 1500)).convert("RGB").save(sys.stdout.buffer, "HEIF")
+END
+size=$(wc -c <"$tmp/photo")
+[ "$(send begun POST /uploads -d "{\"purpose\":\"photo\",\"file_name\":\"Pier.HEIC\",\"bytes\":$size,
+    \"key\":\"a1b2c3d4e5f6\"}")" = 200 ] || fail "a photo cannot be sent: $(cat "$tmp/begun.body")"
+[ "$(send piece PUT "/uploads/1/file?at=0" --data-binary "@$tmp/photo")" = 200 ] ||
+    fail "a photo does not arrive: $(cat "$tmp/piece.body")"
+[ "$(send photo POST /photos -d '{"key":"a1b2c3d4e5f6","upload_id":1}')" = 200 ] ||
+    fail "a photo is not added: $(cat "$tmp/photo.body")"
+photo_is_made() { [ "$(send large GET /photos/1/file/large)" != 202 ]; }
+wait_for 60 photo_is_made || fail "the photo is not prepared within a minute"
+[ "$(header large content-type)" = image/jpeg ] || fail "it cannot be shown: $(cat "$tmp/large.body")"
+[ "$(header large cache-control)" = "private, max-age=31536000, immutable" ] ||
+    fail "how long a browser keeps it: $(header large cache-control)"
+[ "$(header large etag)" = "\"$(sha256sum <"$tmp/photo" | cut -d ' ' -f 1)\"" ] || fail "its tag"
+[ "$(send original GET /photos/1/file/original)" = 200 ] || fail "the original does not come down"
+check_headers original
+cmp "$tmp/photo" "$tmp/original.body" || fail "the original is not as it was sent"
+# many PATH [OTHER]: how often each status comes when a visitor asks for it 120 times at once, as over
+# HTTP/2, and for the other 40 times
+many() {
+    awk -v url="$origin$1" -v other="${2:+$origin$2}" -v out="$tmp/many" 'BEGIN {
+        for (i = 0; i < (other == "" ? 120 : 160); i++)
+            printf "url = \"%s\"\noutput = \"%s\"\n", (i < 120 ? url : other), out
+    }' >"$tmp/many.urls"
+    curl -sS --noproxy localhost,127.0.0.1 --max-time 60 --parallel --parallel-immediate \
+        --parallel-max 160 -H 'CF-Connecting-IP: 203.0.113.20' -H "Cookie: __Host-clc_session=$session" \
+        -w '%{http_code}\n' -K "$tmp/many.urls" | sort | uniq -c | awk '{ printf "%s:%s ", $2, $1 }'
+}
+for size in small large; do
+    answers=$(many "/api/photos/1/file/$size" /api/photos)
+    [ "$answers" = "200:160 " ] || fail "a wall of $size photos: $answers"
+done
+case $(many /api/photos/1/file/original) in
+*429:*) ;;
+*) fail "one visitor may take more than 50 connections" ;;
+esac
+ok "a photo of an iPhone is sent, prepared by the worker on its read-only filesystem, and shown, also 120 at once"
+
 # 18, the list of records is long, as each brings its biography
 long=$(awk 'BEGIN { for (i = 0; i < 1500; i++) printf "She kept the mill by the stone river. " }')
 [ "$(send record POST /subjects -d "{\"key\":\"a1b2c3d4e5f8\",\"kind\":\"person\",\"thing\":null,
