@@ -202,6 +202,8 @@ for (const width of [390, 1280])
     await page.getByRole("menuitem", { name: /^Cite 1:56/ }).click();
     const details = await openNote(page);
     await expect(details.getByRole("textbox", { name: "Time" })).toHaveValue("1:56");
+    // It comes last and lifts the sheet. A press in the middle of that is lost.
+    await expect(details.getByText("How it will print")).toBeVisible();
     await details.getByRole("button", { name: "Play from 1:56" }).click();
     await expect(details.getByRole("button", { name: "Stop" })).toBeVisible();
     await expect.poll(heard).toBeGreaterThan(113);

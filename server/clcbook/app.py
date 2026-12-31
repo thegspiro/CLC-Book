@@ -21,7 +21,7 @@ from clcbook.auth import routes
 from clcbook.auth.guard import check_guards, public
 from clcbook.auth.transactions import AuthError
 from clcbook.config import Settings
-from clcbook.db import make_engine
+from clcbook.db import Turns, make_engine
 from clcbook.errors import ApiError
 from clcbook.exports import routes as exports
 from clcbook.exports.pictures import Pictures
@@ -215,6 +215,7 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.engine = make_engine(settings)  # connects on first use
+    app.state.turns = Turns()
     app.state.pictures = Pictures()
     app.state.drawing = attached.Drawing()
     app.state.photo_turns = asyncio.Semaphore(photos.AT_ONCE)

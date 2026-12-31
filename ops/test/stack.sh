@@ -488,6 +488,43 @@ case $(many /api/photos/1/file/original) in
 esac
 ok "a photo of an iPhone is sent, prepared by the worker on its read-only filesystem, and shown, also 120 at once"
 
+# 17c, more than there are threads and connections together, as each visitor may have 50
+slug=stacktestlink_22signs0
+sql "INSERT INTO shares (slug, piece_id, audience, title, body, fine, published_at)
+    VALUES ('$slug', 2, 'public', 'Small', '{\"book\":{\"title\":\"\",\"author\":\"\"},\"blocks\":[]}', '[]',
+        UTC_TIMESTAMP(6))" || fail "publish a chapter"
+[ "$(send opened POST /pieces/1/editing -d '{"device":"Stack","take":true}')" = 200 ] ||
+    fail "opening the chapter again"
+[ "$(send read GET /pieces/1)" = 200 ] || fail "the chapter cannot be read"
+revision=$(sed -n 's/.*"revision":\([0-9]*\).*/\1/p' "$tmp/read.body")
+printf '{"token":"%s","revision":%s,"text":{"type":"doc","content":[{"type":"paragraph"}]}}' \
+    "$(sed 's/^{"token":"\([^"]*\)".*/\1/' "$tmp/opened.body")" "$revision" >"$tmp/save.again"
+awk -v api="$origin/api" -v origin="$origin" -v session="$session" -v slug="$slug" -v tmp="$tmp" '
+    function ask(path, visitor, more) {
+        printf "%surl = \"%s%s\"\noutput = \"%s/many\"\nmax-time = 60\n", (n++ ? "next\n" : ""), api, path, tmp
+        printf "write-out = \"%%{http_code}\\n\"\nheader = \"CF-Connecting-IP: %s\"\n%s", visitor, more
+    }
+    BEGIN {
+        known = "header = \"Cookie: __Host-clc_session=" session "\"\n"
+        split("/me /outline /pieces/2 /photos /sources /subjects /exports", own, " ")
+        for (i = 0; i < 49; i++) {
+            ask(own[i % 7 + 1], "203.0.113.21", known)
+            ask(i % 2 ? "/read" : "/read/" slug, "203.0.113.22", "")
+        }
+        ask("/read", "203.0.113.22", "")
+        ask("/pieces/1/text", "203.0.113.21", known "request = PUT\nheader = \"Origin: " origin "\"\n" \
+            "header = \"Content-Type: application/json\"\ndata-binary = \"@" tmp "/save.again\"\n")
+    }' >"$tmp/mixed"
+for _ in 1 2 3; do
+    began=$(date +%s)
+    answers=$(curl -sS --noproxy localhost,127.0.0.1 --parallel --parallel-immediate --parallel-max 100 \
+        -K "$tmp/mixed" | sort | uniq -c | awk '{ printf "%s:%s ", $2, $1 }')
+    # The first save counts up the revision. The same one sent again is answered as saved.
+    [ "$answers" = "200:100 " ] || fail "a hundred requests at once: $answers"
+    [ $(($(date +%s) - began)) -lt 15 ] || fail "a hundred requests at once took too long"
+done
+ok "a hundred requests at once from two visitors, a save among them, all get an answer"
+
 # 18, the list of records is long, as each brings its biography
 long=$(awk 'BEGIN { for (i = 0; i < 1500; i++) printf "She kept the mill by the stone river. " }')
 [ "$(send record POST /subjects -d "{\"key\":\"a1b2c3d4e5f8\",\"kind\":\"person\",\"thing\":null,
