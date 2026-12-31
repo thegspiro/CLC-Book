@@ -43,6 +43,7 @@ MENTION_TABLES = ("mention_refusals",)
 LINK_TABLES = ("subject_links",)
 UPLOAD_TABLES = ("uploads",)
 ATTACHED_TABLES = ("source_files", "source_parts")
+SHARING_TABLES = ("shares", "guest_passwords", "guest_devices")
 PHOTO_TABLES = (
     *("photos", "photo_people", "photo_versions"),
     *("photo_folder_runs", "photo_folder_files"),
@@ -59,6 +60,7 @@ EXPECTED_TABLES = (
     | set(UPLOAD_TABLES)
     | set(ATTACHED_TABLES)
     | set(PHOTO_TABLES)
+    | set(SHARING_TABLES)
 )
 
 
@@ -147,7 +149,7 @@ def test_every_time_keeps_microseconds(alembic: Alembic, engine: Engine) -> None
                 "WHERE table_schema = DATABASE() AND data_type = 'datetime'"
             )
         ).all()
-    assert precisions == [6] * 54
+    assert precisions == [6] * 61
 
 
 def test_downgrade_refuses_to_discard_accounts(
@@ -437,6 +439,8 @@ def test_the_writing_downgrade_finishes_after_stopping_partway(
 ) -> None:
     alembic.upgrade("head")
     with engine.begin() as connection:
+        # What refers to the pieces is gone by then: its downgrade comes first.
+        connection.execute(text("DROP TABLE shares"))
         for table in reversed(WRITING_TABLES[left:]):
             connection.execute(text(f"DROP TABLE {table}"))
     alembic.downgrade("0001")

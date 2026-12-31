@@ -96,6 +96,27 @@ test("signing out waits for the answers still coming, whose cookie would outlive
   expect(sent[2]).toBe("/api/auth/sign-out");
 });
 
+test("leaving as a guest waits too, so that no answer lets the guest in again", async () => {
+  const sent: string[] = [];
+  let finish: () => void = () => undefined;
+  vi.stubGlobal("fetch", (url: string) => {
+    sent.push(url);
+    if (url !== "/api/read") return Promise.resolve(new Response(null, { status: 204 }));
+    return new Promise((resolve) => {
+      finish = () => {
+        resolve(new Response("{}"));
+      };
+    });
+  });
+  const list = api.get("/read");
+  const out = api.post("/read/leave");
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(sent).toEqual(["/api/read"]);
+  finish();
+  await Promise.all([list, out]);
+  expect(sent).toEqual(["/api/read", "/api/read/leave"]);
+});
+
 test("signing out does not wait for ever for an answer that never comes", async () => {
   vi.useFakeTimers();
   try {

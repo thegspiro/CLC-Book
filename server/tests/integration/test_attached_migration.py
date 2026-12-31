@@ -15,13 +15,14 @@ from tests.integration.test_migrations import (
     ATTACHED_TABLES,
     EXPECTED_TABLES,
     PHOTO_TABLES,
+    SHARING_TABLES,
     schema_differences,
     tables,
     version_number,
 )
 
 THIS, BEFORE = "0014", "0013"
-EARLIER_TABLES = EXPECTED_TABLES - {*ATTACHED_TABLES, *PHOTO_TABLES}
+EARLIER_TABLES = EXPECTED_TABLES - {*ATTACHED_TABLES, *SHARING_TABLES, *PHOTO_TABLES}
 
 
 @pytest.fixture

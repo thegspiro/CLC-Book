@@ -20,6 +20,7 @@ from tests.integration.test_migrations import (
     LINK_TABLES,
     MENTION_TABLES,
     PHOTO_TABLES,
+    SHARING_TABLES,
     SUBJECT_TABLES,
     UPLOAD_TABLES,
     schema_differences,
@@ -35,6 +36,7 @@ EARLIER_TABLES = EXPECTED_TABLES - {
     *UPLOAD_TABLES,
     *ATTACHED_TABLES,
     *PHOTO_TABLES,
+    *SHARING_TABLES,
 }
 CONTENT: dict[str, Any] = {
     "kind": "person",

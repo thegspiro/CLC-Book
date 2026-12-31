@@ -27,6 +27,7 @@ REFUSAL_ACTIONS = (
     "setup_link_refused",
     "recovery_refused",
     "session_refused",
+    "guest_refused",
 )
 REFUSAL_LIFE = timedelta(days=90)
 # Expired rows removed at a time, so that one request never has a large backlog to clear.

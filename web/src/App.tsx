@@ -30,6 +30,7 @@ import { WrongAddress } from "./screens/WrongAddress";
 import { PhotosProvider } from "./photos/PhotosProvider";
 import { codeOf, SessionProvider, useSession, type Me } from "./session";
 import { SourcesProvider } from "./sources/SourcesProvider";
+import { SharingProvider } from "./sharing/SharingProvider";
 import { SubjectsProvider } from "./subjects/SubjectsProvider";
 import { Layout } from "./ui/Layout";
 import { NewerSite } from "./ui/NewerSite";
@@ -69,6 +70,18 @@ const PhotoPage = lazy(() =>
 const Zotero = lazy(() =>
   import("./screens/Zotero").then(({ Zotero }) => ({ default: Zotero }), outdated),
 );
+const Sharing = lazy(() =>
+  import("./screens/Sharing").then(({ Sharing }) => ({ default: Sharing }), outdated),
+);
+const SharingPart = lazy(() =>
+  import("./screens/Sharing").then(({ SharingPart }) => ({ default: SharingPart }), outdated),
+);
+const Reading = lazy(() =>
+  import("./reading/Reading").then(
+    ({ Reading }) => ({ default: Reading }),
+    () => ({ default: () => <Outdated forReaders /> }),
+  ),
+);
 
 interface Site {
   public_origin: string;
@@ -97,13 +110,31 @@ export function App({ origin, site }: { origin: string; site: Site }) {
   return (
     <BrowserRouter>
       <SessionProvider>
-        <OwnViewing>
-          <Routes>
-            {/* Outside Pages, so that nobody is asked for before the link is used. */}
-            <Route path="/setup" element={<Setup />} />
-            <Route path="*" element={<Pages />} />
-          </Routes>
-        </OwnViewing>
+        <Routes>
+          {/* For anyone, so nobody is asked for, and the look is not that of who writes here. */}
+          <Route
+            path="/read/*"
+            element={
+              <ViewingProvider userKey="reader">
+                <Suspense fallback={<Loading />}>
+                  <Reading />
+                </Suspense>
+              </ViewingProvider>
+            }
+          />
+          <Route
+            path="*"
+            element={
+              <OwnViewing>
+                <Routes>
+                  {/* Outside Pages, so that nobody is asked for before the link is used. */}
+                  <Route path="/setup" element={<Setup />} />
+                  <Route path="*" element={<Pages />} />
+                </Routes>
+              </OwnViewing>
+            }
+          />
+        </Routes>
       </SessionProvider>
     </BrowserRouter>
   );
@@ -278,6 +309,26 @@ function Pages() {
                           }
                         />
                       )}
+                      {state.me.role === "admin" && (
+                        <Route path="/sharing">
+                          <Route
+                            index
+                            element={
+                              <Suspense fallback={<Loading />}>
+                                <Sharing />
+                              </Suspense>
+                            }
+                          />
+                          <Route
+                            path=":pieceId/:headingId?"
+                            element={
+                              <Suspense fallback={<Loading />}>
+                                <SharingPart />
+                              </Suspense>
+                            }
+                          />
+                        </Route>
+                      )}
                       <Route path="/recover" element={<Navigate to="/" replace />} />
                       <Route path="/settings" element={<Settings />}>
                         <Route index element={<ViewingSettings />} />
@@ -301,12 +352,17 @@ function Pages() {
   }
 }
 
-/** The files of sources and the photos. No reviewer is told that there are any. */
+/**
+ * The files of sources and the photos. No reviewer is told that there are any. And only an admin
+ * shares parts of the book.
+ */
 function ForWriters({ role, children }: { role: Me["role"]; children: ReactNode }) {
   if (!may(role, "work in a chapter")) return children;
   return (
     <AttachedProvider>
-      <PhotosProvider>{children}</PhotosProvider>
+      <PhotosProvider>
+        {role === "admin" ? <SharingProvider>{children}</SharingProvider> : children}
+      </PhotosProvider>
     </AttachedProvider>
   );
 }
